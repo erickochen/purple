@@ -1,4 +1,4 @@
-//! Limits for the MCP server: one stand per tag.
+//! Limits for the MCP server: one limit per tag.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -9,65 +9,72 @@ use crate::messages;
 use crate::snippet_impact::Severity;
 
 /// How far a client goes on a host without a question. Ordered from
-/// strictest to loosest.
+/// strictest to loosest. Each name says when purple asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Stand {
-    Locked,
-    Look,
-    Change,
-    Sudo,
-    All,
+pub enum Limit {
+    /// Reading runs. A change is denied.
+    ReadOnly,
+    /// Every change asks.
+    AskAlways,
+    /// A plain change runs. Root, a service stop and anything destructive
+    /// ask.
+    AskIfRisky,
+    /// Only a destructive command asks.
+    AskIfDestructive,
+    /// Everything runs.
+    NeverAsk,
 }
 
-impl Stand {
-    pub const ALL: [Stand; 5] = [
-        Stand::Locked,
-        Stand::Look,
-        Stand::Change,
-        Stand::Sudo,
-        Stand::All,
+impl Limit {
+    pub const ALL: [Limit; 5] = [
+        Limit::ReadOnly,
+        Limit::AskAlways,
+        Limit::AskIfRisky,
+        Limit::AskIfDestructive,
+        Limit::NeverAsk,
     ];
 
     /// The value written to the policy file.
     pub fn as_str(self) -> &'static str {
         match self {
-            Stand::Locked => "locked",
-            Stand::Look => "look",
-            Stand::Change => "change",
-            Stand::Sudo => "sudo",
-            Stand::All => "all",
+            Limit::ReadOnly => "read-only",
+            Limit::AskAlways => "ask-always",
+            Limit::AskIfRisky => "ask-if-risky",
+            Limit::AskIfDestructive => "ask-if-destructive",
+            Limit::NeverAsk => "never-ask",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Stand::ALL.into_iter().find(|s| s.as_str() == value)
+        Limit::ALL.into_iter().find(|s| s.as_str() == value)
     }
 
     /// The label shown to the user.
     pub fn label(self) -> &'static str {
         match self {
-            Stand::Locked => messages::ai::STAND_LOCKED,
-            Stand::Look => messages::ai::STAND_LOOK,
-            Stand::Change => messages::ai::STAND_CHANGE,
-            Stand::Sudo => messages::ai::STAND_SUDO,
-            Stand::All => messages::ai::STAND_ALL,
+            Limit::ReadOnly => messages::ai::LIMIT_READ_ONLY,
+            Limit::AskAlways => messages::ai::LIMIT_ASK_ALWAYS,
+            Limit::AskIfRisky => messages::ai::LIMIT_ASK_IF_RISKY,
+            Limit::AskIfDestructive => messages::ai::LIMIT_ASK_IF_DESTRUCTIVE,
+            Limit::NeverAsk => messages::ai::LIMIT_NEVER_ASK,
         }
     }
 
     /// The highest severity that runs without a question.
     pub fn free_up_to(self) -> Severity {
         match self {
-            Stand::Locked | Stand::Look => Severity::ReadOnly,
-            Stand::Change => Severity::WritesState,
-            Stand::Sudo => Severity::Elevated,
-            Stand::All => Severity::Critical,
+            Limit::ReadOnly | Limit::AskAlways => Severity::ReadOnly,
+            Limit::AskIfRisky => Severity::WritesState,
+            Limit::AskIfDestructive => Severity::Elevated,
+            Limit::NeverAsk => Severity::Critical,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenyReason {
-    Locked,
+    /// The limit of the host is read only.
+    ReadOnlyLimit,
     Paused,
     ReadOnlyFlag,
     CannotAsk,
@@ -77,7 +84,7 @@ impl DenyReason {
     /// The value of the `reason` field in the audit log.
     pub fn as_str(self) -> &'static str {
         match self {
-            DenyReason::Locked => "locked",
+            DenyReason::ReadOnlyLimit => "read-only limit",
             DenyReason::Paused => "paused",
             DenyReason::ReadOnlyFlag => "read-only mode",
             DenyReason::CannotAsk => "cannot ask",
@@ -94,16 +101,16 @@ pub enum Outcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
-    pub default: Stand,
+    pub default: Limit,
     pub paused: bool,
     pub log_commands: bool,
-    pub tags: BTreeMap<String, Stand>,
+    pub tags: BTreeMap<String, Limit>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
         Self {
-            default: Stand::Look,
+            default: Limit::AskAlways,
             paused: false,
             log_commands: true,
             tags: BTreeMap::new(),
@@ -112,32 +119,32 @@ impl Default for Policy {
 }
 
 impl Policy {
-    /// The stand for a host plus the tag that set it. `None` means the
-    /// default stand applied.
-    pub fn stand_for(&self, host_tags: &[String]) -> (Stand, Option<String>) {
-        let mut best: Option<(Stand, &String)> = None;
+    /// The limit for a host plus the tag that set it. `None` means the
+    /// default limit applied.
+    pub fn limit_for(&self, host_tags: &[String]) -> (Limit, Option<String>) {
+        let mut best: Option<(Limit, &String)> = None;
         for tag in host_tags {
-            let Some(stand) = self.tags.get(tag) else {
+            let Some(limit) = self.tags.get(tag) else {
                 continue;
             };
             let stricter = match best {
-                Some((current, _)) => *stand < current,
+                Some((current, _)) => *limit < current,
                 None => true,
             };
             if stricter {
-                best = Some((*stand, tag));
+                best = Some((*limit, tag));
             }
         }
         match best {
-            Some((stand, tag)) => (stand, Some(tag.clone())),
+            Some((limit, tag)) => (limit, Some(tag.clone())),
             None => (self.default, None),
         }
     }
 }
 
-/// What happens to a call of `severity` on a host with `stand`.
+/// What happens to a call of `severity` on a host with `limit`.
 pub fn decide(
-    stand: Stand,
+    limit: Limit,
     severity: Severity,
     paused: bool,
     read_only_flag: bool,
@@ -152,11 +159,11 @@ pub fn decide(
     if paused {
         return Outcome::Deny(DenyReason::Paused);
     }
-    if severity <= stand.free_up_to() {
+    if severity <= limit.free_up_to() {
         return Outcome::Run;
     }
-    if stand == Stand::Locked {
-        return Outcome::Deny(DenyReason::Locked);
+    if limit == Limit::ReadOnly {
+        return Outcome::Deny(DenyReason::ReadOnlyLimit);
     }
     if client_can_ask {
         Outcome::Ask
@@ -225,10 +232,10 @@ fn split_pair(line: &str) -> Option<(String, Token)> {
     Some((key, Token::Bare(bare.to_string())))
 }
 
-fn stand_value(token: &Token, line: usize) -> Result<Stand, String> {
+fn limit_value(token: &Token, line: usize) -> Result<Limit, String> {
     match token {
-        Token::Str(text) => Stand::parse(text).ok_or_else(|| format!("line {line}: unknown stand")),
-        Token::Bare(_) => Err(format!("line {line}: stand must be quoted")),
+        Token::Str(text) => Limit::parse(text).ok_or_else(|| format!("line {line}: unknown limit")),
+        Token::Bare(_) => Err(format!("line {line}: limit must be quoted")),
     }
 }
 
@@ -260,21 +267,21 @@ pub fn parse(content: &str) -> Result<Policy, String> {
         let (key, token) =
             split_pair(line).ok_or_else(|| format!("line {number}: expected key = value"))?;
         if in_tags {
-            // A tag listed twice keeps its strictest stand.
-            let stand = stand_value(&token, number)?;
+            // A tag listed twice keeps its strictest limit.
+            let limit = limit_value(&token, number)?;
             policy
                 .tags
                 .entry(key)
-                .and_modify(|current| *current = stand.min(*current))
-                .or_insert(stand);
+                .and_modify(|current| *current = limit.min(*current))
+                .or_insert(limit);
             continue;
         }
         match key.as_str() {
             "default" if seen_default => {
-                policy.default = stand_value(&token, number)?.min(policy.default);
+                policy.default = limit_value(&token, number)?.min(policy.default);
             }
             "default" => {
-                policy.default = stand_value(&token, number)?;
+                policy.default = limit_value(&token, number)?;
                 seen_default = true;
             }
             // Listed twice, one `true` is enough to pause.
@@ -301,19 +308,19 @@ pub fn serialize(policy: &Policy) -> String {
         out.push('\n');
         out.push_str(TAGS_SECTION);
         out.push('\n');
-        for (tag, stand) in &policy.tags {
-            out.push_str(&format!("{} = {}\n", quote(tag), quote(stand.as_str())));
+        for (tag, limit) in &policy.tags {
+            out.push_str(&format!("{} = {}\n", quote(tag), quote(limit.as_str())));
         }
     }
     out
 }
 
 impl Loaded {
-    /// The policy for a file that cannot be used: every host is locked.
-    fn locked() -> Self {
+    /// The policy for a file that cannot be used: every host is read only.
+    fn read_only() -> Self {
         Self {
             policy: Policy {
-                default: Stand::Locked,
+                default: Limit::ReadOnly,
                 ..Policy::default()
             },
             unreadable: true,
@@ -334,7 +341,7 @@ pub fn load(path: &Path) -> Loaded {
         }
         Err(e) => {
             warn!("[config] MCP policy {} not read: {e}", path.display());
-            return Loaded::locked();
+            return Loaded::read_only();
         }
     };
     match parse(&content) {
@@ -344,7 +351,7 @@ pub fn load(path: &Path) -> Loaded {
         },
         Err(e) => {
             warn!("[config] MCP policy {} not parsed: {e}", path.display());
-            Loaded::locked()
+            Loaded::read_only()
         }
     }
 }

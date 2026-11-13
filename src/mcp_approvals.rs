@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::mcp_policy::Stand;
+use crate::mcp_policy::Limit;
 use crate::messages;
 
 /// How long a call waits for an answer by default. Stays under the 60
@@ -46,8 +46,8 @@ pub struct Request {
     /// The SSH config the server runs with.
     pub config: String,
     pub verdict: String,
-    /// The file value of the stand that decided.
-    pub stand: String,
+    /// The file value of the limit that decided.
+    pub limit: String,
     pub tag: Option<String>,
     pub client: Option<String>,
     /// Seconds since the epoch.
@@ -66,7 +66,7 @@ impl Request {
             args: args.clone(),
             config,
             verdict: String::new(),
-            stand: String::new(),
+            limit: String::new(),
             tag: None,
             client: None,
             created: now,
@@ -100,9 +100,9 @@ impl Request {
 
     /// The question as the user reads it, safe to print.
     pub fn prompt(&self) -> String {
-        let stand = match Stand::parse(&self.stand) {
-            Some(stand) => stand.label().to_string(),
-            None => printable(&self.stand),
+        let limit = match Limit::parse(&self.limit) {
+            Some(limit) => limit.label().to_string(),
+            None => printable(&self.limit),
         };
         let tag = self.tag.as_deref().map(printable);
         messages::ai::ask_prompt(
@@ -110,7 +110,7 @@ impl Request {
             &printable(&self.subject()),
             &printable(&self.verdict),
             tag.as_deref(),
-            &stand,
+            &limit,
         )
     }
 }

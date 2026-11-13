@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::mcp_approvals::{self, Waited};
 use crate::mcp_gate;
-use crate::mcp_policy::{self, DenyReason, Outcome, Policy, Stand};
+use crate::mcp_policy::{self, DenyReason, Limit, Outcome, Policy};
 use crate::mcp_protocol::{self, Answer, Generation, LinePeer, MetaCheck, Peer, Session};
 use crate::messages;
 use crate::snippet_impact::{Category, Severity};
@@ -272,7 +272,7 @@ pub struct AuditEntry<'a> {
     pub client: Option<String>,
     pub severity: Option<Severity>,
     pub category: Option<Category>,
-    pub stand: Option<Stand>,
+    pub limit: Option<Limit>,
     pub tag: Option<String>,
     /// When false the command text is written as `<redacted>`.
     pub log_commands: bool,
@@ -294,7 +294,7 @@ impl<'a> AuditEntry<'a> {
             client: None,
             severity: None,
             category: None,
-            stand: None,
+            limit: None,
             tag: None,
             log_commands: false,
         }
@@ -318,8 +318,8 @@ impl<'a> AuditEntry<'a> {
         if let Some(category) = self.category {
             entry["category"] = Value::String(format!("{category:?}"));
         }
-        if let Some(stand) = self.stand {
-            entry["stand"] = Value::String(stand.as_str().to_string());
+        if let Some(limit) = self.limit {
+            entry["limit"] = Value::String(limit.as_str().to_string());
         }
         if let Some(tag) = &self.tag {
             entry["tag"] = Value::String(tag.clone());
@@ -1002,16 +1002,16 @@ fn denial_text(
     reason: DenyReason,
     alias: &str,
     verdict: &str,
-    stand: Stand,
+    limit: Limit,
     tag: Option<&str>,
 ) -> String {
     match reason {
         DenyReason::Paused => messages::ai::denied_paused(alias),
-        DenyReason::Locked | DenyReason::ReadOnlyFlag => {
-            messages::ai::denied_locked(alias, verdict, tag)
+        DenyReason::ReadOnlyLimit | DenyReason::ReadOnlyFlag => {
+            messages::ai::denied_read_only(alias, verdict, tag)
         }
         DenyReason::CannotAsk => {
-            messages::ai::denied_cannot_ask(alias, verdict, tag, stand.label())
+            messages::ai::denied_cannot_ask(alias, verdict, tag, limit.label())
         }
     }
 }
@@ -1027,7 +1027,7 @@ struct ApprovalRequest<'a> {
     args: &'a Value,
     host: &'a str,
     verdict: &'a str,
-    stand: Stand,
+    limit: Limit,
     tag: Option<&'a str>,
     client: Option<&'a str>,
 }
@@ -1045,7 +1045,7 @@ impl McpContext {
         let mut request =
             mcp_approvals::Request::open(about.tool, about.args, &self.config_path, now);
         request.verdict = about.verdict.to_string();
-        request.stand = about.stand.as_str().to_string();
+        request.limit = about.limit.as_str().to_string();
         request.tag = about.tag.map(str::to_string);
         request.client = about.client.map(str::to_string);
         debug!(
@@ -1165,22 +1165,22 @@ fn handle_tools_call(
     if let Some(v) = changing
         && let Some(tags) = known_tags
     {
-        let (stand, tag) = policy.stand_for(&tags);
-        entry.stand = Some(stand);
+        let (limit, tag) = policy.limit_for(&tags);
+        entry.limit = Some(limit);
         entry.tag = tag.clone();
         let stateless = session.generation == Generation::Stateless;
         let can_ask = session.can_ask && (!stateless || ctx.ask_key.is_some());
         let outcome = mcp_policy::decide(
-            stand,
+            limit,
             v.severity,
             policy.paused,
             ctx.options.read_only,
             can_ask,
         );
         debug!(
-            "[purple] MCP decision: tool={tool_name} alias={alias} severity={:?} stand={} tag={tag:?} outcome={outcome:?}",
+            "[purple] MCP decision: tool={tool_name} alias={alias} severity={:?} limit={} tag={tag:?} outcome={outcome:?}",
             v.severity,
-            stand.as_str()
+            limit.as_str()
         );
         // A client that cannot ask leaves the question to purple itself.
         let waited = if outcome == Outcome::Deny(DenyReason::CannotAsk) {
@@ -1189,7 +1189,7 @@ fn handle_tools_call(
                 args: &args,
                 host: alias,
                 verdict: &v.text,
-                stand,
+                limit,
                 tag: tag.as_deref(),
                 client: session.client_name.as_deref(),
             };
@@ -1223,7 +1223,7 @@ fn handle_tools_call(
                 } else {
                     DECISION_DENIED
                 };
-                let text = denial_text(reason, alias, &v.text, stand, tag.as_deref());
+                let text = denial_text(reason, alias, &v.text, limit, tag.as_deref());
                 return finish_denied(ctx, entry, reason.as_str(), decision, &text);
             }
             (Outcome::Ask, None) => {
@@ -1233,7 +1233,7 @@ fn handle_tools_call(
                     &ask_subject(tool_name, &args),
                     &mcp_approvals::printable(&v.text),
                     shown_tag.as_deref(),
-                    stand.label(),
+                    limit.label(),
                 );
                 let answer = match ctx.ask_key.filter(|_| stateless) {
                     Some(key) => {

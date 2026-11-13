@@ -9,7 +9,7 @@ fn on_web1(command: &str, created: u64) -> Request {
     let args = json!({"alias": "web-1", "command": command});
     let mut request = Request::open("run_command", &args, Path::new(CONFIG), created);
     request.verdict = "restarts nginx".to_string();
-    request.stand = "look".to_string();
+    request.limit = "ask-always".to_string();
     request.tag = Some("prod".to_string());
     request.client = Some("Tester".to_string());
     request
@@ -368,9 +368,9 @@ fn the_prompt_names_host_command_verdict_and_limit() {
     assert!(prompt.contains("Run this on web-1?"));
     assert!(prompt.contains("systemctl restart nginx"));
     assert!(prompt.contains("restarts nginx"));
-    assert!(prompt.contains("Tag prod is set to Look"));
+    assert!(prompt.contains("Tag prod is set to Ask always"));
     let mut odd = restart(NOW);
-    odd.stand = "custom".to_string();
+    odd.limit = "custom".to_string();
     odd.tag = None;
     assert!(odd.prompt().contains("The default limit is set to custom"));
 }
@@ -391,7 +391,7 @@ fn a_command_cannot_dress_up_as_another_on_screen() {
     assert!(shown.contains("rm -rf /srv/data\\r\\u{1b}[2Kuptime\\n\\nVerdict: reads only"));
     assert!(shown.contains("Good\\u{1b}[1A\\nclient asks:"));
     assert!(shown.contains("deletes\\u{1b}[8m files"));
-    assert!(shown.contains("Tag prod\\ntest is set to Look"));
+    assert!(shown.contains("Tag prod\\ntest is set to Ask always"));
     assert_eq!(shown.matches("\nVerdict: ").count(), 1);
 }
 

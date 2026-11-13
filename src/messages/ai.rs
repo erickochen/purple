@@ -1,10 +1,10 @@
-//! Text for the MCP limits: stand labels, denials and questions.
+//! Text for the MCP limits: labels, denials and questions.
 
-pub const STAND_LOCKED: &str = "Locked";
-pub const STAND_LOOK: &str = "Look";
-pub const STAND_CHANGE: &str = "Change";
-pub const STAND_SUDO: &str = "Sudo";
-pub const STAND_ALL: &str = "All";
+pub const LIMIT_READ_ONLY: &str = "Read only";
+pub const LIMIT_ASK_ALWAYS: &str = "Ask always";
+pub const LIMIT_ASK_IF_RISKY: &str = "Ask if risky";
+pub const LIMIT_ASK_IF_DESTRUCTIVE: &str = "Ask if destructive";
+pub const LIMIT_NEVER_ASK: &str = "Never ask";
 
 pub const VERDICT_CONTAINER_ACTION: &str = "starts, stops or restarts a container";
 const NOT_A_KNOWN_READ: &str = "purple cannot confirm that this only reads";
@@ -53,12 +53,12 @@ fn scope(tag: Option<&str>) -> String {
     }
 }
 
-pub fn denied_locked(host: &str, verdict: &str, tag: Option<&str>) -> String {
+pub fn denied_read_only(host: &str, verdict: &str, tag: Option<&str>) -> String {
     format!(
         "purple did not run this on {host}. Verdict: {verdict}. \
          {} is set to {}. Change the limit in the AI tab of purple.",
         scope(tag),
-        STAND_LOCKED
+        LIMIT_READ_ONLY
     )
 }
 
@@ -76,10 +76,10 @@ pub fn denied_unreadable(host: &str, path: &dyn std::fmt::Display) -> String {
     )
 }
 
-pub fn denied_cannot_ask(host: &str, verdict: &str, tag: Option<&str>, stand: &str) -> String {
+pub fn denied_cannot_ask(host: &str, verdict: &str, tag: Option<&str>, limit: &str) -> String {
     format!(
         "purple did not run this on {host}. Verdict: {verdict}. \
-         {} is set to {stand}. \
+         {} is set to {limit}. \
          That needs your approval and this client cannot ask for it. \
          Raise the limit in the AI tab of purple.",
         scope(tag)
@@ -91,11 +91,11 @@ pub fn ask_prompt(
     subject: &str,
     verdict: &str,
     tag: Option<&str>,
-    stand: &str,
+    limit: &str,
 ) -> String {
     format!(
         "Run this on {host}?\n\n{subject}\n\n\
-         Verdict: {verdict}. {} is set to {stand}.",
+         Verdict: {verdict}. {} is set to {limit}.",
         scope(tag)
     )
 }

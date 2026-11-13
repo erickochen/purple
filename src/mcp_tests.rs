@@ -5,7 +5,7 @@ use super::*;
 fn open_policy() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mcp-policy.toml");
-    std::fs::write(&path, "default = \"all\"\nlog_commands = false\n").unwrap();
+    std::fs::write(&path, "default = \"never-ask\"\nlog_commands = false\n").unwrap();
     (dir, path)
 }
 
@@ -1842,19 +1842,19 @@ fn basic_denied_entry_reads_as_read_only_mode() {
 fn full_entry_writes_every_added_field() {
     let args = serde_json::json!({"alias": "web-1", "command": "reboot"});
     let mut entry = AuditEntry::basic("run_command", &args, AuditOutcome::Denied);
-    entry.reason = Some("locked");
+    entry.reason = Some("read-only limit");
     entry.client = Some("Tester".to_string());
     entry.severity = Some(crate::snippet_impact::Severity::WritesState);
     entry.category = Some(crate::snippet_impact::Category::Service);
-    entry.stand = Some(crate::mcp_policy::Stand::Locked);
+    entry.limit = Some(crate::mcp_policy::Limit::ReadOnly);
     entry.tag = Some("prod".to_string());
     entry.log_commands = true;
     let e = audit_one(&entry);
-    assert_eq!(e["reason"], "locked");
+    assert_eq!(e["reason"], "read-only limit");
     assert_eq!(e["client"], "Tester");
     assert_eq!(e["severity"], "WritesState");
     assert_eq!(e["category"], "Service");
-    assert_eq!(e["stand"], "locked");
+    assert_eq!(e["limit"], "read-only");
     assert_eq!(e["tag"], "prod");
     assert_eq!(e["args"]["command"], "reboot");
 }
@@ -1934,9 +1934,9 @@ fn text_of(result: &Value) -> &str {
 const RESTART: &str = "systemctl restart nginx";
 /// Rated `WritesState` by the analyzer.
 const RELOAD: &str = "systemctl reload nginx";
-const PROD_LOCKED: &str = "default = \"all\"\n[tags]\nprod = \"locked\"\n";
-const PROD_CHANGE: &str = "[tags]\nprod = \"change\"\n";
-const ALL_PAUSED: &str = "default = \"all\"\npaused = true\n";
+const PROD_READ_ONLY: &str = "default = \"never-ask\"\n[tags]\nprod = \"read-only\"\n";
+const PROD_ASK_IF_RISKY: &str = "[tags]\nprod = \"ask-if-risky\"\n";
+const ALL_PAUSED: &str = "default = \"never-ask\"\npaused = true\n";
 
 #[test]
 fn tools_list_offers_inspect() {
@@ -1969,24 +1969,24 @@ fn a_change_is_denied_when_the_client_cannot_ask() {
     assert_eq!(entry["outcome"], "denied");
     assert_eq!(entry["reason"], "cannot ask");
     assert_eq!(entry["decision"], "denied");
-    assert_eq!(entry["stand"], "look");
+    assert_eq!(entry["limit"], "ask-always");
     assert!(entry.get("tag").is_none());
 }
 
 #[test]
-fn a_locked_tag_denies_and_names_the_tag() {
-    let (_dir, ctx, log) = gated_ctx(PROD_LOCKED);
+fn a_read_only_tag_denies_and_names_the_tag() {
+    let (_dir, ctx, log) = gated_ctx(PROD_READ_ONLY);
     let result = call(&ctx, "run_command", on_web1(RESTART));
-    assert!(text_of(&result).contains("Tag prod is set to Locked"));
+    assert!(text_of(&result).contains("Tag prod is set to Read only"));
     let entry = read_audit_entries(&log).remove(0);
-    assert_eq!(entry["reason"], "locked");
+    assert_eq!(entry["reason"], "read-only limit");
     assert_eq!(entry["tag"], "prod");
-    assert_eq!(entry["stand"], "locked");
+    assert_eq!(entry["limit"], "read-only");
 }
 
 #[test]
-fn a_change_runs_when_the_stand_allows_it() {
-    let (_dir, ctx, log) = gated_ctx(PROD_CHANGE);
+fn a_change_runs_when_the_limit_allows_it() {
+    let (_dir, ctx, log) = gated_ctx(PROD_ASK_IF_RISKY);
     let result = call(&ctx, "run_command", on_web1(RELOAD));
     assert!(text_of(&result).contains("ran: systemctl reload nginx"));
     let entry = read_audit_entries(&log).remove(0);
@@ -2009,7 +2009,7 @@ fn pause_denies_a_change_and_lets_reading_through() {
 
 #[test]
 fn an_unreadable_policy_denies_every_change_and_lets_reading_through() {
-    let (_dir, mut ctx, log) = gated_ctx("default = \"all\"\nnonsense\n");
+    let (_dir, mut ctx, log) = gated_ctx("default = \"never-ask\"\nnonsense\n");
     let result = call(&ctx, "run_command", on_web1(RESTART));
     assert_eq!(result["isError"], true);
     assert!(text_of(&result).contains("The limits file cannot be read"));
@@ -2033,26 +2033,26 @@ fn an_unreadable_policy_denies_every_change_and_lets_reading_through() {
 }
 
 #[test]
-fn container_action_follows_the_stand() {
-    let (_dir, ctx, _log) = gated_ctx(PROD_LOCKED);
+fn container_action_follows_the_limit() {
+    let (_dir, ctx, _log) = gated_ctx(PROD_READ_ONLY);
     let args = serde_json::json!({
         "alias": "web-1", "container_id": "abc", "action": "restart"
     });
     let result = call(&ctx, "container_action", args);
-    assert!(text_of(&result).contains("Tag prod is set to Locked"));
+    assert!(text_of(&result).contains("Tag prod is set to Read only"));
 }
 
 #[test]
 fn inspect_runs_a_reading_command() {
-    let (_dir, ctx, log) = gated_ctx(PROD_LOCKED);
+    let (_dir, ctx, log) = gated_ctx(PROD_READ_ONLY);
     let result = call(&ctx, "inspect", on_web1("df -h"));
     assert!(text_of(&result).contains("ran: df -h"));
     assert_eq!(read_audit_entries(&log).remove(0)["tool"], "inspect");
 }
 
 #[test]
-fn inspect_refuses_a_change_under_every_stand() {
-    let (_dir, ctx, log) = gated_ctx("default = \"all\"\n");
+fn inspect_refuses_a_change_under_every_limit() {
+    let (_dir, ctx, log) = gated_ctx("default = \"never-ask\"\n");
     let result = call(&ctx, "inspect", on_web1(RESTART));
     assert_eq!(result["isError"], true);
     assert!(text_of(&result).contains("inspect only runs commands that read"));
@@ -2136,7 +2136,7 @@ fn handshake_client_is_asked_and_accept_runs_the_command() {
     assert_eq!(asked.len(), 1);
     assert!(asked[0].contains("Run this on web-1?"));
     assert!(asked[0].contains(RESTART));
-    assert!(asked[0].contains("The default limit is set to Look"));
+    assert!(asked[0].contains("The default limit is set to Ask always"));
     assert_eq!(entries[0]["decision"], "approved");
     assert_eq!(entries[0]["outcome"], "allowed");
     assert_eq!(entries[0]["client"], "Tester");
@@ -2265,13 +2265,13 @@ fn never_runs(
 }
 
 #[test]
-fn a_second_line_does_not_ride_along_on_a_locked_host() {
-    let (_dir, mut ctx, log) = gated_ctx(PROD_LOCKED);
+fn a_second_line_does_not_ride_along_on_a_read_only_host() {
+    let (_dir, mut ctx, log) = gated_ctx(PROD_READ_ONLY);
     ctx.runner = never_runs;
     let result = call(&ctx, "run_command", on_web1("ls\nrm -rf /srv/data"));
     assert_eq!(result["isError"], true);
-    assert!(text_of(&result).contains("Tag prod is set to Locked"));
-    assert_eq!(read_audit_entries(&log)[0]["reason"], "locked");
+    assert!(text_of(&result).contains("Tag prod is set to Read only"));
+    assert_eq!(read_audit_entries(&log)[0]["reason"], "read-only limit");
 }
 
 #[test]
@@ -2290,7 +2290,7 @@ fn a_command_that_is_not_a_known_read_asks_or_is_denied() {
 
 #[test]
 fn inspect_refuses_what_is_not_a_known_read() {
-    let (_dir, mut ctx, _log) = gated_ctx("default = \"all\"\n");
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
     ctx.runner = never_runs;
     ctx.options.read_only = true;
     for command in ["date -s 2020-01-01", "tar xf a.tar", "LD_PRELOAD=./x.so ls"] {
@@ -2419,7 +2419,7 @@ fn a_cancel_of_the_call_ends_its_question() {
 
 #[test]
 fn a_call_that_ends_before_the_host_is_logged_as_rejected() {
-    let (_dir, mut ctx, log) = gated_ctx("default = \"all\"\n");
+    let (_dir, mut ctx, log) = gated_ctx("default = \"never-ask\"\n");
     ctx.runner = never_runs;
     let unknown_host = serde_json::json!({"alias": "nope", "command": "df -h"});
     call(&ctx, "run_command", unknown_host);
@@ -2469,7 +2469,7 @@ fn open_ids(approvals: &std::path::Path) -> Vec<String> {
 
 #[test]
 fn a_client_that_cannot_ask_leaves_a_request_in_purple() {
-    let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_CHANGE);
+    let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_IF_RISKY);
     ctx.runner = never_runs;
     let result = call(&ctx, "run_command", on_web1(RESTART));
     assert_eq!(result["isError"], true);
@@ -2482,7 +2482,7 @@ fn a_client_that_cannot_ask_leaves_a_request_in_purple() {
     assert_eq!(open[0].host(), "web-1");
     assert_eq!(open[0].subject(), RESTART);
     assert_eq!(open[0].config, "tests/fixtures/mcp_test_config");
-    assert_eq!(open[0].stand, "change");
+    assert_eq!(open[0].limit, "ask-if-risky");
     assert_eq!(open[0].tag.as_deref(), Some("prod"));
 
     let entry = read_audit_entries(&log).remove(0);
@@ -2536,8 +2536,8 @@ fn an_approval_does_not_cover_another_command() {
 }
 
 #[test]
-fn locked_paused_and_reading_calls_leave_no_request() {
-    for policy in [PROD_LOCKED, ALL_PAUSED] {
+fn read_only_paused_and_reading_calls_leave_no_request() {
+    for policy in [PROD_READ_ONLY, ALL_PAUSED] {
         let ((_dir, mut ctx, _log), approvals) = approving_ctx(policy);
         ctx.runner = never_runs;
         call(&ctx, "run_command", on_web1(RESTART));
