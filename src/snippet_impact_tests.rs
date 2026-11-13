@@ -542,3 +542,35 @@ fn docker_nested_subcommands_are_classified() {
     assert_eq!(verdict("docker compose pull"), Severity::ReadOnly);
     assert_eq!(verdict("docker compose ps"), Severity::ReadOnly);
 }
+
+#[test]
+fn a_line_break_starts_a_new_command() {
+    assert!(has_cat("ls\nrm -rf /srv/data", Category::Destructive));
+    assert!(has_cat("ls\r\nrm -rf /srv/data", Category::Destructive));
+    assert!(has_cat("ls /tmp\nsystemctl stop nginx", Category::Service));
+    // A continuation joins its two lines into one command.
+    assert_eq!(verdict("ls -la \\\n/var/log"), Severity::ReadOnly);
+}
+
+#[test]
+fn a_combined_redirect_to_a_file_is_a_write() {
+    assert_eq!(verdict("ls &> out.txt"), Severity::WritesState);
+    assert_eq!(verdict("ls >& out.txt"), Severity::WritesState);
+    assert_eq!(verdict("echo x &> /etc/cron.d/job"), Severity::Elevated);
+    assert_eq!(
+        verdict("echo x &>> ~/.ssh/authorized_keys"),
+        Severity::Elevated
+    );
+    // Descriptors and the null device stay quiet.
+    assert_eq!(verdict("ls >&2"), Severity::ReadOnly);
+    assert_eq!(verdict("ls 2>&1"), Severity::ReadOnly);
+    assert_eq!(verdict("ls &> /dev/null"), Severity::ReadOnly);
+}
+
+#[test]
+fn an_interpreter_that_reads_its_program_from_stdin_is_unverified() {
+    assert!(has_cat("cat deploy.sh | sh", Category::Unknown));
+    assert!(has_cat("base64 -d payload | bash", Category::Unknown));
+    assert!(has_cat("bash < /tmp/script", Category::Unknown));
+    assert_eq!(verdict("echo hi | python3"), Severity::WritesState);
+}

@@ -1,0 +1,113 @@
+//! Text for the MCP limits: stand labels, denials and questions.
+
+pub const STAND_LOCKED: &str = "Locked";
+pub const STAND_LOOK: &str = "Look";
+pub const STAND_CHANGE: &str = "Change";
+pub const STAND_SUDO: &str = "Sudo";
+pub const STAND_ALL: &str = "All";
+
+pub const VERDICT_CONTAINER_ACTION: &str = "starts, stops or restarts a container";
+const NOT_A_KNOWN_READ: &str = "purple cannot confirm that this only reads";
+
+pub const SYNTAX_LINE_BREAK: &str = "a line break or a control character";
+pub const SYNTAX_EXPANSION: &str = "a $ or backtick expansion";
+pub const SYNTAX_BACKSLASH: &str = "a backslash outside single quotes";
+pub const SYNTAX_GROUP: &str = "a group in ( ) or { }";
+pub const SYNTAX_BACKGROUND: &str = "a single &";
+pub const SYNTAX_COMMENT: &str = "a # comment";
+pub const SYNTAX_REDIRECT: &str = "a redirect other than > /dev/null or < file";
+pub const SYNTAX_QUOTE: &str = "an unclosed quote";
+pub const SYNTAX_EMPTY: &str = "an empty command";
+pub const SYNTAX_HISTORY: &str = "a ! or ^ outside single quotes";
+
+/// The command has rules for its arguments and one is an unquoted wildcard.
+pub fn not_read_wildcard(name: &str) -> String {
+    format!("{name} is used with an unquoted wildcard, so quote it or name the files")
+}
+
+/// The verdict for a command the read test refused, with each reason.
+pub fn not_a_known_read(reasons: &[String]) -> String {
+    format!("{NOT_A_KNOWN_READ}: {}", reasons.join("; "))
+}
+
+/// The command holds shell syntax the read test does not accept.
+pub fn not_read_syntax(what: &str) -> String {
+    format!("it uses {what}")
+}
+
+/// The command name is not on the list of reading commands.
+pub fn not_read_command(name: &str) -> String {
+    format!("{name} is not on its list of reading commands")
+}
+
+/// The command is on the list, this option or subcommand is not.
+pub fn not_read_form(name: &str) -> String {
+    format!("{name} is used with an option or subcommand that is not a known read")
+}
+
+/// Names what set the limit: a tag or the default.
+fn scope(tag: Option<&str>) -> String {
+    match tag {
+        Some(tag) => format!("Tag {tag}"),
+        None => "The default limit".to_string(),
+    }
+}
+
+pub fn denied_locked(host: &str, verdict: &str, tag: Option<&str>) -> String {
+    format!(
+        "purple did not run this on {host}. Verdict: {verdict}. \
+         {} is set to {}. Change the limit in the AI tab of purple.",
+        scope(tag),
+        STAND_LOCKED
+    )
+}
+
+pub fn denied_paused(host: &str) -> String {
+    format!(
+        "purple did not run this on {host}. AI access is paused. \
+         Resume it in the AI tab of purple."
+    )
+}
+
+pub fn denied_unreadable(host: &str, path: &dyn std::fmt::Display) -> String {
+    format!(
+        "purple did not run this on {host}. The limits file cannot be read, \
+         so purple denies every change. Repair or delete {path}."
+    )
+}
+
+pub fn denied_cannot_ask(host: &str, verdict: &str, tag: Option<&str>, stand: &str) -> String {
+    format!(
+        "purple did not run this on {host}. Verdict: {verdict}. \
+         {} is set to {stand}. \
+         That needs your approval and this client cannot ask for it. \
+         Raise the limit in the AI tab of purple.",
+        scope(tag)
+    )
+}
+
+pub fn ask_prompt(
+    host: &str,
+    subject: &str,
+    verdict: &str,
+    tag: Option<&str>,
+    stand: &str,
+) -> String {
+    format!(
+        "Run this on {host}?\n\n{subject}\n\n\
+         Verdict: {verdict}. {} is set to {stand}.",
+        scope(tag)
+    )
+}
+
+pub fn declined(host: &str) -> String {
+    format!("purple did not run this on {host}. You declined it.")
+}
+
+pub fn inspect_refused(verdict: &str) -> String {
+    format!(
+        "inspect only runs commands that read. Verdict: {verdict}. \
+         Rewrite it as a plain read, or use run_command when it has to \
+         change the host."
+    )
+}

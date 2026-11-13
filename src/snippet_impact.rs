@@ -350,7 +350,11 @@ fn redirect_kind(chars: &[char], i: usize) -> (RedirKind, usize) {
         match next {
             Some('>') => (RedirKind::Append, 2),
             Some('|') => (RedirKind::Truncate, 2),
-            Some('&') => (RedirKind::Other, 2), // >& fd dup
+            // `>&2` and `>&-` work on a descriptor. `>& file` writes a file.
+            Some('&') => match chars.get(i + 2) {
+                Some(c) if c.is_ascii_digit() || *c == '-' => (RedirKind::Other, 2),
+                _ => (RedirKind::Truncate, 2),
+            },
             _ => (RedirKind::Truncate, 1),
         }
     } else {
@@ -432,7 +436,10 @@ fn segment(command: &str) -> Vec<Segment> {
         let c = chars[i];
         match c {
             '\\' => {
-                if i + 1 < n {
+                if chars.get(i + 1) == Some(&'\n') {
+                    // A line continuation joins two lines.
+                    i += 2;
+                } else if i + 1 < n {
                     word.push(chars[i + 1]);
                     i += 2;
                 } else {
@@ -482,6 +489,11 @@ fn segment(command: &str) -> Vec<Segment> {
                 cur.substitutions.push(inner);
                 i = ni;
             }
+            // A line break ends a command, the way `;` does.
+            '\n' | '\r' => {
+                flush_segment!(false);
+                i += 1;
+            }
             c if c.is_whitespace() => {
                 flush_word!();
                 i += 1;
@@ -500,19 +512,20 @@ fn segment(command: &str) -> Vec<Segment> {
                     flush_segment!(false);
                     i += 2;
                 } else if chars.get(i + 1) == Some(&'>') {
-                    // `&>` / `&>>`: redirect stdout+stderr (benign for impact).
+                    // `&>` / `&>>`: stdout and stderr go to one file.
                     flush_word!();
-                    let span = if chars.get(i + 2) == Some(&'>') { 3 } else { 2 };
+                    let (kind, span) = if chars.get(i + 2) == Some(&'>') {
+                        (RedirKind::Append, 3)
+                    } else {
+                        (RedirKind::Truncate, 2)
+                    };
                     i += span;
                     while i < n && chars[i].is_whitespace() {
                         i += 1;
                     }
                     let (target, ni) = read_target(&chars, i);
                     i = ni;
-                    cur.redirects.push(Redirect {
-                        kind: RedirKind::Other,
-                        target,
-                    });
+                    cur.redirects.push(Redirect { kind, target });
                 } else {
                     flush_segment!(false);
                     i += 1;
@@ -1404,11 +1417,11 @@ fn classify_head(
                 if depth == 0 {
                     findings.extend(classify(&segment(p), depth + 1));
                 }
-            } else if positionals(args).iter().any(|p| !p.is_empty()) {
-                // Running a local script file: effect not verified.
+            } else {
+                // A script file or a program read from stdin: effect not
+                // verified.
                 findings.push(Finding::new(Severity::WritesState, Category::Unknown, head));
             }
-            // A bare interpreter reading stdin is handled by pipe detection.
         }
         "cat" | "head" | "tail" | "less" | "more" | "bat" | "xxd" | "hexdump" | "strings" => {
             if positionals(args).iter().any(|p| is_secret_path(p)) {

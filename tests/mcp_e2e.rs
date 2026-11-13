@@ -20,13 +20,38 @@ fn send_notification(stdin: &mut impl Write, request: &serde_json::Value) {
     stdin.flush().unwrap();
 }
 
-#[test]
-fn mcp_e2e_full_session() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_purple"))
-        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
+/// Variables that move purple's directories away from `HOME`.
+const LAYOUT_VARS: [&str; 8] = [
+    "PURPLE_CONFIG_DIR",
+    "PURPLE_DATA_DIR",
+    "PURPLE_STATE_DIR",
+    "PURPLE_CACHE_DIR",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+];
+
+/// The purple binary with every user directory under `home`, so a test
+/// run reads and writes nothing outside it.
+fn sandboxed(home: &std::path::Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_purple"));
+    command.env("HOME", home);
+    for var in LAYOUT_VARS {
+        command.env_remove(var);
+    }
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+#[test]
+fn mcp_e2e_full_session() {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = sandboxed(home.path())
+        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
         .spawn()
         .expect("Failed to start purple mcp");
 
@@ -73,7 +98,7 @@ fn mcp_e2e_full_session() {
     );
     assert_eq!(resp["id"], 2);
     let tools = resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 6);
 
     // 4. Call list_hosts
     let resp = send_and_receive(
@@ -128,6 +153,9 @@ fn mcp_e2e_full_session() {
     assert_eq!(resp["id"], 5);
     assert_eq!(resp["error"]["code"], -32601);
 
+    let audit = home.path().join(".purple").join("mcp-audit.log");
+    assert!(audit.exists(), "the audit log belongs under the temp home");
+
     // Close stdin to signal EOF
     drop(stdin);
     let status = child.wait().unwrap();
@@ -156,8 +184,7 @@ fn mcp_subprocess_expands_literal_home_in_args() {
 
     let audit_log = home.join(".purple").join("mcp-audit.log");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_purple"))
-        .env("HOME", home)
+    let mut child = sandboxed(home)
         .args([
             "--config",
             "${HOME}/.ssh/config",
@@ -166,9 +193,6 @@ fn mcp_subprocess_expands_literal_home_in_args() {
             "--audit-log",
             "${HOME}/.purple/mcp-audit.log",
         ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .expect("Failed to start purple mcp");
 
@@ -230,4 +254,93 @@ fn mcp_subprocess_expands_literal_home_in_args() {
         "audit log path with literal ${{HOME}} must expand and write to: {}",
         audit_log.display()
     );
+}
+
+#[test]
+fn mcp_e2e_stateless_discover_then_denied_change() {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = sandboxed(home.path())
+        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
+        .spawn()
+        .expect("Failed to start purple mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let meta = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "e2e", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+
+    let resp = send_and_receive(
+        &mut stdin,
+        &mut stdout,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": "discover-1",
+            "method": "server/discover",
+            "params": {"_meta": meta}
+        }),
+    );
+    assert_eq!(resp["id"], "discover-1");
+    assert_eq!(resp["result"]["resultType"], "complete");
+    assert_eq!(resp["result"]["supportedVersions"][0], "2026-07-28");
+
+    let command = "systemctl restart nginx";
+    let resp = send_and_receive(
+        &mut stdin,
+        &mut stdout,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "_meta": meta,
+                "name": "run_command",
+                "arguments": {"alias": "web-1", "command": command}
+            }
+        }),
+    );
+    assert_eq!(resp["result"]["isError"], true);
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("purple did not run this on web-1"));
+    assert!(text.contains("cannot ask"));
+
+    drop(stdin);
+    child.wait().unwrap();
+
+    let audit = home.path().join(".purple").join("mcp-audit.log");
+    let log = std::fs::read_to_string(audit).unwrap();
+    let first = log.lines().next().unwrap();
+    let entry: serde_json::Value = serde_json::from_str(first).unwrap();
+    assert_eq!(entry["decision"], "denied");
+    assert_eq!(entry["client"], "e2e");
+    assert_eq!(entry["args"]["command"], command);
+}
+
+#[test]
+fn mcp_e2e_unknown_method_gets_an_error_and_the_server_stays_up() {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = sandboxed(home.path())
+        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
+        .spawn()
+        .expect("Failed to start purple mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    let resp = send_and_receive(
+        &mut stdin,
+        &mut stdout,
+        &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "no/such"}),
+    );
+    assert_eq!(resp["error"]["code"], -32601);
+
+    let resp = send_and_receive(
+        &mut stdin,
+        &mut stdout,
+        &serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    );
+    assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 6);
+
+    drop(stdin);
+    child.wait().unwrap();
 }

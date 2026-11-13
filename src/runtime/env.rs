@@ -233,6 +233,11 @@ impl Paths {
         self.state_dir.join("purple.log")
     }
 
+    /// `<config>/mcp-policy.toml`, the limits the MCP server applies.
+    pub fn mcp_policy(&self) -> PathBuf {
+        self.config_dir.join("mcp-policy.toml")
+    }
+
     /// `<state>/mcp-audit.log`.
     pub fn mcp_audit_log(&self) -> PathBuf {
         self.state_dir.join("mcp-audit.log")
@@ -643,6 +648,10 @@ mod tests {
         assert_eq!(
             p.mcp_audit_log(),
             PathBuf::from("/home/u/.purple/mcp-audit.log")
+        );
+        assert_eq!(
+            p.mcp_policy(),
+            PathBuf::from("/home/u/.purple/mcp-policy.toml")
         );
         assert_eq!(p.ssh_dir(), PathBuf::from("/home/u/.ssh"));
         assert!(!p.is_split());

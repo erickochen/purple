@@ -1,28 +1,33 @@
 use super::*;
 
-/// Build a default `McpContext` and dispatch. Lets existing tests stay focused
-/// on input/output without re-stating the no-op default options every time.
-fn mcp_dispatch(method: &str, params: Option<Value>, path: &std::path::Path) -> JsonRpcResponse {
-    let ctx = McpContext::new(
-        path.to_path_buf(),
-        McpOptions::default(),
-        std::sync::Arc::new(crate::runtime::env::Env::empty()),
-    );
-    dispatch(method, params, &ctx)
+/// A policy file that lets every call run and hides commands, so tests of
+/// argument handling are answered by the tool and not by the gate.
+fn open_policy() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-policy.toml");
+    std::fs::write(&path, "default = \"all\"\nlog_commands = false\n").unwrap();
+    (dir, path)
 }
 
-/// Build a context with a custom `McpOptions` (read-only and/or audit log).
+/// Build a default `McpContext` and dispatch.
+fn mcp_dispatch(method: &str, params: Option<Value>, path: &std::path::Path) -> JsonRpcResponse {
+    mcp_dispatch_with(method, params, path, McpOptions::default()).0
+}
+
+/// Build a context with custom `McpOptions` and dispatch.
 fn mcp_dispatch_with(
     method: &str,
     params: Option<Value>,
     path: &std::path::Path,
     options: McpOptions,
 ) -> (JsonRpcResponse, McpContext) {
-    let ctx = McpContext::new(
+    let (_dir, policy_path) = open_policy();
+    let mut ctx = McpContext::new(
         path.to_path_buf(),
         options,
         std::sync::Arc::new(crate::runtime::env::Env::empty()),
     );
+    ctx.policy_path = Some(policy_path);
     let resp = dispatch(method, params, &ctx);
     (resp, ctx)
 }
@@ -96,8 +101,9 @@ fn test_handle_tools_list() {
     let resp = mcp_dispatch("tools/list", None, &std::path::PathBuf::from("/dev/null"));
     let result = resp.result.unwrap();
     let tools = result["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 6);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"inspect"));
     assert!(names.contains(&"list_hosts"));
     assert!(names.contains(&"get_host"));
     assert!(names.contains(&"run_command"));
@@ -953,6 +959,7 @@ fn tool_annotations_have_exact_per_tool_values() {
         ("list_hosts", true, false, true),
         ("get_host", true, false, true),
         ("list_containers", true, false, true),
+        ("inspect", true, false, true),
         ("run_command", false, true, false),
         ("container_action", false, true, false),
     ];
@@ -1648,4 +1655,794 @@ fn default_audit_log_path_none_without_home_returns_none_silently() {
     // The warn! is fire-and-forget; we just verify the return value.
     // In production this disables auditing without crashing the server.
     assert_eq!(super::default_audit_log_path(None), None);
+}
+
+// --- Protocol generations ---
+
+use crate::mcp_protocol::{LinePeer, NoPeer, Session};
+
+fn plain_ctx() -> McpContext {
+    McpContext::new(
+        std::path::PathBuf::from("tests/fixtures/mcp_test_config"),
+        McpOptions::default(),
+        std::sync::Arc::new(crate::runtime::env::Env::empty()),
+    )
+}
+
+fn null_config() -> std::path::PathBuf {
+    std::path::PathBuf::from("/dev/null")
+}
+
+/// Dispatch one request in a fresh session with no way to ask.
+fn in_session(method: &str, params: Value) -> JsonRpcResponse {
+    let ctx = plain_ctx();
+    let mut session = Session::default();
+    dispatch_in(method, Some(params), &ctx, &mut session, &mut NoPeer)
+}
+
+fn modern_params() -> Value {
+    serde_json::json!({"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}
+    }})
+}
+
+#[test]
+fn discover_answers_with_a_result() {
+    let result = in_session("server/discover", modern_params())
+        .result
+        .unwrap();
+    assert_eq!(result["supportedVersions"][0], "2026-07-28");
+}
+
+#[test]
+fn unsupported_version_returns_the_documented_error() {
+    let params = serde_json::json!({"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2099-01-01"
+    }});
+    let error = in_session("tools/list", params).error.unwrap();
+    assert_eq!(error.code, -32022);
+    let data = error.data.unwrap();
+    assert_eq!(data["requested"], "2099-01-01");
+    assert_eq!(data["supported"][0], "2026-07-28");
+    assert_eq!(data["supported"][1], "2025-11-25");
+}
+
+#[test]
+fn modern_results_carry_result_type_complete() {
+    let result = in_session("tools/list", modern_params()).result.unwrap();
+    assert_eq!(result["resultType"], "complete");
+}
+
+#[test]
+fn legacy_results_carry_no_result_type() {
+    let resp = mcp_dispatch("tools/list", None, &null_config());
+    assert!(resp.result.unwrap().get("resultType").is_none());
+}
+
+#[test]
+fn initialize_answers_with_the_latest_version_by_default() {
+    let resp = mcp_dispatch("initialize", None, &null_config());
+    assert_eq!(resp.result.unwrap()["protocolVersion"], "2025-11-25");
+}
+
+fn serve_lines(input: &str) -> Vec<Value> {
+    let ctx = plain_ctx();
+    let mut out = Vec::new();
+    {
+        let reader = std::io::Cursor::new(input.as_bytes().to_vec());
+        let mut peer = LinePeer::new(reader, &mut out);
+        serve(&ctx, &mut peer).unwrap();
+    }
+    String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn serve_answers_each_request_and_skips_notifications() {
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n"
+    );
+    let replies = serve_lines(input);
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["id"], 1);
+    assert_eq!(replies[1]["id"], 2);
+}
+
+#[test]
+fn serve_survives_an_unknown_method() {
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"no/such/method"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n"
+    );
+    let replies = serve_lines(input);
+    assert_eq!(replies[0]["error"]["code"], -32601);
+    assert!(replies[1]["result"]["tools"].is_array());
+}
+
+#[test]
+fn serve_reports_a_parse_error_and_continues() {
+    let input = concat!(
+        "not json\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n"
+    );
+    let replies = serve_lines(input);
+    assert_eq!(replies[0]["error"]["code"], -32700);
+    assert!(replies[1]["result"]["tools"].is_array());
+}
+
+// --- Audit entry and masking ---
+
+#[test]
+fn mask_secrets_hides_known_shapes() {
+    assert_eq!(
+        mask_secrets("mysql --password=hunter2 -e 'select 1'"),
+        "mysql --password=*** -e 'select 1'"
+    );
+    assert_eq!(mask_secrets("TOKEN=abc123 ./deploy"), "TOKEN=*** ./deploy");
+    assert_eq!(mask_secrets("x secret=s3cr3t;y"), "x secret=***;y");
+    assert_eq!(
+        mask_secrets("curl -H 'Authorization: Bearer abc.def' https://x"),
+        "curl -H 'Authorization: ***' https://x"
+    );
+}
+
+#[test]
+fn mask_secrets_leaves_other_text_alone() {
+    assert_eq!(mask_secrets("df -h"), "df -h");
+    assert_eq!(mask_secrets("echo héllo wörld"), "echo héllo wörld");
+    assert_eq!(mask_secrets(""), "");
+}
+
+fn audit_one(entry: &AuditEntry<'_>) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.log");
+    let log = AuditLog::open(&path).unwrap();
+    log.record(entry);
+    read_audit_entries(&path).remove(0)
+}
+
+#[test]
+fn basic_entry_keeps_the_five_base_fields() {
+    let args = serde_json::json!({"tag": "prod"});
+    let entry = AuditEntry::basic("list_hosts", &args, AuditOutcome::Allowed);
+    let e = audit_one(&entry);
+    assert!(e["ts"].is_string());
+    assert_eq!(e["tool"], "list_hosts");
+    assert_eq!(e["args"]["tag"], "prod");
+    assert_eq!(e["outcome"], "allowed");
+    assert!(e["reason"].is_null());
+    assert_eq!(e["decision"], "ran");
+    assert!(e.get("client").is_none());
+    assert!(e.get("severity").is_none());
+}
+
+#[test]
+fn basic_denied_entry_reads_as_read_only_mode() {
+    let args = serde_json::json!({});
+    let entry = AuditEntry::basic("run_command", &args, AuditOutcome::Denied);
+    let e = audit_one(&entry);
+    assert_eq!(e["outcome"], "denied");
+    assert_eq!(e["reason"], "read-only mode");
+    assert_eq!(e["decision"], "denied");
+}
+
+#[test]
+fn full_entry_writes_every_added_field() {
+    let args = serde_json::json!({"alias": "web-1", "command": "reboot"});
+    let mut entry = AuditEntry::basic("run_command", &args, AuditOutcome::Denied);
+    entry.reason = Some("locked");
+    entry.client = Some("Tester".to_string());
+    entry.severity = Some(crate::snippet_impact::Severity::WritesState);
+    entry.category = Some(crate::snippet_impact::Category::Service);
+    entry.stand = Some(crate::mcp_policy::Stand::Locked);
+    entry.tag = Some("prod".to_string());
+    entry.log_commands = true;
+    let e = audit_one(&entry);
+    assert_eq!(e["reason"], "locked");
+    assert_eq!(e["client"], "Tester");
+    assert_eq!(e["severity"], "WritesState");
+    assert_eq!(e["category"], "Service");
+    assert_eq!(e["stand"], "locked");
+    assert_eq!(e["tag"], "prod");
+    assert_eq!(e["args"]["command"], "reboot");
+}
+
+#[test]
+fn logged_commands_are_masked() {
+    let args = serde_json::json!({"alias": "web-1", "command": "x token=abc"});
+    let mut entry = AuditEntry::basic("run_command", &args, AuditOutcome::Allowed);
+    entry.log_commands = true;
+    assert_eq!(audit_one(&entry)["args"]["command"], "x token=***");
+}
+
+#[test]
+fn hidden_commands_are_redacted_for_both_command_tools() {
+    for tool in ["run_command", "inspect"] {
+        let args = serde_json::json!({"alias": "web-1", "command": "df -h"});
+        let entry = AuditEntry::basic(tool, &args, AuditOutcome::Allowed);
+        assert_eq!(audit_one(&entry)["args"]["command"], "<redacted>");
+    }
+}
+
+#[test]
+fn non_object_args_are_redacted_even_when_commands_are_logged() {
+    let args = serde_json::json!("rm -rf /");
+    let mut entry = AuditEntry::basic("run_command", &args, AuditOutcome::Error);
+    entry.log_commands = true;
+    assert_eq!(audit_one(&entry)["args"], "<redacted: non-object args>");
+}
+
+// --- Limits and inspect ---
+
+fn fake_runner(
+    _alias: &str,
+    _config: &std::path::Path,
+    command: &str,
+    _timeout: u64,
+) -> Result<(i32, String, String), Value> {
+    Ok((0, format!("ran: {command}"), String::new()))
+}
+
+type Gated = (tempfile::TempDir, McpContext, std::path::PathBuf);
+
+/// A context over the fixture config with `policy` on disk, a stand-in
+/// runner and an audit log. Returns the temp directory to keep it alive.
+fn gated_ctx(policy: &str) -> Gated {
+    let dir = tempfile::tempdir().unwrap();
+    let policy_path = dir.path().join("mcp-policy.toml");
+    std::fs::write(&policy_path, policy).unwrap();
+    let log_path = dir.path().join("audit.log");
+    let mut ctx = McpContext::new(
+        std::path::PathBuf::from("tests/fixtures/mcp_test_config"),
+        McpOptions {
+            read_only: false,
+            audit_log_path: Some(log_path.clone()),
+        },
+        std::sync::Arc::new(crate::runtime::env::Env::empty()),
+    );
+    ctx.policy_path = Some(policy_path);
+    ctx.runner = fake_runner;
+    (dir, ctx, log_path)
+}
+
+fn call(ctx: &McpContext, tool: &str, args: Value) -> Value {
+    let params = serde_json::json!({"name": tool, "arguments": args});
+    dispatch("tools/call", Some(params), ctx).result.unwrap()
+}
+
+fn on_web1(command: &str) -> Value {
+    serde_json::json!({"alias": "web-1", "command": command})
+}
+
+fn text_of(result: &Value) -> &str {
+    result["content"][0]["text"].as_str().unwrap()
+}
+
+/// Rated `Elevated` by the analyzer.
+const RESTART: &str = "systemctl restart nginx";
+/// Rated `WritesState` by the analyzer.
+const RELOAD: &str = "systemctl reload nginx";
+const PROD_LOCKED: &str = "default = \"all\"\n[tags]\nprod = \"locked\"\n";
+const PROD_CHANGE: &str = "[tags]\nprod = \"change\"\n";
+const ALL_PAUSED: &str = "default = \"all\"\npaused = true\n";
+
+#[test]
+fn tools_list_offers_inspect() {
+    let resp = mcp_dispatch("tools/list", None, &null_config());
+    let tools = resp.result.unwrap()["tools"].as_array().cloned().unwrap();
+    let inspect = tools.iter().find(|t| t["name"] == "inspect").unwrap();
+    assert_eq!(inspect["annotations"]["readOnlyHint"], true);
+    assert_eq!(inspect["annotations"]["destructiveHint"], false);
+}
+
+#[test]
+fn reading_runs_under_the_default_policy() {
+    let (_dir, ctx, log) = gated_ctx("");
+    let result = call(&ctx, "run_command", on_web1("df -h"));
+    assert!(text_of(&result).contains("ran: df -h"));
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["decision"], "ran");
+    assert_eq!(entry["severity"], "ReadOnly");
+    assert_eq!(entry["args"]["command"], "df -h");
+}
+
+#[test]
+fn a_change_is_denied_when_the_client_cannot_ask() {
+    let (_dir, ctx, log) = gated_ctx("");
+    let result = call(&ctx, "run_command", on_web1(RESTART));
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("purple did not run this on web-1"));
+    assert!(text_of(&result).contains("cannot ask"));
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["outcome"], "denied");
+    assert_eq!(entry["reason"], "cannot ask");
+    assert_eq!(entry["decision"], "denied");
+    assert_eq!(entry["stand"], "look");
+    assert!(entry.get("tag").is_none());
+}
+
+#[test]
+fn a_locked_tag_denies_and_names_the_tag() {
+    let (_dir, ctx, log) = gated_ctx(PROD_LOCKED);
+    let result = call(&ctx, "run_command", on_web1(RESTART));
+    assert!(text_of(&result).contains("Tag prod is set to Locked"));
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["reason"], "locked");
+    assert_eq!(entry["tag"], "prod");
+    assert_eq!(entry["stand"], "locked");
+}
+
+#[test]
+fn a_change_runs_when_the_stand_allows_it() {
+    let (_dir, ctx, log) = gated_ctx(PROD_CHANGE);
+    let result = call(&ctx, "run_command", on_web1(RELOAD));
+    assert!(text_of(&result).contains("ran: systemctl reload nginx"));
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["decision"], "ran");
+    assert_eq!(entry["severity"], "WritesState");
+}
+
+#[test]
+fn pause_denies_a_change_and_lets_reading_through() {
+    let (_dir, ctx, log) = gated_ctx(ALL_PAUSED);
+    let denied = call(&ctx, "run_command", on_web1(RESTART));
+    assert!(text_of(&denied).contains("AI access is paused"));
+    let read = call(&ctx, "run_command", on_web1("uptime"));
+    assert!(text_of(&read).contains("ran: uptime"));
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries[0]["decision"], "paused");
+    assert_eq!(entries[0]["reason"], "paused");
+    assert_eq!(entries[1]["decision"], "ran");
+}
+
+#[test]
+fn an_unreadable_policy_denies_every_change_and_lets_reading_through() {
+    let (_dir, mut ctx, log) = gated_ctx("default = \"all\"\nnonsense\n");
+    let result = call(&ctx, "run_command", on_web1(RESTART));
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("The limits file cannot be read"));
+    assert!(text_of(&result).contains("mcp-policy.toml"));
+    let read = call(&ctx, "run_command", on_web1("uptime"));
+    assert!(text_of(&read).contains("ran: uptime"));
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries[0]["outcome"], "denied");
+    assert_eq!(entries[0]["reason"], "policy unreadable");
+
+    // A client that can ask is not asked either.
+    ctx.runner = never_runs;
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Accept,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    dispatch_in("tools/call", params, &ctx, &mut session, &mut peer);
+    assert!(peer.asked.is_empty());
+}
+
+#[test]
+fn container_action_follows_the_stand() {
+    let (_dir, ctx, _log) = gated_ctx(PROD_LOCKED);
+    let args = serde_json::json!({
+        "alias": "web-1", "container_id": "abc", "action": "restart"
+    });
+    let result = call(&ctx, "container_action", args);
+    assert!(text_of(&result).contains("Tag prod is set to Locked"));
+}
+
+#[test]
+fn inspect_runs_a_reading_command() {
+    let (_dir, ctx, log) = gated_ctx(PROD_LOCKED);
+    let result = call(&ctx, "inspect", on_web1("df -h"));
+    assert!(text_of(&result).contains("ran: df -h"));
+    assert_eq!(read_audit_entries(&log).remove(0)["tool"], "inspect");
+}
+
+#[test]
+fn inspect_refuses_a_change_under_every_stand() {
+    let (_dir, ctx, log) = gated_ctx("default = \"all\"\n");
+    let result = call(&ctx, "inspect", on_web1(RESTART));
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("inspect only runs commands that read"));
+    assert!(text_of(&result).contains("run_command"));
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["outcome"], "denied");
+    assert_eq!(entry["reason"], "not read-only");
+}
+
+#[test]
+fn inspect_is_listed_and_usable_in_read_only_mode() {
+    let (_dir, mut ctx, _log) = gated_ctx("");
+    ctx.options.read_only = true;
+    let list = dispatch("tools/list", None, &ctx).result.unwrap();
+    let names: Vec<&str> = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"inspect"));
+    assert!(!names.contains(&"run_command"));
+    let result = call(&ctx, "inspect", on_web1("df -h"));
+    assert!(text_of(&result).contains("ran: df -h"));
+}
+
+#[test]
+fn a_call_on_an_unknown_host_is_answered_by_the_tool() {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let args = serde_json::json!({"alias": "nope", "command": RESTART});
+    let result = call(&ctx, "run_command", args);
+    assert!(text_of(&result).contains("Host not found: nope"));
+}
+
+// --- Asking ---
+
+use crate::mcp_protocol::{Answer, Peer};
+
+struct ScriptedPeer {
+    answer: Answer,
+    asked: Vec<String>,
+}
+
+impl Peer for ScriptedPeer {
+    fn ask(&mut self, message: &str) -> Answer {
+        self.asked.push(message.to_string());
+        self.answer
+    }
+}
+
+fn handshake_session(version: &str) -> Session {
+    let mut session = Session::default();
+    session.begin_handshake(Some(&serde_json::json!({
+        "protocolVersion": version,
+        "capabilities": {"elicitation": {}},
+        "clientInfo": {"name": "Tester", "version": "1"}
+    })));
+    session
+}
+
+fn restart_params() -> Value {
+    serde_json::json!({"name": "run_command", "arguments": on_web1(RESTART)})
+}
+
+fn ask_with(answer: Answer, version: &str) -> (Value, Vec<String>, Vec<Value>) {
+    let (_dir, ctx, log) = gated_ctx("");
+    let mut session = handshake_session(version);
+    let mut peer = ScriptedPeer {
+        answer,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    let resp = dispatch_in("tools/call", params, &ctx, &mut session, &mut peer);
+    (resp.result.unwrap(), peer.asked, read_audit_entries(&log))
+}
+
+#[test]
+fn handshake_client_is_asked_and_accept_runs_the_command() {
+    let (result, asked, entries) = ask_with(Answer::Accept, "2025-06-18");
+    assert!(text_of(&result).contains("ran: systemctl restart nginx"));
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains("Run this on web-1?"));
+    assert!(asked[0].contains(RESTART));
+    assert!(asked[0].contains("The default limit is set to Look"));
+    assert_eq!(entries[0]["decision"], "approved");
+    assert_eq!(entries[0]["outcome"], "allowed");
+    assert_eq!(entries[0]["client"], "Tester");
+}
+
+#[test]
+fn decline_and_cancel_do_not_run_the_command() {
+    for answer in [Answer::Decline, Answer::Cancel] {
+        let (result, _asked, entries) = ask_with(answer, "2025-11-25");
+        assert_eq!(result["isError"], true);
+        assert!(text_of(&result).contains("You declined it"));
+        assert_eq!(entries[0]["decision"], "declined");
+        assert_eq!(entries[0]["outcome"], "denied");
+        assert_eq!(entries[0]["reason"], "declined");
+    }
+}
+
+#[test]
+fn the_oldest_handshake_version_is_denied_without_a_question() {
+    let (result, asked, entries) = ask_with(Answer::Accept, "2024-11-05");
+    assert!(asked.is_empty());
+    assert!(text_of(&result).contains("cannot ask"));
+    assert_eq!(entries[0]["reason"], "cannot ask");
+}
+
+fn stateless_params(extra: Value) -> Value {
+    let mut params = restart_params();
+    let obj = params.as_object_mut().unwrap();
+    obj.insert(
+        "_meta".to_string(),
+        serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {"elicitation": {}}
+        }),
+    );
+    for (key, value) in extra.as_object().unwrap() {
+        obj.insert(key.clone(), value.clone());
+    }
+    params
+}
+
+fn stateless_call(ctx: &McpContext, extra: Value) -> Value {
+    let mut session = Session::default();
+    let params = Some(stateless_params(extra));
+    dispatch_in("tools/call", params, ctx, &mut session, &mut NoPeer)
+        .result
+        .unwrap()
+}
+
+/// The retry a client sends after the user answered.
+fn retry(action: &str, state: &Value) -> Value {
+    serde_json::json!({
+        "inputResponses": {"confirm": {"action": action}},
+        "requestState": state
+    })
+}
+
+#[test]
+fn stateless_client_gets_an_input_required_result() {
+    let (_dir, ctx, log) = gated_ctx("");
+    let result = stateless_call(&ctx, serde_json::json!({}));
+    assert_eq!(result["resultType"], "input_required");
+    let request = &result["inputRequests"]["confirm"];
+    assert_eq!(request["method"], "elicitation/create");
+    assert_eq!(request["params"]["mode"], "form");
+    let message = request["params"]["message"].as_str().unwrap();
+    assert!(message.contains("Run this on web-1?"));
+    assert_eq!(request["params"]["requestedSchema"]["type"], "object");
+    assert_eq!(result["requestState"].as_str().unwrap().len(), 64);
+    assert!(read_audit_entries(&log).is_empty());
+}
+
+#[test]
+fn stateless_retry_with_accept_runs_the_command() {
+    let (_dir, ctx, log) = gated_ctx("");
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    let result = stateless_call(&ctx, retry("accept", &first["requestState"]));
+    assert_eq!(result["resultType"], "complete");
+    assert!(text_of(&result).contains("ran: systemctl restart nginx"));
+    assert_eq!(read_audit_entries(&log)[0]["decision"], "approved");
+}
+
+#[test]
+fn stateless_retry_with_decline_does_not_run() {
+    let (_dir, ctx, log) = gated_ctx("");
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    let result = stateless_call(&ctx, retry("decline", &first["requestState"]));
+    assert!(text_of(&result).contains("You declined it"));
+    assert_eq!(read_audit_entries(&log)[0]["decision"], "declined");
+}
+
+#[test]
+fn an_approval_for_another_command_does_not_carry_over() {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let key = ctx.ask_key.unwrap();
+    let other = crate::mcp_gate::ask_state(&key, "run_command", &on_web1("uptime"));
+    let result = stateless_call(&ctx, retry("accept", &Value::String(other)));
+    assert_eq!(result["resultType"], "input_required");
+}
+
+#[test]
+fn a_forged_state_is_asked_again() {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let forged = Value::String("0".repeat(64));
+    let result = stateless_call(&ctx, retry("accept", &forged));
+    assert_eq!(result["resultType"], "input_required");
+}
+
+#[test]
+fn without_a_key_a_stateless_client_cannot_be_asked() {
+    let (_dir, mut ctx, _log) = gated_ctx("");
+    ctx.ask_key = None;
+    let result = stateless_call(&ctx, serde_json::json!({}));
+    assert!(text_of(&result).contains("cannot ask"));
+}
+
+// --- Strict reading, replays and the question over the wire ---
+
+fn never_runs(
+    _alias: &str,
+    _config: &std::path::Path,
+    command: &str,
+    _timeout: u64,
+) -> Result<(i32, String, String), Value> {
+    panic!("the runner was reached with: {command}");
+}
+
+#[test]
+fn a_second_line_does_not_ride_along_on_a_locked_host() {
+    let (_dir, mut ctx, log) = gated_ctx(PROD_LOCKED);
+    ctx.runner = never_runs;
+    let result = call(&ctx, "run_command", on_web1("ls\nrm -rf /srv/data"));
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("Tag prod is set to Locked"));
+    assert_eq!(read_audit_entries(&log)[0]["reason"], "locked");
+}
+
+#[test]
+fn a_command_that_is_not_a_known_read_asks_or_is_denied() {
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = never_runs;
+    for command in ["git checkout .", "docker exec web rm y", "hostname web-2"] {
+        let result = call(&ctx, "run_command", on_web1(command));
+        assert!(text_of(&result).contains("cannot ask"), "{command}");
+        assert!(text_of(&result).contains("purple cannot confirm that this only reads"));
+    }
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["severity"], "WritesState");
+    assert_eq!(entry["category"], "Unknown");
+}
+
+#[test]
+fn inspect_refuses_what_is_not_a_known_read() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"all\"\n");
+    ctx.runner = never_runs;
+    ctx.options.read_only = true;
+    for command in ["date -s 2020-01-01", "tar xf a.tar", "LD_PRELOAD=./x.so ls"] {
+        let result = call(&ctx, "inspect", on_web1(command));
+        assert!(
+            text_of(&result).contains("inspect only runs commands that read"),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn the_runner_for_an_unknown_host_reaches_nothing() {
+    let result = refuse_unknown_host("nope", std::path::Path::new("/x"), "reboot", 1);
+    let error = result.unwrap_err();
+    assert_eq!(error["isError"], true);
+    assert!(text_of(&error).contains("Host not found: nope"));
+}
+
+#[test]
+fn a_change_without_a_config_never_reaches_the_runner() {
+    let (_dir, mut ctx, _log) = gated_ctx(ALL_PAUSED);
+    ctx.runner = never_runs;
+    ctx.config_path = std::path::PathBuf::from("/nonexistent/purple/config");
+    let result = call(&ctx, "run_command", on_web1(RESTART));
+    assert_eq!(result["isError"], true);
+}
+
+#[test]
+fn an_approval_counts_once() {
+    let (_dir, ctx, log) = gated_ctx("");
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    let accept = retry("accept", &first["requestState"]);
+    let ran = stateless_call(&ctx, accept.clone());
+    assert!(text_of(&ran).contains("ran: systemctl restart nginx"));
+    let replay = stateless_call(&ctx, accept);
+    assert_eq!(replay["resultType"], "input_required");
+    assert_eq!(read_audit_entries(&log).len(), 1);
+}
+
+#[test]
+fn mask_secrets_covers_a_quoted_value() {
+    assert_eq!(
+        mask_secrets("mysql --password=\"hunter2\" -e x"),
+        "mysql --password=\"***\" -e x"
+    );
+    assert_eq!(mask_secrets("TOKEN='abc 123' ./run"), "TOKEN='***' ./run");
+    assert_eq!(mask_secrets("secret=\"open"), "secret=\"***");
+}
+
+#[test]
+fn a_command_under_an_unknown_tool_name_is_hidden() {
+    let args = on_web1("echo hunter2");
+    let hidden = args_for_audit("run-command", &args, false);
+    assert_eq!(hidden["command"], "<redacted>");
+    let text = Value::String("echo hunter2".to_string());
+    assert_eq!(
+        args_for_audit("run-command", &text, true),
+        "<redacted: non-object args>"
+    );
+}
+
+#[test]
+fn serve_ignores_a_response_that_matches_no_question() {
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":"purple-ask-9","result":{"action":"accept"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n"
+    );
+    let replies = serve_lines(input);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["id"], 2);
+}
+
+const ASKING_HANDSHAKE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}},"clientInfo":{"name":"Wire","version":"1"}}}"#;
+
+/// Serves a handshake, a restart call with id 2 and then `rest`.
+fn serve_a_question(rest: &[String]) -> Vec<Value> {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": restart_params()
+    });
+    let mut input = format!("{ASKING_HANDSHAKE}\n{call}\n");
+    for line in rest {
+        input.push_str(line);
+        input.push('\n');
+    }
+    let mut out = Vec::new();
+    {
+        let reader = std::io::Cursor::new(input.into_bytes());
+        let mut peer = LinePeer::new(reader, &mut out);
+        serve(&ctx, &mut peer).unwrap();
+    }
+    String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_question_over_the_wire_runs_on_accept_and_keeps_the_queue() {
+    let list = r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#.to_string();
+    let accept = r#"{"jsonrpc":"2.0","id":"purple-ask-1","result":{"action":"accept"}}"#;
+    let out = serve_a_question(&[list, accept.to_string()]);
+    assert_eq!(out.len(), 4);
+    assert_eq!(out[1]["method"], "elicitation/create");
+    assert_eq!(out[2]["id"], 2);
+    assert!(text_of(&out[2]["result"]).contains("ran: systemctl restart nginx"));
+    assert_eq!(out[3]["id"], 3);
+    assert!(out[3]["result"]["tools"].is_array());
+}
+
+#[test]
+fn a_cancel_of_the_call_ends_its_question() {
+    let cancel = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": crate::mcp_protocol::CANCEL_NOTIFICATION,
+        "params": {"requestId": 2}
+    });
+    let out = serve_a_question(&[cancel.to_string()]);
+    assert_eq!(out[2]["id"], 2);
+    assert!(text_of(&out[2]["result"]).contains("You declined it"));
+}
+
+#[test]
+fn a_call_that_ends_before_the_host_is_logged_as_rejected() {
+    let (_dir, mut ctx, log) = gated_ctx("default = \"all\"\n");
+    ctx.runner = never_runs;
+    let unknown_host = serde_json::json!({"alias": "nope", "command": "df -h"});
+    call(&ctx, "run_command", unknown_host);
+    call(&ctx, "run_command", serde_json::json!({"alias": "web-1"}));
+    call(&ctx, "list_containers", serde_json::json!({}));
+    call(&ctx, "no_such_tool", serde_json::json!({}));
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 4);
+    for entry in &entries {
+        assert_eq!(entry["decision"], "rejected", "{entry}");
+        assert_eq!(entry["outcome"], "error", "{entry}");
+    }
+}
+
+#[test]
+fn a_call_that_reaches_the_host_or_reads_the_config_is_logged_as_ran() {
+    let (_dir, ctx, log) = gated_ctx("");
+    call(&ctx, "run_command", on_web1("df -h"));
+    call(&ctx, "get_host", serde_json::json!({"alias": "nope"}));
+    call(&ctx, "list_hosts", serde_json::json!({}));
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries[0]["decision"], "ran");
+    assert_eq!(entries[1]["decision"], "ran");
+    assert_eq!(entries[1]["outcome"], "error");
+    assert_eq!(entries[2]["decision"], "ran");
 }

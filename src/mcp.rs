@@ -1,6 +1,8 @@
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,12 +10,40 @@ use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::mcp_gate;
+use crate::mcp_policy::{self, DenyReason, Outcome, Policy, Stand};
+use crate::mcp_protocol::{self, Answer, Generation, LinePeer, MetaCheck, Peer, Session};
 use crate::messages;
+use crate::snippet_impact::{Category, Severity};
 use crate::ssh_config::model::{SshConfigFile, is_host_pattern};
 
 /// Tools allowed when the server is started with `--read-only`.
-/// State-changing tools (`run_command`, `container_action`) are excluded.
-const READ_ONLY_TOOLS: &[&str] = &["list_hosts", "get_host", "list_containers"];
+/// `run_command` and `container_action` are excluded.
+const READ_ONLY_TOOLS: &[&str] = &["list_hosts", "get_host", "list_containers", "inspect"];
+
+/// Runs one command on a host. Returns exit code, stdout and stderr.
+pub(crate) type Runner = fn(&str, &Path, &str, u64) -> Result<(i32, String, String), Value>;
+
+/// Bytes of the key that binds an approval to its call.
+pub(crate) const ASK_KEY_LEN: usize = 32;
+
+/// A fresh random key, or `None` when the system offers no random source.
+fn random_key() -> Option<[u8; ASK_KEY_LEN]> {
+    use std::io::Read;
+    let mut key = [0u8; ASK_KEY_LEN];
+    File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut key))
+        .ok()?;
+    Some(key)
+}
+
+const INSPECT_DESCRIPTION: &str = "Run a shell command that only reads on a \
+remote host via SSH. Returns exit code, stdout and stderr. purple estimates \
+the effect of the command first and refuses anything that changes the host. \
+The estimate is not a sandbox. Use run_command for changes. Plain commands \
+joined with |, && or ; pass. Leave out $ expansions, backslashes, wrappers \
+such as sudo or xargs and redirects other than > /dev/null. stderr comes \
+back on its own, so 2>&1 is not needed.";
 
 /// Runtime options for the MCP server. Built from CLI flags by `main`.
 #[derive(Debug, Clone, Default)]
@@ -36,6 +66,15 @@ pub struct McpContext {
     pub(crate) options: McpOptions,
     pub(crate) audit: Option<AuditLog>,
     pub(crate) env: std::sync::Arc<crate::runtime::env::Env>,
+    /// Where the limits live. `None` when the home directory is unknown.
+    pub(crate) policy_path: Option<PathBuf>,
+    pub(crate) runner: Runner,
+    /// Made at start. `None` means a stateless client cannot be asked.
+    pub(crate) ask_key: Option<[u8; ASK_KEY_LEN]>,
+    /// The states of the stateless questions that wait for an answer.
+    open_questions: Mutex<HashSet<String>>,
+    /// Set when the call being answered handed a command to the runner.
+    reached_host: AtomicBool,
 }
 
 impl McpContext {
@@ -56,17 +95,70 @@ impl McpContext {
                     None
                 }
             });
+        let policy_path = env.paths().map(|p| p.mcp_policy());
         Self {
             config_path,
             options,
             audit,
             env,
+            policy_path,
+            runner: ssh_exec,
+            ask_key: random_key(),
+            open_questions: Mutex::new(HashSet::new()),
+            reached_host: AtomicBool::new(false),
+        }
+    }
+
+    /// Hands one command to the runner and notes that the call got that far.
+    fn on_host(
+        &self,
+        runner: Runner,
+        alias: &str,
+        command: &str,
+        timeout_secs: u64,
+    ) -> Result<(i32, String, String), Value> {
+        self.reached_host.store(true, Ordering::Relaxed);
+        runner(alias, &self.config_path, command, timeout_secs)
+    }
+
+    fn open_question(&self, state: &str) {
+        let mut open = self
+            .open_questions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        open.insert(state.to_string());
+    }
+
+    /// Closes a question. False when none was open under `state`.
+    fn close_question(&self, state: &str) -> bool {
+        let mut open = self
+            .open_questions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        open.remove(state)
+    }
+
+    /// The limits as they are on disk right now.
+    fn load_policy(&self) -> mcp_policy::Loaded {
+        match self.policy_path.as_deref() {
+            Some(path) => mcp_policy::load(path),
+            None => mcp_policy::Loaded {
+                policy: Policy::default(),
+                unreadable: false,
+            },
         }
     }
 
     /// True when a tool name may be called in the current mode.
     fn is_tool_allowed(&self, tool: &str) -> bool {
         !self.options.read_only || READ_ONLY_TOOLS.contains(&tool)
+    }
+
+    /// Write one entry when auditing is on.
+    fn audit_call(&self, entry: &AuditEntry<'_>) {
+        if let Some(audit) = self.audit.as_ref() {
+            audit.record(entry);
+        }
     }
 }
 
@@ -113,28 +205,16 @@ impl AuditLog {
         })
     }
 
-    /// Append one audit entry. Failures are logged but never propagated:
-    /// audit-log write errors must not break the JSON-RPC response loop.
-    /// Args are redacted before logging so shell command bodies and other
-    /// fields that may carry secrets are not persisted.
+    /// Append one audit entry. A failed write is logged and never stops
+    /// the response loop.
     //
-    // Append-only log: `fs_util::atomic_write` would truncate-and-replace,
-    // which destroys prior entries. Direct `writeln!` + `flush` is correct
-    // here. POSIX guarantees small (<PIPE_BUF) writes against an `O_APPEND`
-    // fd are atomic, so concurrent writers do not interleave lines.
-    pub fn record(&self, tool: &str, args: &Value, outcome: AuditOutcome) {
-        let entry = serde_json::json!({
-            "ts": iso8601_now(),
-            "tool": tool,
-            "args": redact_args_for_audit(tool, args),
-            "outcome": outcome.label(),
-            "reason": outcome.reason(),
-        });
-        let line = match serde_json::to_string(&entry) {
+    // `fs_util::atomic_write` would replace the file and drop prior entries.
+    // A small write to an `O_APPEND` descriptor is atomic on POSIX.
+    pub fn record(&self, entry: &AuditEntry<'_>) {
+        let line = match serde_json::to_string(&entry.to_json()) {
             Ok(s) => s,
             Err(e) => {
                 warn!("[purple] {}", messages::mcp_audit_write_failed(&e));
-                // (return below)
                 return;
             }
         };
@@ -149,6 +229,82 @@ impl AuditLog {
         if let Err(e) = guard.flush() {
             warn!("[purple] {}", messages::mcp_audit_write_failed(&e));
         }
+    }
+}
+
+pub(crate) const DECISION_RAN: &str = "ran";
+pub(crate) const DECISION_APPROVED: &str = "approved";
+pub(crate) const DECISION_DECLINED: &str = "declined";
+pub(crate) const DECISION_DENIED: &str = "denied";
+pub(crate) const DECISION_PAUSED: &str = "paused";
+/// A host tool whose call ended before a command went to the host.
+pub(crate) const DECISION_REJECTED: &str = "rejected";
+/// Tools that answer from the SSH config alone.
+const LOCAL_TOOLS: [&str; 2] = ["list_hosts", "get_host"];
+
+/// One line of the audit log.
+pub struct AuditEntry<'a> {
+    pub tool: &'a str,
+    pub args: &'a Value,
+    pub outcome: AuditOutcome,
+    pub reason: Option<&'static str>,
+    pub decision: &'static str,
+    pub client: Option<String>,
+    pub severity: Option<Severity>,
+    pub category: Option<Category>,
+    pub stand: Option<Stand>,
+    pub tag: Option<String>,
+    /// When false the command text is written as `<redacted>`.
+    pub log_commands: bool,
+}
+
+impl<'a> AuditEntry<'a> {
+    /// An entry with the base fields only and the command hidden.
+    pub fn basic(tool: &'a str, args: &'a Value, outcome: AuditOutcome) -> Self {
+        let decision = match outcome {
+            AuditOutcome::Denied => DECISION_DENIED,
+            AuditOutcome::Allowed | AuditOutcome::Error => DECISION_RAN,
+        };
+        Self {
+            tool,
+            args,
+            outcome,
+            reason: outcome.reason(),
+            decision,
+            client: None,
+            severity: None,
+            category: None,
+            stand: None,
+            tag: None,
+            log_commands: false,
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let mut entry = serde_json::json!({
+            "ts": iso8601_now(),
+            "tool": self.tool,
+            "args": args_for_audit(self.tool, self.args, self.log_commands),
+            "outcome": self.outcome.label(),
+            "reason": self.reason,
+            "decision": self.decision,
+        });
+        if let Some(client) = &self.client {
+            entry["client"] = Value::String(client.clone());
+        }
+        if let Some(severity) = self.severity {
+            entry["severity"] = Value::String(format!("{severity:?}"));
+        }
+        if let Some(category) = self.category {
+            entry["category"] = Value::String(format!("{category:?}"));
+        }
+        if let Some(stand) = self.stand {
+            entry["stand"] = Value::String(stand.as_str().to_string());
+        }
+        if let Some(tag) = &self.tag {
+            entry["tag"] = Value::String(tag.clone());
+        }
+        entry
     }
 }
 
@@ -175,35 +331,89 @@ impl AuditOutcome {
     }
 }
 
-/// Strip fields that may carry secrets before persisting tool args to the
-/// audit log. The log is a security record, not a debugger; the value of an
-/// audited entry is "what tool was called, on which host, with what
-/// outcome", not the literal command body.
-///
-/// For `run_command` the entire args value is replaced with a marker when it
-/// is not the expected object shape, since a malformed client could send a
-/// string or array containing the secret in any position.
-fn redact_args_for_audit(tool: &str, args: &Value) -> Value {
-    if tool != "run_command" {
+/// Tools whose arguments never hold a shell command.
+const PLAIN_TOOLS: [&str; 4] = [
+    "list_hosts",
+    "get_host",
+    "list_containers",
+    "container_action",
+];
+const REDACTED: &str = "<redacted>";
+const REDACTED_NON_OBJECT: &str = "<redacted: non-object args>";
+
+/// The arguments as they go into the audit log. The command is hidden or
+/// masked, also under a tool name purple does not know. Arguments that are
+/// not an object are hidden whole, because the command could sit anywhere
+/// in them.
+fn args_for_audit(tool: &str, args: &Value, log_commands: bool) -> Value {
+    if PLAIN_TOOLS.contains(&tool) {
         return args.clone();
     }
-    let mut redacted = args.clone();
-    match redacted.as_object_mut() {
-        Some(obj) => {
-            if obj.contains_key("command") {
-                obj.insert(
-                    "command".to_string(),
-                    Value::String("<redacted>".to_string()),
-                );
-            }
-        }
-        None => {
-            // Non-object payload: we cannot reason about which subfield holds
-            // the command body, so redact the whole thing.
-            redacted = Value::String("<redacted: non-object args>".to_string());
-        }
+    let mut shown = args.clone();
+    let Some(obj) = shown.as_object_mut() else {
+        return Value::String(REDACTED_NON_OBJECT.to_string());
+    };
+    if let Some(command) = obj.get("command") {
+        let text = match command.as_str() {
+            Some(c) if log_commands => mask_secrets(c),
+            _ => REDACTED.to_string(),
+        };
+        obj.insert("command".to_string(), Value::String(text));
     }
-    redacted
+    shown
+}
+
+const MASK: &str = "***";
+/// Assignments whose value is masked up to the next separator.
+const SECRET_KEYS: [&str; 3] = ["password=", "token=", "secret="];
+const SECRET_STOPS: [char; 6] = [' ', '\t', '"', '\'', '&', ';'];
+/// A header whose value is masked up to the closing quote.
+const AUTH_HEADER: &str = "authorization:";
+const AUTH_STOPS: [char; 2] = ['"', '\''];
+
+fn value_end(text: &str, from: usize, stops: &[char]) -> usize {
+    text[from..]
+        .find(|c| stops.contains(&c))
+        .map_or(text.len(), |offset| from + offset)
+}
+
+/// Masks the secret shapes purple knows. Best effort: a secret in any other
+/// shape passes through.
+pub(crate) fn mask_secrets(command: &str) -> String {
+    // ASCII lowercasing keeps every byte offset in place.
+    let lower = command.to_ascii_lowercase();
+    let mut out = String::with_capacity(command.len());
+    let mut i = 0;
+    while i < command.len() {
+        let rest = &lower[i..];
+        if let Some(key) = SECRET_KEYS.iter().find(|k| rest.starts_with(**k)) {
+            out.push_str(&command[i..i + key.len()]);
+            let from = i + key.len();
+            // A quoted value runs to its closing quote.
+            i = match command[from..].chars().next() {
+                Some(quote @ ('"' | '\'')) => {
+                    out.push(quote);
+                    value_end(command, from + quote.len_utf8(), &[quote])
+                }
+                _ => value_end(command, from, &SECRET_STOPS),
+            };
+            out.push_str(MASK);
+            continue;
+        }
+        if rest.starts_with(AUTH_HEADER) {
+            out.push_str(&command[i..i + AUTH_HEADER.len()]);
+            out.push(' ');
+            out.push_str(MASK);
+            i = value_end(command, i + AUTH_HEADER.len(), &AUTH_STOPS);
+            continue;
+        }
+        let Some(ch) = command[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 /// RFC 3339 / ISO 8601 UTC timestamp with second precision built from
@@ -284,6 +494,8 @@ pub struct JsonRpcResponse {
 pub struct JsonRpcError {
     pub code: i64,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
 }
 
 impl JsonRpcResponse {
@@ -297,11 +509,19 @@ impl JsonRpcResponse {
     }
 
     fn error(id: Option<Value>, code: i64, message: String) -> Self {
+        Self::error_with_data(id, code, message, None)
+    }
+
+    fn error_with_data(id: Option<Value>, code: i64, message: String, data: Option<Value>) -> Self {
         Self {
             jsonrpc: "2.0".to_string(),
             id,
             result: None,
-            error: Some(JsonRpcError { code, message }),
+            error: Some(JsonRpcError {
+                code,
+                message,
+                data,
+            }),
         }
     }
 }
@@ -346,9 +566,24 @@ fn verify_alias_exists(
     };
     let exists = config.host_entries().iter().any(|h| h.alias == alias);
     if !exists {
-        return Err(mcp_tool_error(&format!("Host not found: {alias}")));
+        return Err(host_not_found(alias));
     }
     Ok(())
+}
+
+fn host_not_found(alias: &str) -> Value {
+    mcp_tool_error(&format!("Host not found: {alias}"))
+}
+
+/// The runner for a call whose host the gate could not find. It never
+/// reaches a host.
+fn refuse_unknown_host(
+    alias: &str,
+    _config_path: &Path,
+    _command: &str,
+    _timeout_secs: u64,
+) -> Result<(i32, String, String), Value> {
+    Err(host_not_found(alias))
 }
 
 /// Run an SSH command with a timeout. Returns (exit_code, stdout, stderr).
@@ -419,21 +654,87 @@ fn ssh_exec(
     }
 }
 
-/// Dispatch a JSON-RPC method to the appropriate handler.
+const METHOD_NOT_FOUND: i64 = -32601;
+const PARSE_ERROR: i64 = -32700;
+
+/// Dispatch one request with no session and no way to ask.
+#[cfg(test)]
 pub(crate) fn dispatch(method: &str, params: Option<Value>, ctx: &McpContext) -> JsonRpcResponse {
-    match method {
-        "initialize" => handle_initialize(),
+    let mut peer = mcp_protocol::NoPeer;
+    dispatch_in(method, params, ctx, &mut Session::default(), &mut peer)
+}
+
+/// Dispatch one request within a session.
+pub(crate) fn dispatch_in(
+    method: &str,
+    params: Option<Value>,
+    ctx: &McpContext,
+    session: &mut Session,
+    peer: &mut dyn Peer,
+) -> JsonRpcResponse {
+    let modern = match session.read_meta(params.as_ref()) {
+        MetaCheck::Unsupported(requested) => {
+            debug!("[purple] MCP unsupported protocol version: {requested}");
+            return unsupported_version(&requested);
+        }
+        MetaCheck::Modern => {
+            debug!(
+                "[purple] MCP stateless request: method={method} client={:?} can_ask={}",
+                session.client_name, session.can_ask
+            );
+            true
+        }
+        MetaCheck::Legacy => false,
+    };
+    let mut response = match method {
+        "initialize" => handle_initialize(params.as_ref(), session),
+        "server/discover" => JsonRpcResponse::success(None, mcp_protocol::discover_result()),
         "tools/list" => handle_tools_list(ctx),
-        "tools/call" => handle_tools_call(params, ctx),
-        _ => JsonRpcResponse::error(None, -32601, format!("Method not found: {method}")),
+        "tools/call" => handle_tools_call(params, ctx, session, peer),
+        _ => {
+            let message = format!("Method not found: {method}");
+            JsonRpcResponse::error(None, METHOD_NOT_FOUND, message)
+        }
+    };
+    if modern {
+        mark_complete(&mut response);
+    }
+    response
+}
+
+/// Stateless results name their type. A result that set one keeps it.
+fn mark_complete(response: &mut JsonRpcResponse) {
+    if let Some(result) = response.result.as_mut().and_then(Value::as_object_mut) {
+        result
+            .entry("resultType")
+            .or_insert_with(|| Value::String("complete".to_string()));
     }
 }
 
-fn handle_initialize() -> JsonRpcResponse {
+fn unsupported_version(requested: &str) -> JsonRpcResponse {
+    let mut supported = vec![mcp_protocol::MODERN_VERSION];
+    supported.extend(mcp_protocol::HANDSHAKE_VERSIONS);
+    JsonRpcResponse::error_with_data(
+        None,
+        mcp_protocol::UNSUPPORTED_VERSION_CODE,
+        "Unsupported protocol version".to_string(),
+        Some(serde_json::json!({
+            "supported": supported,
+            "requested": requested,
+        })),
+    )
+}
+
+fn handle_initialize(params: Option<&Value>, session: &mut Session) -> JsonRpcResponse {
+    let version = session.begin_handshake(params);
+    debug!(
+        "[purple] MCP handshake: version={version} client={:?} can_ask={}",
+        session.client_name, session.can_ask
+    );
     JsonRpcResponse::success(
         None,
         serde_json::json!({
-            "protocolVersion": "2024-11-05",
+            "protocolVersion": version,
             "capabilities": {
                 "tools": {}
             },
@@ -553,6 +854,38 @@ fn build_all_tools_descriptor() -> Value {
             }
         },
         {
+            "name": "inspect",
+            "description": INSPECT_DESCRIPTION,
+            "annotations": {
+                "title": "Run read-only command on SSH host",
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": true
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "alias": {
+                        "type": "string",
+                        "description": "The host alias to connect to"
+                    },
+                    "command": {
+                        "type": "string",
+                        "description": "The command to execute. It must only read."
+                    },
+                    "timeout": {
+                        "type": "integer",
+                        "description": "Timeout in seconds (default 30)",
+                        "default": 30,
+                        "minimum": 1,
+                        "maximum": 300
+                    }
+                },
+                "required": ["alias", "command"]
+            }
+        },
+        {
             "name": "list_containers",
             "description": "List all Docker or Podman containers on a remote host via SSH. Auto-detects the container runtime. Returns container ID, name, image, state, status and ports.",
             "annotations": {
@@ -606,29 +939,131 @@ fn build_all_tools_descriptor() -> Value {
     ])
 }
 
-fn handle_tools_call(params: Option<Value>, ctx: &McpContext) -> JsonRpcResponse {
-    let params = match params {
-        Some(p) => p,
-        None => {
-            return JsonRpcResponse::error(
-                None,
-                -32602,
-                "Invalid params: missing params object".to_string(),
-            );
-        }
-    };
+const INVALID_PARAMS: i64 = -32602;
+const REASON_NOT_READ_ONLY: &str = "not read-only";
+const REASON_POLICY_UNREADABLE: &str = "policy unreadable";
 
-    let tool_name = match params.get("name").and_then(|n| n.as_str()) {
-        Some(n) => n,
-        None => {
-            return JsonRpcResponse::error(
-                None,
-                -32602,
-                "Invalid params: missing tool name".to_string(),
-            );
-        }
-    };
+fn invalid_params(detail: &str) -> JsonRpcResponse {
+    let message = format!("Invalid params: {detail}");
+    JsonRpcResponse::error(None, INVALID_PARAMS, message)
+}
 
+fn run_tool(tool_name: &str, args: &Value, ctx: &McpContext, runner: Runner) -> Value {
+    match tool_name {
+        "list_hosts" => tool_list_hosts(args, &ctx.config_path, &ctx.env),
+        "get_host" => tool_get_host(args, &ctx.config_path, &ctx.env),
+        "run_command" | "inspect" => tool_run_command(args, ctx, runner),
+        "list_containers" => tool_list_containers(args, ctx, runner),
+        "container_action" => tool_container_action(args, ctx, runner),
+        _ => mcp_tool_error(&format!("Unknown tool: {tool_name}")),
+    }
+}
+
+/// Records a call that did not run and returns its text to the client.
+fn finish_denied(
+    ctx: &McpContext,
+    mut entry: AuditEntry<'_>,
+    reason: &'static str,
+    decision: &'static str,
+    text: &str,
+) -> JsonRpcResponse {
+    entry.outcome = AuditOutcome::Denied;
+    entry.reason = Some(reason);
+    entry.decision = decision;
+    ctx.audit_call(&entry);
+    debug!(
+        "[purple] MCP call {decision}: tool={} reason={reason}",
+        entry.tool
+    );
+    JsonRpcResponse::success(None, mcp_tool_error(text))
+}
+
+fn denial_text(
+    reason: DenyReason,
+    alias: &str,
+    verdict: &str,
+    stand: Stand,
+    tag: Option<&str>,
+) -> String {
+    match reason {
+        DenyReason::Paused => messages::ai::denied_paused(alias),
+        DenyReason::Locked | DenyReason::ReadOnlyFlag => {
+            messages::ai::denied_locked(alias, verdict, tag)
+        }
+        DenyReason::CannotAsk => {
+            messages::ai::denied_cannot_ask(alias, verdict, tag, stand.label())
+        }
+    }
+}
+
+const REASON_DECLINED: &str = "declined";
+/// The name of the one input request purple sends.
+const ASK_REQUEST: &str = "confirm";
+
+fn text_arg<'a>(args: &'a Value, name: &str) -> &'a str {
+    args.get(name).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// What the user is asked to approve, in one line.
+fn ask_subject(tool_name: &str, args: &Value) -> String {
+    if tool_name == "container_action" {
+        let action = text_arg(args, "action");
+        format!("{action} container {}", text_arg(args, "container_id"))
+    } else {
+        text_arg(args, "command").to_string()
+    }
+}
+
+/// The answer a stateless retry carries, when its state matches this call.
+fn stateless_answer(params: &Value, expected_state: &str) -> Option<Answer> {
+    let state = params.get("requestState").and_then(Value::as_str)?;
+    if state != expected_state {
+        return None;
+    }
+    let action = params
+        .get("inputResponses")
+        .and_then(|r| r.get(ASK_REQUEST))
+        .and_then(|r| r.get("action"))
+        .and_then(Value::as_str)?;
+    Some(match action {
+        "accept" => Answer::Accept,
+        "decline" => Answer::Decline,
+        _ => Answer::Cancel,
+    })
+}
+
+fn input_required(message: &str, state: &str) -> JsonRpcResponse {
+    JsonRpcResponse::success(
+        None,
+        serde_json::json!({
+            "resultType": "input_required",
+            "inputRequests": {
+                ASK_REQUEST: {
+                    "method": "elicitation/create",
+                    "params": {
+                        "mode": "form",
+                        "message": message,
+                        "requestedSchema": {"type": "object", "properties": {}}
+                    }
+                }
+            },
+            "requestState": state
+        }),
+    )
+}
+
+fn handle_tools_call(
+    params: Option<Value>,
+    ctx: &McpContext,
+    session: &Session,
+    peer: &mut dyn Peer,
+) -> JsonRpcResponse {
+    let Some(params) = params else {
+        return invalid_params("missing params object");
+    };
+    let Some(tool_name) = params.get("name").and_then(Value::as_str) else {
+        return invalid_params("missing tool name");
+    };
     let args = params
         .get("arguments")
         .cloned()
@@ -636,31 +1071,130 @@ fn handle_tools_call(params: Option<Value>, ctx: &McpContext) -> JsonRpcResponse
 
     if !ctx.is_tool_allowed(tool_name) {
         debug!("[purple] MCP tool denied (read-only mode): tool={tool_name}");
+        let mut entry = AuditEntry::basic(tool_name, &args, AuditOutcome::Denied);
+        entry.client = session.client_name.clone();
+        ctx.audit_call(&entry);
         let result = mcp_tool_error(messages::MCP_TOOL_DENIED_READ_ONLY);
-        if let Some(audit) = ctx.audit.as_ref() {
-            audit.record(tool_name, &args, AuditOutcome::Denied);
-        }
         return JsonRpcResponse::success(None, result);
     }
 
-    let result = match tool_name {
-        "list_hosts" => tool_list_hosts(&args, &ctx.config_path, &ctx.env),
-        "get_host" => tool_get_host(&args, &ctx.config_path, &ctx.env),
-        "run_command" => tool_run_command(&args, &ctx.config_path, &ctx.env),
-        "list_containers" => tool_list_containers(&args, &ctx.config_path, &ctx.env),
-        "container_action" => tool_container_action(&args, &ctx.config_path, &ctx.env),
-        _ => mcp_tool_error(&format!("Unknown tool: {tool_name}")),
-    };
+    let mcp_policy::Loaded { policy, unreadable } = ctx.load_policy();
+    let verdict = mcp_gate::verdict_for(tool_name, &args);
+    let mut entry = AuditEntry::basic(tool_name, &args, AuditOutcome::Allowed);
+    entry.client = session.client_name.clone();
+    entry.log_commands = policy.log_commands;
+    if let Some(v) = &verdict {
+        entry.severity = Some(v.severity);
+        entry.category = v.category;
+    }
+    let changing = verdict.as_ref().filter(|v| v.severity > Severity::ReadOnly);
 
-    if let Some(audit) = ctx.audit.as_ref() {
-        let outcome = if result.get("isError").and_then(|v| v.as_bool()) == Some(true) {
-            AuditOutcome::Error
-        } else {
-            AuditOutcome::Allowed
-        };
-        audit.record(tool_name, &args, outcome);
+    if tool_name == "inspect"
+        && let Some(v) = changing
+    {
+        let text = messages::ai::inspect_refused(&v.text);
+        return finish_denied(ctx, entry, REASON_NOT_READ_ONLY, DECISION_DENIED, &text);
     }
 
+    let alias = args
+        .get("alias")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if changing.is_some() && unreadable {
+        let path = ctx.policy_path.as_deref().unwrap_or(Path::new(""));
+        let text = messages::ai::denied_unreadable(alias, &path.display());
+        return finish_denied(ctx, entry, REASON_POLICY_UNREADABLE, DECISION_DENIED, &text);
+    }
+    let known_tags = changing.and_then(|_| mcp_gate::host_tags(alias, &ctx.config_path, &ctx.env));
+    let mut runner = ctx.runner;
+    let known_tags_missing = known_tags.is_none();
+    if changing.is_some() && known_tags_missing {
+        debug!("[purple] MCP gate found no host, nothing will run: tool={tool_name}");
+        runner = refuse_unknown_host;
+    }
+    if let Some(v) = changing
+        && let Some(tags) = known_tags
+    {
+        let (stand, tag) = policy.stand_for(&tags);
+        entry.stand = Some(stand);
+        entry.tag = tag.clone();
+        let stateless = session.generation == Generation::Stateless;
+        let can_ask = session.can_ask && (!stateless || ctx.ask_key.is_some());
+        let outcome = mcp_policy::decide(
+            stand,
+            v.severity,
+            policy.paused,
+            ctx.options.read_only,
+            can_ask,
+        );
+        debug!(
+            "[purple] MCP decision: tool={tool_name} alias={alias} severity={:?} stand={} tag={tag:?} outcome={outcome:?}",
+            v.severity,
+            stand.as_str()
+        );
+        match outcome {
+            Outcome::Run => {}
+            Outcome::Deny(reason) => {
+                let decision = if reason == DenyReason::Paused {
+                    DECISION_PAUSED
+                } else {
+                    DECISION_DENIED
+                };
+                let text = denial_text(reason, alias, &v.text, stand, tag.as_deref());
+                return finish_denied(ctx, entry, reason.as_str(), decision, &text);
+            }
+            Outcome::Ask => {
+                let prompt = messages::ai::ask_prompt(
+                    alias,
+                    &ask_subject(tool_name, &args),
+                    &v.text,
+                    tag.as_deref(),
+                    stand.label(),
+                );
+                let answer = match ctx.ask_key.filter(|_| stateless) {
+                    Some(key) => {
+                        let state = mcp_gate::ask_state(&key, tool_name, &args);
+                        // An answer counts once, for a question that is open.
+                        let answer = stateless_answer(&params, &state)
+                            .filter(|_| ctx.close_question(&state));
+                        match answer {
+                            Some(answer) => answer,
+                            None => {
+                                ctx.open_question(&state);
+                                debug!(
+                                    "[purple] MCP question returned: tool={tool_name} alias={alias}"
+                                );
+                                return input_required(&prompt, &state);
+                            }
+                        }
+                    }
+                    None => {
+                        debug!("[purple] MCP question asked: tool={tool_name} alias={alias}");
+                        peer.ask(&prompt)
+                    }
+                };
+                if answer != Answer::Accept {
+                    let text = messages::ai::declined(alias);
+                    return finish_denied(ctx, entry, REASON_DECLINED, DECISION_DECLINED, &text);
+                }
+                entry.decision = DECISION_APPROVED;
+                debug!("[purple] MCP call approved: tool={tool_name} alias={alias}");
+            }
+        }
+    }
+
+    let host_known = !(changing.is_some() && known_tags_missing);
+    ctx.reached_host.store(false, Ordering::Relaxed);
+    let result = run_tool(tool_name, &args, ctx, runner);
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        entry.outcome = AuditOutcome::Error;
+    }
+    let reached = host_known && ctx.reached_host.load(Ordering::Relaxed);
+    if !reached && !LOCAL_TOOLS.contains(&tool_name) {
+        entry.decision = DECISION_REJECTED;
+        debug!("[purple] MCP call rejected before the host: tool={tool_name}");
+    }
+    ctx.audit_call(&entry);
     JsonRpcResponse::success(None, result)
 }
 
@@ -777,7 +1311,7 @@ fn tool_get_host(args: &Value, config_path: &Path, env: &crate::runtime::env::En
     }
 }
 
-fn tool_run_command(args: &Value, config_path: &Path, env: &crate::runtime::env::Env) -> Value {
+fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
     let alias = match args.get("alias").and_then(|a| a.as_str()) {
         Some(a) if !a.is_empty() => a,
         _ => return mcp_tool_error("Missing required parameter: alias"),
@@ -795,7 +1329,7 @@ fn tool_run_command(args: &Value, config_path: &Path, env: &crate::runtime::env:
         .unwrap_or(30)
         .clamp(1, 300);
 
-    if let Err(e) = verify_alias_exists(alias, config_path, env) {
+    if let Err(e) = verify_alias_exists(alias, &ctx.config_path, &ctx.env) {
         return e;
     }
 
@@ -803,7 +1337,7 @@ fn tool_run_command(args: &Value, config_path: &Path, env: &crate::runtime::env:
     // passed as shell arguments. The audit log redacts the same field; the
     // application log must not be a side channel that leaks them.
     debug!("[purple] MCP tool: run_command alias={alias}");
-    match ssh_exec(alias, config_path, command, timeout_secs) {
+    match ctx.on_host(runner, alias, command, timeout_secs) {
         Ok((exit_code, stdout, stderr)) => {
             // 255 is an ssh transport failure (auth, network, host-key) the
             // caller must act on; 1-254 is the remote command's own status,
@@ -830,20 +1364,20 @@ fn tool_run_command(args: &Value, config_path: &Path, env: &crate::runtime::env:
     }
 }
 
-fn tool_list_containers(args: &Value, config_path: &Path, env: &crate::runtime::env::Env) -> Value {
+fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
     let alias = match args.get("alias").and_then(|a| a.as_str()) {
         Some(a) if !a.is_empty() => a,
         _ => return mcp_tool_error("Missing required parameter: alias"),
     };
 
-    if let Err(e) = verify_alias_exists(alias, config_path, env) {
+    if let Err(e) = verify_alias_exists(alias, &ctx.config_path, &ctx.env) {
         return e;
     }
 
     // Build the combined detection + listing command
     let command = crate::containers::container_list_command(None);
 
-    let (exit_code, stdout, stderr) = match ssh_exec(alias, config_path, &command, 30) {
+    let (exit_code, stdout, stderr) = match ctx.on_host(runner, alias, &command, 30) {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -883,11 +1417,7 @@ fn tool_list_containers(args: &Value, config_path: &Path, env: &crate::runtime::
     }
 }
 
-fn tool_container_action(
-    args: &Value,
-    config_path: &Path,
-    env: &crate::runtime::env::Env,
-) -> Value {
+fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
     let alias = match args.get("alias").and_then(|a| a.as_str()) {
         Some(a) if !a.is_empty() => a,
         _ => return mcp_tool_error("Missing required parameter: alias"),
@@ -917,7 +1447,7 @@ fn tool_container_action(
         }
     };
 
-    if let Err(e) = verify_alias_exists(alias, config_path, env) {
+    if let Err(e) = verify_alias_exists(alias, &ctx.config_path, &ctx.env) {
         return e;
     }
 
@@ -925,7 +1455,7 @@ fn tool_container_action(
     let detect_cmd = crate::containers::container_list_command(None);
 
     let (detect_exit, detect_stdout, detect_stderr) =
-        match ssh_exec(alias, config_path, &detect_cmd, 30) {
+        match ctx.on_host(runner, alias, &detect_cmd, 30) {
             Ok(r) => r,
             Err(e) => return e,
         };
@@ -945,7 +1475,7 @@ fn tool_container_action(
     let action_command = crate::containers::container_action_command(runtime, action, container_id);
 
     let (action_exit, _action_stdout, action_stderr) =
-        match ssh_exec(alias, config_path, &action_command, 30) {
+        match ctx.on_host(runner, alias, &action_command, 30) {
             Ok(r) => r,
             Err(e) => return e,
         };
@@ -972,8 +1502,7 @@ fn tool_container_action(
     }
 }
 
-/// Run the MCP server, reading JSON-RPC requests from stdin and writing
-/// responses to stdout. Blocks until stdin is closed.
+/// Run the MCP server on stdin and stdout. Blocks until stdin closes.
 pub fn run(
     config_path: &Path,
     options: McpOptions,
@@ -989,53 +1518,62 @@ pub fn run(
             .unwrap_or_else(|| "disabled".to_string())
     );
     let ctx = McpContext::new(config_path.to_path_buf(), options, env);
-
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    let reader = stdin.lock();
-    let mut writer = stdout.lock();
+    let mut peer = LinePeer::new(stdin.lock(), stdout.lock());
+    serve(&ctx, &mut peer)
+}
 
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => break,
-        };
+/// True for a JSON-RPC message that carries a result or an error and no
+/// method.
+fn is_stray_response(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|message| {
+        message.get("method").is_none()
+            && (message.get("result").is_some() || message.get("error").is_some())
+    })
+}
+
+/// Answer requests from `peer` until its input ends.
+pub(crate) fn serve<R: BufRead, W: Write>(
+    ctx: &McpContext,
+    peer: &mut LinePeer<R, W>,
+) -> anyhow::Result<()> {
+    let mut session = Session::default();
+    while let Some(line) = peer.next_line() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-
         let request: JsonRpcRequest = match serde_json::from_str(trimmed) {
             Ok(r) => r,
+            // A response that matches no open question gets no reply.
+            Err(_) if is_stray_response(trimmed) => {
+                debug!("[purple] MCP response without an open question ignored");
+                continue;
+            }
             Err(_) => {
-                let resp = JsonRpcResponse::error(None, -32700, "Parse error".to_string());
-                let json = serde_json::to_string(&resp)?;
-                writeln!(writer, "{json}")?;
-                writer.flush()?;
+                let message = "Parse error".to_string();
+                let resp = JsonRpcResponse::error(None, PARSE_ERROR, message);
+                peer.send(&serde_json::to_string(&resp)?)?;
                 continue;
             }
         };
-
-        // Notifications (no id) don't get responses
+        // Notifications carry no id and get no response.
         if request.id.is_none() {
             debug!("[purple] MCP notification: {}", request.method);
             continue;
         }
-
         debug!("[purple] MCP request: method={}", request.method);
-        let mut response = dispatch(&request.method, request.params, &ctx);
+        peer.set_in_flight(request.id.clone());
+        let mut response = dispatch_in(&request.method, request.params, ctx, &mut session, peer);
         debug!(
             "[purple] MCP response: method={} success={}",
             request.method,
             response.error.is_none()
         );
         response.id = request.id;
-
-        let json = serde_json::to_string(&response)?;
-        writeln!(writer, "{json}")?;
-        writer.flush()?;
+        peer.send(&serde_json::to_string(&response)?)?;
     }
-
     Ok(())
 }
 
