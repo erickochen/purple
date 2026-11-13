@@ -2261,3 +2261,52 @@ mod proton_di_tests {
         assert_eq!(attempts, 2, "must cap at 2 attempts");
     }
 }
+
+fn mcp_action(args: &[&str]) -> Result<Option<crate::cli_args::McpCommands>, clap::Error> {
+    use clap::Parser;
+    let mut full = vec!["purple", "mcp"];
+    full.extend(args);
+    Cli::try_parse_from(full).map(|cli| match cli.command {
+        Some(Commands::Mcp { action, .. }) => action,
+        _ => None,
+    })
+}
+
+#[test]
+fn cli_mcp_connect_subcommands_parse() {
+    use crate::cli_args::McpCommands;
+    match mcp_action(&["install", "cursor", "codex"]).unwrap() {
+        Some(McpCommands::Install { clients, all }) => {
+            assert_eq!(clients, ["cursor", "codex"]);
+            assert!(!all);
+        }
+        _ => panic!("install with two clients"),
+    }
+    match mcp_action(&["install"]).unwrap() {
+        Some(McpCommands::Install { clients, all }) => assert!(clients.is_empty() && !all),
+        _ => panic!("bare install"),
+    }
+    match mcp_action(&["uninstall", "--all"]).unwrap() {
+        Some(McpCommands::Uninstall { clients, all }) => assert!(clients.is_empty() && all),
+        _ => panic!("uninstall --all"),
+    }
+    assert!(matches!(
+        mcp_action(&["status"]).unwrap(),
+        Some(McpCommands::Status)
+    ));
+    assert!(mcp_action(&[]).unwrap().is_none(), "bare mcp is the server");
+    assert!(
+        mcp_action(&["--read-only", "--approval-wait", "5"])
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn cli_mcp_connect_refuses_what_makes_no_sense() {
+    assert!(mcp_action(&["install", "cursor", "--all"]).is_err());
+    assert!(mcp_action(&["uninstall", "--all", "codex"]).is_err());
+    assert!(mcp_action(&["--read-only", "install", "cursor"]).is_err());
+    assert!(mcp_action(&["--approval-wait", "5", "approve"]).is_err());
+    assert!(mcp_action(&["--no-audit", "status"]).is_err());
+}

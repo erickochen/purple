@@ -248,6 +248,11 @@ impl Paths {
         self.state_dir.join("mcp-audit.log")
     }
 
+    /// `<state>/mcp-clients.json`, the AI clients purple connected.
+    pub fn mcp_clients(&self) -> PathBuf {
+        self.state_dir.join("mcp-clients.json")
+    }
+
     /// Askpass retry marker `<state>/.askpass_<safe>`. The alias is
     /// sanitized (`/`, `\`, `.` become `_`) to prevent path traversal.
     pub fn askpass_marker(&self, alias: &str) -> PathBuf {
@@ -662,6 +667,10 @@ mod tests {
             p.mcp_approvals(),
             PathBuf::from("/home/u/.purple/mcp-approvals")
         );
+        assert_eq!(
+            p.mcp_clients(),
+            PathBuf::from("/home/u/.purple/mcp-clients.json")
+        );
         assert_eq!(p.ssh_dir(), PathBuf::from("/home/u/.ssh"));
         assert!(!p.is_split());
     }
@@ -743,6 +752,10 @@ mod tests {
         assert_eq!(
             p.mcp_audit_log(),
             PathBuf::from("/x/state/purple/mcp-audit.log")
+        );
+        assert_eq!(
+            p.mcp_clients(),
+            PathBuf::from("/x/state/purple/mcp-clients.json")
         );
         assert_eq!(
             p.askpass_marker("a"),

@@ -1581,6 +1581,196 @@ pub fn handle_mcp_approve(env: &crate::runtime::env::Env) -> Result<()> {
     Ok(())
 }
 
+fn mcp_connected_word(connected: crate::mcp_install::Connected) -> &'static str {
+    use crate::mcp_install::Connected;
+    use crate::messages::cli as text;
+    match connected {
+        Connected::Yes => text::MCP_CLIENT_CONNECTED,
+        Connected::No => text::MCP_CLIENT_NOT_CONNECTED,
+        Connected::StalePath => text::MCP_CLIENT_STALE,
+        Connected::Unknown => text::MCP_CLIENT_UNKNOWN,
+    }
+}
+
+fn print_mcp_status(ctx: &crate::mcp_install::Context) {
+    use crate::messages::cli as text;
+    for state in crate::mcp_install::status(ctx) {
+        let found = if state.found {
+            text::MCP_CLIENT_FOUND
+        } else {
+            text::MCP_CLIENT_NOT_FOUND
+        };
+        println!(
+            "{}",
+            text::mcp_status_row(
+                state.id.as_str(),
+                state.id.label(),
+                found,
+                mcp_connected_word(state.connected),
+            )
+        );
+    }
+}
+
+/// The clients named on the command line. An unknown name stops the command.
+fn parse_mcp_clients(names: &[String]) -> Result<Vec<crate::mcp_install::ClientId>> {
+    use crate::mcp_install::ClientId;
+    let mut ids = Vec::new();
+    for name in names {
+        let Some(id) = ClientId::parse(name) else {
+            let valid: Vec<&str> = ClientId::ALL.iter().map(|id| id.as_str()).collect();
+            anyhow::bail!(crate::messages::cli::mcp_unknown_client(
+                name,
+                &valid.join(" ")
+            ));
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+fn mcp_failure_line(
+    id: crate::mcp_install::ClientId,
+    error: &crate::mcp_install::InstallError,
+    server: &str,
+) -> String {
+    use crate::mcp_install::InstallError;
+    use crate::messages::cli as text;
+    let label = id.label();
+    match error {
+        InstallError::NotFound => text::mcp_client_missing(label),
+        InstallError::Client(said) => text::mcp_client_refused(label, said),
+        InstallError::TimedOut => text::mcp_client_timed_out(label),
+        InstallError::Io(error) => text::mcp_client_io(label, error),
+        InstallError::Conflict => text::mcp_client_conflict(label, id.as_str()),
+        InstallError::LedgerNotSaved(error) => text::mcp_ledger_not_saved(label, error),
+        InstallError::Unreadable(file) => format!(
+            "{}\n{}",
+            text::mcp_config_unreadable(label, &file.display().to_string()),
+            crate::mcp_install::fragment(server)
+        ),
+    }
+}
+
+fn mcp_failures(failed: usize) -> Result<()> {
+    if failed > 0 {
+        anyhow::bail!(crate::messages::cli::mcp_clients_failed(failed));
+    }
+    Ok(())
+}
+
+/// `purple mcp status`: each AI client with its found and connected state.
+pub fn handle_mcp_status(env: &crate::runtime::env::Env) -> Result<()> {
+    let running =
+        crate::mcp_install::running_binary().context(crate::messages::cli::MCP_NO_BINARY)?;
+    print_mcp_status(&crate::mcp_install::Context::new(env, &running));
+    Ok(())
+}
+
+/// `purple mcp install`: connects the named clients, or lists them when none
+/// is named.
+pub fn handle_mcp_install(
+    env: &crate::runtime::env::Env,
+    clients: &[String],
+    all: bool,
+) -> Result<()> {
+    use crate::mcp_install::{self, Change};
+    use crate::messages::cli as text;
+    let running = mcp_install::running_binary().context(text::MCP_NO_BINARY)?;
+    let ctx = mcp_install::Context::new(env, &running);
+    let ids = if all {
+        mcp_install::found_clients(&ctx)
+    } else {
+        parse_mcp_clients(clients)?
+    };
+    if ids.is_empty() {
+        if all {
+            println!("{}", text::MCP_INSTALL_NONE_FOUND);
+        } else {
+            print_mcp_status(&ctx);
+            println!("\n{}", text::MCP_INSTALL_HOW);
+        }
+        let server = mcp_install::server_path(env, &running);
+        println!("\n{}", text::MCP_FRAGMENT_INTRO);
+        println!("{}", mcp_install::fragment(&server.to_string_lossy()));
+        return Ok(());
+    }
+    let Ok((server, results)) = mcp_install::install(&ctx, &ids) else {
+        anyhow::bail!(text::MCP_NO_STATE_DIR);
+    };
+    let mut failed = 0;
+    for (id, result) in results {
+        match result {
+            Ok(done) => {
+                let line = match done.change {
+                    Change::Unchanged => text::mcp_install_unchanged(id.label(), &server),
+                    Change::Added | Change::Updated => text::mcp_installed(id.label(), &server),
+                };
+                println!("{line}");
+                if let Some(note) = done.note
+                    && done.change != Change::Unchanged
+                {
+                    println!("{note}");
+                }
+            }
+            Err(error) => {
+                failed += 1;
+                eprintln!("{}", mcp_failure_line(id, &error, &server));
+            }
+        }
+    }
+    mcp_failures(failed)
+}
+
+/// `purple mcp uninstall`: removes purple from the named clients, or lists
+/// what is connected when none is named.
+pub fn handle_mcp_uninstall(
+    env: &crate::runtime::env::Env,
+    clients: &[String],
+    all: bool,
+) -> Result<()> {
+    use crate::mcp_install::{self, Removed};
+    use crate::messages::cli as text;
+    let running = mcp_install::running_binary().context(text::MCP_NO_BINARY)?;
+    let ctx = mcp_install::Context::new(env, &running);
+    let ids = if all {
+        mcp_install::ledger_clients(&ctx)
+    } else {
+        parse_mcp_clients(clients)?
+    };
+    if ids.is_empty() {
+        if all {
+            println!("{}", text::MCP_UNINSTALL_NONE);
+        } else {
+            print_mcp_status(&ctx);
+            println!("\n{}", text::MCP_UNINSTALL_HOW);
+        }
+        return Ok(());
+    }
+    let Ok(results) = mcp_install::uninstall(&ctx, &ids) else {
+        anyhow::bail!(text::MCP_NO_STATE_DIR);
+    };
+    let server = mcp_install::server_path(env, &running);
+    let mut failed = 0;
+    for (id, result) in results {
+        match result {
+            Ok(Removed::Removed) => println!("{}", text::mcp_uninstalled(id.label())),
+            Ok(Removed::Absent) => println!("{}", text::mcp_uninstall_absent(id.label())),
+            Ok(Removed::Manual(steps)) => println!("{steps}"),
+            Err(error) => {
+                failed += 1;
+                eprintln!(
+                    "{}",
+                    mcp_failure_line(id, &error, &server.to_string_lossy())
+                );
+            }
+        }
+    }
+    mcp_failures(failed)
+}
+
 pub fn handle_logs_command(tail: bool, clear: bool, env: &crate::runtime::env::Env) -> Result<()> {
     let path = logging::log_path(env.paths()).context("Could not determine log path")?;
     if clear {

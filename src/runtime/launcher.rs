@@ -103,6 +103,27 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
         return cli::handle_mcp_approve(&env);
     }
     if let Some(Commands::Mcp {
+        action: Some(McpCommands::Install { clients, all }),
+        ..
+    }) = &cli.command
+    {
+        return cli::handle_mcp_install(&env, clients, *all);
+    }
+    if let Some(Commands::Mcp {
+        action: Some(McpCommands::Uninstall { clients, all }),
+        ..
+    }) = &cli.command
+    {
+        return cli::handle_mcp_uninstall(&env, clients, *all);
+    }
+    if let Some(Commands::Mcp {
+        action: Some(McpCommands::Status),
+        ..
+    }) = cli.command
+    {
+        return cli::handle_mcp_status(&env);
+    }
+    if let Some(Commands::Mcp {
         read_only,
         no_audit,
         audit_log,

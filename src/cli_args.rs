@@ -126,6 +126,7 @@ pub enum Commands {
     /// Update purple to the latest version
     Update,
     /// Start MCP server (Model Context Protocol) for AI agent integration
+    #[command(args_conflicts_with_subcommands = true)]
     Mcp {
         /// Restrict tools to read-only operations. Denies run_command and container_action,
         /// and removes them from tools/list. Recommended when exposing purple to autonomous agents.
@@ -231,6 +232,24 @@ pub enum VaultCommands {
 pub enum McpCommands {
     /// Answer the calls that wait for your yes or no
     Approve,
+    /// Connect purple to an AI client. Lists the clients when none is named
+    Install {
+        /// Clients to connect: claude, codex, vscode, claude-desktop or cursor
+        clients: Vec<String>,
+        /// Connect every client found on this machine
+        #[arg(long, conflicts_with = "clients")]
+        all: bool,
+    },
+    /// Remove purple from an AI client
+    Uninstall {
+        /// Clients to remove purple from
+        clients: Vec<String>,
+        /// Remove purple from every client it connected
+        #[arg(long, conflicts_with = "clients")]
+        all: bool,
+    },
+    /// Show which AI clients are found and connected
+    Status,
 }
 
 #[derive(Subcommand)]

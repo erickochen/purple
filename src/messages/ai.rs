@@ -6,6 +6,21 @@ pub const LIMIT_ASK_IF_RISKY: &str = "Ask if risky";
 pub const LIMIT_ASK_IF_DESTRUCTIVE: &str = "Ask if destructive";
 pub const LIMIT_NEVER_ASK: &str = "Never ask";
 
+pub const CLIENT_LABEL_CLAUDE_CLI: &str = "Claude Code";
+pub const CLIENT_LABEL_CLAUDE_DESKTOP: &str = "Claude Desktop";
+pub const CLIENT_LABEL_CODEX: &str = "Codex CLI";
+pub const CLIENT_LABEL_CURSOR: &str = "Cursor";
+pub const CLIENT_LABEL_VSCODE: &str = "VS Code";
+
+pub const CLIENT_NOTE_CODEX: &str = "To answer questions inside Codex CLI, set \
+     approval_policy.granular.mcp_elicitations = true in ~/.codex/config.toml. \
+     Without it purple asks you itself.";
+pub const CLIENT_NOTE_CLAUDE_DESKTOP: &str =
+    "Quit Claude Desktop and open it again to load purple.";
+pub const CLIENT_NOTE_CURSOR: &str = "Restart Cursor if purple does not show up.";
+pub const CLIENT_REMOVE_VSCODE: &str = "VS Code has no command for this. Run MCP: List Servers \
+     from the Command Palette, select purple and choose Uninstall.";
+
 pub const VERDICT_CONTAINER_ACTION: &str = "starts, stops or restarts a container";
 const NOT_A_KNOWN_READ: &str = "purple cannot confirm that this only reads";
 

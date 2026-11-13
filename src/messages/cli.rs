@@ -506,6 +506,87 @@ pub fn mcp_approve_header(client: Option<&str>) -> String {
     }
 }
 
+// ── MCP connect ─────────────────────────────────────────────────
+
+pub const MCP_CLIENT_FOUND: &str = "found";
+pub const MCP_CLIENT_NOT_FOUND: &str = "not found";
+pub const MCP_CLIENT_CONNECTED: &str = "connected";
+pub const MCP_CLIENT_NOT_CONNECTED: &str = "not connected";
+pub const MCP_CLIENT_STALE: &str = "connected under another path";
+pub const MCP_CLIENT_UNKNOWN: &str = "did not answer";
+pub const MCP_INSTALL_HOW: &str =
+    "Connect one with `purple mcp install <client>`, or all found ones with --all.";
+pub const MCP_INSTALL_NONE_FOUND: &str = "No AI client found on this machine.";
+pub const MCP_FRAGMENT_INTRO: &str = "For any other client, add this to its MCP config:";
+pub const MCP_UNINSTALL_NONE: &str = "purple has not connected any AI client.";
+pub const MCP_UNINSTALL_HOW: &str =
+    "Remove one with `purple mcp uninstall <client>`, or all of them with --all.";
+pub const MCP_NO_STATE_DIR: &str =
+    "Could not determine the purple state directory, so nothing was changed.";
+pub const MCP_NO_BINARY: &str = "Could not determine the path of the purple binary.";
+
+/// One row of the client table: name, label, found and connected.
+pub fn mcp_status_row(name: &str, label: &str, found: &str, connected: &str) -> String {
+    format!("{name:<15} {label:<15} {found:<10} {connected}")
+}
+
+pub fn mcp_unknown_client(name: &str, valid: &str) -> String {
+    format!("Unknown client '{name}'. Choose from: {valid}.")
+}
+
+pub fn mcp_installed(label: &str, server: &str) -> String {
+    format!("Connected {label}. It starts `{server} mcp`.")
+}
+
+pub fn mcp_install_unchanged(label: &str, server: &str) -> String {
+    format!("{label} already starts `{server} mcp`.")
+}
+
+pub fn mcp_client_missing(label: &str) -> String {
+    format!("{label} is not on this machine. Skipped.")
+}
+
+pub fn mcp_client_refused(label: &str, said: &str) -> String {
+    format!("{label} refused: {said}")
+}
+
+pub fn mcp_client_timed_out(label: &str) -> String {
+    format!("{label} did not answer in time.")
+}
+
+pub fn mcp_client_io(label: &str, error: &str) -> String {
+    format!("{label} could not be changed: {error}")
+}
+
+pub fn mcp_client_conflict(label: &str, name: &str) -> String {
+    format!(
+        "{label} has a purple entry of its own shape, so it was left alone. \
+         Run `purple mcp uninstall {name}` first to replace it."
+    )
+}
+
+pub fn mcp_ledger_not_saved(label: &str, error: &str) -> String {
+    format!("{label} was changed, but purple could not record it: {error}")
+}
+
+pub fn mcp_config_unreadable(label: &str, file: &str) -> String {
+    format!(
+        "{file} is not JSON purple can change, so it was left alone. Add this to {label} by hand:"
+    )
+}
+
+pub fn mcp_uninstalled(label: &str) -> String {
+    format!("Removed purple from {label}.")
+}
+
+pub fn mcp_uninstall_absent(label: &str) -> String {
+    format!("{label} had no purple entry.")
+}
+
+pub fn mcp_clients_failed(count: usize) -> String {
+    format!("{count} client(s) could not be changed.")
+}
+
 // ── What's new (CLI) ────────────────────────────────────────────
 
 pub mod whats_new {
