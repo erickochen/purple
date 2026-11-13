@@ -141,6 +141,14 @@ pub enum Commands {
         /// directory, ~/.purple by default). Ignored when --no-audit is set.
         #[arg(long, value_name = "PATH")]
         audit_log: Option<String>,
+
+        /// Seconds a call waits for your yes or no when the client cannot ask
+        /// you itself. 0 returns at once and keeps the request open.
+        #[arg(long, value_name = "SECONDS", default_value_t = crate::mcp_approvals::DEFAULT_WAIT_SECS)]
+        approval_wait: u64,
+
+        #[command(subcommand)]
+        action: Option<McpCommands>,
     },
     /// Manage color themes
     Theme {
@@ -217,6 +225,12 @@ pub enum VaultCommands {
         #[arg(long, value_name = "URL")]
         vault_addr: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub enum McpCommands {
+    /// Answer the calls that wait for your yes or no
+    Approve,
 }
 
 #[derive(Subcommand)]

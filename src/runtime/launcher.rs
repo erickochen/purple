@@ -10,7 +10,7 @@ use clap::CommandFactory;
 use clap_complete::generate;
 
 use crate::app::App;
-use crate::cli_args::{Cli, Commands, VaultCommands};
+use crate::cli_args::{Cli, Commands, McpCommands, VaultCommands};
 use crate::runtime::helpers::{
     ConfigSource, ResolvedConfigPath, apply_saved_sort, ensure_bw_session,
     ensure_keychain_password, ensure_proton_login, ensure_vault_ssh_chain_if_needed,
@@ -96,9 +96,18 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
         return cli::handle_password_command(&env, command);
     }
     if let Some(Commands::Mcp {
+        action: Some(McpCommands::Approve),
+        ..
+    }) = cli.command
+    {
+        return cli::handle_mcp_approve(&env);
+    }
+    if let Some(Commands::Mcp {
         read_only,
         no_audit,
         audit_log,
+        approval_wait,
+        action: None,
     }) = cli.command
     {
         let resolved = resolve_ssh_config_path(&env, cli.config.as_deref())?;
@@ -114,7 +123,8 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
             read_only,
             audit_log_path,
         };
-        return mcp::run(&resolved.path, options, std::sync::Arc::clone(&env));
+        let wait = mcp::approval_wait(approval_wait);
+        return mcp::run(&resolved.path, options, std::sync::Arc::clone(&env), wait);
     }
     if let Some(Commands::Logs { tail, clear }) = cli.command {
         return cli::handle_logs_command(tail, clear, &env);

@@ -1566,6 +1566,21 @@ pub fn handle_snippet_command(
     }
 }
 
+/// `purple mcp approve`: answers the calls that wait for a yes or no.
+pub fn handle_mcp_approve(env: &crate::runtime::env::Env) -> Result<()> {
+    let Some(dir) = env.paths().map(|p| p.mcp_approvals()) else {
+        anyhow::bail!(crate::messages::cli::MCP_APPROVE_NO_STATE_DIR);
+    };
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let clock = crate::mcp_approvals::unix_now;
+    let answered =
+        crate::mcp_approvals::review(&dir, &mut stdin.lock(), &mut stdout.lock(), &clock)
+            .context("Could not answer the waiting requests")?;
+    log::debug!("[purple] MCP approval review answered {answered} request(s)");
+    Ok(())
+}
+
 pub fn handle_logs_command(tail: bool, clear: bool, env: &crate::runtime::env::Env) -> Result<()> {
     let path = logging::log_path(env.paths()).context("Could not determine log path")?;
     if clear {

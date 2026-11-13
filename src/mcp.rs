@@ -1,15 +1,16 @@
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::mcp_approvals::{self, Waited};
 use crate::mcp_gate;
 use crate::mcp_policy::{self, DenyReason, Outcome, Policy, Stand};
 use crate::mcp_protocol::{self, Answer, Generation, LinePeer, MetaCheck, Peer, Session};
@@ -20,6 +21,15 @@ use crate::ssh_config::model::{SshConfigFile, is_host_pattern};
 /// Tools allowed when the server is started with `--read-only`.
 /// `run_command` and `container_action` are excluded.
 const READ_ONLY_TOOLS: &[&str] = &["list_hosts", "get_host", "list_containers", "inspect"];
+
+/// The longest a call waits for an answer in purple: five minutes, the
+/// same ceiling a command gets.
+pub const MAX_APPROVAL_WAIT_SECS: u64 = 300;
+
+/// The wait for `--approval-wait`, held to its ceiling.
+pub fn approval_wait(seconds: u64) -> Duration {
+    Duration::from_secs(seconds.min(MAX_APPROVAL_WAIT_SECS))
+}
 
 /// Runs one command on a host. Returns exit code, stdout and stderr.
 pub(crate) type Runner = fn(&str, &Path, &str, u64) -> Result<(i32, String, String), Value>;
@@ -73,6 +83,11 @@ pub struct McpContext {
     pub(crate) ask_key: Option<[u8; ASK_KEY_LEN]>,
     /// The states of the stateless questions that wait for an answer.
     open_questions: Mutex<HashSet<String>>,
+    /// Where requests wait for an answer outside the client. `None` when
+    /// the home directory is unknown.
+    pub(crate) approvals_dir: Option<PathBuf>,
+    /// How long a call waits for that answer.
+    pub(crate) approval_wait: Duration,
     /// Set when the call being answered handed a command to the runner.
     reached_host: AtomicBool,
 }
@@ -96,6 +111,7 @@ impl McpContext {
                 }
             });
         let policy_path = env.paths().map(|p| p.mcp_policy());
+        let approvals_dir = env.paths().map(|p| p.mcp_approvals());
         Self {
             config_path,
             options,
@@ -105,6 +121,8 @@ impl McpContext {
             runner: ssh_exec,
             ask_key: random_key(),
             open_questions: Mutex::new(HashSet::new()),
+            approvals_dir,
+            approval_wait: Duration::from_secs(mcp_approvals::DEFAULT_WAIT_SECS),
             reached_host: AtomicBool::new(false),
         }
     }
@@ -237,6 +255,8 @@ pub(crate) const DECISION_APPROVED: &str = "approved";
 pub(crate) const DECISION_DECLINED: &str = "declined";
 pub(crate) const DECISION_DENIED: &str = "denied";
 pub(crate) const DECISION_PAUSED: &str = "paused";
+/// A call that returned while its request for approval is open.
+pub(crate) const DECISION_WAITING: &str = "waiting";
 /// A host tool whose call ended before a command went to the host.
 pub(crate) const DECISION_REJECTED: &str = "rejected";
 /// Tools that answer from the SSH config alone.
@@ -997,21 +1017,51 @@ fn denial_text(
 }
 
 const REASON_DECLINED: &str = "declined";
+const REASON_WAITING: &str = "needs approval";
+const REASON_ABANDONED: &str = "client left";
+const REASON_APPROVED_IN_PURPLE: &str = "approved in purple";
+
+/// What a request for approval outside the client is about.
+struct ApprovalRequest<'a> {
+    tool: &'a str,
+    args: &'a Value,
+    host: &'a str,
+    verdict: &'a str,
+    stand: Stand,
+    tag: Option<&'a str>,
+    client: Option<&'a str>,
+}
+
+impl McpContext {
+    /// Opens a request for approval in purple and waits for its answer.
+    /// `None` when there is no place to keep the request.
+    fn wait_for_approval(
+        &self,
+        about: &ApprovalRequest<'_>,
+        peer: &mut dyn Peer,
+    ) -> Option<Waited> {
+        let dir = self.approvals_dir.as_deref()?;
+        let now = mcp_approvals::unix_now();
+        let mut request =
+            mcp_approvals::Request::open(about.tool, about.args, &self.config_path, now);
+        request.verdict = about.verdict.to_string();
+        request.stand = about.stand.as_str().to_string();
+        request.tag = about.tag.map(str::to_string);
+        request.client = about.client.map(str::to_string);
+        debug!(
+            "[purple] MCP call waits for approval in purple: tool={} alias={}",
+            about.tool, about.host
+        );
+        let mut abandoned = || peer.abandoned();
+        mcp_approvals::await_answer(dir, &request, self.approval_wait, &mut abandoned)
+    }
+}
 /// The name of the one input request purple sends.
 const ASK_REQUEST: &str = "confirm";
 
-fn text_arg<'a>(args: &'a Value, name: &str) -> &'a str {
-    args.get(name).and_then(Value::as_str).unwrap_or_default()
-}
-
-/// What the user is asked to approve, in one line.
+/// What the user is asked to approve, in one line that is safe to show.
 fn ask_subject(tool_name: &str, args: &Value) -> String {
-    if tool_name == "container_action" {
-        let action = text_arg(args, "action");
-        format!("{action} container {}", text_arg(args, "container_id"))
-    } else {
-        text_arg(args, "command").to_string()
-    }
+    mcp_approvals::printable(&mcp_approvals::subject_of(tool_name, args))
 }
 
 /// The answer a stateless retry carries, when its state matches this call.
@@ -1132,9 +1182,42 @@ fn handle_tools_call(
             v.severity,
             stand.as_str()
         );
-        match outcome {
-            Outcome::Run => {}
-            Outcome::Deny(reason) => {
+        // A client that cannot ask leaves the question to purple itself.
+        let waited = if outcome == Outcome::Deny(DenyReason::CannotAsk) {
+            let request = ApprovalRequest {
+                tool: tool_name,
+                args: &args,
+                host: alias,
+                verdict: &v.text,
+                stand,
+                tag: tag.as_deref(),
+                client: session.client_name.as_deref(),
+            };
+            ctx.wait_for_approval(&request, peer)
+        } else {
+            None
+        };
+        match (outcome, waited) {
+            (_, Some(Waited::Approved)) => {
+                entry.decision = DECISION_APPROVED;
+                entry.reason = Some(REASON_APPROVED_IN_PURPLE);
+                debug!("[purple] MCP call approved in purple: tool={tool_name} alias={alias}");
+            }
+            (_, Some(Waited::Declined)) => {
+                let text = messages::ai::declined(alias);
+                return finish_denied(ctx, entry, REASON_DECLINED, DECISION_DECLINED, &text);
+            }
+            (_, Some(Waited::Waiting)) => {
+                let text = messages::ai::waiting_for_approval(alias);
+                return finish_denied(ctx, entry, REASON_WAITING, DECISION_WAITING, &text);
+            }
+            // The answer stays unused, so nothing runs without a reader.
+            (_, Some(Waited::Abandoned)) => {
+                let text = messages::ai::waiting_for_approval(alias);
+                return finish_denied(ctx, entry, REASON_ABANDONED, DECISION_WAITING, &text);
+            }
+            (Outcome::Run, None) => {}
+            (Outcome::Deny(reason), None) => {
                 let decision = if reason == DenyReason::Paused {
                     DECISION_PAUSED
                 } else {
@@ -1143,12 +1226,13 @@ fn handle_tools_call(
                 let text = denial_text(reason, alias, &v.text, stand, tag.as_deref());
                 return finish_denied(ctx, entry, reason.as_str(), decision, &text);
             }
-            Outcome::Ask => {
+            (Outcome::Ask, None) => {
+                let shown_tag = tag.as_deref().map(mcp_approvals::printable);
                 let prompt = messages::ai::ask_prompt(
-                    alias,
+                    &mcp_approvals::printable(alias),
                     &ask_subject(tool_name, &args),
-                    &v.text,
-                    tag.as_deref(),
+                    &mcp_approvals::printable(&v.text),
+                    shown_tag.as_deref(),
                     stand.label(),
                 );
                 let answer = match ctx.ask_key.filter(|_| stateless) {
@@ -1507,20 +1591,23 @@ pub fn run(
     config_path: &Path,
     options: McpOptions,
     env: std::sync::Arc<crate::runtime::env::Env>,
+    approval_wait: Duration,
 ) -> anyhow::Result<()> {
     info!(
-        "[purple] MCP server starting (read_only={}, audit_log={})",
+        "[purple] MCP server starting (read_only={}, approval_wait={}s, audit_log={})",
         options.read_only,
+        approval_wait.as_secs(),
         options
             .audit_log_path
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "disabled".to_string())
     );
-    let ctx = McpContext::new(config_path.to_path_buf(), options, env);
+    let mut ctx = McpContext::new(config_path.to_path_buf(), options, env);
+    ctx.approval_wait = approval_wait;
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    let mut peer = LinePeer::new(stdin.lock(), stdout.lock());
+    let mut peer = LinePeer::new(std::io::BufReader::new(stdin), stdout.lock());
     serve(&ctx, &mut peer)
 }
 
@@ -1534,10 +1621,7 @@ fn is_stray_response(line: &str) -> bool {
 }
 
 /// Answer requests from `peer` until its input ends.
-pub(crate) fn serve<R: BufRead, W: Write>(
-    ctx: &McpContext,
-    peer: &mut LinePeer<R, W>,
-) -> anyhow::Result<()> {
+pub(crate) fn serve<W: Write>(ctx: &McpContext, peer: &mut LinePeer<W>) -> anyhow::Result<()> {
     let mut session = Session::default();
     while let Some(line) = peer.next_line() {
         let trimmed = line.trim();

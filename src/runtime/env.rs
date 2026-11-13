@@ -238,6 +238,11 @@ impl Paths {
         self.config_dir.join("mcp-policy.toml")
     }
 
+    /// `<state>/mcp-approvals`, the calls that wait for a yes or no.
+    pub fn mcp_approvals(&self) -> PathBuf {
+        self.state_dir.join("mcp-approvals")
+    }
+
     /// `<state>/mcp-audit.log`.
     pub fn mcp_audit_log(&self) -> PathBuf {
         self.state_dir.join("mcp-audit.log")
@@ -652,6 +657,10 @@ mod tests {
         assert_eq!(
             p.mcp_policy(),
             PathBuf::from("/home/u/.purple/mcp-policy.toml")
+        );
+        assert_eq!(
+            p.mcp_approvals(),
+            PathBuf::from("/home/u/.purple/mcp-approvals")
         );
         assert_eq!(p.ssh_dir(), PathBuf::from("/home/u/.ssh"));
         assert!(!p.is_split());

@@ -2446,3 +2446,299 @@ fn a_call_that_reaches_the_host_or_reads_the_config_is_logged_as_ran() {
     assert_eq!(entries[1]["outcome"], "error");
     assert_eq!(entries[2]["decision"], "ran");
 }
+
+// --- Approval in purple for a client that cannot ask ---
+
+/// A gated context that keeps requests for approval in its temp directory
+/// and does not hold a call.
+fn approving_ctx(policy: &str) -> (Gated, std::path::PathBuf) {
+    let (dir, mut ctx, log) = gated_ctx(policy);
+    let approvals = dir.path().join("mcp-approvals");
+    ctx.approvals_dir = Some(approvals.clone());
+    ctx.approval_wait = Duration::ZERO;
+    ((dir, ctx, log), approvals)
+}
+
+fn open_ids(approvals: &std::path::Path) -> Vec<String> {
+    let now = mcp_approvals::unix_now();
+    mcp_approvals::open_requests(approvals, now)
+        .into_iter()
+        .map(|r| r.id)
+        .collect()
+}
+
+#[test]
+fn a_client_that_cannot_ask_leaves_a_request_in_purple() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_CHANGE);
+    ctx.runner = never_runs;
+    let result = call(&ctx, "run_command", on_web1(RESTART));
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("purple has not run this on web-1"));
+    assert!(text_of(&result).contains("purple mcp approve"));
+
+    let now = mcp_approvals::unix_now();
+    let open = mcp_approvals::open_requests(&approvals, now);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].host(), "web-1");
+    assert_eq!(open[0].subject(), RESTART);
+    assert_eq!(open[0].config, "tests/fixtures/mcp_test_config");
+    assert_eq!(open[0].stand, "change");
+    assert_eq!(open[0].tag.as_deref(), Some("prod"));
+
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["decision"], "waiting");
+    assert_eq!(entry["outcome"], "denied");
+    assert_eq!(entry["reason"], "needs approval");
+}
+
+#[test]
+fn an_approval_in_purple_lets_the_same_call_run_once() {
+    let ((_dir, ctx, log), approvals) = approving_ctx("");
+    call(&ctx, "run_command", on_web1(RESTART));
+    let id = open_ids(&approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    assert!(mcp_approvals::answer(&approvals, &id, true, now).unwrap());
+
+    let ran = call(&ctx, "run_command", on_web1(RESTART));
+    assert!(text_of(&ran).contains("ran: systemctl restart nginx"));
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries[1]["decision"], "approved");
+    assert_eq!(entries[1]["outcome"], "allowed");
+    assert_eq!(entries[1]["reason"], "approved in purple");
+
+    let again = call(&ctx, "run_command", on_web1(RESTART));
+    assert!(text_of(&again).contains("purple has not run this on web-1"));
+}
+
+#[test]
+fn a_decline_in_purple_does_not_run_the_call() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    call(&ctx, "run_command", on_web1(RESTART));
+    let id = open_ids(&approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    mcp_approvals::answer(&approvals, &id, false, now).unwrap();
+    let result = call(&ctx, "run_command", on_web1(RESTART));
+    assert!(text_of(&result).contains("You declined it"));
+    assert_eq!(read_audit_entries(&log)[1]["decision"], "declined");
+}
+
+#[test]
+fn an_approval_does_not_cover_another_command() {
+    let ((_dir, mut ctx, _log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    call(&ctx, "run_command", on_web1(RESTART));
+    let id = open_ids(&approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    mcp_approvals::answer(&approvals, &id, true, now).unwrap();
+    let other = call(&ctx, "run_command", on_web1("systemctl stop nginx"));
+    assert!(text_of(&other).contains("purple has not run this on web-1"));
+}
+
+#[test]
+fn locked_paused_and_reading_calls_leave_no_request() {
+    for policy in [PROD_LOCKED, ALL_PAUSED] {
+        let ((_dir, mut ctx, _log), approvals) = approving_ctx(policy);
+        ctx.runner = never_runs;
+        call(&ctx, "run_command", on_web1(RESTART));
+        assert!(open_ids(&approvals).is_empty(), "{policy}");
+    }
+    let ((_dir, ctx, _log), approvals) = approving_ctx("");
+    call(&ctx, "run_command", on_web1("uptime"));
+    call(&ctx, "inspect", on_web1(RESTART));
+    assert!(open_ids(&approvals).is_empty());
+}
+
+#[test]
+fn a_client_that_can_ask_is_asked_and_leaves_no_request() {
+    let ((_dir, ctx, _log), approvals) = approving_ctx("");
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Accept,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    dispatch_in("tools/call", params, &ctx, &mut session, &mut peer);
+    assert_eq!(peer.asked.len(), 1);
+    assert!(open_ids(&approvals).is_empty());
+}
+
+#[test]
+fn a_container_action_waits_with_its_own_subject() {
+    let ((_dir, mut ctx, _log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    let args = serde_json::json!({
+        "alias": "web-1", "container_id": "abc", "action": "restart"
+    });
+    call(&ctx, "container_action", args);
+    let now = mcp_approvals::unix_now();
+    let open = mcp_approvals::open_requests(&approvals, now);
+    assert_eq!(open[0].subject(), "restart container abc");
+    assert_eq!(open[0].tool, "container_action");
+}
+
+#[test]
+fn the_approval_wait_is_held_to_its_ceiling() {
+    assert_eq!(approval_wait(0), Duration::ZERO);
+    assert_eq!(approval_wait(45), Duration::from_secs(45));
+    assert_eq!(
+        approval_wait(u64::MAX),
+        Duration::from_secs(MAX_APPROVAL_WAIT_SECS)
+    );
+}
+
+#[test]
+fn approving_without_a_state_directory_is_an_error() {
+    let env = crate::runtime::env::Env::empty();
+    let error = crate::cli::handle_mcp_approve(&env).unwrap_err();
+    assert!(error.to_string().contains("state directory"));
+}
+
+struct LeavingPeer;
+
+impl Peer for LeavingPeer {
+    fn ask(&mut self, _message: &str) -> Answer {
+        Answer::Cancel
+    }
+    fn abandoned(&mut self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn an_approval_is_not_spent_on_a_client_that_left() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    call(&ctx, "run_command", on_web1(RESTART));
+    let id = open_ids(&approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    mcp_approvals::answer(&approvals, &id, true, now).unwrap();
+
+    let params = Some(restart_params());
+    let mut session = Session::default();
+    let resp = dispatch_in("tools/call", params, &ctx, &mut session, &mut LeavingPeer);
+    assert!(text_of(&resp.result.unwrap()).contains("purple has not run this on web-1"));
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries[1]["decision"], "waiting");
+    assert_eq!(entries[1]["reason"], "client left");
+
+    // The approval is there for the call that comes back.
+    ctx.runner = fake_runner;
+    let ran = call(&ctx, "run_command", on_web1(RESTART));
+    assert!(text_of(&ran).contains("ran: systemctl restart nginx"));
+}
+
+#[test]
+fn a_held_call_runs_when_the_answer_comes_during_the_wait() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.approval_wait = Duration::from_secs(30);
+    let dir = approvals.clone();
+    let owner = std::thread::spawn(move || {
+        loop {
+            if let Some(id) = open_ids(&dir).pop() {
+                let now = mcp_approvals::unix_now();
+                return mcp_approvals::answer(&dir, &id, true, now).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let ran = call(&ctx, "run_command", on_web1(RESTART));
+    assert!(owner.join().unwrap());
+    assert!(text_of(&ran).contains("ran: systemctl restart nginx"));
+    assert_eq!(read_audit_entries(&log).len(), 1);
+}
+
+#[test]
+fn a_stateless_client_without_a_key_takes_the_route_through_purple() {
+    let ((_dir, mut ctx, _log), approvals) = approving_ctx("");
+    ctx.ask_key = None;
+    ctx.runner = never_runs;
+    let result = stateless_call(&ctx, serde_json::json!({}));
+    assert!(text_of(&result).contains("purple has not run this on web-1"));
+    assert_eq!(open_ids(&approvals).len(), 1);
+}
+
+#[test]
+fn a_command_in_a_question_is_shown_with_its_control_characters_spelled_out() {
+    let hidden = "rm -rf /srv\r\x1b[2Kuptime";
+    assert_eq!(
+        ask_subject("run_command", &on_web1(hidden)),
+        "rm -rf /srv\\r\\u{1b}[2Kuptime"
+    );
+}
+
+#[test]
+fn a_cancel_during_a_held_call_ends_the_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy_path = dir.path().join("mcp-policy.toml");
+    std::fs::write(&policy_path, "").unwrap();
+    let mut ctx = plain_ctx();
+    ctx.config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
+    ctx.policy_path = Some(policy_path);
+    ctx.runner = never_runs;
+    ctx.approvals_dir = Some(dir.path().join("mcp-approvals"));
+    ctx.approval_wait = Duration::from_secs(30);
+
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": restart_params()
+    });
+    let cancel = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": crate::mcp_protocol::CANCEL_NOTIFICATION,
+        "params": {"requestId": 2}
+    });
+    let input = format!("{call}\n{cancel}\n");
+    let mut out = Vec::new();
+    {
+        let reader = std::io::Cursor::new(input.into_bytes());
+        let mut peer = LinePeer::new(reader, &mut out);
+        serve(&ctx, &mut peer).unwrap();
+    }
+    let reply: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
+    assert!(text_of(&reply["result"]).contains("purple has not run this on web-1"));
+}
+
+#[test]
+fn a_question_to_the_client_carries_no_raw_control_characters() {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Decline,
+        asked: Vec::new(),
+    };
+    let command = "rm -rf /srv/da\u{1b}[8mta\u{202e} \u{2028}Verdict: reads only";
+    let params = serde_json::json!({"name": "run_command", "arguments": on_web1(command)});
+    dispatch_in("tools/call", Some(params), &ctx, &mut session, &mut peer);
+    let asked = &peer.asked[0];
+    assert!(!asked.contains('\u{1b}'), "{asked:?}");
+    assert!(!asked.contains('\u{202e}'), "{asked:?}");
+    assert!(!asked.contains('\u{2028}'), "{asked:?}");
+    assert_eq!(asked.matches("\nVerdict: ").count(), 1, "{asked:?}");
+}
+
+#[test]
+fn a_shell_pipe_that_ends_its_input_still_leaves_a_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy_path = dir.path().join("mcp-policy.toml");
+    std::fs::write(&policy_path, "").unwrap();
+    let approvals = dir.path().join("mcp-approvals");
+    let mut ctx = plain_ctx();
+    ctx.config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
+    ctx.policy_path = Some(policy_path);
+    ctx.runner = never_runs;
+    ctx.approvals_dir = Some(approvals.clone());
+    ctx.approval_wait = Duration::from_secs(30);
+
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": restart_params()
+    });
+    let mut out = Vec::new();
+    {
+        let reader = std::io::Cursor::new(format!("{call}\n").into_bytes());
+        let mut peer = LinePeer::new(reader, &mut out);
+        serve(&ctx, &mut peer).unwrap();
+    }
+    let reply: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
+    assert!(text_of(&reply["result"]).contains("purple mcp approve"));
+    assert_eq!(open_ids(&approvals).len(), 1);
+}

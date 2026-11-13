@@ -100,6 +100,14 @@ pub fn ask_prompt(
     )
 }
 
+pub fn waiting_for_approval(host: &str) -> String {
+    format!(
+        "purple has not run this on {host}. It waits for the user's approval. \
+         Ask the user to run `purple mcp approve` in a terminal, then call \
+         this tool again with the same arguments."
+    )
+}
+
 pub fn declined(host: &str) -> String {
     format!("purple did not run this on {host}. You declined it.")
 }

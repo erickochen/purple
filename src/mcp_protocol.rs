@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use log::debug;
 use serde_json::{Value, json};
@@ -137,6 +138,11 @@ pub(crate) enum Answer {
 /// The way the server puts a yes or no question to the client.
 pub(crate) trait Peer {
     fn ask(&mut self, message: &str) -> Answer;
+
+    /// True when the client gave up on the request being answered.
+    fn abandoned(&mut self) -> bool {
+        false
+    }
 }
 
 /// A peer that cannot be asked.
@@ -150,9 +156,11 @@ impl Peer for NoPeer {
     }
 }
 
-/// Newline-delimited JSON over a reader and a writer.
-pub(crate) struct LinePeer<R: BufRead, W: Write> {
-    reader: R,
+/// Newline-delimited JSON over a reader and a writer. A thread reads the
+/// lines, so the server can see what arrives while it waits on something
+/// else.
+pub(crate) struct LinePeer<W: Write> {
+    lines: Receiver<String>,
     writer: W,
     queued: VecDeque<String>,
     asked: u64,
@@ -160,14 +168,69 @@ pub(crate) struct LinePeer<R: BufRead, W: Write> {
     in_flight: Option<Value>,
 }
 
-impl<R: BufRead, W: Write> LinePeer<R, W> {
-    pub(crate) fn new(reader: R, writer: W) -> Self {
+/// Sends each line of `reader` until it ends or nobody listens.
+fn forward_lines(mut reader: impl BufRead, lines: &Sender<String>) {
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {
+                let line = line.trim_end_matches(['\n', '\r']).to_string();
+                if lines.send(line).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// What one incoming line means while the server waits on something.
+enum Arrival {
+    /// A request for the queue.
+    Request,
+    /// The client cancels the request being answered.
+    Cancel,
+    /// A response, with its id.
+    Response(Value),
+    /// A notification or a line that is not JSON.
+    Other,
+}
+
+impl<W: Write> LinePeer<W> {
+    pub(crate) fn new(reader: impl BufRead + Send + 'static, writer: W) -> Self {
+        let (sender, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || forward_lines(reader, &sender));
         Self {
-            reader,
+            lines,
             writer,
             queued: VecDeque::new(),
             asked: 0,
             in_flight: None,
+        }
+    }
+
+    /// Sorts one line that arrived during a wait. A request goes into the
+    /// queue, and so does a line that is not JSON, so the main loop answers
+    /// it the way it always does.
+    fn receive(&mut self, line: String) -> Arrival {
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            if !line.trim().is_empty() {
+                self.queued.push_back(line);
+            }
+            return Arrival::Other;
+        };
+        let Some(method) = value.get("method").and_then(Value::as_str) else {
+            return Arrival::Response(value);
+        };
+        if value.get("id").is_some() {
+            debug!("[purple] MCP request queued during a wait: {method}");
+            self.queued.push_back(line);
+            Arrival::Request
+        } else if self.cancels_in_flight(&value) {
+            Arrival::Cancel
+        } else {
+            debug!("[purple] MCP notification dropped during a wait: {method}");
+            Arrival::Other
         }
     }
 
@@ -193,11 +256,7 @@ impl<R: BufRead, W: Write> LinePeer<R, W> {
     }
 
     fn read_line(&mut self) -> Option<String> {
-        let mut line = String::new();
-        match self.reader.read_line(&mut line) {
-            Ok(0) | Err(_) => None,
-            Ok(_) => Some(line.trim_end_matches(['\n', '\r']).to_string()),
-        }
+        self.lines.recv().ok()
     }
 
     pub(crate) fn send(&mut self, json: &str) -> std::io::Result<()> {
@@ -211,7 +270,23 @@ impl<R: BufRead, W: Write> LinePeer<R, W> {
     }
 }
 
-impl<R: BufRead, W: Write> Peer for LinePeer<R, W> {
+impl<W: Write> Peer for LinePeer<W> {
+    /// True when the input ended or the client sent a cancel for the
+    /// request being answered. Reads what is there and returns at once.
+    fn abandoned(&mut self) -> bool {
+        loop {
+            match self.lines.try_recv() {
+                Ok(line) => {
+                    if matches!(self.receive(line), Arrival::Cancel) {
+                        return true;
+                    }
+                }
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => return true,
+            }
+        }
+    }
+
     /// Sends `elicitation/create` and waits for its response. Requests that
     /// arrive in between wait in the queue. A cancellation of the request
     /// being answered counts as cancel. Other notifications are dropped.
@@ -235,21 +310,14 @@ impl<R: BufRead, W: Write> Peer for LinePeer<R, W> {
             let Some(line) = self.read_line() else {
                 return Answer::Cancel;
             };
-            let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            if let Some(method) = value.get("method").and_then(Value::as_str) {
-                if value.get("id").is_some() {
-                    debug!("[purple] MCP request queued during a question: {method}");
-                    self.queued.push_back(line);
-                } else if self.cancels_in_flight(&value) {
+            let value = match self.receive(line) {
+                Arrival::Response(value) => value,
+                Arrival::Cancel => {
                     debug!("[purple] MCP question canceled by the client: id={id}");
                     return Answer::Cancel;
-                } else {
-                    debug!("[purple] MCP notification dropped during a question: {method}");
                 }
-                continue;
-            }
+                Arrival::Request | Arrival::Other => continue,
+            };
             if value.get("id").and_then(Value::as_str) != Some(id.as_str()) {
                 continue;
             }

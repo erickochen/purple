@@ -126,7 +126,7 @@ fn discover_result_has_the_required_fields() {
     assert_eq!(info["name"], "purple");
 }
 
-type TestPeer = LinePeer<std::io::Cursor<Vec<u8>>, Vec<u8>>;
+type TestPeer = LinePeer<Vec<u8>>;
 
 fn peer_over(input: &str) -> TestPeer {
     let reader = std::io::Cursor::new(input.as_bytes().to_vec());
@@ -245,4 +245,44 @@ fn ask_skips_noise_and_responses_with_another_id() {
     let input = format!("not json\n{other}\n{}\n", reply("decline"));
     let mut peer = peer_over(&input);
     assert_eq!(peer.ask("Run it?"), Answer::Decline);
+}
+
+#[test]
+fn a_line_that_is_not_json_waits_for_the_main_loop() {
+    let mut peer = peer_over(&format!("not json\n\n{}\n", reply("accept")));
+    assert_eq!(peer.ask("Run it?"), Answer::Accept);
+    assert_eq!(peer.next_line().as_deref(), Some("not json"));
+    assert_eq!(peer.next_line(), None);
+}
+
+/// Looks until the peer reports that the client is gone.
+fn wait_until_abandoned(peer: &mut TestPeer) {
+    while !peer.abandoned() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn abandoned_keeps_what_arrived_and_reports_the_end_of_input() {
+    let request = r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#;
+    let note = r#"{"jsonrpc":"2.0","method":"notifications/progress"}"#;
+    let mut peer = peer_over(&format!("{request}\nnot json\n{note}\n"));
+    wait_until_abandoned(&mut peer);
+    assert_eq!(peer.next_line().as_deref(), Some(request));
+    assert_eq!(peer.next_line().as_deref(), Some("not json"));
+    assert_eq!(peer.next_line(), None);
+}
+
+#[test]
+fn abandoned_reports_a_cancel_of_the_request_in_flight_before_the_input_ends() {
+    let later = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
+    let mut peer = peer_over(&format!("{}\n{later}\n", cancel_of(7)));
+    peer.set_in_flight(Some(json!(7)));
+    wait_until_abandoned(&mut peer);
+    assert_eq!(peer.next_line().as_deref(), Some(later));
+}
+
+#[test]
+fn a_peer_that_cannot_look_ahead_is_never_abandoned() {
+    assert!(!NoPeer.abandoned());
 }

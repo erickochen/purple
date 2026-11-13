@@ -257,10 +257,16 @@ fn mcp_subprocess_expands_literal_home_in_args() {
 }
 
 #[test]
-fn mcp_e2e_stateless_discover_then_denied_change() {
+fn mcp_e2e_stateless_discover_then_a_change_waits_for_approval() {
     let home = tempfile::tempdir().unwrap();
     let mut child = sandboxed(home.path())
-        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
+        .args([
+            "--config",
+            "tests/fixtures/mcp_test_config",
+            "mcp",
+            "--approval-wait",
+            "0",
+        ])
         .spawn()
         .expect("Failed to start purple mcp");
     let mut stdin = child.stdin.take().unwrap();
@@ -302,8 +308,8 @@ fn mcp_e2e_stateless_discover_then_denied_change() {
     );
     assert_eq!(resp["result"]["isError"], true);
     let text = resp["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("purple did not run this on web-1"));
-    assert!(text.contains("cannot ask"));
+    assert!(text.contains("purple has not run this on web-1"));
+    assert!(text.contains("purple mcp approve"));
 
     drop(stdin);
     child.wait().unwrap();
@@ -312,9 +318,39 @@ fn mcp_e2e_stateless_discover_then_denied_change() {
     let log = std::fs::read_to_string(audit).unwrap();
     let first = log.lines().next().unwrap();
     let entry: serde_json::Value = serde_json::from_str(first).unwrap();
-    assert_eq!(entry["decision"], "denied");
+    assert_eq!(entry["decision"], "waiting");
     assert_eq!(entry["client"], "e2e");
     assert_eq!(entry["args"]["command"], command);
+
+    // `purple mcp approve` shows the request and takes the answer.
+    let mut approve = sandboxed(home.path())
+        .args(["mcp", "approve"])
+        .spawn()
+        .expect("Failed to start purple mcp approve");
+    approve.stdin.take().unwrap().write_all(b"y\n").unwrap();
+    let output = approve.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let shown = String::from_utf8(output.stdout).unwrap();
+    assert!(shown.contains("e2e asks:"), "{shown}");
+    assert!(shown.contains("Run this on web-1?"), "{shown}");
+    assert!(shown.contains(command), "{shown}");
+    assert!(shown.contains("Approved."), "{shown}");
+
+    let approvals = home.path().join(".purple").join("mcp-approvals");
+    let files: Vec<_> = std::fs::read_dir(approvals).unwrap().flatten().collect();
+    assert_eq!(files.len(), 1);
+    let stored = std::fs::read_to_string(files[0].path()).unwrap();
+    let request: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(request["status"], "approved");
+
+    // With nothing open it says so.
+    let again = sandboxed(home.path())
+        .args(["mcp", "approve"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let shown = String::from_utf8(again.stdout).unwrap();
+    assert_eq!(shown.trim(), "No request waits for approval.");
 }
 
 #[test]
