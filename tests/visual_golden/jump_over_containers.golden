@@ -1,5 +1,5 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  purple       hosts      tunnels      containers      snippets      keys                         │
+│  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ 29 ──────────────────────────────────────────────────────────────────────────────────────────────╮
 │     NAME                IMAGE                                                            UPTIME  │
@@ -11,7 +11,7 @@
 │   ● redis │  │ █ Find anything                                                   │  │        2d  │
 │  ── aws-ba│  ╰───────────────────────────────────────────────────────────────────╯  │──────────  │
 │  ── bastio│                                                                         │──────────  │
-│   ● app-ba│   Actions   6 of 50                                                     │       12d  │
+│   ● app-ba│   Actions   6 of 56                                                     │       12d  │
 │   ○ certbo│   Containers: Refresh all hosts                                     R   │         -  │
 │   ● grafan│   Containers: Cycle sort                                            s   │        5d  │
 │   ● nginx-│   Containers: Toggle detail panel                                   v   │       12d  │

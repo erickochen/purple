@@ -490,13 +490,13 @@ pub const NO_TOKEN: &str =
 
 // ── MCP approval ────────────────────────────────────────────────
 
-pub const MCP_APPROVE_NONE: &str = "No request waits for approval.";
+pub const MCP_APPROVE_NONE: &str = "No call is waiting.";
 pub const MCP_APPROVE_PROMPT: &str = "Run it? [y/n] ";
 pub const MCP_APPROVE_APPROVED: &str = "Approved. It runs now, or as soon as the AI asks again.";
-pub const MCP_APPROVE_SKIPPED: &str = "Skipped. It does not run.";
-pub const MCP_APPROVE_GONE: &str = "This request is gone. Nothing changed.";
+pub const MCP_APPROVE_DECLINED: &str = "Declined. It does not run.";
+pub const MCP_APPROVE_GONE: &str = "This call is gone. Nothing changed.";
 pub const MCP_APPROVE_NO_STATE_DIR: &str =
-    "Could not determine the purple state directory, so there are no requests to show.";
+    "Could not determine the purple state directory, so there are no calls to show.";
 
 /// The line above one request. Names the client when it gave a name.
 pub fn mcp_approve_header(client: Option<&str>) -> String {

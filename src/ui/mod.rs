@@ -1,4 +1,6 @@
 pub(crate) mod activity_chart;
+mod ai_overlays;
+mod ai_overview;
 mod bulk_tag_editor;
 pub(crate) mod confirm_dialog;
 pub(crate) mod container_action_confirm;
@@ -129,6 +131,7 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
         }
         TopPage::Snippets => snippets_overview::render(frame, app, detail_progress),
         TopPage::Keys => keys_overview::render(frame, app, anim.spinner_tick),
+        TopPage::Ai => ai_overview::render(frame, app),
     }
     if let Some(s) = status {
         app.status_center.restore_status(Some(s));
@@ -186,6 +189,24 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
         }
         Screen::ThemePicker => {
             render_overlay_nodim(frame, app, anim, theme_picker::render);
+        }
+        Screen::AiLimitPicker => {
+            render_overlay(frame, app, anim, ai_overlays::render_limit_picker);
+        }
+        Screen::AiTagPicker => {
+            render_overlay(frame, app, anim, ai_overlays::render_tag_picker);
+        }
+        Screen::AiActivity => {
+            render_overlay(frame, app, anim, ai_overlays::render_activity);
+        }
+        Screen::AiActivityDetail => {
+            render_overlay(frame, app, anim, ai_overlays::render_detail);
+        }
+        Screen::AiApproval => {
+            render_overlay(frame, app, anim, ai_overlays::render_approval);
+        }
+        Screen::AiConnect => {
+            render_overlay(frame, app, anim, ai_overlays::render_connect);
         }
         Screen::Providers => {
             render_overlay(frame, app, anim, |frame, app| {

@@ -2136,7 +2136,7 @@ fn handshake_client_is_asked_and_accept_runs_the_command() {
     assert_eq!(asked.len(), 1);
     assert!(asked[0].contains("Run this on web-1?"));
     assert!(asked[0].contains(RESTART));
-    assert!(asked[0].contains("The default limit is set to Ask always"));
+    assert!(asked[0].contains("All other hosts are set to Ask always"));
     assert_eq!(entries[0]["decision"], "approved");
     assert_eq!(entries[0]["outcome"], "allowed");
     assert_eq!(entries[0]["client"], "Tester");
@@ -2706,14 +2706,14 @@ fn a_question_to_the_client_carries_no_raw_control_characters() {
         answer: Answer::Decline,
         asked: Vec::new(),
     };
-    let command = "rm -rf /srv/da\u{1b}[8mta\u{202e} \u{2028}Verdict: reads only";
+    let command = "rm -rf /srv/da\u{1b}[8mta\u{202e} \u{2028}Why purple asks: reads only";
     let params = serde_json::json!({"name": "run_command", "arguments": on_web1(command)});
     dispatch_in("tools/call", Some(params), &ctx, &mut session, &mut peer);
     let asked = &peer.asked[0];
     assert!(!asked.contains('\u{1b}'), "{asked:?}");
     assert!(!asked.contains('\u{202e}'), "{asked:?}");
     assert!(!asked.contains('\u{2028}'), "{asked:?}");
-    assert_eq!(asked.matches("\nVerdict: ").count(), 1, "{asked:?}");
+    assert_eq!(asked.matches("\nWhy purple asks: ").count(), 1, "{asked:?}");
 }
 
 #[test]

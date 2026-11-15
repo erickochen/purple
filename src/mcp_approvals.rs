@@ -143,9 +143,11 @@ fn rewrites_the_screen(c: char) -> bool {
                 | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{2069}'
                 | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
                 | '\u{feff}'
                 | '\u{fff9}'..='\u{fffb}'
                 | '\u{e0000}'..='\u{e007f}'
+                | '\u{e0100}'..='\u{e01ef}'
         )
 }
 
@@ -470,7 +472,7 @@ pub fn review(
             let done = if approve {
                 text::MCP_APPROVE_APPROVED
             } else {
-                text::MCP_APPROVE_SKIPPED
+                text::MCP_APPROVE_DECLINED
             };
             writeln!(out, "{done}\n")?;
         } else {

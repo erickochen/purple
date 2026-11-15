@@ -1,5 +1,5 @@
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│  purple       hosts      tunnels      containers      snippets      keys     │
+│  purple      hosts     tunnels     containers     snippets     keys     ai   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭ VAULT SSH ─ 4 active ────────────────────────────────────────────────────────╮
 │  gateway-vpn   ssh-client-signer/sign/infra  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  7h 0m   │
@@ -118,18 +118,21 @@
 (7,1) fg=White bg=Magenta mod=BOLD
 (8,1) fg=White bg=Magenta mod=BOLD
 (9,1) fg=White bg=Magenta mod=BOLD
+(15,1) fg=Reset bg=Reset mod=DIM
 (16,1) fg=Reset bg=Reset mod=DIM
 (17,1) fg=Reset bg=Reset mod=DIM
 (18,1) fg=Reset bg=Reset mod=DIM
 (19,1) fg=Reset bg=Reset mod=DIM
-(20,1) fg=Reset bg=Reset mod=DIM
+(25,1) fg=Reset bg=Reset mod=DIM
+(26,1) fg=Reset bg=Reset mod=DIM
 (27,1) fg=Reset bg=Reset mod=DIM
 (28,1) fg=Reset bg=Reset mod=DIM
 (29,1) fg=Reset bg=Reset mod=DIM
 (30,1) fg=Reset bg=Reset mod=DIM
 (31,1) fg=Reset bg=Reset mod=DIM
-(32,1) fg=Reset bg=Reset mod=DIM
-(33,1) fg=Reset bg=Reset mod=DIM
+(37,1) fg=Reset bg=Reset mod=DIM
+(38,1) fg=Reset bg=Reset mod=DIM
+(39,1) fg=Reset bg=Reset mod=DIM
 (40,1) fg=Reset bg=Reset mod=DIM
 (41,1) fg=Reset bg=Reset mod=DIM
 (42,1) fg=Reset bg=Reset mod=DIM
@@ -137,21 +140,20 @@
 (44,1) fg=Reset bg=Reset mod=DIM
 (45,1) fg=Reset bg=Reset mod=DIM
 (46,1) fg=Reset bg=Reset mod=DIM
-(47,1) fg=Reset bg=Reset mod=DIM
-(48,1) fg=Reset bg=Reset mod=DIM
-(49,1) fg=Reset bg=Reset mod=DIM
+(52,1) fg=Reset bg=Reset mod=DIM
+(53,1) fg=Reset bg=Reset mod=DIM
+(54,1) fg=Reset bg=Reset mod=DIM
+(55,1) fg=Reset bg=Reset mod=DIM
 (56,1) fg=Reset bg=Reset mod=DIM
 (57,1) fg=Reset bg=Reset mod=DIM
 (58,1) fg=Reset bg=Reset mod=DIM
 (59,1) fg=Reset bg=Reset mod=DIM
-(60,1) fg=Reset bg=Reset mod=DIM
-(61,1) fg=Reset bg=Reset mod=DIM
-(62,1) fg=Reset bg=Reset mod=DIM
-(63,1) fg=Reset bg=Reset mod=DIM
-(70,1) fg=Reset bg=Reset mod=BOLD|UNDERLINED
-(71,1) fg=Reset bg=Reset mod=BOLD|UNDERLINED
-(72,1) fg=Reset bg=Reset mod=BOLD|UNDERLINED
-(73,1) fg=Reset bg=Reset mod=BOLD|UNDERLINED
+(65,1) fg=Reset bg=Reset mod=BOLD|UNDERLINED
+(66,1) fg=Reset bg=Reset mod=BOLD|UNDERLINED
+(67,1) fg=Reset bg=Reset mod=BOLD|UNDERLINED
+(68,1) fg=Reset bg=Reset mod=BOLD|UNDERLINED
+(74,1) fg=Reset bg=Reset mod=DIM
+(75,1) fg=Reset bg=Reset mod=DIM
 (79,1) fg=Reset bg=Reset mod=DIM
 (0,2) fg=Reset bg=Reset mod=DIM
 (1,2) fg=Reset bg=Reset mod=DIM

@@ -160,6 +160,7 @@ pub enum JumpActionTarget {
     Tunnels,
     Containers,
     Keys,
+    Ai,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -347,6 +348,7 @@ pub enum JumpMode {
     Containers,
     Snippets,
     Keys,
+    Ai,
 }
 
 /// On the empty-query state we show only the top-N actions to keep the
@@ -682,6 +684,7 @@ impl JumpState {
             // Snippet run-actions dispatch to the host list (target=Hosts), so
             // they bias by label category instead of by dispatch target.
             JumpMode::Snippets => None,
+            JumpMode::Ai => Some(JumpActionTarget::Ai),
         };
         let actions = match self.mode {
             JumpMode::Snippets => round_robin_actions_with_category_bias(

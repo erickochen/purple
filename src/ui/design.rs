@@ -231,6 +231,22 @@ pub fn container_state_style(
     }
 }
 
+/// Glyph and style for one decision of the MCP audit log. The single source
+/// for the activity panel, the activity overlay and its detail. A decision
+/// always reads from its glyph and its word, never from color alone.
+pub fn ai_decision_style(decision: &str) -> (&'static str, ratatui::style::Style) {
+    match decision {
+        "ran" | "approved" => (ICON_SUCCESS, theme::success()),
+        // Refused by a limit. The user is not blocked, so it is no error.
+        "denied" => (ICON_WARNING, theme::warning()),
+        // Waits for the user's answer.
+        "waiting" => (ICON_PAUSED, theme::warning()),
+        "paused" => (ICON_PAUSED, theme::muted()),
+        "declined" | "rejected" => (ICON_STOPPED, theme::muted()),
+        _ => (ICON_PENDING, theme::muted()),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // List rendering tokens
 // ---------------------------------------------------------------------------
@@ -1902,6 +1918,31 @@ mod tests {
         assert_eq!(icon, ICON_PAUSED);
         let (icon, _) = container_state_style("restarting", None, "", None, 0);
         assert_eq!(icon, ICON_PAUSED);
+    }
+
+    #[test]
+    fn every_ai_decision_has_its_glyph() {
+        let glyph = |decision: &str| ai_decision_style(decision).0;
+        assert_eq!(glyph("ran"), ICON_SUCCESS);
+        assert_eq!(glyph("approved"), ICON_SUCCESS);
+        assert_eq!(glyph("denied"), ICON_WARNING);
+        assert_eq!(glyph("waiting"), ICON_PAUSED);
+        assert_eq!(glyph("paused"), ICON_PAUSED);
+        assert_eq!(glyph("declined"), ICON_STOPPED);
+        assert_eq!(glyph("rejected"), ICON_STOPPED);
+        assert_eq!(glyph("something new"), ICON_PENDING);
+        // The server's own words, so a renamed decision fails here.
+        for decision in [
+            crate::mcp::DECISION_RAN,
+            crate::mcp::DECISION_APPROVED,
+            crate::mcp::DECISION_DECLINED,
+            crate::mcp::DECISION_DENIED,
+            crate::mcp::DECISION_PAUSED,
+            crate::mcp::DECISION_WAITING,
+            crate::mcp::DECISION_REJECTED,
+        ] {
+            assert_ne!(glyph(decision), ICON_PENDING, "{decision}");
+        }
     }
 
     #[test]

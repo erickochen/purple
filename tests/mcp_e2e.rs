@@ -350,7 +350,7 @@ fn mcp_e2e_stateless_discover_then_a_change_waits_for_approval() {
         .output()
         .unwrap();
     let shown = String::from_utf8(again.stdout).unwrap();
-    assert_eq!(shown.trim(), "No request waits for approval.");
+    assert_eq!(shown.trim(), "No call is waiting.");
 }
 
 #[test]

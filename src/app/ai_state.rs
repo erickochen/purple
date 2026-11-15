@@ -1,0 +1,1050 @@
+//! State of the AI tab: the limits the MCP server applies plus the list
+//! cursor. The policy file is the source of truth. This is its copy in memory.
+
+use std::time::{Duration, Instant, SystemTime};
+
+use ratatui::widgets::ListState;
+
+use crate::app::{App, ViewMode};
+use crate::mcp_approvals::{self, Request};
+use crate::mcp_feed::{self, Feed, FeedRow};
+use crate::mcp_install::{ClientId, ClientState, Connected, InstallReport, NoStateDir};
+use crate::mcp_policy::{self, Limit, Policy};
+use crate::runtime::env::Paths;
+
+/// One row of the limits list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitRow {
+    /// The tag. `None` is the row every other host falls under.
+    pub tag: Option<String>,
+    /// How many hosts this row decides for.
+    pub hosts: usize,
+    pub limit: Limit,
+}
+
+pub struct AiState {
+    pub(in crate::app) policy: Policy,
+    /// The policy file exists but could not be used. Every host is read only.
+    pub(in crate::app) unreadable: bool,
+    pub(in crate::app) list_state: ListState,
+    pub(in crate::app) view_mode: ViewMode,
+    /// The newest calls from the audit log.
+    pub(in crate::app) feed: Feed,
+    /// The modification time of the audit log when `feed` was read.
+    pub(in crate::app) feed_mtime: Option<SystemTime>,
+    /// When the audit log was last looked at.
+    pub(in crate::app) feed_checked: Option<Instant>,
+    /// Cursor of whichever picker of the tab is open.
+    pub(in crate::app) picker_state: ListState,
+    /// The row the limit picker is open for. `None` is the default row.
+    pub(in crate::app) picker_tag: Option<String>,
+    /// The tags the tag picker offers.
+    pub(in crate::app) tag_choices: Vec<String>,
+    /// The tag whose removal waits for a yes or no.
+    pub(in crate::app) pending_remove: Option<String>,
+    /// Cursor of the activity overlay.
+    pub(in crate::app) activity_state: ListState,
+    /// The row the activity overlay is open for. `None` is the default row.
+    pub(in crate::app) activity_tag: Option<String>,
+    /// The search typed in the activity overlay. `None` when it is closed.
+    pub(in crate::app) activity_query: Option<String>,
+    /// The call the activity detail shows.
+    pub(in crate::app) detail: Option<FeedRow>,
+    /// The calls that wait for a yes or no, oldest first.
+    pub(in crate::app) requests: Vec<Request>,
+    /// When the approvals directory was last looked at.
+    pub(in crate::app) requests_checked: Option<Instant>,
+    /// The ids of the requests a toast was raised for.
+    pub(in crate::app) announced: Vec<String>,
+    /// The id of the request the approval dialog shows.
+    pub(in crate::app) approval_id: Option<String>,
+    /// The request the dialog last drew, and whether all of it fit.
+    pub(in crate::app) approval_drawn: Option<(String, bool)>,
+    /// The modification time of the policy file as last read or written.
+    pub(in crate::app) policy_mtime: Option<SystemTime>,
+    /// Where each client stands. `None` until the first check came back.
+    pub(in crate::app) clients: Option<Vec<ClientState>>,
+    /// A client check is queued or running.
+    pub(in crate::app) clients_requested: bool,
+    /// Work for a worker thread that the event loop picks up, in the order
+    /// it was asked for.
+    pub(in crate::app) pending_work: std::collections::VecDeque<AiWork>,
+    /// The rows checked in the connect overlay.
+    pub(in crate::app) connect_checked: Vec<ClientId>,
+    /// What the last connect run did, shown under the client rows.
+    pub(in crate::app) connect_outcome: Vec<ConnectLine>,
+}
+
+/// One line of what a connect run did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectLine {
+    /// A client was connected.
+    Done(String),
+    /// What the user has to do for the client above it.
+    Note(String),
+    /// A client could not be connected.
+    Failed(String),
+}
+
+/// Slow work the AI tab hands to a worker thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiWork {
+    /// Ask every client whether purple is connected.
+    CheckClients,
+    /// Connect these clients.
+    Connect(Vec<ClientId>),
+}
+
+/// How often purple looks for calls that wait for an answer.
+const REQUEST_POLL: Duration = Duration::from_millis(500);
+
+/// How often the tab looks whether the audit log changed.
+const FEED_POLL: Duration = Duration::from_secs(1);
+
+impl Default for AiState {
+    fn default() -> Self {
+        let mut list_state = ListState::default();
+        list_state.select(Some(0));
+        Self {
+            policy: Policy::default(),
+            unreadable: false,
+            list_state,
+            view_mode: ViewMode::Detailed,
+            feed: Feed::default(),
+            feed_mtime: None,
+            feed_checked: None,
+            picker_state: ListState::default(),
+            picker_tag: None,
+            tag_choices: Vec::new(),
+            pending_remove: None,
+            activity_state: ListState::default(),
+            activity_tag: None,
+            activity_query: None,
+            detail: None,
+            requests: Vec::new(),
+            requests_checked: None,
+            announced: Vec::new(),
+            approval_id: None,
+            approval_drawn: None,
+            policy_mtime: None,
+            clients: None,
+            clients_requested: false,
+            pending_work: std::collections::VecDeque::new(),
+            connect_checked: Vec::new(),
+            connect_outcome: Vec::new(),
+        }
+    }
+}
+
+impl AiState {
+    /// Reads the policy file. Demo mode and a missing home start from the
+    /// default policy and read nothing.
+    pub fn load(paths: Option<&Paths>) -> Self {
+        let mut state = Self::default();
+        if crate::demo_flag::is_demo() {
+            return state;
+        }
+        if let Some(paths) = paths {
+            let file = paths.mcp_policy();
+            state.policy_mtime = crate::app::reload_state::get_mtime(&file);
+            let loaded = mcp_policy::load(&file);
+            state.policy = loaded.policy;
+            state.unreadable = loaded.unreadable;
+        }
+        state
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    pub fn policy_mut(&mut self) -> &mut Policy {
+        &mut self.policy
+    }
+
+    pub fn unreadable(&self) -> bool {
+        self.unreadable
+    }
+
+    pub fn list_state(&self) -> &ListState {
+        &self.list_state
+    }
+
+    pub fn list_state_mut(&mut self) -> &mut ListState {
+        &mut self.list_state
+    }
+
+    pub fn view_mode(&self) -> ViewMode {
+        self.view_mode
+    }
+
+    pub fn feed(&self) -> &Feed {
+        &self.feed
+    }
+
+    pub fn picker_state(&self) -> &ListState {
+        &self.picker_state
+    }
+
+    pub fn picker_state_mut(&mut self) -> &mut ListState {
+        &mut self.picker_state
+    }
+
+    /// The row the limit picker is open for. `None` is the default row.
+    pub fn picker_tag(&self) -> Option<&str> {
+        self.picker_tag.as_deref()
+    }
+
+    pub fn tag_choices(&self) -> &[String] {
+        &self.tag_choices
+    }
+
+    pub fn pending_remove(&self) -> Option<&str> {
+        self.pending_remove.as_deref()
+    }
+
+    pub fn activity_state(&self) -> &ListState {
+        &self.activity_state
+    }
+
+    pub fn activity_state_mut(&mut self) -> &mut ListState {
+        &mut self.activity_state
+    }
+
+    /// The row the activity overlay is open for. `None` is the default row.
+    pub fn activity_tag(&self) -> Option<&str> {
+        self.activity_tag.as_deref()
+    }
+
+    pub fn activity_query(&self) -> Option<&str> {
+        self.activity_query.as_deref()
+    }
+
+    pub fn set_activity_query(&mut self, query: Option<String>) {
+        self.activity_query = query;
+    }
+
+    /// The call the activity detail shows.
+    pub fn detail(&self) -> Option<&FeedRow> {
+        self.detail.as_ref()
+    }
+
+    /// The calls that wait for a yes or no, oldest first.
+    pub fn requests(&self) -> &[Request] {
+        &self.requests
+    }
+
+    /// Where each client stands. `None` until the first check came back.
+    pub fn clients(&self) -> Option<&[ClientState]> {
+        self.clients.as_deref()
+    }
+
+    /// Replaces what is known about the clients. Demo mode and tests seed it
+    /// this way.
+    pub fn set_clients(&mut self, clients: Vec<ClientState>) {
+        self.clients = Some(clients);
+        self.clients_requested = false;
+    }
+
+    /// The clients purple is connected to, in table order.
+    pub fn connected_clients(&self) -> Vec<ClientId> {
+        self.clients()
+            .unwrap_or_default()
+            .iter()
+            .filter(|state| matches!(state.connected, Connected::Yes | Connected::StalePath))
+            .map(|state| state.id)
+            .collect()
+    }
+
+    /// The rows checked in the connect overlay.
+    pub fn connect_checked(&self) -> &[ClientId] {
+        &self.connect_checked
+    }
+
+    /// What the last connect run did.
+    pub fn connect_outcome(&self) -> &[ConnectLine] {
+        &self.connect_outcome
+    }
+
+    /// Replaces the outcome of the last connect run. Tests seed it this way.
+    pub fn set_connect_outcome(&mut self, outcome: Vec<ConnectLine>) {
+        self.connect_outcome = outcome;
+    }
+
+    /// Hands the queued work to the caller, which starts it.
+    pub fn take_pending_work(&mut self) -> Option<AiWork> {
+        self.pending_work.pop_front()
+    }
+
+    /// Replaces the waiting calls. Tests seed them this way.
+    pub fn set_requests(&mut self, requests: Vec<Request>) {
+        self.requests = requests;
+    }
+
+    /// The request the approval dialog shows, with its place among the
+    /// waiting ones counted from 1.
+    pub fn approval(&self) -> Option<(usize, &Request)> {
+        let id = self.approval_id.as_deref()?;
+        self.requests
+            .iter()
+            .enumerate()
+            .find(|(_, request)| request.id == id)
+            .map(|(index, request)| (index + 1, request))
+    }
+
+    /// Replaces the feed. Demo mode and tests seed it this way.
+    pub fn set_feed(&mut self, feed: Feed) {
+        self.feed = feed;
+    }
+
+    pub fn toggle_view_mode(&mut self) {
+        self.view_mode = match self.view_mode {
+            ViewMode::Detailed => ViewMode::Compact,
+            ViewMode::Compact => ViewMode::Detailed,
+        };
+    }
+}
+
+/// The rows of the limits list: the default row first, then one row per tag
+/// that has an entry. `host_tags` holds the tags of each host.
+pub fn limit_rows(policy: &Policy, host_tags: &[Vec<String>]) -> Vec<LimitRow> {
+    let undecided = host_tags
+        .iter()
+        .filter(|tags| policy.limit_for(tags).1.is_none())
+        .count();
+    let mut rows = vec![LimitRow {
+        tag: None,
+        hosts: undecided,
+        limit: policy.default,
+    }];
+    for (tag, limit) in &policy.tags {
+        rows.push(LimitRow {
+            tag: Some(tag.clone()),
+            hosts: host_tags.iter().filter(|tags| tags.contains(tag)).count(),
+            limit: *limit,
+        });
+    }
+    rows
+}
+
+impl App {
+    /// The user tags plus the provider tags of every host: the set the MCP
+    /// server matches a limit on.
+    pub fn ai_host_tags(&self) -> Vec<Vec<String>> {
+        self.hosts_state
+            .list()
+            .iter()
+            .map(|host| {
+                let mut tags = host.tags.clone();
+                tags.extend(host.provider_tags.iter().cloned());
+                tags
+            })
+            .collect()
+    }
+
+    /// What an AI client may do on one host, for the detail panel of the
+    /// Hosts page: the limit plus the tag that set it. `None` while the
+    /// policy is the untouched default, so a user who set no limit sees no
+    /// line.
+    pub fn ai_limit_line(&self, host: &crate::ssh_config::model::HostEntry) -> Option<String> {
+        let policy = self.ai.policy();
+        if *policy == Policy::default() && !self.ai.unreadable {
+            return None;
+        }
+        let mut tags = host.tags.clone();
+        tags.extend(host.provider_tags.iter().cloned());
+        let (limit, tag) = policy.limit_for(&tags);
+        Some(match tag {
+            _ if policy.paused => crate::messages::ai::host_limit_paused(limit.label()),
+            Some(tag) => crate::messages::ai::host_limit_by_tag(limit.label(), &tag),
+            None => limit.label().to_string(),
+        })
+    }
+
+    /// Flips whether commands are written to the audit log, and saves.
+    pub fn ai_toggle_log_commands(&mut self) {
+        if self.ai_change_policy(|policy| policy.log_commands = !policy.log_commands) {
+            let log_commands = self.ai.policy.log_commands;
+            log::debug!("[purple] MCP policy: log_commands={log_commands}");
+            self.notify(if log_commands {
+                crate::messages::ai::COMMANDS_SHOWN
+            } else {
+                crate::messages::ai::COMMANDS_HIDDEN
+            });
+        }
+    }
+
+    /// The limits list as shown. A search narrows it to the matching tag rows.
+    pub fn ai_limit_rows(&self) -> Vec<LimitRow> {
+        let rows = limit_rows(self.ai.policy(), &self.ai_host_tags());
+        let Some(query) = self.search.query().filter(|query| !query.is_empty()) else {
+            return rows;
+        };
+        let needle = query.to_lowercase();
+        rows.into_iter()
+            .filter(|row| {
+                row.tag
+                    .as_ref()
+                    .is_some_and(|tag| tag.to_lowercase().contains(&needle))
+            })
+            .collect()
+    }
+
+    /// Rereads the audit log when it changed since the last look. Called on
+    /// every tick and cheap between polls. Demo mode reads nothing.
+    pub fn ai_refresh_feed(&mut self) {
+        if self.demo_mode {
+            return;
+        }
+        if self
+            .ai
+            .feed_checked
+            .is_some_and(|at| at.elapsed() < FEED_POLL)
+        {
+            return;
+        }
+        self.ai.feed_checked = Some(Instant::now());
+        // The same rhythm keeps the limits in step with the file.
+        self.ai_reload_policy_if_changed();
+        let Some(path) = self.env().paths().map(|paths| paths.mcp_audit_log()) else {
+            return;
+        };
+        let mtime = crate::app::reload_state::get_mtime(&path);
+        if mtime == self.ai.feed_mtime {
+            return;
+        }
+        self.ai.feed_mtime = mtime;
+        self.ai.feed = mcp_feed::read_tail(
+            &path,
+            mcp_feed::AI_FEED_TAIL_BYTES,
+            mcp_feed::AI_FEED_MAX_ROWS,
+        );
+        log::debug!("[purple] MCP feed: {} calls read", self.ai.feed.rows.len());
+    }
+
+    /// The calls a row of the limits list stands for: all of them for the
+    /// default row, the ones on hosts carrying the tag for a tag row.
+    pub fn ai_feed_for(&self, row: &LimitRow) -> Vec<&FeedRow> {
+        let Some(tag) = &row.tag else {
+            return self.ai.feed.rows.iter().collect();
+        };
+        let tagged: std::collections::HashSet<&str> = self
+            .hosts_state
+            .list()
+            .iter()
+            .filter(|host| host.tags.contains(tag) || host.provider_tags.contains(tag))
+            .map(|host| host.alias.as_str())
+            .collect();
+        self.ai
+            .feed
+            .rows
+            .iter()
+            .filter(|call| {
+                call.host
+                    .as_deref()
+                    .is_some_and(|host| tagged.contains(host))
+            })
+            .collect()
+    }
+
+    /// Looks for calls that wait for a yes or no. Called on every tick of
+    /// every page. Cheap between polls. Demo mode reads nothing.
+    ///
+    /// A new request raises one sticky toast and shows in the tab bar count.
+    /// It never opens the dialog: the user does that with a key of their own.
+    pub fn ai_poll_requests(&mut self) {
+        if self.demo_mode {
+            return;
+        }
+        if self
+            .ai
+            .requests_checked
+            .is_some_and(|at| at.elapsed() < REQUEST_POLL)
+        {
+            return;
+        }
+        self.ai.requests_checked = Some(Instant::now());
+        let Some(dir) = self.env().paths().map(|paths| paths.mcp_approvals()) else {
+            return;
+        };
+        let open = mcp_approvals::open_requests(&dir, mcp_approvals::unix_now());
+        self.ai_take_requests(open);
+    }
+
+    /// Takes the waiting calls as they stand now: announces the new ones and
+    /// keeps the dialog on a request that is still there.
+    pub fn ai_take_requests(&mut self, open: Vec<Request>) {
+        // The oldest new call is named: with nothing else waiting it is the
+        // one W opens.
+        let fresh = open
+            .iter()
+            .find(|request| !self.ai.announced.contains(&request.id))
+            .map(|request| {
+                let client = request.client.as_deref().map(mcp_approvals::printable);
+                crate::messages::ai::approval_waiting(
+                    client.as_deref(),
+                    &mcp_approvals::printable(request.host()),
+                )
+            });
+        if open.len() != self.ai.requests.len() {
+            log::debug!("[purple] MCP approvals: {} waiting", open.len());
+        }
+        self.ai.announced = open.iter().map(|request| request.id.clone()).collect();
+        self.ai.requests = open;
+        if self.ai.requests.is_empty() {
+            // Nothing waits. The invitation to answer goes too.
+            self.ai_drop_waiting_toast();
+        }
+        if let Some(text) = fresh {
+            self.status_center.push_toast(crate::app::StatusMessage {
+                text,
+                class: crate::app::MessageClass::Warning,
+                tick_count: 0,
+                sticky: true,
+                created_at: Instant::now(),
+            });
+        }
+        // The request in the open dialog went away. The dialog closes. It
+        // never swaps to another request under the user's fingers.
+        if matches!(self.screen, crate::app::Screen::AiApproval) && self.ai.approval().is_none() {
+            self.ai_close_approval();
+            self.notify_warning(crate::messages::cli::MCP_APPROVE_GONE);
+        }
+    }
+
+    /// Opens the approval dialog on the oldest waiting call. With nothing
+    /// waiting it says so and opens nothing.
+    pub fn ai_open_approval(&mut self) {
+        let Some(first) = self.ai.requests.first() else {
+            self.notify(crate::messages::cli::MCP_APPROVE_NONE);
+            return;
+        };
+        self.ai.approval_id = Some(first.id.clone());
+        self.ai.approval_drawn = None;
+        // The toast did its work once the dialog is open.
+        self.ai_drop_waiting_toast();
+        self.set_screen(crate::app::Screen::AiApproval);
+    }
+
+    /// Records that the dialog drew a request, and whether all of it fit on
+    /// the screen. An answer counts only for a request that was drawn.
+    pub fn ai_note_approval_drawn(&mut self, id: &str, in_full: bool) {
+        self.ai.approval_drawn = Some((id.to_string(), in_full));
+    }
+
+    /// Whether the request the dialog shows was on screen, and in full.
+    /// `None` until it was drawn.
+    pub fn ai_approval_in_full(&self) -> Option<bool> {
+        let id = self.ai.approval_id.as_deref()?;
+        match &self.ai.approval_drawn {
+            Some((drawn, in_full)) if drawn == id => Some(*in_full),
+            _ => None,
+        }
+    }
+
+    /// Takes away the toast that says a call waits.
+    fn ai_drop_waiting_toast(&mut self) {
+        let ask = crate::messages::ai::APPROVAL_KEY_HINT;
+        self.status_center
+            .drop_toasts_where(|toast| toast.text.starts_with(ask));
+    }
+
+    /// Closes the approval dialog and leaves its request waiting.
+    pub fn ai_close_approval(&mut self) {
+        self.ai.approval_id = None;
+        self.ai.approval_drawn = None;
+        self.set_screen(crate::app::Screen::HostList);
+    }
+
+    /// Writes a yes or no into the request the dialog shows, then closes the
+    /// dialog. The next call that waits needs its own key press, so one
+    /// answer never lands on a request that was not read.
+    ///
+    /// Nothing is written for a request that was not drawn yet. A yes also
+    /// needs the whole request on screen.
+    pub fn ai_answer_approval(&mut self, approve: bool) {
+        let Some(id) = self.ai.approval_id.clone() else {
+            return;
+        };
+        match self.ai_approval_in_full() {
+            None => return,
+            Some(false) if approve => {
+                self.notify_warning(crate::messages::ai::APPROVAL_TOO_LONG_TOAST);
+                return;
+            }
+            Some(_) => {}
+        }
+        let Some(dir) = self.env().paths().map(|paths| paths.mcp_approvals()) else {
+            return;
+        };
+        let answered = mcp_approvals::answer(&dir, &id, approve, mcp_approvals::unix_now());
+        if let Err(e) = &answered {
+            log::warn!("[config] MCP approval not written: {id}: {e}");
+            self.notify_error(crate::messages::ai::approval_not_saved(&e.to_string()));
+            return;
+        }
+        self.ai.requests.retain(|request| request.id != id);
+        self.ai_close_approval();
+        let left = self.ai.requests.len();
+        match answered {
+            Ok(true) => {
+                log::debug!("[purple] MCP approval answered: {id} approve={approve}");
+                let said = if approve {
+                    crate::messages::cli::MCP_APPROVE_APPROVED
+                } else {
+                    crate::messages::cli::MCP_APPROVE_DECLINED
+                };
+                self.notify(crate::messages::ai::approval_answered(said, left));
+            }
+            _ => self.notify_warning(crate::messages::cli::MCP_APPROVE_GONE),
+        }
+    }
+
+    /// Queues a check of every client, unless one is under way. Demo mode
+    /// asks no client.
+    pub fn ai_request_client_check(&mut self) {
+        if self.demo_mode || self.ai.clients_requested {
+            return;
+        }
+        self.ai.clients_requested = true;
+        self.ai.pending_work.push_back(AiWork::CheckClients);
+    }
+
+    /// Queued work could not start. Puts the state back so the work can be
+    /// asked for again, and says so for a connect run.
+    pub fn ai_work_failed(&mut self, work: &AiWork, error: &str) {
+        log::warn!("[purple] MCP client work could not start: {error}");
+        self.ai.clients_requested = false;
+        if matches!(work, AiWork::Connect(_)) {
+            // Ends the progress line.
+            self.notify_error(crate::messages::ai::connect_not_started(error));
+        } else if self.ai.clients.is_none() {
+            // Nothing is known, which reads as no client here. The tick does
+            // not ask again by itself. Opening connect does.
+            self.ai.clients = Some(Vec::new());
+        }
+    }
+
+    /// Opens the connect overlay with nothing checked and no old outcome.
+    pub fn ai_open_connect(&mut self) {
+        self.ai.connect_checked.clear();
+        self.ai.connect_outcome.clear();
+        self.ai.picker_state.select(Some(0));
+        // The rows show where each client stands now.
+        self.ai_request_client_check();
+        self.set_screen(crate::app::Screen::AiConnect);
+    }
+
+    fn ai_client_is_found(&self, id: ClientId) -> bool {
+        self.ai
+            .clients()
+            .unwrap_or_default()
+            .iter()
+            .any(|state| state.id == id && state.found)
+    }
+
+    /// Checks or unchecks the row under the cursor of the connect overlay. A
+    /// client that is not on this machine cannot be checked.
+    pub fn ai_toggle_connect_row(&mut self) {
+        let Some(id) = self
+            .ai
+            .picker_state
+            .selected()
+            .and_then(|index| ClientId::ALL.get(index).copied())
+        else {
+            return;
+        };
+        if let Some(at) = self.ai.connect_checked.iter().position(|c| *c == id) {
+            self.ai.connect_checked.remove(at);
+        } else if self.ai_client_is_found(id) {
+            self.ai.connect_checked.push(id);
+        } else {
+            self.notify_warning(crate::messages::cli::mcp_client_missing(id.label()));
+        }
+    }
+
+    /// Checks every client that is on this machine.
+    pub fn ai_check_all_found(&mut self) {
+        self.ai.connect_checked = ClientId::ALL
+            .into_iter()
+            .filter(|id| self.ai_client_is_found(*id))
+            .collect();
+    }
+
+    /// Queues the checked clients for connecting and closes the overlay.
+    pub fn ai_apply_connect(&mut self) {
+        if self.ai.connect_checked.is_empty() {
+            self.notify_warning(crate::messages::ai::CONNECT_NONE_CHECKED);
+            return;
+        }
+        if self.demo_mode {
+            self.notify_warning(crate::messages::ai::DEMO_CONNECT_DISABLED);
+            return;
+        }
+        // In table order, whatever order they were checked in.
+        let ids: Vec<ClientId> = ClientId::ALL
+            .into_iter()
+            .filter(|id| self.ai.connect_checked.contains(id))
+            .collect();
+        log::debug!("[purple] MCP connect queued: {} client(s)", ids.len());
+        self.ai.pending_work.push_back(AiWork::Connect(ids));
+        self.ai.connect_checked.clear();
+        self.set_screen(crate::app::Screen::HostList);
+        self.notify_progress(crate::messages::ai::CONNECTING);
+    }
+
+    /// Takes what a connect run did and shows it in the connect overlay: one
+    /// line per client, each note under its client. A toast is too short for
+    /// a note. Asks the clients again afterwards.
+    pub fn ai_take_connect_report(&mut self, report: Result<InstallReport, NoStateDir>) {
+        // Ends the progress line.
+        self.notify(crate::messages::ai::CONNECT_DONE);
+        let Ok((server, results)) = report else {
+            self.notify_error(crate::messages::cli::MCP_NO_STATE_DIR);
+            return;
+        };
+        let mut outcome = Vec::new();
+        for (id, result) in results {
+            match result {
+                Ok(done) => {
+                    outcome.push(ConnectLine::Done(crate::messages::cli::mcp_installed(
+                        id.label(),
+                        &server,
+                    )));
+                    if let Some(note) = done.note {
+                        outcome.push(ConnectLine::Note(note.to_string()));
+                    }
+                }
+                Err(error) => {
+                    let text = crate::cli::mcp_failure_line(id, &error, &server);
+                    // The first line says why. The fragment under it is for
+                    // a terminal. In the overlay `c` copies it.
+                    let first = text.lines().next().unwrap_or_default().to_string();
+                    log::debug!("[purple] MCP connect failed: {}: {first}", id.as_str());
+                    outcome.push(ConnectLine::Failed(first));
+                }
+            }
+        }
+        let failed = outcome
+            .iter()
+            .any(|line| matches!(line, ConnectLine::Failed(_)));
+        self.ai.connect_outcome = outcome;
+        // The overlay comes back on a top page only. Over a form the outcome
+        // waits there until the user opens connect again.
+        if matches!(self.screen, crate::app::Screen::HostList) {
+            self.ai.picker_state.select(Some(0));
+            self.set_screen(crate::app::Screen::AiConnect);
+        } else if failed {
+            self.notify_error(crate::messages::ai::CONNECT_FAILED_SEE_OVERLAY);
+        }
+        self.ai.clients_requested = false;
+        self.ai_request_client_check();
+    }
+
+    /// Opens the activity overlay for the row under the cursor.
+    pub fn ai_open_activity(&mut self) {
+        let Some(row) = self.ai_selected_row() else {
+            return;
+        };
+        self.ai.activity_tag = row.tag;
+        self.ai.activity_query = None;
+        self.ai.activity_state.select(Some(0));
+        self.set_screen(crate::app::Screen::AiActivity);
+    }
+
+    /// The calls the activity overlay lists: those of its row, narrowed by
+    /// its search over host, command and client.
+    pub fn ai_activity_rows(&self) -> Vec<FeedRow> {
+        let row = LimitRow {
+            tag: self.ai.activity_tag.clone(),
+            hosts: 0,
+            limit: self.ai.policy.default,
+        };
+        let needle = self
+            .ai
+            .activity_query
+            .as_deref()
+            .unwrap_or("")
+            .to_lowercase();
+        self.ai_feed_for(&row)
+            .into_iter()
+            .filter(|call| {
+                needle.is_empty()
+                    || [
+                        call.host.as_deref(),
+                        Some(call.summary()),
+                        call.client.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|field| field.to_lowercase().contains(&needle))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Opens the detail of the call under the cursor of the activity overlay.
+    pub fn ai_open_detail(&mut self) {
+        let index = self.ai.activity_state.selected().unwrap_or(0);
+        let Some(call) = self.ai_activity_rows().into_iter().nth(index) else {
+            return;
+        };
+        self.ai.detail = Some(call);
+        self.set_screen(crate::app::Screen::AiActivityDetail);
+    }
+
+    /// Whether the call in the detail was refused by a limit, so its row can
+    /// be edited from there.
+    pub fn ai_detail_is_denied(&self) -> bool {
+        self.ai
+            .detail
+            .as_ref()
+            .is_some_and(|call| call.decision == crate::mcp::DECISION_DENIED)
+    }
+
+    /// From the detail of a denied call: opens the limit picker for the row
+    /// that decided. A tag that has no limit by now gets a notice.
+    pub fn ai_edit_deciding_limit(&mut self) {
+        if !self.ai_detail_is_denied() {
+            return;
+        }
+        let tag = self.ai.detail.as_ref().and_then(|call| call.tag.clone());
+        if tag
+            .as_ref()
+            .is_some_and(|tag| !self.ai.policy.tags.contains_key(tag))
+        {
+            self.notify_warning(crate::messages::ai::DECIDING_TAG_GONE);
+            return;
+        }
+        self.ai_open_limit_picker_for(tag);
+    }
+
+    /// Writes the policy. Demo mode keeps the change in memory.
+    pub fn ai_save_policy(&self) -> std::io::Result<()> {
+        if self.demo_mode {
+            return Ok(());
+        }
+        let Some(paths) = self.env().paths() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                crate::messages::ai::NO_CONFIG_DIR,
+            ));
+        };
+        mcp_policy::save(&paths.mcp_policy(), self.ai.policy())
+    }
+
+    /// Reads the policy file again when it changed since purple last read or
+    /// wrote it, so an edit made outside the tab is shown and never written
+    /// over. Demo mode reads nothing.
+    pub fn ai_reload_policy_if_changed(&mut self) {
+        if self.demo_mode {
+            return;
+        }
+        let Some(file) = self.env().paths().map(|paths| paths.mcp_policy()) else {
+            return;
+        };
+        let mtime = crate::app::reload_state::get_mtime(&file);
+        if mtime == self.ai.policy_mtime {
+            return;
+        }
+        let loaded = mcp_policy::load(&file);
+        log::debug!(
+            "[purple] MCP policy reloaded: tags={} unreadable={}",
+            loaded.policy.tags.len(),
+            loaded.unreadable
+        );
+        self.ai.policy = loaded.policy;
+        self.ai.unreadable = loaded.unreadable;
+        self.ai.policy_mtime = mtime;
+    }
+
+    /// Applies one change to the policy and saves it. A failed save puts the
+    /// old policy back and says so. A policy file that could not be read is
+    /// never written over: the user fixes the file first.
+    fn ai_change_policy(&mut self, change: impl FnOnce(&mut Policy)) -> bool {
+        // The change lands on what the file holds now.
+        self.ai_reload_policy_if_changed();
+        if self.ai.unreadable {
+            self.notify_warning(crate::messages::ai::POLICY_UNREADABLE);
+            return false;
+        }
+        let before = self.ai.policy.clone();
+        change(&mut self.ai.policy);
+        match self.ai_save_policy() {
+            Ok(()) => {
+                if !self.demo_mode {
+                    let file = self.env().paths().map(|paths| paths.mcp_policy());
+                    self.ai.policy_mtime =
+                        file.and_then(|file| crate::app::reload_state::get_mtime(&file));
+                }
+                true
+            }
+            Err(e) => {
+                self.ai.policy = before;
+                self.notify_error(crate::messages::ai::policy_not_saved(&e.to_string()));
+                false
+            }
+        }
+    }
+
+    /// Flips pause and saves.
+    pub fn ai_toggle_pause(&mut self) {
+        if self.ai_change_policy(|policy| policy.paused = !policy.paused) {
+            let paused = self.ai.policy.paused;
+            log::debug!("[purple] MCP policy: paused={paused}");
+            self.notify(if paused {
+                crate::messages::ai::PAUSED
+            } else {
+                crate::messages::ai::RESUMED
+            });
+        }
+    }
+
+    /// The row under the cursor of the limits list.
+    pub fn ai_selected_row(&self) -> Option<LimitRow> {
+        let index = self.ai.list_state.selected()?;
+        self.ai_limit_rows().into_iter().nth(index)
+    }
+
+    /// Opens the limit picker for the row under the cursor, with its current
+    /// limit preselected.
+    pub fn ai_open_limit_picker(&mut self) {
+        let Some(row) = self.ai_selected_row() else {
+            return;
+        };
+        self.ai_open_limit_picker_for(row.tag);
+    }
+
+    /// Opens the limit picker for one row. `None` is the default row.
+    pub fn ai_open_limit_picker_for(&mut self, tag: Option<String>) {
+        let current = match &tag {
+            Some(tag) => self.ai.policy.tags.get(tag).copied(),
+            None => Some(self.ai.policy.default),
+        };
+        let Some(current) = current else {
+            return;
+        };
+        let index = Limit::ALL.iter().position(|limit| *limit == current);
+        self.ai.picker_state.select(index.or(Some(0)));
+        self.ai.picker_tag = tag;
+        self.set_screen(crate::app::Screen::AiLimitPicker);
+    }
+
+    /// Sets the limit of one row and saves. `None` is the default row.
+    pub fn ai_set_limit(&mut self, tag: Option<&str>, limit: Limit) {
+        // Compared against what the file holds now.
+        self.ai_reload_policy_if_changed();
+        let before = match tag {
+            Some(tag) => self.ai.policy.tags.get(tag).copied(),
+            None => Some(self.ai.policy.default),
+        };
+        let Some(before) = before.filter(|before| *before != limit) else {
+            return;
+        };
+        let changed = self.ai_change_policy(|policy| match tag {
+            Some(tag) => {
+                policy.tags.insert(tag.to_string(), limit);
+            }
+            None => policy.default = limit,
+        });
+        if changed {
+            let row = tag.unwrap_or(crate::messages::ai::ROW_ALL_OTHER_HOSTS);
+            log::debug!(
+                "[purple] MCP policy: {row} {} -> {}",
+                before.as_str(),
+                limit.as_str()
+            );
+            self.notify(crate::messages::ai::limit_changed(
+                row,
+                before.label(),
+                limit.label(),
+            ));
+        }
+    }
+
+    /// Every tag in the config that has no limit yet, sorted.
+    pub fn ai_addable_tags(&self) -> Vec<String> {
+        let mut tags: Vec<String> = self
+            .ai_host_tags()
+            .into_iter()
+            .flatten()
+            .filter(|tag| !self.ai.policy.tags.contains_key(tag))
+            .collect();
+        tags.sort();
+        tags.dedup();
+        tags
+    }
+
+    /// Opens the tag picker. With no tag left to add it says so and opens
+    /// nothing.
+    pub fn ai_open_tag_picker(&mut self) {
+        let choices = self.ai_addable_tags();
+        if choices.is_empty() {
+            self.notify_warning(crate::messages::ai::NO_TAGS_TO_ADD);
+            return;
+        }
+        self.ai.tag_choices = choices;
+        self.ai.picker_state.select(Some(0));
+        self.set_screen(crate::app::Screen::AiTagPicker);
+    }
+
+    /// Gives a tag the limit new tags start on and moves the cursor to it.
+    pub fn ai_add_tag(&mut self, tag: &str) {
+        const NEW_TAG_LIMIT: Limit = Limit::AskAlways;
+        // A tag that got a limit elsewhere in the meantime keeps it.
+        let added = self.ai_change_policy(|policy| {
+            policy.tags.entry(tag.to_string()).or_insert(NEW_TAG_LIMIT);
+        });
+        if !added {
+            return;
+        }
+        log::debug!("[purple] MCP policy: tag {tag} added");
+        self.search.set_query(None);
+        let index = self
+            .ai_limit_rows()
+            .iter()
+            .position(|row| row.tag.as_deref() == Some(tag));
+        self.ai.list_state.select(index.or(Some(0)));
+        let limit = self
+            .ai
+            .policy
+            .tags
+            .get(tag)
+            .copied()
+            .unwrap_or(NEW_TAG_LIMIT);
+        self.notify(crate::messages::ai::tag_added(tag, limit.label()));
+    }
+
+    /// Asks before removing the tag under the cursor. The default row stays.
+    pub fn ai_request_remove(&mut self) {
+        match self.ai_selected_row().map(|row| row.tag) {
+            Some(Some(tag)) => self.ai.pending_remove = Some(tag),
+            Some(None) => self.notify_warning(crate::messages::ai::DEFAULT_ROW_STAYS),
+            None => {}
+        }
+    }
+
+    /// Answers the removal that waits. `false` keeps the tag.
+    pub fn ai_answer_remove(&mut self, remove: bool) {
+        let Some(tag) = self.ai.pending_remove.take() else {
+            return;
+        };
+        if !remove {
+            return;
+        }
+        let removed = self.ai_change_policy(|policy| {
+            policy.tags.remove(&tag);
+        });
+        if removed {
+            log::debug!("[purple] MCP policy: tag {tag} removed");
+            let last = self.ai_limit_rows().len().saturating_sub(1);
+            let cursor = self.ai.list_state.selected().unwrap_or(0).min(last);
+            self.ai.list_state.select(Some(cursor));
+            self.notify(crate::messages::ai::tag_removed(&tag));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "ai_state_tests.rs"]
+mod tests;

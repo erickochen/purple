@@ -11,22 +11,22 @@
 │   ● │          NAVIGATE                                MANAGE HOSTS                        │     │
 │   ● │                                                                                      │     │
 │   ● │              j/k ↑↓  up / down                         a  add host                   │     │
-│   ● │           PgDn/PgUp  page down / up                    e  edit                       │─────╯
-│   ● │               Enter  connect                           d  del                        │─────╮
-│   ✖ │                   /  search (scoped)                   u  undo del                   │     │
+│   ● │           PgDn/PgUp  page down / up                    e  edit                       │ion) │
+│   ● │               Enter  connect                           d  del                        │─────╯
+│   ✖ │                   /  search (scoped)                   u  undo del                   │─────╮
 │   ● │                   #  tag picker                        t  bulk tag                   │     │
 │   ● │                 Esc  clear filter / selection                                        │     │
-│   ● │                                                                                      │▁    │
-│   ● │          VIEW                                    CONNECT AND RUN                     │█▇▄▂ │
-│   ● │                                                                                      │ now │
-│   ● │                   v  detail panel                  Space  multi-select               │─────╯
+│   ● │                                                                                      │     │
+│   ● │          VIEW                                    CONNECT AND RUN                     │▁    │
+│   ● │                                                                                      │█▇▄▂ │
+│   ● │                   v  detail panel                  Space  multi-select               │ now │
+│   ● │                                                                                      │─────╯
 │   ● │                                                                                      │─────╮
-│   ● │                                                                                      │     │
-│   ● │          All commands and docs:  github.com/erickochen/purple/wiki                   │─────╯
-│   ● │          Got an idea or a bug?   github.com/erickochen/purple/issues                 │─────╮
-│   ● │                                                                                      │     │
+│   ● │          All commands and docs:  github.com/erickochen/purple/wiki                   │     │
+│   ● │          Got an idea or a bug?   github.com/erickochen/purple/issues                 │─────╯
+│   ● │                                                                                      │─────╮
 │   ● ╰────────────────────────────────────────────────────── v0.0.0-test (built 1 Jan 2000) ╯     │
-╰───── j/k  scroll  [1/10]   Esc  close                                                       ─────╯
+╰───── j/k  scroll  [1/10]   Esc  close                                                            │
  Enter  connect    /  search    #  tag    v  compact    :  jump                              ?  more
 ---STYLES---
 (0,0) fg=DarkGray bg=Reset mod=DIM
@@ -588,10 +588,10 @@
 (68,13) fg=Reset bg=Reset mod=DIM
 (69,13) fg=Reset bg=Reset mod=DIM
 (93,13) fg=Reset bg=Reset mod=DIM
-(94,13) fg=DarkGray bg=Reset mod=DIM
-(95,13) fg=DarkGray bg=Reset mod=DIM
-(96,13) fg=DarkGray bg=Reset mod=DIM
-(97,13) fg=DarkGray bg=Reset mod=DIM
+(94,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(95,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(96,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(97,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (98,13) fg=DarkGray bg=Reset mod=DIM
 (99,13) fg=DarkGray bg=Reset mod=DIM
 (0,14) fg=DarkGray bg=Reset mod=DIM
@@ -808,10 +808,10 @@
 (5,18) fg=DarkGray bg=Reset mod=DIM
 (6,18) fg=Reset bg=Reset mod=DIM
 (93,18) fg=Reset bg=Reset mod=DIM
-(94,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(95,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(96,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(97,18) fg=DarkGray bg=Reset mod=BOLD|DIM
+(94,18) fg=DarkGray bg=Reset mod=DIM
+(95,18) fg=DarkGray bg=Reset mod=DIM
+(96,18) fg=DarkGray bg=Reset mod=DIM
+(97,18) fg=DarkGray bg=Reset mod=DIM
 (98,18) fg=DarkGray bg=Reset mod=DIM
 (99,18) fg=DarkGray bg=Reset mod=DIM
 (0,19) fg=DarkGray bg=Reset mod=DIM
@@ -855,10 +855,10 @@
 (5,20) fg=DarkGray bg=Reset mod=DIM
 (6,20) fg=Reset bg=Reset mod=DIM
 (93,20) fg=Reset bg=Reset mod=DIM
-(94,20) fg=DarkGray bg=Reset mod=DIM
-(95,20) fg=DarkGray bg=Reset mod=DIM
-(96,20) fg=DarkGray bg=Reset mod=DIM
-(97,20) fg=DarkGray bg=Reset mod=DIM
+(94,20) fg=DarkGray bg=Reset mod=BOLD|DIM
+(95,20) fg=DarkGray bg=Reset mod=BOLD|DIM
+(96,20) fg=DarkGray bg=Reset mod=BOLD|DIM
+(97,20) fg=DarkGray bg=Reset mod=BOLD|DIM
 (98,20) fg=DarkGray bg=Reset mod=DIM
 (99,20) fg=DarkGray bg=Reset mod=DIM
 (0,21) fg=DarkGray bg=Reset mod=DIM

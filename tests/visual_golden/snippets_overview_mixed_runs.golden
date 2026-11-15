@@ -1,5 +1,5 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  purple       hosts      tunnels      containers      snippets      keys                                                                                     │
+│  purple       hosts      tunnels      containers      snippets      keys      ai                                                                             │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Snippets (11) ───────────────────────────────────────────────────────────────────────╮╭─ OVERVIEW ───────────────────────────────────────────────────────────╮
 │  NAME                    PARAMS  DESCRIPTION                                         ││ Snapshot a Postgres database                                         │
@@ -242,6 +242,8 @@
 (71,1) fg=Reset bg=Reset mod=DIM
 (72,1) fg=Reset bg=Reset mod=DIM
 (73,1) fg=Reset bg=Reset mod=DIM
+(80,1) fg=Reset bg=Reset mod=DIM
+(81,1) fg=Reset bg=Reset mod=DIM
 (159,1) fg=Reset bg=Reset mod=DIM
 (0,2) fg=Reset bg=Reset mod=DIM
 (1,2) fg=Reset bg=Reset mod=DIM

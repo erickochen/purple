@@ -69,6 +69,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<
         }
         crate::app::TopPage::Snippets => super::snippets_overview::handle_key(app, key),
         crate::app::TopPage::Keys => super::keys_overview::handle_key(app, key),
+        crate::app::TopPage::Ai => super::ai_overview::handle_key(app, key),
         crate::app::TopPage::Hosts => {
             if app.search.query().is_some() {
                 handle_search_key(app, key, events_tx);
@@ -97,6 +98,8 @@ pub(super) fn handle_main_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Se
     }
 
     match key.code {
+        // An AI call that waits for an answer, the same key on every page.
+        KeyCode::Char('W') => app.ai_open_approval(),
         KeyCode::Char('q') => {
             if let Some(cancel) = app.vault.signing_cancel() {
                 cancel.store(true, std::sync::atomic::Ordering::Relaxed);

@@ -106,6 +106,7 @@ pub fn run_tui(mut app: App) -> Result<()> {
         handle_pending_container_exec(&mut app, &mut terminal, &events, &mut last_config_check)?;
         handle_pending_container_logs(&mut app, &events_tx);
         handle_pending_container_action(&mut app, &events_tx);
+        handle_pending_ai_work(&mut app, &events_tx);
         // Drain any aliases queued for an initial container-cache
         // fetch (form save, sync, external edit, restore). The
         // helper drains the queue itself and routes the items into
@@ -206,6 +207,41 @@ fn spawn_startup_tasks(app: &mut App, events_tx: &std::sync::mpsc::Sender<AppEve
     }
 }
 
+/// Starts the slow work the AI tab queued, on a thread of its own: asking
+/// every client where it stands, or connecting the chosen ones. The result
+/// comes back as an event.
+fn handle_pending_ai_work(app: &mut App, events_tx: &std::sync::mpsc::Sender<AppEvent>) {
+    use crate::mcp_install;
+    while let Some(work) = app.ai.take_pending_work() {
+        // Resolved here, so a failure is known before a thread exists.
+        let running = match mcp_install::running_binary() {
+            Ok(running) => running,
+            Err(e) => {
+                app.ai_work_failed(&work, &e.to_string());
+                continue;
+            }
+        };
+        let env = app.env.clone();
+        let tx = events_tx.clone();
+        let job = work.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ai-clients".to_string())
+            .spawn(move || {
+                let ctx = mcp_install::Context::new(&env, &running);
+                let event = match job {
+                    app::AiWork::CheckClients => AppEvent::AiClients(mcp_install::status(&ctx)),
+                    app::AiWork::Connect(ids) => {
+                        AppEvent::AiConnected(mcp_install::install(&ctx, &ids))
+                    }
+                };
+                let _ = tx.send(event);
+            });
+        if let Err(e) = spawned {
+            app.ai_work_failed(&work, &e.to_string());
+        }
+    }
+}
+
 /// Dispatch a single tick's event. Returns `Break` when the outer loop
 /// should `continue` without running the post-dispatch helpers.
 #[allow(clippy::too_many_arguments)]
@@ -260,6 +296,11 @@ fn dispatch_event(
         Some(AppEvent::UpdateAvailable { version, headline }) => {
             handler::event_loop::handle_update_available(app, version, headline);
         }
+        Some(AppEvent::AiClients(clients)) => {
+            log::debug!("[purple] MCP clients checked: {}", clients.len());
+            app.ai.set_clients(clients);
+        }
+        Some(AppEvent::AiConnected(report)) => app.ai_take_connect_report(report),
         Some(AppEvent::FileBrowserListing {
             alias,
             path,

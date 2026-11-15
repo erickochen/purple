@@ -46,6 +46,7 @@ mod groups;
 mod host_state;
 mod hosts;
 pub(crate) use hosts::migrate_renames_persistent_state;
+mod ai_state;
 pub(crate) mod jump;
 mod key_push_state;
 mod keys_state;
@@ -66,6 +67,7 @@ mod ui_state;
 mod update;
 mod vault;
 
+pub use ai_state::{AiState, AiWork, ConnectLine, LimitRow, limit_rows};
 pub use baselines::{FormBaseline, ProviderFormBaseline, SnippetFormBaseline, TunnelFormBaseline};
 pub use container_state::{ContainerSession, ContainerState, LogsView};
 pub use containers_overview::{
@@ -189,6 +191,9 @@ pub struct App {
     /// Snippet library, parameter forms, output buffers.
     pub(crate) snippets: SnippetState,
 
+    /// The AI tab: the limits per tag and the list cursor.
+    pub(crate) ai: AiState,
+
     /// Self-update polling and badge state.
     pub(crate) update: UpdateState,
 
@@ -302,6 +307,7 @@ impl App {
             vault: VaultState::default(),
             tunnels: TunnelState::default(),
             snippets: SnippetState::with_store_loaded(env.paths()),
+            ai: AiState::load(env.paths()),
             update: UpdateState::with_current_hint(&env),
             bw_session: None,
             session_passwords: SessionPasswords::new(),
@@ -859,6 +865,7 @@ impl App {
                         | (JumpMode::Tunnels, JumpActionTarget::Tunnels)
                         | (JumpMode::Containers, JumpActionTarget::Containers)
                         | (JumpMode::Keys, JumpActionTarget::Keys)
+                        | (JumpMode::Ai, JumpActionTarget::Ai)
                 );
                 let single = effective_query.chars().next();
                 let exact_hotkey = effective_query.chars().count() == 1
@@ -1992,6 +1999,55 @@ static ALL_JUMP_ACTIONS: &[JumpAction] = &[
         label: "Keys: Sign Vault SSH certificate",
         aliases: &["vault", "renew cert", "sign"],
         target: JumpActionTarget::Keys,
+        modifiers: KeyModifiers::NONE,
+    },
+    // AI tab. The same keys the tab itself takes.
+    JumpAction {
+        key: 'c',
+        key_str: "c",
+        label: "AI: Connect a client",
+        aliases: &["mcp", "install", "cursor", "codex", "agent"],
+        target: JumpActionTarget::Ai,
+        modifiers: KeyModifiers::NONE,
+    },
+    JumpAction {
+        key: 'a',
+        key_str: "a",
+        label: "AI: Add a limit for a tag",
+        aliases: &["policy", "tag", "restrict", "read only"],
+        target: JumpActionTarget::Ai,
+        modifiers: KeyModifiers::NONE,
+    },
+    JumpAction {
+        key: 'l',
+        key_str: "l",
+        label: "AI: Show activity",
+        aliases: &["audit", "log", "calls", "history"],
+        target: JumpActionTarget::Ai,
+        modifiers: KeyModifiers::NONE,
+    },
+    JumpAction {
+        key: 'p',
+        key_str: "p",
+        label: "AI: Pause or resume",
+        aliases: &["stop", "freeze", "halt", "resume"],
+        target: JumpActionTarget::Ai,
+        modifiers: KeyModifiers::NONE,
+    },
+    JumpAction {
+        key: 'W',
+        key_str: "W",
+        label: "AI: Answer a waiting call",
+        aliases: &["approve", "approval", "confirm", "waiting"],
+        target: JumpActionTarget::Ai,
+        modifiers: KeyModifiers::NONE,
+    },
+    JumpAction {
+        key: 'H',
+        key_str: "H",
+        label: "AI: Hide or show commands in the log",
+        aliases: &["redact", "privacy", "log commands"],
+        target: JumpActionTarget::Ai,
         modifiers: KeyModifiers::NONE,
     },
     JumpAction {

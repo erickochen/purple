@@ -35,16 +35,23 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         matches!(return_screen, Screen::HostList) && matches!(app.top_page, TopPage::Snippets);
     let is_keys_tab =
         matches!(return_screen, Screen::HostList) && matches!(app.top_page, TopPage::Keys);
+    let is_ai_tab =
+        matches!(return_screen, Screen::HostList) && matches!(app.top_page, TopPage::Ai);
     let is_host_list = !is_tunnels_tab
         && !is_containers_tab
         && !is_snippets_tab
         && !is_keys_tab
+        && !is_ai_tab
         && matches!(return_screen, Screen::HostList | Screen::Welcome { .. });
     // All top-level tabs share the same overlay chrome: logo, version,
     // wiki/issues info block, two-column body. Sub-screens use a
     // smaller compact layout.
-    let is_main_view =
-        is_host_list || is_tunnels_tab || is_containers_tab || is_snippets_tab || is_keys_tab;
+    let is_main_view = is_host_list
+        || is_tunnels_tab
+        || is_containers_tab
+        || is_snippets_tab
+        || is_keys_tab
+        || is_ai_tab;
     let title_text = if is_tunnels_tab {
         "Tunnels"
     } else if is_containers_tab {
@@ -53,6 +60,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         "Snippets"
     } else if is_keys_tab {
         "Keys"
+    } else if is_ai_tab {
+        "AI"
     } else {
         context_title(return_screen)
     };
@@ -68,6 +77,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         snippets_overview_columns()
     } else if is_keys_tab {
         keys_overview_columns()
+    } else if is_ai_tab {
+        ai_overview_columns()
     } else {
         let lines = match return_screen {
             Screen::FileBrowser { .. } => file_browser_lines(),
@@ -646,6 +657,49 @@ fn snippets_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         section_header("TABS"),
         blank(),
         help_line_short("Tab", "switch tabs"),
+        help_line_short("n", "what's new"),
+        help_line_short("q", "quit"),
+    ];
+
+    (col1, col2)
+}
+
+fn ai_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+    let col1 = vec![
+        blank(),
+        section_header("NAVIGATE"),
+        blank(),
+        help_line("j/k ↑↓", "up / down"),
+        help_line("PgDn/PgUp", "page down / up"),
+        help_line("g/G", "first / last"),
+        help_line("/", "search tags"),
+        help_line("Esc", "clear filter"),
+        blank(),
+        section_header("LIMITS"),
+        blank(),
+        help_line("Enter/e", "set the limit"),
+        help_line("a", "add a limit for a tag"),
+        help_line("d", "remove a tag limit"),
+        help_line("p", "pause / resume"),
+        help_line("H", "hide commands in the log"),
+    ];
+
+    let col2 = vec![
+        blank(),
+        section_header("CLIENTS"),
+        blank(),
+        help_line_short("c", "connect client"),
+        help_line_short("W", "answer a call"),
+        blank(),
+        section_header("ACTIVITY"),
+        blank(),
+        help_line_short("l", "calls of a row"),
+        help_line_short("v", "toggle panel"),
+        blank(),
+        section_header("TABS"),
+        blank(),
+        help_line_short("Tab", "switch tabs"),
+        help_line_short(":", "jump"),
         help_line_short("n", "what's new"),
         help_line_short("q", "quit"),
     ];

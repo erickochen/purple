@@ -7,6 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::app::{App, Screen};
 use crate::event::AppEvent;
 
+mod ai_overview;
 mod bulk_tag_editor;
 mod confirm;
 mod container_exec_prompt;
@@ -95,6 +96,12 @@ pub fn handle_key_event(
         Screen::TagPicker => tag_picker::handle_key(app, key),
         Screen::BulkTagEditor => bulk_tag_editor::handle_key(app, key),
         Screen::ThemePicker => theme_picker::handle_key(app, key),
+        Screen::AiLimitPicker => ai_overview::handle_limit_picker_key(app, key),
+        Screen::AiTagPicker => ai_overview::handle_tag_picker_key(app, key),
+        Screen::AiActivity => ai_overview::handle_activity_key(app, key),
+        Screen::AiActivityDetail => ai_overview::handle_detail_key(app, key),
+        Screen::AiApproval => ai_overview::handle_approval_key(app, key),
+        Screen::AiConnect => ai_overview::handle_connect_key(app, key),
         Screen::Providers => provider::handle_provider_list_key(app, key, events_tx),
         Screen::ProviderForm { .. } => provider::handle_provider_form_key(app, key, events_tx),
         Screen::ProviderLabelMigration { .. } => {

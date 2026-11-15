@@ -45,10 +45,12 @@ impl StatusCenter {
     /// Drop the active toast and queued entries whose body matches the
     /// predicate. The active slot is refilled from the head of the queue.
     pub fn drop_toasts_where(&mut self, mut matches: impl FnMut(&StatusMessage) -> bool) {
+        // The queue is filtered first, so what moves into the active slot is
+        // never a match itself.
+        self.toast_queue.retain(|t| !matches(t));
         if self.toast.as_ref().is_some_and(&mut matches) {
             self.toast = self.toast_queue.pop_front();
         }
-        self.toast_queue.retain(|t| !matches(t));
     }
 
     /// Success toast / footer. Canonical entry mirroring `App::notify` for
@@ -332,6 +334,21 @@ mod tests {
             sticky,
             created_at: std::time::Instant::now(),
         }
+    }
+
+    #[test]
+    fn dropping_toasts_never_promotes_one_that_matches() {
+        let mut s = StatusCenter::default();
+        s.push_toast(msg("drop one", MessageClass::Warning, true));
+        s.push_toast(msg("drop two", MessageClass::Warning, true));
+        s.push_toast(msg("keep", MessageClass::Warning, false));
+        s.push_toast(msg("drop three", MessageClass::Warning, true));
+        s.drop_toasts_where(|t| t.text.starts_with("drop"));
+        assert_eq!(s.toast.as_ref().map(|t| t.text.as_str()), Some("keep"));
+        assert!(s.toast_queue.is_empty());
+
+        s.drop_toasts_where(|t| t.text == "keep");
+        assert!(s.toast.is_none());
     }
 
     #[test]

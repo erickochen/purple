@@ -372,12 +372,12 @@ fn the_prompt_names_host_command_verdict_and_limit() {
     let mut odd = restart(NOW);
     odd.limit = "custom".to_string();
     odd.tag = None;
-    assert!(odd.prompt().contains("The default limit is set to custom"));
+    assert!(odd.prompt().contains("All other hosts are set to custom"));
 }
 
 #[test]
 fn a_command_cannot_dress_up_as_another_on_screen() {
-    let hidden = "rm -rf /srv/data\r\x1b[2Kuptime\n\nVerdict: reads only";
+    let hidden = "rm -rf /srv/data\r\x1b[2Kuptime\n\nWhy purple asks: reads only";
     let mut request = on_web1(hidden, unix_now());
     request.client = Some("Good\x1b[1A\nclient".to_string());
     request.verdict = "deletes\x1b[8m files".to_string();
@@ -388,11 +388,11 @@ fn a_command_cannot_dress_up_as_another_on_screen() {
     let (_answered, shown) = review_with(dir.path(), "");
     assert!(!shown.contains('\x1b'));
     assert!(!shown.contains('\r'));
-    assert!(shown.contains("rm -rf /srv/data\\r\\u{1b}[2Kuptime\\n\\nVerdict: reads only"));
+    assert!(shown.contains("rm -rf /srv/data\\r\\u{1b}[2Kuptime\\n\\nWhy purple asks: reads only"));
     assert!(shown.contains("Good\\u{1b}[1A\\nclient asks:"));
     assert!(shown.contains("deletes\\u{1b}[8m files"));
     assert!(shown.contains("Tag prod\\ntest is set to Ask always"));
-    assert_eq!(shown.matches("\nVerdict: ").count(), 1);
+    assert_eq!(shown.matches("\nWhy purple asks: ").count(), 1);
 }
 
 #[test]
@@ -400,11 +400,11 @@ fn review_says_so_when_nothing_waits() {
     let dir = tempfile::tempdir().unwrap();
     let (answered, shown) = review_with(dir.path(), "");
     assert_eq!(answered, 0);
-    assert_eq!(shown.trim(), "No request waits for approval.");
+    assert_eq!(shown.trim(), "No call is waiting.");
 }
 
 #[test]
-fn review_approves_on_y_and_skips_on_n() {
+fn review_approves_on_y_and_declines_on_n() {
     let dir = tempfile::tempdir().unwrap();
     let first = restart(unix_now() - 5);
     save(dir.path(), &first).unwrap();
@@ -418,7 +418,7 @@ fn review_approves_on_y_and_skips_on_n() {
     assert!(shown.contains("An AI client asks:"));
     assert_eq!(shown.matches("Run it? [y/n] ").count(), 3);
     assert!(shown.contains("Approved."));
-    assert!(shown.contains("Skipped."));
+    assert!(shown.contains("Declined."));
     assert_eq!(
         load(dir.path(), &first.id).unwrap().status,
         Status::Approved
@@ -464,7 +464,7 @@ fn review_says_so_when_a_request_went_away_before_the_answer() {
     assert!(
         String::from_utf8(out)
             .unwrap()
-            .contains("This request is gone.")
+            .contains("This call is gone.")
     );
 }
 
@@ -504,6 +504,11 @@ fn printable_writes_out_invisible_and_reordering_characters() {
         '\u{fff9}',
         '\u{fffb}',
         '\u{e0041}',
+        // Variation selectors: `ls` plus one of these looks like `ls`.
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{e0100}',
+        '\u{e01ef}',
     ];
     for c in hidden {
         let shown = printable(&format!("a{c}b"));

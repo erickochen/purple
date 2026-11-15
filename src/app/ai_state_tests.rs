@@ -1,0 +1,1242 @@
+use super::*;
+use crate::ssh_config::model::SshConfigFile;
+
+const CONFIG: &str = "\
+Host web-1
+  HostName 1.1.1.1
+  # purple:tags prod,web
+
+Host web-2
+  HostName 1.1.1.2
+  # purple:tags prod
+
+Host db-1
+  HostName 1.1.1.3
+  # purple:tags staging
+
+Host laptop
+  HostName 1.1.1.4
+";
+
+fn make_app() -> App {
+    let scratch = tempfile::tempdir().expect("tempdir").keep();
+    let config = SshConfigFile {
+        elements: SshConfigFile::parse_content(CONFIG),
+        path: scratch.join("cfg"),
+        crlf: false,
+        bom: false,
+    };
+    App::new(config)
+}
+
+fn policy_file(app: &App) -> std::path::PathBuf {
+    app.env().paths().expect("sandbox paths").mcp_policy()
+}
+
+fn row(tag: Option<&str>, hosts: usize, limit: Limit) -> LimitRow {
+    LimitRow {
+        tag: tag.map(str::to_string),
+        hosts,
+        limit,
+    }
+}
+
+#[test]
+fn the_default_row_comes_first_and_counts_the_hosts_no_tag_decides_for() {
+    let mut app = make_app();
+    assert_eq!(
+        app.ai_limit_rows(),
+        vec![row(None, 4, Limit::AskAlways)],
+        "no tag set: every host falls under the default"
+    );
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::AskIfRisky);
+    policy.tags.insert("unused".into(), Limit::NeverAsk);
+    assert_eq!(
+        app.ai_limit_rows(),
+        vec![
+            row(None, 1, Limit::AskAlways),
+            row(Some("prod"), 2, Limit::ReadOnly),
+            row(Some("staging"), 1, Limit::AskIfRisky),
+            row(Some("unused"), 0, Limit::NeverAsk),
+        ]
+    );
+}
+
+#[test]
+fn a_tag_matches_exactly_and_never_as_a_part() {
+    let mut policy = Policy::default();
+    policy.tags.insert("pro".into(), Limit::ReadOnly);
+    let rows = limit_rows(&policy, &[vec!["prod".into()], vec!["pro".into()]]);
+    assert_eq!(rows[0].hosts, 1);
+    assert_eq!(rows[1], row(Some("pro"), 1, Limit::ReadOnly));
+}
+
+#[test]
+fn a_search_narrows_the_list_to_matching_tags() {
+    let mut app = make_app();
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::AskIfRisky);
+    app.search.set_query(Some("PRO".into()));
+    assert_eq!(
+        app.ai_limit_rows(),
+        vec![row(Some("prod"), 2, Limit::ReadOnly)]
+    );
+    app.search.set_query(Some(String::new()));
+    assert_eq!(app.ai_limit_rows().len(), 3, "an empty query shows all");
+    app.search.set_query(Some("zzz".into()));
+    assert!(app.ai_limit_rows().is_empty());
+}
+
+#[test]
+fn pause_round_trips_through_the_file() {
+    let mut app = make_app();
+    assert!(!policy_file(&app).exists());
+    app.ai_toggle_pause();
+    assert!(app.ai.policy().paused);
+    assert!(mcp_policy::load(&policy_file(&app)).policy.paused);
+    app.ai_toggle_pause();
+    assert!(!app.ai.policy().paused);
+    assert!(!mcp_policy::load(&policy_file(&app)).policy.paused);
+}
+
+/// Makes every save of the policy fail: the directory it lives in becomes a
+/// plain file. The policy file itself stays absent, so nothing is reloaded.
+fn block_saves(app: &App) {
+    let dir = policy_file(app).parent().unwrap().to_path_buf();
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::write(&dir, "in the way").unwrap();
+}
+
+#[test]
+fn a_failed_save_puts_pause_back() {
+    let mut app = make_app();
+    block_saves(&app);
+    app.ai_toggle_pause();
+    assert!(!app.ai.policy().paused);
+    let toast = app.status_center.toast().expect("an error toast");
+    assert!(toast.text.starts_with("The limits were not saved"));
+}
+
+#[test]
+fn the_state_loads_what_the_file_holds() {
+    // Loading reads the demo flag, which other tests switch on.
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    assert!(!AiState::load(Some(&paths)).unreadable());
+    std::fs::create_dir_all(paths.mcp_policy().parent().unwrap()).unwrap();
+    std::fs::write(
+        paths.mcp_policy(),
+        "default = \"never-ask\"\npaused = true\n\n[tags]\nprod = \"read-only\"\n",
+    )
+    .unwrap();
+    let state = AiState::load(Some(&paths));
+    assert_eq!(state.policy().default, Limit::NeverAsk);
+    assert!(state.policy().paused);
+    assert_eq!(state.policy().tags["prod"], Limit::ReadOnly);
+    assert_eq!(state.list_state().selected(), Some(0));
+
+    std::fs::write(paths.mcp_policy(), "default = nonsense").unwrap();
+    let broken = AiState::load(Some(&paths));
+    assert!(broken.unreadable());
+    assert_eq!(broken.policy().default, Limit::ReadOnly);
+    assert_eq!(AiState::load(None).policy(), &Policy::default());
+}
+
+#[test]
+fn demo_mode_reads_and_writes_nothing() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    std::fs::create_dir_all(paths.mcp_policy().parent().unwrap()).unwrap();
+    std::fs::write(paths.mcp_policy(), "paused = true\n").unwrap();
+    let mut app = make_app();
+    crate::demo_flag::enable();
+    let loaded = AiState::load(Some(&paths));
+    crate::demo_flag::disable();
+    app.demo_mode = true;
+    app.ai_toggle_pause();
+    let wrote = policy_file(&app).exists();
+    assert!(!loaded.policy().paused, "the real file was not read");
+    assert!(app.ai.policy().paused, "the change lives in memory");
+    assert!(!wrote, "nothing was written");
+}
+
+fn call(host: &str, command: &str) -> String {
+    format!(
+        r#"{{"ts":"2026-11-09T14:32:00Z","tool":"run_command","args":{{"alias":"{host}","command":"{command}"}},"outcome":"allowed","reason":null,"decision":"ran"}}"#
+    )
+}
+
+fn audit_log(app: &App) -> std::path::PathBuf {
+    let path = app.env().paths().expect("sandbox paths").mcp_audit_log();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
+/// Makes the next refresh look at the log again.
+fn poll_now(app: &mut App) {
+    app.ai.feed_checked = None;
+}
+
+#[test]
+fn the_feed_follows_the_audit_log() {
+    let mut app = make_app();
+    app.ai_refresh_feed();
+    assert!(app.ai.feed().rows.is_empty(), "no log yet");
+
+    let log = audit_log(&app);
+    std::fs::write(&log, call("web-1", "df -h") + "\n").unwrap();
+    app.ai_refresh_feed();
+    assert!(
+        app.ai.feed().rows.is_empty(),
+        "inside the poll interval nothing is read"
+    );
+    poll_now(&mut app);
+    app.ai_refresh_feed();
+    assert_eq!(app.ai.feed().rows.len(), 1);
+
+    // Another modification time, so the change is seen whatever the clock
+    // resolution of the file system.
+    let body = call("web-1", "df -h") + "\n" + &call("db-1", "uptime") + "\n";
+    std::fs::write(&log, body).unwrap();
+    let later = std::time::SystemTime::now() + Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&log)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    poll_now(&mut app);
+    app.ai_refresh_feed();
+    assert_eq!(app.ai.feed().rows.len(), 2);
+    assert_eq!(app.ai.feed().rows[0].summary(), "uptime");
+}
+
+#[test]
+fn an_unchanged_log_is_not_read_again() {
+    let mut app = make_app();
+    let log = audit_log(&app);
+    std::fs::write(&log, call("web-1", "df -h") + "\n").unwrap();
+    app.ai_refresh_feed();
+    // Stands in for what a second read would wipe out.
+    app.ai.set_feed(Feed::default());
+    poll_now(&mut app);
+    app.ai_refresh_feed();
+    assert!(app.ai.feed().rows.is_empty());
+}
+
+#[test]
+fn demo_mode_never_reads_the_audit_log() {
+    let mut app = make_app();
+    let log = audit_log(&app);
+    std::fs::write(&log, call("web-1", "df -h") + "\n").unwrap();
+    app.demo_mode = true;
+    app.ai_refresh_feed();
+    assert!(app.ai.feed().rows.is_empty());
+}
+
+#[test]
+fn a_row_stands_for_the_calls_on_its_hosts() {
+    let mut app = make_app();
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::AskIfRisky);
+    policy.tags.insert("unused".into(), Limit::NeverAsk);
+    let log = audit_log(&app);
+    let body = [
+        call("web-1", "one"),
+        call("db-1", "two"),
+        call("web-2", "three"),
+        call("gone-host", "four"),
+        r#"{"ts":"2026-11-09T14:32:00Z","tool":"list_hosts","args":{},"outcome":"allowed","reason":null}"#.to_string(),
+    ]
+    .join("\n");
+    std::fs::write(&log, body + "\n").unwrap();
+    app.ai_refresh_feed();
+    let rows = app.ai_limit_rows();
+    let shown = |index: usize| -> Vec<String> {
+        app.ai_feed_for(&rows[index])
+            .iter()
+            .map(|call| call.summary().to_string())
+            .collect()
+    };
+    assert_eq!(shown(0).len(), 5, "the default row shows every call");
+    assert_eq!(shown(1), ["three", "one"], "prod: web-1 and web-2");
+    assert_eq!(shown(2), ["two"], "staging: db-1");
+    assert!(shown(3).is_empty());
+}
+
+fn with_tags(mut app: App) -> App {
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::AskIfRisky);
+    app
+}
+
+fn toast(app: &App) -> String {
+    app.status_center
+        .toast()
+        .map(|toast| toast.text.clone())
+        .unwrap_or_default()
+}
+
+fn saved(app: &App) -> Policy {
+    mcp_policy::load(&policy_file(app)).policy
+}
+
+#[test]
+fn the_limit_picker_opens_on_the_current_limit_of_the_row() {
+    let mut app = with_tags(make_app());
+    app.ai.list_state_mut().select(Some(2));
+    app.ai_open_limit_picker();
+    assert!(matches!(app.screen, crate::app::Screen::AiLimitPicker));
+    assert_eq!(app.ai.picker_tag(), Some("staging"));
+    assert_eq!(app.ai.picker_state().selected(), Some(2), "Ask if risky");
+
+    app.ai.list_state_mut().select(Some(0));
+    app.ai_open_limit_picker();
+    assert_eq!(app.ai.picker_tag(), None);
+    assert_eq!(app.ai.picker_state().selected(), Some(1), "Ask always");
+}
+
+#[test]
+fn every_limit_can_be_set_for_a_tag_and_for_the_default() {
+    let mut app = with_tags(make_app());
+    // From the loosest down, so every step differs from the one before it.
+    for limit in Limit::ALL.into_iter().rev() {
+        app.ai_set_limit(Some("prod"), limit);
+        assert_eq!(app.ai.policy().tags["prod"], limit);
+        assert_eq!(saved(&app).tags["prod"], limit);
+        app.ai_set_limit(None, limit);
+        assert_eq!(saved(&app).default, limit);
+    }
+    assert_eq!(saved(&app).tags["staging"], Limit::AskIfRisky);
+}
+
+#[test]
+fn a_changed_limit_says_from_what_to_what() {
+    let mut app = with_tags(make_app());
+    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
+    assert_eq!(toast(&app), "prod: Read only \u{2192} Ask if risky");
+    app.ai_set_limit(None, Limit::NeverAsk);
+    assert_eq!(
+        toast(&app),
+        "All other hosts: Ask always \u{2192} Never ask"
+    );
+}
+
+#[test]
+fn the_same_limit_again_writes_and_says_nothing() {
+    let mut app = with_tags(make_app());
+    app.ai_set_limit(Some("prod"), Limit::ReadOnly);
+    assert!(!policy_file(&app).exists());
+    assert_eq!(toast(&app), "");
+    app.ai_set_limit(Some("no-such-tag"), Limit::NeverAsk);
+    assert!(!app.ai.policy().tags.contains_key("no-such-tag"));
+}
+
+#[test]
+fn a_failed_save_puts_the_limit_back() {
+    let mut app = with_tags(make_app());
+    block_saves(&app);
+    app.ai_set_limit(Some("prod"), Limit::NeverAsk);
+    assert_eq!(app.ai.policy().tags["prod"], Limit::ReadOnly);
+    assert!(toast(&app).starts_with("The limits were not saved"));
+    app.ai_add_tag("web");
+    assert!(!app.ai.policy().tags.contains_key("web"));
+    app.ai.list_state_mut().select(Some(1));
+    app.ai_request_remove();
+    app.ai_answer_remove(true);
+    assert!(app.ai.policy().tags.contains_key("prod"));
+}
+
+#[test]
+fn a_policy_that_could_not_be_read_is_never_written_over() {
+    let mut app = with_tags(make_app());
+    let file = policy_file(&app);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "default = nonsense").unwrap();
+    // No flag is set by hand: each change looks at the file first.
+    app.ai_set_limit(Some("prod"), Limit::NeverAsk);
+    app.ai_toggle_pause();
+    app.ai_add_tag("web");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "default = nonsense"
+    );
+    assert!(app.ai.unreadable());
+    assert_eq!(
+        app.ai.policy().default,
+        Limit::ReadOnly,
+        "every host is locked"
+    );
+    assert!(!app.ai.policy().paused);
+    assert!(toast(&app).contains("mcp-policy.toml cannot be read"));
+}
+
+#[test]
+fn an_edit_made_outside_the_tab_is_picked_up_and_never_written_over() {
+    let mut app = with_tags(make_app());
+    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
+    let file = policy_file(&app);
+
+    // Someone edits the file by hand: a new tag and another default.
+    let edited =
+        "default = \"never-ask\"\n\n[tags]\nprod = \"read-only\"\nbackup = \"read-only\"\n";
+    std::fs::write(&file, edited).unwrap();
+    let later = std::time::SystemTime::now() + Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+
+    // The next change from the tab lands on top of that edit.
+    app.ai_toggle_pause();
+    let on_disk = saved(&app);
+    assert!(on_disk.paused);
+    assert_eq!(on_disk.default, Limit::NeverAsk);
+    assert_eq!(on_disk.tags["backup"], Limit::ReadOnly);
+    assert_eq!(on_disk.tags["prod"], Limit::ReadOnly);
+    assert!(!on_disk.tags.contains_key("staging"), "the file decides");
+    assert_eq!(app.ai.policy(), &on_disk);
+
+    // With nothing changed on disk the tab keeps what it holds.
+    app.ai.policy_mut().default = Limit::AskAlways;
+    app.ai_reload_policy_if_changed();
+    assert_eq!(app.ai.policy().default, Limit::AskAlways);
+}
+
+#[test]
+fn the_tag_picker_offers_the_tags_without_a_limit() {
+    let mut app = with_tags(make_app());
+    assert_eq!(app.ai_addable_tags(), ["web"]);
+    app.ai_open_tag_picker();
+    assert!(matches!(app.screen, crate::app::Screen::AiTagPicker));
+    assert_eq!(app.ai.tag_choices(), ["web"]);
+    assert_eq!(app.ai.picker_state().selected(), Some(0));
+}
+
+#[test]
+fn with_no_tag_left_the_picker_stays_closed() {
+    let mut app = with_tags(make_app());
+    app.ai
+        .policy_mut()
+        .tags
+        .insert("web".into(), Limit::NeverAsk);
+    app.ai_open_tag_picker();
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+    assert_eq!(toast(&app), crate::messages::ai::NO_TAGS_TO_ADD);
+}
+
+#[test]
+fn an_added_tag_starts_on_ask_always_with_the_cursor_on_it() {
+    let mut app = with_tags(make_app());
+    app.search.set_query(Some("pro".into()));
+    app.ai_add_tag("web");
+    assert_eq!(saved(&app).tags["web"], Limit::AskAlways);
+    assert_eq!(app.search.query(), None);
+    let rows = app.ai_limit_rows();
+    let cursor = app.ai.list_state().selected().unwrap();
+    assert_eq!(rows[cursor].tag.as_deref(), Some("web"));
+    assert_eq!(toast(&app), "web is now set to Ask always.");
+}
+
+#[test]
+fn adding_a_tag_that_got_a_limit_elsewhere_keeps_that_limit() {
+    let mut app = with_tags(make_app());
+    // A first save, so there is a file an edit from outside can change.
+    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
+    let file = policy_file(&app);
+    let edited = std::fs::read_to_string(&file).unwrap() + "web = \"read-only\"\n";
+    std::fs::write(&file, edited).unwrap();
+    let later = std::time::SystemTime::now() + Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+
+    app.ai_add_tag("web");
+    assert_eq!(saved(&app).tags["web"], Limit::ReadOnly);
+    assert_eq!(toast(&app), "web is now set to Read only.");
+}
+
+#[test]
+fn a_limit_is_compared_with_the_file_before_it_is_set() {
+    let mut app = with_tags(make_app());
+    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
+    let file = policy_file(&app);
+    let edited = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("\"prod\" = \"ask-if-risky\"", "\"prod\" = \"never-ask\"");
+    assert!(edited.contains("\"prod\" = \"never-ask\""), "{edited}");
+    std::fs::write(&file, edited).unwrap();
+    let later = std::time::SystemTime::now() + Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+
+    // Memory still says Ask if risky. The file says Never ask.
+    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
+    assert_eq!(saved(&app).tags["prod"], Limit::AskIfRisky);
+    assert_eq!(toast(&app), "prod: Never ask \u{2192} Ask if risky");
+}
+
+#[test]
+fn removing_a_tag_asks_first() {
+    let mut app = with_tags(make_app());
+    app.ai.list_state_mut().select(Some(2));
+    app.ai_request_remove();
+    assert_eq!(app.ai.pending_remove(), Some("staging"));
+    assert!(app.ai.policy().tags.contains_key("staging"));
+
+    app.ai_answer_remove(false);
+    assert_eq!(app.ai.pending_remove(), None);
+    assert!(app.ai.policy().tags.contains_key("staging"));
+    assert!(!policy_file(&app).exists());
+
+    app.ai_request_remove();
+    app.ai_answer_remove(true);
+    assert!(!saved(&app).tags.contains_key("staging"));
+    assert_eq!(
+        app.ai.list_state().selected(),
+        Some(1),
+        "the cursor moves up to the last row"
+    );
+    assert_eq!(toast(&app), "Removed the limit for staging.");
+}
+
+#[test]
+fn the_default_row_cannot_be_removed() {
+    let mut app = with_tags(make_app());
+    app.ai.list_state_mut().select(Some(0));
+    app.ai_request_remove();
+    assert_eq!(app.ai.pending_remove(), None);
+    assert_eq!(toast(&app), crate::messages::ai::DEFAULT_ROW_STAYS);
+}
+
+fn feed_call(host: &str, command: &str, client: &str, decision: &str) -> FeedRow {
+    FeedRow {
+        tool: "run_command".into(),
+        host: Some(host.into()),
+        command: Some(command.into()),
+        client: Some(client.into()),
+        decision: decision.into(),
+        ..Default::default()
+    }
+}
+
+fn with_feed(mut app: App) -> App {
+    app.ai.set_feed(Feed {
+        rows: vec![
+            feed_call("web-1", "df -h", "Cursor", "ran"),
+            feed_call("db-1", "uptime", "Codex CLI", "ran"),
+            FeedRow {
+                tag: Some("prod".into()),
+                limit: Some("read-only".into()),
+                ..feed_call("web-2", "systemctl stop nginx", "Cursor", "denied")
+            },
+        ],
+        cut: false,
+    });
+    app
+}
+
+fn summaries(app: &App) -> Vec<String> {
+    app.ai_activity_rows()
+        .iter()
+        .map(|call| call.summary().to_string())
+        .collect()
+}
+
+#[test]
+fn the_activity_overlay_holds_the_calls_of_its_row() {
+    let mut app = with_feed(with_tags(make_app()));
+    app.ai_open_activity();
+    assert!(matches!(app.screen, crate::app::Screen::AiActivity));
+    assert_eq!(app.ai.activity_tag(), None);
+    assert_eq!(summaries(&app).len(), 3);
+
+    app.set_screen(crate::app::Screen::HostList);
+    app.ai.list_state_mut().select(Some(1));
+    app.ai_open_activity();
+    assert_eq!(app.ai.activity_tag(), Some("prod"));
+    assert_eq!(summaries(&app), ["df -h", "systemctl stop nginx"]);
+    assert_eq!(app.ai.activity_state().selected(), Some(0));
+}
+
+#[test]
+fn the_activity_search_looks_at_host_command_and_client() {
+    let mut app = with_feed(with_tags(make_app()));
+    app.ai_open_activity();
+    for (query, expected) in [
+        ("DB-1", vec!["uptime"]),
+        ("nginx", vec!["systemctl stop nginx"]),
+        ("codex", vec!["uptime"]),
+        ("", vec!["df -h", "uptime", "systemctl stop nginx"]),
+        ("zzz", vec![]),
+    ] {
+        app.ai.set_activity_query(Some(query.into()));
+        assert_eq!(summaries(&app), expected, "{query}");
+    }
+}
+
+#[test]
+fn the_detail_holds_the_call_under_the_cursor() {
+    let mut app = with_feed(with_tags(make_app()));
+    app.ai_open_activity();
+    app.ai.activity_state_mut().select(Some(1));
+    app.ai_open_detail();
+    assert!(matches!(app.screen, crate::app::Screen::AiActivityDetail));
+    assert_eq!(app.ai.detail().unwrap().summary(), "uptime");
+    assert!(!app.ai_detail_is_denied());
+
+    // With nothing under the cursor the detail stays closed.
+    app.set_screen(crate::app::Screen::AiActivity);
+    app.ai.set_activity_query(Some("zzz".into()));
+    app.ai_open_detail();
+    assert!(matches!(app.screen, crate::app::Screen::AiActivity));
+}
+
+#[test]
+fn a_denied_call_leads_to_the_limit_of_the_row_that_decided() {
+    let mut app = with_feed(with_tags(make_app()));
+    app.ai_open_activity();
+    app.ai.activity_state_mut().select(Some(2));
+    app.ai_open_detail();
+    assert!(app.ai_detail_is_denied());
+    app.ai_edit_deciding_limit();
+    assert!(matches!(app.screen, crate::app::Screen::AiLimitPicker));
+    assert_eq!(app.ai.picker_tag(), Some("prod"));
+    assert_eq!(app.ai.picker_state().selected(), Some(0), "Read only");
+}
+
+#[test]
+fn a_denied_call_whose_tag_lost_its_limit_gets_a_notice() {
+    let mut app = with_feed(with_tags(make_app()));
+    app.ai_open_activity();
+    app.ai.activity_state_mut().select(Some(2));
+    app.ai_open_detail();
+    app.ai.policy_mut().tags.remove("prod");
+    app.ai_edit_deciding_limit();
+    assert!(matches!(app.screen, crate::app::Screen::AiActivityDetail));
+    assert_eq!(toast(&app), crate::messages::ai::DECIDING_TAG_GONE);
+}
+
+#[test]
+fn a_call_that_ran_offers_no_limit_edit() {
+    let mut app = with_feed(with_tags(make_app()));
+    app.ai_open_activity();
+    app.ai_open_detail();
+    app.ai_edit_deciding_limit();
+    assert!(matches!(app.screen, crate::app::Screen::AiActivityDetail));
+}
+
+#[test]
+fn a_call_the_default_row_denied_edits_the_default_row() {
+    let mut app = with_tags(make_app());
+    app.ai.set_feed(Feed {
+        rows: vec![FeedRow {
+            limit: Some("read-only".into()),
+            ..feed_call("laptop", "reboot", "Cursor", "denied")
+        }],
+        cut: false,
+    });
+    app.ai_open_activity();
+    app.ai_open_detail();
+    app.ai_edit_deciding_limit();
+    assert!(matches!(app.screen, crate::app::Screen::AiLimitPicker));
+    assert_eq!(app.ai.picker_tag(), None);
+}
+
+fn approvals_dir(app: &App) -> std::path::PathBuf {
+    app.env().paths().expect("sandbox paths").mcp_approvals()
+}
+
+/// Writes a request file as the MCP server does and returns its id.
+fn write_request(app: &App, alias: &str, command: &str, created: u64) -> String {
+    let mut request = Request::open(
+        "run_command",
+        &serde_json::json!({"alias": alias, "command": command}),
+        std::path::Path::new("/cfg"),
+        created,
+    );
+    request.verdict = "changes running state".into();
+    request.limit = "ask-always".into();
+    request.tag = Some("prod".into());
+    request.client = Some("Cursor".into());
+    let dir = approvals_dir(app);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{}.json", request.id)),
+        serde_json::to_vec(&request).unwrap(),
+    )
+    .unwrap();
+    request.id
+}
+
+fn status_of(app: &App, id: &str) -> String {
+    let body = std::fs::read_to_string(approvals_dir(app).join(format!("{id}.json"))).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    value["status"].as_str().unwrap().to_string()
+}
+
+fn poll(app: &mut App) {
+    app.ai.requests_checked = None;
+    app.ai_poll_requests();
+}
+
+fn now() -> u64 {
+    mcp_approvals::unix_now()
+}
+
+#[test]
+fn a_waiting_call_raises_one_sticky_toast_and_changes_no_screen() {
+    let mut app = make_app();
+    write_request(&app, "web-1", "systemctl restart nginx", now());
+    poll(&mut app);
+    assert_eq!(app.ai.requests().len(), 1);
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+    let raised = app.status_center.toast().expect("a toast").clone();
+    assert_eq!(raised.text, "Press W: Cursor asks to change web-1");
+    assert!(raised.sticky);
+
+    // The same call is not announced twice.
+    app.status_center.drop_toasts_where(|_| true);
+    poll(&mut app);
+    assert!(app.status_center.toast().is_none());
+    assert_eq!(app.ai.requests().len(), 1);
+}
+
+#[test]
+fn two_calls_that_arrive_together_name_the_one_w_opens() {
+    let mut app = make_app();
+    const EARLIER: u64 = 5;
+    write_request(&app, "web-1", "reboot", now() - EARLIER);
+    write_request(&app, "db-1", "reboot", now());
+    poll(&mut app);
+    assert_eq!(app.ai.requests().len(), 2);
+    let first = app.ai.requests()[0].host().to_string();
+    let raised = app.status_center.toast().expect("a toast").clone();
+    assert!(
+        raised.text.ends_with(&first),
+        "{} names {first}",
+        raised.text
+    );
+    app.ai_open_approval();
+    assert_eq!(
+        app.ai.approval().map(|(_, r)| r.host().to_string()),
+        Some(first)
+    );
+}
+
+#[test]
+fn the_poll_waits_out_its_interval() {
+    let mut app = make_app();
+    app.ai_poll_requests();
+    write_request(&app, "web-1", "reboot", now());
+    app.ai_poll_requests();
+    assert!(app.ai.requests().is_empty());
+    poll(&mut app);
+    assert_eq!(app.ai.requests().len(), 1);
+}
+
+#[test]
+fn demo_mode_never_looks_for_waiting_calls() {
+    let mut app = make_app();
+    write_request(&app, "web-1", "reboot", now());
+    app.demo_mode = true;
+    poll(&mut app);
+    assert!(app.ai.requests().is_empty());
+}
+
+/// Opens the dialog and marks its request as drawn in full, as a frame does.
+fn open_and_draw(app: &mut App) -> String {
+    app.ai_open_approval();
+    let id = app.ai.approval().expect("a request").1.id.clone();
+    app.ai_note_approval_drawn(&id, true);
+    id
+}
+
+#[test]
+fn each_answer_closes_the_dialog_and_the_next_call_needs_its_own_key() {
+    let mut app = make_app();
+    let first = write_request(&app, "web-1", "one", now() - 20);
+    let second = write_request(&app, "web-2", "two", now() - 10);
+    poll(&mut app);
+    assert_eq!(open_and_draw(&mut app), first, "oldest first");
+    assert!(matches!(app.screen, crate::app::Screen::AiApproval));
+
+    app.ai_answer_approval(true);
+    assert_eq!(status_of(&app, &first), "approved");
+    assert_eq!(status_of(&app, &second), "pending");
+    assert!(
+        matches!(app.screen, crate::app::Screen::HostList),
+        "the dialog never moves on to a call that was not opened"
+    );
+    assert!(toast(&app).starts_with(crate::messages::cli::MCP_APPROVE_APPROVED));
+    assert!(toast(&app).ends_with("1 more waiting: press W."));
+
+    // A second `y` in a row has nothing to land on.
+    app.ai_answer_approval(true);
+    assert_eq!(status_of(&app, &second), "pending");
+
+    assert_eq!(open_and_draw(&mut app), second);
+    app.ai_answer_approval(false);
+    assert_eq!(status_of(&app, &second), "declined");
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+    assert!(app.ai.requests().is_empty());
+    assert_eq!(toast(&app), crate::messages::cli::MCP_APPROVE_DECLINED);
+}
+
+#[test]
+fn an_answer_before_the_first_frame_writes_nothing() {
+    let mut app = make_app();
+    let id = write_request(&app, "web-1", "reboot", now());
+    poll(&mut app);
+    app.ai_open_approval();
+    app.ai_answer_approval(true);
+    app.ai_answer_approval(false);
+    assert_eq!(status_of(&app, &id), "pending");
+    assert!(matches!(app.screen, crate::app::Screen::AiApproval));
+
+    // A frame that drew another request does not count for this one.
+    app.ai_note_approval_drawn("some-other-id", true);
+    app.ai_answer_approval(true);
+    assert_eq!(status_of(&app, &id), "pending");
+}
+
+#[test]
+fn a_call_that_does_not_fit_the_screen_can_be_skipped_and_never_approved() {
+    let mut app = make_app();
+    let id = write_request(&app, "web-1", "reboot", now());
+    poll(&mut app);
+    app.ai_open_approval();
+    app.ai_note_approval_drawn(&id, false);
+    app.ai_answer_approval(true);
+    assert_eq!(status_of(&app, &id), "pending");
+    assert!(matches!(app.screen, crate::app::Screen::AiApproval));
+    assert_eq!(toast(&app), crate::messages::ai::APPROVAL_TOO_LONG_TOAST);
+
+    app.ai_answer_approval(false);
+    assert_eq!(status_of(&app, &id), "declined");
+}
+
+#[test]
+fn closing_the_dialog_leaves_the_call_waiting() {
+    let mut app = make_app();
+    let id = write_request(&app, "web-1", "reboot", now());
+    poll(&mut app);
+    app.ai_open_approval();
+    app.ai_close_approval();
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+    assert_eq!(status_of(&app, &id), "pending");
+    assert_eq!(app.ai.requests().len(), 1);
+}
+
+#[test]
+fn a_call_that_is_gone_before_the_answer_says_so() {
+    let mut app = make_app();
+    let id = write_request(&app, "web-1", "reboot", now());
+    poll(&mut app);
+    open_and_draw(&mut app);
+    std::fs::remove_file(approvals_dir(&app).join(format!("{id}.json"))).unwrap();
+    app.ai_answer_approval(true);
+    assert_eq!(toast(&app), crate::messages::cli::MCP_APPROVE_GONE);
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+}
+
+#[test]
+fn the_open_dialog_closes_when_its_call_went_away_and_never_swaps() {
+    let mut app = make_app();
+    let first = write_request(&app, "web-1", "one", now() - 20);
+    let second = write_request(&app, "web-2", "two", now() - 10);
+    poll(&mut app);
+    assert_eq!(open_and_draw(&mut app), first);
+    std::fs::remove_file(approvals_dir(&app).join(format!("{first}.json"))).unwrap();
+    poll(&mut app);
+    assert!(
+        matches!(app.screen, crate::app::Screen::HostList),
+        "the dialog does not turn into the other call"
+    );
+    assert_eq!(toast(&app), crate::messages::cli::MCP_APPROVE_GONE);
+    // A `y` meant for the call that went away lands nowhere.
+    app.ai_answer_approval(true);
+    assert_eq!(status_of(&app, &second), "pending");
+    assert_eq!(app.ai.requests().len(), 1);
+}
+
+#[test]
+fn the_toast_goes_when_nothing_waits() {
+    let mut app = make_app();
+    let id = write_request(&app, "web-1", "reboot", now());
+    poll(&mut app);
+    assert!(app.status_center.toast().is_some());
+    std::fs::remove_file(approvals_dir(&app).join(format!("{id}.json"))).unwrap();
+    poll(&mut app);
+    assert!(app.status_center.toast().is_none());
+}
+
+#[test]
+fn with_nothing_waiting_the_dialog_stays_closed() {
+    let mut app = make_app();
+    app.ai_open_approval();
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+    assert_eq!(toast(&app), crate::messages::cli::MCP_APPROVE_NONE);
+    app.ai_answer_approval(true);
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+}
+
+#[test]
+fn a_host_name_with_control_characters_is_escaped_in_the_toast() {
+    let mut app = make_app();
+    write_request(&app, "web\u{1b}[2J\u{202e}-1", "reboot", now());
+    poll(&mut app);
+    let text = toast(&app);
+    assert!(
+        text.chars().all(|c| !c.is_control() && c != '\u{202e}'),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn a_request_whose_content_was_changed_is_not_shown() {
+    let mut app = make_app();
+    let id = write_request(&app, "web-1", "uptime", now());
+    let file = approvals_dir(&app).join(format!("{id}.json"));
+    let body = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("uptime", "rm -rf /");
+    std::fs::write(&file, body).unwrap();
+    poll(&mut app);
+    assert!(app.ai.requests().is_empty());
+}
+
+fn client(id: ClientId, found: bool, connected: Connected) -> ClientState {
+    ClientState {
+        id,
+        found,
+        connected,
+    }
+}
+
+/// Cursor connected, Codex found, the others not on the machine.
+fn with_clients(mut app: App) -> App {
+    app.ai.set_clients(vec![
+        client(ClientId::ClaudeCli, false, Connected::No),
+        client(ClientId::Codex, true, Connected::No),
+        client(ClientId::VsCode, false, Connected::No),
+        client(ClientId::ClaudeDesktop, true, Connected::StalePath),
+        client(ClientId::Cursor, true, Connected::Yes),
+    ]);
+    app
+}
+
+#[test]
+fn a_client_check_is_queued_once_and_never_in_demo_mode() {
+    let mut app = make_app();
+    app.ai_request_client_check();
+    assert_eq!(app.ai.take_pending_work(), Some(AiWork::CheckClients));
+    app.ai_request_client_check();
+    assert_eq!(
+        app.ai.take_pending_work(),
+        None,
+        "one check is under way already"
+    );
+    app.ai.set_clients(Vec::new());
+    app.ai_request_client_check();
+    assert_eq!(app.ai.take_pending_work(), Some(AiWork::CheckClients));
+
+    let mut demo = make_app();
+    demo.demo_mode = true;
+    demo.ai_request_client_check();
+    assert_eq!(demo.ai.take_pending_work(), None);
+}
+
+#[test]
+fn connected_counts_a_client_under_another_path_too() {
+    let app = with_clients(make_app());
+    assert_eq!(
+        app.ai.connected_clients(),
+        [ClientId::ClaudeDesktop, ClientId::Cursor]
+    );
+    assert!(make_app().ai.connected_clients().is_empty());
+}
+
+#[test]
+fn only_a_client_on_this_machine_can_be_checked() {
+    let mut app = with_clients(make_app());
+    app.ai_open_connect();
+    assert!(matches!(app.screen, crate::app::Screen::AiConnect));
+    assert!(app.ai.connect_checked().is_empty());
+
+    // The first row is not on this machine.
+    app.ai_toggle_connect_row();
+    assert!(app.ai.connect_checked().is_empty());
+    assert!(toast(&app).contains("is not on this machine"));
+
+    app.ai.picker_state_mut().select(Some(1));
+    app.ai_toggle_connect_row();
+    assert_eq!(app.ai.connect_checked(), [ClientId::Codex]);
+    app.ai_toggle_connect_row();
+    assert!(
+        app.ai.connect_checked().is_empty(),
+        "a second press unchecks"
+    );
+
+    app.ai_check_all_found();
+    assert_eq!(
+        app.ai.connect_checked(),
+        [ClientId::Codex, ClientId::ClaudeDesktop, ClientId::Cursor]
+    );
+}
+
+#[test]
+fn connecting_with_nothing_checked_says_so() {
+    let mut app = with_clients(make_app());
+    app.ai_open_connect();
+    app.ai_apply_connect();
+    assert!(matches!(app.screen, crate::app::Screen::AiConnect));
+    assert_eq!(toast(&app), crate::messages::ai::CONNECT_NONE_CHECKED);
+    // Opening asked the clients where they stand. Nothing else is queued.
+    assert_eq!(queued(&mut app), [AiWork::CheckClients]);
+}
+
+/// Everything queued for a worker, in order.
+fn queued(app: &mut App) -> Vec<AiWork> {
+    std::iter::from_fn(|| app.ai.take_pending_work()).collect()
+}
+
+#[test]
+fn queued_work_keeps_its_order_and_loses_nothing() {
+    let mut app = with_clients(make_app());
+    app.ai_open_connect();
+    app.ai.picker_state_mut().select(Some(1));
+    app.ai_toggle_connect_row();
+    app.ai_apply_connect();
+    assert_eq!(
+        queued(&mut app),
+        [AiWork::CheckClients, AiWork::Connect(vec![ClientId::Codex])]
+    );
+}
+
+#[test]
+fn work_that_could_not_start_can_be_asked_for_again() {
+    let mut app = make_app();
+    app.ai_request_client_check();
+    let work = app.ai.take_pending_work().unwrap();
+    app.ai_work_failed(&work, "no binary");
+    assert!(
+        app.ai.clients().is_some(),
+        "the page stops saying it checks"
+    );
+    app.ai_request_client_check();
+    assert_eq!(queued(&mut app), [AiWork::CheckClients]);
+
+    app.ai_work_failed(&AiWork::Connect(vec![ClientId::Cursor]), "no thread");
+    assert!(toast(&app).starts_with("Connecting could not start"));
+}
+
+#[test]
+fn connecting_queues_the_checked_clients_in_table_order() {
+    let mut app = with_clients(make_app());
+    app.ai_open_connect();
+    // Checked last to first.
+    for index in [4, 1] {
+        app.ai.picker_state_mut().select(Some(index));
+        app.ai_toggle_connect_row();
+    }
+    app.ai_apply_connect();
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+    assert_eq!(
+        queued(&mut app).last(),
+        Some(&AiWork::Connect(vec![ClientId::Codex, ClientId::Cursor]))
+    );
+    assert!(app.ai.connect_checked().is_empty());
+}
+
+#[test]
+fn demo_mode_connects_nothing() {
+    let mut app = with_clients(make_app());
+    app.demo_mode = true;
+    app.ai_open_connect();
+    app.ai_check_all_found();
+    app.ai_apply_connect();
+    assert_eq!(app.ai.take_pending_work(), None);
+    assert_eq!(toast(&app), crate::messages::ai::DEMO_CONNECT_DISABLED);
+}
+
+/// Every toast on screen or waiting behind it.
+fn all_toasts(app: &mut App) -> Vec<String> {
+    let mut texts = Vec::new();
+    while let Some(text) = app.status_center.toast().map(|toast| toast.text.clone()) {
+        texts.push(text);
+        app.status_center
+            .drop_toasts_where(|toast| toast.text == *texts.last().unwrap());
+    }
+    texts
+}
+
+#[test]
+fn a_connect_report_tells_each_result_and_asks_the_clients_again() {
+    use crate::mcp_install::{Change, InstallError, Installed};
+    let mut app = with_clients(make_app());
+    let report = || {
+        (
+            "/opt/purple".to_string(),
+            vec![
+                (
+                    ClientId::Cursor,
+                    Ok(Installed {
+                        change: Change::Added,
+                        note: ClientId::Cursor.note(),
+                    }),
+                ),
+                (ClientId::Codex, Err(InstallError::Conflict)),
+                (
+                    ClientId::ClaudeDesktop,
+                    Err(InstallError::Unreadable("/x/config.json".into())),
+                ),
+            ],
+        )
+    };
+    app.ai_take_connect_report(Ok(report()));
+    // The overlay comes back with one line per result, the note under its
+    // client and the failures after it.
+    assert!(matches!(app.screen, crate::app::Screen::AiConnect));
+    let outcome = app.ai.connect_outcome().to_vec();
+    assert_eq!(outcome.len(), 4, "{outcome:?}");
+    assert!(matches!(&outcome[0], ConnectLine::Done(t) if t.starts_with("Connected Cursor.")));
+    assert!(matches!(&outcome[1], ConnectLine::Note(t) if t.starts_with("Restart Cursor")));
+    assert!(
+        matches!(&outcome[2], ConnectLine::Failed(t) if t.starts_with("Codex CLI has a purple entry"))
+    );
+    assert!(
+        matches!(&outcome[3], ConnectLine::Failed(t) if t.contains("is not JSON purple can change"))
+    );
+    assert!(
+        outcome
+            .iter()
+            .all(|line| !format!("{line:?}").contains("mcpServers")),
+        "the fragment is for a terminal: {outcome:?}"
+    );
+    assert_eq!(app.ai.take_pending_work(), Some(AiWork::CheckClients));
+
+    // Opening connect again starts clean.
+    app.ai_open_connect();
+    assert!(app.ai.connect_outcome().is_empty());
+
+    // Behind a form the overlay stays away and a failure gets a toast.
+    app.set_screen(crate::app::Screen::AiActivity);
+    app.ai_take_connect_report(Ok(report()));
+    assert!(matches!(app.screen, crate::app::Screen::AiActivity));
+    assert_eq!(app.ai.connect_outcome().len(), 4);
+    let texts = all_toasts(&mut app);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == crate::messages::ai::CONNECT_FAILED_SEE_OVERLAY),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_connect_run_without_a_state_directory_says_so() {
+    let mut app = make_app();
+    app.ai_take_connect_report(Err(NoStateDir));
+    let texts = all_toasts(&mut app);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == crate::messages::cli::MCP_NO_STATE_DIR),
+        "{texts:?}"
+    );
+}
+
+fn limit_line(app: &App, alias: &str) -> Option<String> {
+    let host = app
+        .hosts_state
+        .list()
+        .iter()
+        .find(|host| host.alias == alias)
+        .expect("the host is in the test config");
+    app.ai_limit_line(host)
+}
+
+#[test]
+fn a_host_shows_no_ai_line_until_a_limit_was_set() {
+    let app = make_app();
+    assert_eq!(limit_line(&app, "web-1"), None);
+}
+
+#[test]
+fn a_host_shows_its_limit_and_the_tag_that_set_it() {
+    let mut app = with_tags(make_app());
+    assert_eq!(
+        limit_line(&app, "web-1").as_deref(),
+        Some("Read only (prod)")
+    );
+    assert_eq!(
+        limit_line(&app, "db-1").as_deref(),
+        Some("Ask if risky (staging)")
+    );
+    // No tag of this host has a limit, so the default row decides.
+    assert_eq!(limit_line(&app, "laptop").as_deref(), Some("Ask always"));
+
+    // The strictest tag of a host wins.
+    app.ai
+        .policy_mut()
+        .tags
+        .insert("web".into(), Limit::NeverAsk);
+    assert_eq!(
+        limit_line(&app, "web-1").as_deref(),
+        Some("Read only (prod)")
+    );
+
+    app.ai.policy_mut().paused = true;
+    assert_eq!(
+        limit_line(&app, "laptop").as_deref(),
+        Some("Paused (Ask always)")
+    );
+}
+
+#[test]
+fn a_changed_default_alone_shows_the_line_too() {
+    let mut app = make_app();
+    app.ai.policy_mut().default = Limit::NeverAsk;
+    assert_eq!(limit_line(&app, "laptop").as_deref(), Some("Never ask"));
+}
+
+#[test]
+fn an_unreadable_policy_shows_read_only_on_every_host() {
+    let mut app = make_app();
+    app.ai.unreadable = true;
+    app.ai.policy_mut().default = Limit::ReadOnly;
+    assert_eq!(limit_line(&app, "web-1").as_deref(), Some("Read only"));
+}
+
+#[test]
+fn hiding_commands_round_trips_through_the_file() {
+    let mut app = make_app();
+    assert!(app.ai.policy().log_commands);
+    app.ai_toggle_log_commands();
+    assert!(!saved(&app).log_commands);
+    assert_eq!(toast(&app), crate::messages::ai::COMMANDS_HIDDEN);
+    app.ai_toggle_log_commands();
+    assert!(saved(&app).log_commands);
+    assert_eq!(toast(&app), crate::messages::ai::COMMANDS_SHOWN);
+}

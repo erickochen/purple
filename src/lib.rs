@@ -31,6 +31,7 @@ pub mod key_push;
 pub mod logging;
 pub mod mcp;
 pub mod mcp_approvals;
+pub mod mcp_feed;
 pub mod mcp_gate;
 pub mod mcp_install;
 pub mod mcp_policy;

@@ -14,30 +14,33 @@ pub enum TopPage {
     Containers,
     Snippets,
     Keys,
+    Ai,
 }
 
 impl TopPage {
     /// Cycle to the next page
-    /// (Hosts -> Tunnels -> Containers -> Snippets -> Keys -> Hosts).
+    /// (Hosts -> Tunnels -> Containers -> Snippets -> Keys -> Ai -> Hosts).
     pub fn next(self) -> Self {
         match self {
             TopPage::Hosts => TopPage::Tunnels,
             TopPage::Tunnels => TopPage::Containers,
             TopPage::Containers => TopPage::Snippets,
             TopPage::Snippets => TopPage::Keys,
-            TopPage::Keys => TopPage::Hosts,
+            TopPage::Keys => TopPage::Ai,
+            TopPage::Ai => TopPage::Hosts,
         }
     }
 
     /// Cycle to the previous page
-    /// (Hosts -> Keys -> Snippets -> Containers -> Tunnels -> Hosts).
+    /// (Hosts -> Ai -> Keys -> Snippets -> Containers -> Tunnels -> Hosts).
     pub fn prev(self) -> Self {
         match self {
-            TopPage::Hosts => TopPage::Keys,
+            TopPage::Hosts => TopPage::Ai,
             TopPage::Tunnels => TopPage::Hosts,
             TopPage::Containers => TopPage::Tunnels,
             TopPage::Snippets => TopPage::Containers,
             TopPage::Keys => TopPage::Snippets,
+            TopPage::Ai => TopPage::Keys,
         }
     }
 }
@@ -174,6 +177,20 @@ pub enum Screen {
     },
     TagPicker,
     ThemePicker,
+    /// The five limits for one row of the AI tab. The row lives in
+    /// `AiState`, so the variant holds no data.
+    AiLimitPicker,
+    /// The tags that have no limit yet, offered on the AI tab.
+    AiTagPicker,
+    /// Every call of one row of the AI tab, with search.
+    AiActivity,
+    /// One call from the activity overlay in full.
+    AiActivityDetail,
+    /// The yes or no for a call that waits. Opened by the user, never by
+    /// purple itself.
+    AiApproval,
+    /// The AI clients on this machine, to check and connect.
+    AiConnect,
     Providers,
     ProviderForm {
         id: crate::providers::config::ProviderConfigId,
@@ -344,6 +361,12 @@ impl Screen {
             Screen::HostDetail { .. } => "HostDetail",
             Screen::TagPicker => "TagPicker",
             Screen::ThemePicker => "ThemePicker",
+            Screen::AiLimitPicker => "AiLimitPicker",
+            Screen::AiTagPicker => "AiTagPicker",
+            Screen::AiActivity => "AiActivity",
+            Screen::AiActivityDetail => "AiActivityDetail",
+            Screen::AiApproval => "AiApproval",
+            Screen::AiConnect => "AiConnect",
             Screen::Providers => "Providers",
             Screen::ProviderForm { .. } => "ProviderForm",
             Screen::ProviderLabelMigration { .. } => "ProviderLabelMigration",
@@ -394,9 +417,17 @@ mod top_page_tests {
     #[test]
     fn full_forward_cycle_wraps() {
         let mut p = TopPage::Hosts;
-        for _ in 0..5 {
+        for _ in 0..6 {
             p = p.next();
         }
         assert_eq!(p, TopPage::Hosts);
+    }
+
+    #[test]
+    fn ai_sits_between_keys_and_hosts() {
+        assert_eq!(TopPage::Keys.next(), TopPage::Ai);
+        assert_eq!(TopPage::Ai.next(), TopPage::Hosts);
+        assert_eq!(TopPage::Hosts.prev(), TopPage::Ai);
+        assert_eq!(TopPage::Ai.prev(), TopPage::Keys);
     }
 }

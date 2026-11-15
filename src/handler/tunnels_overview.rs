@@ -332,6 +332,8 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('q') => {
             app.running = false;
         }
+        // An AI call that waits for an answer, the same key on every page.
+        KeyCode::Char('W') => app.ai_open_approval(),
         // Mirrors host-list policy: idle Esc never quits. The first idle press
         // surfaces a one-shot toast pointing to `q`; the flag is shared with the
         // host list so the hint shows at most once per session across both tabs.

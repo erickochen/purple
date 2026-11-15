@@ -6926,14 +6926,14 @@ fn shift_tab_on_host_list_switches_pages() {
         &tx,
     );
 
-    // Five-tab cycle: Hosts <- Keys <- Snippets <- Containers <- Tunnels <- Hosts.
-    // One BackTab from Hosts lands on Keys.
-    assert_eq!(app.top_page, crate::app::TopPage::Keys);
+    // Six-tab cycle: Hosts <- Ai <- Keys <- Snippets <- Containers <- Tunnels.
+    // One BackTab from Hosts lands on Ai.
+    assert_eq!(app.top_page, crate::app::TopPage::Ai);
     assert!(matches!(app.screen, Screen::HostList));
 }
 
 #[test]
-fn tab_five_times_returns_to_hosts_page() {
+fn tab_six_times_returns_to_hosts_page() {
     let mut app = make_app("Host web1\n  HostName 1.1.1.1\n");
     assert_eq!(app.top_page, crate::app::TopPage::Hosts);
 
@@ -6947,6 +6947,8 @@ fn tab_five_times_returns_to_hosts_page() {
     let _ = handle_key_event(&mut app, key(KeyCode::Tab), &tx);
     assert_eq!(app.top_page, crate::app::TopPage::Keys);
     let _ = handle_key_event(&mut app, key(KeyCode::Tab), &tx);
+    assert_eq!(app.top_page, crate::app::TopPage::Ai);
+    let _ = handle_key_event(&mut app, key(KeyCode::Tab), &tx);
 
     assert_eq!(app.top_page, crate::app::TopPage::Hosts);
     assert!(matches!(app.screen, Screen::HostList));
@@ -6956,13 +6958,104 @@ fn tab_five_times_returns_to_hosts_page() {
 /// a new (or refactored) tab silently dropping `q` / `:` / `n`, the way the
 /// Snippets tab once did. Driven through the real `handle_key_event` dispatch
 /// so it exercises each tab's handler exactly as the running app does.
-const ALL_TOP_PAGES: [crate::app::TopPage; 5] = [
+const ALL_TOP_PAGES: [crate::app::TopPage; 6] = [
     crate::app::TopPage::Hosts,
     crate::app::TopPage::Tunnels,
     crate::app::TopPage::Containers,
     crate::app::TopPage::Snippets,
     crate::app::TopPage::Keys,
+    crate::app::TopPage::Ai,
 ];
+
+fn waiting_ai_request(alias: &str) -> crate::mcp_approvals::Request {
+    crate::mcp_approvals::Request::open(
+        "run_command",
+        &serde_json::json!({"alias": alias, "command": "reboot"}),
+        std::path::Path::new("/cfg"),
+        1,
+    )
+}
+
+#[test]
+fn every_top_page_opens_the_approval_dialog_on_shift_w() {
+    let (tx, _rx) = mpsc::channel();
+    for page in ALL_TOP_PAGES {
+        let mut app = make_app("Host web1\n  HostName 1.1.1.1\n");
+        app.top_page = page;
+        app.ai.set_requests(vec![waiting_ai_request("web1")]);
+        let _ = handle_key_event(&mut app, key(KeyCode::Char('W')), &tx);
+        assert!(
+            matches!(app.screen, Screen::AiApproval),
+            "W must open the approval dialog on the {page:?} tab"
+        );
+        assert_eq!(app.top_page, page, "the page behind it stays");
+    }
+}
+
+#[test]
+fn the_jump_palette_reaches_every_ai_action_from_another_page() {
+    use crate::app::{JumpActionTarget, PaletteCommand};
+    let (tx, _rx) = mpsc::channel();
+    let ai_actions: Vec<_> = PaletteCommand::all()
+        .iter()
+        .filter(|action| action.target == JumpActionTarget::Ai)
+        .collect();
+    let keys: Vec<char> = ai_actions.iter().map(|action| action.key).collect();
+    assert_eq!(keys, ['c', 'a', 'l', 'p', 'W', 'H']);
+
+    // `p` from the Hosts page pauses the AI. It does not ping.
+    let mut app = make_app("Host web1\n  HostName 1.1.1.1\n  # purple:tags prod\n");
+    app.open_jump(crate::app::JumpMode::Hosts);
+    for c in "ai: pause".chars() {
+        let _ = handle_key_event(&mut app, key(KeyCode::Char(c)), &tx);
+    }
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    assert_eq!(app.top_page, crate::app::TopPage::Ai);
+    assert!(app.ai.policy().paused);
+
+    // `H` flips the log setting.
+    app.open_jump(crate::app::JumpMode::Ai);
+    for c in "hide".chars() {
+        let _ = handle_key_event(&mut app, key(KeyCode::Char(c)), &tx);
+    }
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    assert!(!app.ai.policy().log_commands);
+}
+
+#[test]
+fn shift_w_with_nothing_waiting_opens_nothing_on_any_page() {
+    let (tx, _rx) = mpsc::channel();
+    for page in ALL_TOP_PAGES {
+        let mut app = make_app("Host web1\n  HostName 1.1.1.1\n");
+        app.top_page = page;
+        let _ = handle_key_event(&mut app, key(KeyCode::Char('W')), &tx);
+        assert!(matches!(app.screen, Screen::HostList), "{page:?}");
+    }
+}
+
+#[test]
+fn a_waiting_call_never_opens_the_dialog_by_itself() {
+    let (tx, _rx) = mpsc::channel();
+    for page in ALL_TOP_PAGES {
+        let mut app = make_app("Host web1\n  HostName 1.1.1.1\n");
+        app.top_page = page;
+        app.ai_take_requests(vec![waiting_ai_request("web1")]);
+        assert!(matches!(app.screen, Screen::HostList), "{page:?}");
+        // The keys a user may be pressing at that moment answer nothing.
+        for pressed in ['y', 'n', 'Y', 'N'] {
+            let _ = handle_key_event(&mut app, key(KeyCode::Char(pressed)), &tx);
+            assert!(
+                !matches!(app.screen, Screen::AiApproval),
+                "{page:?} {pressed}"
+            );
+        }
+        assert_eq!(
+            app.ai.requests().len(),
+            1,
+            "the call still waits on {page:?}"
+        );
+    }
+}
 
 #[test]
 fn every_top_page_quits_on_q() {

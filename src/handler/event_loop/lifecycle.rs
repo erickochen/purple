@@ -61,6 +61,17 @@ pub(crate) fn handle_tick(
             status.created_at = std::time::Instant::now();
         }
     }
+    // A call that waits for an answer shows on every page. The call
+    // throttles itself.
+    app.ai_poll_requests();
+    // The AI tab follows the audit log. The call throttles itself.
+    if matches!(app.top_page, crate::app::TopPage::Ai) {
+        app.ai_refresh_feed();
+        // The first visit asks the clients where they stand.
+        if app.ai.clients().is_none() {
+            app.ai_request_client_check();
+        }
+    }
     // Throttle config file stat() to every 4 seconds
     if last_config_check.elapsed() >= std::time::Duration::from_secs(4) {
         app.check_config_changed();

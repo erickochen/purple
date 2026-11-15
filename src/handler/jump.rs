@@ -237,5 +237,10 @@ fn execute_action(
             app.set_screen(Screen::HostList);
             super::keys_overview::handle_key(app, key);
         }
+        JumpActionTarget::Ai => {
+            app.top_page = TopPage::Ai;
+            app.set_screen(Screen::HostList);
+            super::ai_overview::handle_key(app, key);
+        }
     }
 }

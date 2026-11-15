@@ -527,6 +527,11 @@ fn render_connection(
         );
     }
 
+    // What an AI client may do here, once the user set a limit somewhere.
+    if let Some(limit) = app.ai_limit_line(host) {
+        section_field(lines, "AI", &limit, max_value_width, box_width);
+    }
+
     section_close(lines, box_width);
 }
 

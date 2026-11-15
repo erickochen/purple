@@ -1,5 +1,5 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  purple       hosts      tunnels      containers      snippets      keys                         │
+│  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │     NAME                   FORWARD                                     SPEED     UPTIME    LAST▾ │
@@ -11,7 +11,7 @@
 │   ○ monito│  │ █ Find anything                                                   │  │        2h  │
 │   ○ do-wor│  ╰───────────────────────────────────────────────────────────────────╯  │       17h  │
 │   ○ pve-db│                                                                         │        1d  │
-│   ○ pve-re│   Actions   6 of 50                                                     │        1d  │
+│   ○ pve-re│   Actions   6 of 56                                                     │        1d  │
 │   ○ pve-mo│   Tunnels: Add tunnel                                               a   │        1d  │
 │   ○ pve-mo│   Tunnels: Edit tunnel                                              e   │        1d  │
 │           │   Tunnels: Delete tunnel                                            d   │            │

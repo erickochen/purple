@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use crate::app::{App, GroupBy, PingStatus, SortMode, SyncRecord, ViewMode};
 use crate::containers;
 use crate::history::ConnectionHistory;
+use crate::mcp_policy::Limit;
 use crate::providers::config::ProviderConfig;
 use crate::snippet::SnippetStore;
 use crate::ssh_config::model::SshConfigFile;
@@ -1280,6 +1281,86 @@ fn synthetic_digest(container_id: &str) -> String {
 /// Seed the per-snippet run ledger so the Snippets detail TRACK RECORD verdict
 /// and trend chart render with realistic data in `--demo`. Timestamps are
 /// pinned relative to `DEMO_NOW_SECS` so visual goldens stay byte-stable.
+/// Clients for the AI tab: two connected, one found, two not on the machine.
+fn demo_ai_clients() -> Vec<crate::mcp_install::ClientState> {
+    use crate::mcp_install::{ClientId, ClientState, Connected};
+    [
+        (ClientId::ClaudeCli, false, Connected::No),
+        (ClientId::Codex, true, Connected::Yes),
+        (ClientId::VsCode, true, Connected::No),
+        (ClientId::ClaudeDesktop, false, Connected::No),
+        (ClientId::Cursor, true, Connected::Yes),
+    ]
+    .into_iter()
+    .map(|(id, found, connected)| ClientState {
+        id,
+        found,
+        connected,
+    })
+    .collect()
+}
+
+/// Calls for the AI tab, newest first: one of each decision a user meets.
+fn demo_ai_feed() -> crate::mcp_feed::Feed {
+    use crate::mcp_feed::FeedRow;
+    const MINUTE: u64 = 60;
+    let now = crate::demo_flag::now_secs();
+    let calls = [
+        (2, "prod-eu1", "df -h", "Cursor", "ran"),
+        (3, "prod-eu1", "systemctl restart nginx", "Cursor", "denied"),
+        (
+            9,
+            "monitoring",
+            "docker compose pull",
+            "Codex CLI",
+            "approved",
+        ),
+        (
+            14,
+            "db-primary",
+            "tail -n 50 /var/log/postgresql/postgresql.log",
+            "Cursor",
+            "ran",
+        ),
+        (
+            21,
+            "monitoring",
+            "rm -rf /var/lib/grafana/sessions",
+            "Codex CLI",
+            "declined",
+        ),
+        (38, "prod-eu2", "uptime", "Codex CLI", "ran"),
+        (
+            52,
+            "aws-api-prod",
+            "journalctl -u api --since -1h",
+            "Cursor",
+            "ran",
+        ),
+    ];
+    let mut rows: Vec<FeedRow> = calls
+        .into_iter()
+        .map(|(minutes_ago, host, command, client, decision)| FeedRow {
+            ts: "2026-11-09T14:33:02Z".to_string(),
+            at: now.saturating_sub(minutes_ago * MINUTE),
+            tool: "run_command".to_string(),
+            host: Some(host.to_string()),
+            command: Some(command.to_string()),
+            client: Some(client.to_string()),
+            decision: decision.to_string(),
+            ..FeedRow::default()
+        })
+        .collect();
+    // The denied call carries what decided, as a real record does.
+    if let Some(denied) = rows.iter_mut().find(|row| row.decision == "denied") {
+        denied.reason = Some("read-only limit".to_string());
+        denied.severity = Some("WritesState".to_string());
+        denied.limit = Some("read-only".to_string());
+        denied.tag = Some("production".to_string());
+    }
+    crate::mcp_feed::Feed { rows, cut: false }
+}
+
 fn seed_demo_snippet_runs(log: &mut crate::snippet_runs::SnippetRunLog) {
     use crate::key_activity::DEMO_NOW_SECS as NOW;
     use crate::snippet_runs::RunRecord;
@@ -1529,6 +1610,19 @@ pub fn build_demo_app() -> App {
 
     app.keys.set_list(demo_keys());
     app.keys.set_activity(demo_key_activity());
+
+    // AI tab: four tags, each on another limit.
+    let policy = app.ai.policy_mut();
+    for (tag, limit) in [
+        ("production", Limit::ReadOnly),
+        ("staging", Limit::AskIfRisky),
+        ("internal", Limit::AskIfDestructive),
+        ("personal", Limit::NeverAsk),
+    ] {
+        policy.tags.insert(tag.to_string(), limit);
+    }
+    app.ai.set_feed(demo_ai_feed());
+    app.ai.set_clients(demo_ai_clients());
 
     // Preferences. Demo boots into Detailed view on both the Host List and
     // the Containers tab so screenshots and the demo recording land on a

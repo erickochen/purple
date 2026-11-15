@@ -39,6 +39,10 @@ pub enum AppEvent {
         version: String,
         headline: Option<String>,
     },
+    /// Where each AI client stands, from a worker that asked them.
+    AiClients(Vec<crate::mcp_install::ClientState>),
+    /// What a connect run from the AI tab did.
+    AiConnected(Result<crate::mcp_install::InstallReport, crate::mcp_install::NoStateDir>),
     FileBrowserListing {
         alias: String,
         path: String,
@@ -166,6 +170,8 @@ impl AppEvent {
             | AppEvent::SyncError { .. }
             | AppEvent::SyncProgress { .. }
             | AppEvent::UpdateAvailable { .. }
+            | AppEvent::AiClients(_)
+            | AppEvent::AiConnected(_)
             | AppEvent::FileBrowserListing { .. }
             | AppEvent::ScpComplete { .. }
             | AppEvent::SnippetHostDone { .. }
@@ -366,6 +372,8 @@ mod tests {
             }
             .is_background_result()
         );
+        assert!(AppEvent::AiClients(Vec::new()).is_background_result());
+        assert!(AppEvent::AiConnected(Err(crate::mcp_install::NoStateDir)).is_background_result());
         assert!(
             AppEvent::FileBrowserListing {
                 alias: "h".into(),

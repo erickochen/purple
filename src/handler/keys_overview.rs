@@ -171,6 +171,8 @@ fn keys_key(ctx: &mut KeysCtx, key: KeyEvent, push_in_flight: bool) {
         KeyCode::Char('q') => {
             *ctx.running = false;
         }
+        // An AI call that waits for an answer, the same key on every page.
+        KeyCode::Char('W') => ctx.defer(App::ai_open_approval),
         // Esc while a push is in flight cancels the run. Higher priority
         // than the q-hint toast because cancelling is the only Esc-shaped
         // affordance the user has during a long push.

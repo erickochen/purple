@@ -1,5 +1,5 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  purple       hosts      tunnels      containers      snippets      keys                         │
+│  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰────╭ Files: bastion-ams ────────────────────────────────────────────────────────────────────╮────╯
 ╭ 39 │ /demo                                       ...                                        │────╮
 │    │────────────────────────────────────────────────────────────────────────────────────────│    │
@@ -11,10 +11,11 @@
 │   ●│                                                                                        │    │
 │   ●│                                                                                        │    │
 │   ●│              ╭ Transfer ────────────────────────────────────────────────╮              │    │
-│   ●│              │                                                          │              │────╯
-│   ●│              │  /demo/very-long-archive-name-that-exercises-the-right-  │              │────╮
-│   ✖│              │                                                          │              │    │
+│   ●│              │                                                          │              │on) │
+│   ●│              │  /demo/very-long-archive-name-that-exercises-the-right-  │              │────╯
+│   ✖│              │                                                          │              │────╮
 │   ●│              ╰──────────────────────────────────────────────────────────╯              │    │
+│   ●│                                                                                        │    │
 │   ●│                                                                                        │    │
 │   ●│                                                                                        │    │
 │   ●│                                                                                        │▇▄▂ │
@@ -24,9 +25,8 @@
 │   ●│                                                                                        │    │
 │   ●│                                                                                        │────╯
 │   ●│                                                                                        │────╮
-│   ●│                                                                                        │    │
 │   ●╰────────────────────────────────────────────────────────────────────────────────────────╯    │
-╰──── Enter  copy    Tab  next    Space  select    a  all    s  sort:name    .  hidden    R  re────╯
+╰──── Enter  copy    Tab  next    Space  select    a  all    s  sort:name    .  hidden    R  re    │
  Enter  connect    /  search    #  tag    v  compact    :  jump                              ?  more
 ---STYLES---
 (0,0) fg=DarkGray bg=Reset mod=DIM
@@ -649,9 +649,9 @@
 (20,13) fg=Reset bg=Reset mod=DIM
 (79,13) fg=Reset bg=Reset mod=DIM
 (94,13) fg=Reset bg=Reset mod=DIM
-(95,13) fg=DarkGray bg=Reset mod=DIM
-(96,13) fg=DarkGray bg=Reset mod=DIM
-(97,13) fg=DarkGray bg=Reset mod=DIM
+(95,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(96,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(97,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (98,13) fg=DarkGray bg=Reset mod=DIM
 (99,13) fg=DarkGray bg=Reset mod=DIM
 (0,14) fg=DarkGray bg=Reset mod=DIM
@@ -829,9 +829,9 @@
 (4,18) fg=DarkGray bg=Reset mod=DIM
 (5,18) fg=Reset bg=Reset mod=DIM
 (94,18) fg=Reset bg=Reset mod=DIM
-(95,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(96,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(97,18) fg=DarkGray bg=Reset mod=BOLD|DIM
+(95,18) fg=DarkGray bg=Reset mod=DIM
+(96,18) fg=DarkGray bg=Reset mod=DIM
+(97,18) fg=DarkGray bg=Reset mod=DIM
 (98,18) fg=DarkGray bg=Reset mod=DIM
 (99,18) fg=DarkGray bg=Reset mod=DIM
 (0,19) fg=DarkGray bg=Reset mod=DIM
@@ -853,9 +853,9 @@
 (4,20) fg=DarkGray bg=Reset mod=DIM
 (5,20) fg=Reset bg=Reset mod=DIM
 (94,20) fg=Reset bg=Reset mod=DIM
-(95,20) fg=DarkGray bg=Reset mod=DIM
-(96,20) fg=DarkGray bg=Reset mod=DIM
-(97,20) fg=DarkGray bg=Reset mod=DIM
+(95,20) fg=DarkGray bg=Reset mod=BOLD|DIM
+(96,20) fg=DarkGray bg=Reset mod=BOLD|DIM
+(97,20) fg=DarkGray bg=Reset mod=BOLD|DIM
 (98,20) fg=DarkGray bg=Reset mod=DIM
 (99,20) fg=DarkGray bg=Reset mod=DIM
 (0,21) fg=DarkGray bg=Reset mod=DIM

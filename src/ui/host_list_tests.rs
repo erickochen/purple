@@ -1089,8 +1089,87 @@ fn non_detail_mode_indicators_in_address_column() {
 // =========================================================================
 
 mod top_bar {
-    use super::super::top_bar_spans;
+    use super::super::{top_bar_gap, top_bar_spans_for};
     use crate::app::{App, TopPage};
+
+    /// Room for the full gap between every tab.
+    const WIDE: u16 = 200;
+
+    fn bar_width(app: &App, width: u16) -> usize {
+        top_bar_spans_for(app, width)
+            .iter()
+            .map(|span| span.content.chars().count())
+            .sum()
+    }
+
+    #[test]
+    fn every_tab_fits_on_an_80_column_terminal() {
+        // 80 columns leave 77 inside the border and the one column inset.
+        const INNER_AT_80: u16 = 77;
+        let app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
+        assert!(bar_width(&app, INNER_AT_80) <= INNER_AT_80 as usize);
+        let text: String = top_bar_spans_for(&app, INNER_AT_80)
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        for label in ["hosts", "tunnels", "containers", "snippets", "keys", "ai"] {
+            assert!(text.contains(label), "{label} is on the bar");
+        }
+        assert!(text.ends_with("ai"));
+    }
+
+    #[test]
+    fn the_gap_is_full_when_there_is_room_and_never_under_its_floor() {
+        assert_eq!(top_bar_gap(WIDE, 0), 6);
+        assert_eq!(top_bar_gap(97, 0), 6, "the goldens render at 100 columns");
+        assert_eq!(top_bar_gap(77, 0), 5);
+        assert_eq!(
+            top_bar_gap(77, 6),
+            4,
+            "marks behind the last label take room"
+        );
+        assert_eq!(top_bar_gap(0, 0), 2);
+        for width in 0..=WIDE {
+            assert!((2..=6).contains(&top_bar_gap(width, 6)));
+        }
+    }
+
+    fn waiting_request(alias: &str) -> crate::mcp_approvals::Request {
+        crate::mcp_approvals::Request::open(
+            "run_command",
+            &serde_json::json!({"alias": alias, "command": "reboot"}),
+            std::path::Path::new("/cfg"),
+            1,
+        )
+    }
+
+    #[test]
+    fn the_bar_counts_waiting_calls_and_marks_pause_on_every_page() {
+        let mut app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
+        let text = |app: &App, width: u16| -> String {
+            top_bar_spans_for(app, width)
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+        assert!(text(&app, WIDE).ends_with("ai"));
+
+        app.ai
+            .set_requests(vec![waiting_request("a"), waiting_request("b")]);
+        app.ai.policy_mut().paused = true;
+        for page in [TopPage::Hosts, TopPage::Containers, TopPage::Ai] {
+            app.top_page = page;
+            let bar = text(&app, WIDE);
+            assert!(
+                bar.ends_with(&format!("ai (2) {}", crate::ui::design::ICON_PAUSED)),
+                "{bar}"
+            );
+        }
+        // On 80 columns the marks still fit behind every label.
+        const INNER_AT_80: u16 = 77;
+        assert!(bar_width(&app, INNER_AT_80) <= INNER_AT_80 as usize);
+        assert!(text(&app, INNER_AT_80).contains("keys"));
+    }
     use crate::ssh_config::model::SshConfigFile;
     use crate::tunnel::{TunnelRule, TunnelType};
     use crate::ui::theme;
@@ -1119,7 +1198,7 @@ mod top_bar {
     #[test]
     fn brand_slot_is_first_and_uses_brand_badge() {
         let app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
-        let spans = top_bar_spans(&app);
+        let spans = top_bar_spans_for(&app, WIDE);
         assert_eq!(
             spans[0].content.as_ref(),
             " purple ",
@@ -1139,7 +1218,7 @@ mod top_bar {
         add_tunnel_rule(&mut app, 8080);
         add_tunnel_rule(&mut app, 8081);
 
-        let spans = top_bar_spans(&app);
+        let spans = top_bar_spans_for(&app, WIDE);
         let host_span = spans
             .iter()
             .find(|s| s.content.contains("hosts"))
@@ -1157,7 +1236,7 @@ mod top_bar {
     #[test]
     fn brand_and_first_tab_are_separated_by_a_visible_gap() {
         let app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
-        let spans = top_bar_spans(&app);
+        let spans = top_bar_spans_for(&app, WIDE);
 
         let brand_pos = spans
             .iter()
@@ -1189,7 +1268,7 @@ mod top_bar {
         let _guard = THEME_CAPS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
         assert_eq!(app.top_page, TopPage::Hosts);
-        let spans = top_bar_spans(&app);
+        let spans = top_bar_spans_for(&app, WIDE);
 
         let host_span = spans
             .iter()
@@ -1212,7 +1291,7 @@ mod top_bar {
         let _guard = THEME_CAPS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let mut app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
         app.top_page = TopPage::Tunnels;
-        let spans = top_bar_spans(&app);
+        let spans = top_bar_spans_for(&app, WIDE);
 
         let host_span = spans
             .iter()
@@ -1335,7 +1414,7 @@ Host do-db
   # purple:tags staging
 ";
         let app = make_test_app(content);
-        let text: String = top_bar_spans(&app)
+        let text: String = top_bar_spans_for(&app, WIDE)
             .into_iter()
             .map(|s| s.content.into_owned())
             .collect();

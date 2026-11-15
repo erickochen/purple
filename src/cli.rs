@@ -1631,7 +1631,9 @@ fn parse_mcp_clients(names: &[String]) -> Result<Vec<crate::mcp_install::ClientI
     Ok(ids)
 }
 
-fn mcp_failure_line(
+/// Why one client could not be changed. For a config purple cannot read the
+/// fragment to add by hand follows on its own lines.
+pub(crate) fn mcp_failure_line(
     id: crate::mcp_install::ClientId,
     error: &crate::mcp_install::InstallError,
     server: &str,

@@ -1158,6 +1158,18 @@ fn visual_help() {
 }
 
 #[test]
+fn visual_help_ai() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.screen = Screen::Help {
+        return_screen: Box::new(Screen::HostList),
+    };
+    let actual = render_screen(&mut app);
+    assert_golden("help_ai", &actual);
+}
+
+#[test]
 fn visual_confirm_delete() {
     let _g = setup();
     let mut app = demo::build_demo_app();
@@ -1304,6 +1316,198 @@ fn visual_confirm_run_snippet() {
     app.screen = Screen::ConfirmRunSnippet;
     let actual = render_screen(&mut app);
     assert_golden("confirm_run_snippet", &actual);
+}
+
+#[test]
+fn visual_ai_overview_empty() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai.policy_mut().tags.clear();
+    let unconnected = app
+        .ai
+        .clients()
+        .unwrap_or_default()
+        .iter()
+        .map(|state| crate::mcp_install::ClientState {
+            connected: crate::mcp_install::Connected::No,
+            ..state.clone()
+        })
+        .collect();
+    app.ai.set_clients(unconnected);
+    let actual = render_screen(&mut app);
+    assert_golden("ai_overview_empty", &actual);
+}
+
+#[test]
+fn visual_ai_connect() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_open_connect();
+    assert!(matches!(app.screen, Screen::AiConnect));
+    // The third row is found and not connected yet.
+    app.ai.picker_state_mut().select(Some(2));
+    app.ai_toggle_connect_row();
+    let actual = render_screen(&mut app);
+    assert_golden("ai_connect", &actual);
+}
+
+#[test]
+fn visual_ai_overview() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai.list_state_mut().select(Some(0));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_overview", &actual);
+}
+
+#[test]
+fn visual_ai_overview_no_activity() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai.set_feed(crate::mcp_feed::Feed::default());
+    app.ai.list_state_mut().select(Some(2));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_overview_no_activity", &actual);
+}
+
+#[test]
+fn visual_ai_limit_picker() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai.list_state_mut().select(Some(3));
+    app.ai_open_limit_picker();
+    assert!(matches!(app.screen, Screen::AiLimitPicker));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_limit_picker", &actual);
+}
+
+#[test]
+fn visual_ai_tag_picker() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_open_tag_picker();
+    assert!(matches!(app.screen, Screen::AiTagPicker));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_tag_picker", &actual);
+}
+
+#[test]
+fn visual_ai_confirm_remove() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai.list_state_mut().select(Some(3));
+    app.ai_request_remove();
+    let actual = render_screen(&mut app);
+    assert_golden("ai_confirm_remove", &actual);
+}
+
+#[test]
+fn visual_ai_overview_compact() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai.toggle_view_mode();
+    let actual = render_screen(&mut app);
+    assert_golden("ai_overview_compact", &actual);
+}
+
+#[test]
+fn visual_ai_activity() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_open_activity();
+    assert!(matches!(app.screen, Screen::AiActivity));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_activity", &actual);
+}
+
+#[test]
+fn visual_ai_activity_search() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_open_activity();
+    app.ai.set_activity_query(Some("codex".into()));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_activity_search", &actual);
+}
+
+#[test]
+fn visual_ai_activity_detail() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_open_activity();
+    // The second call is the denied one, which offers the limit key.
+    app.ai.activity_state_mut().select(Some(1));
+    app.ai_open_detail();
+    assert!(matches!(app.screen, Screen::AiActivityDetail));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_activity_detail", &actual);
+}
+
+/// Two calls that wait, as the MCP server writes them.
+fn waiting_ai_requests() -> Vec<crate::mcp_approvals::Request> {
+    [
+        ("aws-api-staging", "sudo systemctl restart nginx", "Cursor"),
+        ("do-work-staging-ams", "sudo apt upgrade -y", "Codex CLI"),
+    ]
+    .into_iter()
+    .map(|(alias, command, client)| {
+        let mut request = crate::mcp_approvals::Request::open(
+            "run_command",
+            &serde_json::json!({"alias": alias, "command": command}),
+            std::path::Path::new("/cfg"),
+            1,
+        );
+        request.verdict = "runs as root (sudo)".into();
+        request.limit = "ask-if-risky".into();
+        request.tag = Some("staging".into());
+        request.client = Some(client.into());
+        request
+    })
+    .collect()
+}
+
+#[test]
+fn visual_ai_approval() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.ai.set_requests(waiting_ai_requests());
+    app.ai_open_approval();
+    assert!(matches!(app.screen, Screen::AiApproval));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_approval", &actual);
+}
+
+#[test]
+fn visual_ai_waiting_on_hosts_page() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    // The toast and the count show on a page that is not the AI tab.
+    app.ai_take_requests(waiting_ai_requests());
+    app.ai.policy_mut().paused = true;
+    let actual = render_screen(&mut app);
+    assert_golden("ai_waiting_on_hosts_page", &actual);
+}
+
+#[test]
+fn visual_ai_overview_search_paused() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai.policy_mut().paused = true;
+    app.search.set_query(Some("st".into()));
+    let actual = render_screen(&mut app);
+    assert_golden("ai_overview_search_paused", &actual);
 }
 
 #[test]

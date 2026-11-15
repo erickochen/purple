@@ -409,68 +409,79 @@ pub fn render(frame: &mut Frame, app: &mut App, spinner_tick: u64, detail_progre
 /// tabs. Wide enough that the underline on the active tab cannot visually
 /// touch the brand badge or a neighbouring tab and the eye reads each item
 /// as a discrete entry rather than a run-on label.
-const TOP_BAR_GAP: &str = "      ";
+const TOP_BAR_GAP: usize = 6;
+
+/// The narrowest gap that still reads as a space between two tabs.
+const TOP_BAR_GAP_MIN: usize = 2;
+
+const TOP_BAR_BRAND: &str = " purple ";
+
+/// The page tabs in the order Tab cycles through them.
+const TOP_BAR_PAGES: [(TopPage, &str); 6] = [
+    (TopPage::Hosts, "hosts"),
+    (TopPage::Tunnels, "tunnels"),
+    (TopPage::Containers, "containers"),
+    (TopPage::Snippets, "snippets"),
+    (TopPage::Keys, "keys"),
+    (TopPage::Ai, "ai"),
+];
+
+/// The gap that lets the whole bar fit in `width` columns: the full gap when
+/// there is room, down to `TOP_BAR_GAP_MIN` on a narrow terminal.
+/// `extra` is the width of what follows the last label.
+pub(crate) fn top_bar_gap(width: u16, extra: usize) -> usize {
+    let labels: usize = TOP_BAR_BRAND.len()
+        + extra
+        + TOP_BAR_PAGES
+            .iter()
+            .map(|(_, label)| label.len())
+            .sum::<usize>();
+    let room = (width as usize).saturating_sub(labels) / TOP_BAR_PAGES.len();
+    room.clamp(TOP_BAR_GAP_MIN, TOP_BAR_GAP)
+}
+
+/// What follows the `ai` label on every page: how many calls wait for an
+/// answer, then the paused glyph. Both read without color.
+fn ai_tab_marks(app: &App) -> Vec<Span<'static>> {
+    let mut marks = Vec::new();
+    let waiting = app.ai.requests().len();
+    if waiting > 0 {
+        marks.push(Span::styled(
+            format!(" ({waiting})"),
+            theme::warning().add_modifier(ratatui::style::Modifier::BOLD),
+        ));
+    }
+    if app.ai.policy().paused {
+        marks.push(Span::styled(
+            format!(" {}", design::ICON_PAUSED),
+            theme::warning(),
+        ));
+    }
+    marks
+}
 
 /// Top navigation bar: always-visible block holding the brand badge plus
 /// page tabs. Layout: " purple "(brand_badge)      hosts      tunnels.
 /// Page labels render without surrounding spaces so the active-tab underline
 /// hugs the letters; the brand badge keeps its inner padding because it is
 /// a solid colour fill.
-pub(crate) fn top_bar_spans(app: &App) -> Vec<Span<'static>> {
-    let host_active = app.top_page == TopPage::Hosts;
-    let tunnel_active = app.top_page == TopPage::Tunnels;
-    let containers_active = app.top_page == TopPage::Containers;
-    let snippets_active = app.top_page == TopPage::Snippets;
-    let keys_active = app.top_page == TopPage::Keys;
-
-    vec![
-        Span::styled(" purple ", theme::brand_badge()),
-        Span::raw(TOP_BAR_GAP),
-        Span::styled(
-            "hosts",
-            if host_active {
-                theme::nav_active()
-            } else {
-                theme::muted()
-            },
-        ),
-        Span::raw(TOP_BAR_GAP),
-        Span::styled(
-            "tunnels",
-            if tunnel_active {
-                theme::nav_active()
-            } else {
-                theme::muted()
-            },
-        ),
-        Span::raw(TOP_BAR_GAP),
-        Span::styled(
-            "containers",
-            if containers_active {
-                theme::nav_active()
-            } else {
-                theme::muted()
-            },
-        ),
-        Span::raw(TOP_BAR_GAP),
-        Span::styled(
-            "snippets",
-            if snippets_active {
-                theme::nav_active()
-            } else {
-                theme::muted()
-            },
-        ),
-        Span::raw(TOP_BAR_GAP),
-        Span::styled(
-            "keys",
-            if keys_active {
-                theme::nav_active()
-            } else {
-                theme::muted()
-            },
-        ),
-    ]
+/// The gap between the tabs follows `width`, see [`top_bar_gap`].
+pub(crate) fn top_bar_spans_for(app: &App, width: u16) -> Vec<Span<'static>> {
+    let marks = ai_tab_marks(app);
+    let marks_width: usize = marks.iter().map(|mark| mark.content.chars().count()).sum();
+    let gap = " ".repeat(top_bar_gap(width, marks_width));
+    let mut spans = vec![Span::styled(TOP_BAR_BRAND, theme::brand_badge())];
+    for (page, label) in TOP_BAR_PAGES {
+        spans.push(Span::raw(gap.clone()));
+        let style = if app.top_page == page {
+            theme::nav_active()
+        } else {
+            theme::muted()
+        };
+        spans.push(Span::styled(label, style));
+    }
+    spans.extend(marks);
+    spans
 }
 
 fn render_top_bar(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
@@ -495,7 +506,7 @@ fn render_top_bar(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     // glyph change between frames and forces Terminal.app to repaint the
     // underline-pixel buffer. Modern terminals are unaffected.
     frame.render_widget(Clear, content_area);
-    let line = Line::from(top_bar_spans(app));
+    let line = Line::from(top_bar_spans_for(app, content_area.width));
     frame.render_widget(Paragraph::new(line), content_area);
 }
 

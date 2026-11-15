@@ -168,7 +168,7 @@ fn render_top_bar(frame: &mut Frame, app: &App, area: Rect) {
         inner.width.saturating_sub(1),
         1,
     );
-    let line = Line::from(host_list::top_bar_spans(app));
+    let line = Line::from(host_list::top_bar_spans_for(app, content_area.width));
     frame.render_widget(Paragraph::new(line), content_area);
 }
 

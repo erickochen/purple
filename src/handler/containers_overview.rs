@@ -1066,6 +1066,8 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<
         KeyCode::Char('q') => {
             app.running = false;
         }
+        // An AI call that waits for an answer, the same key on every page.
+        KeyCode::Char('W') => app.ai_open_approval(),
         KeyCode::Esc
             if !app.ui.esc_quit_hint_shown()
                 && !app.status_center.toast().is_some_and(|t| t.sticky) =>

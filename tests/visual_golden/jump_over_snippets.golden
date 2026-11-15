@@ -1,5 +1,5 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  purple       hosts      tunnels      containers      snippets      keys                         │
+│  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Snippets (11) ───────────────────────────────────────────────────────────────────────────────────╮
 │  NAME                    PARAMS  DESCRIPTION                                                     │
@@ -11,7 +11,7 @@
 │  restart-n│  │ █ Find anything                                                   │  │            │
 │  deploy   │  ╰───────────────────────────────────────────────────────────────────╯  │            │
 │  backup-db│                                                                         │            │
-│  log-rotat│   Actions   6 of 50                                                     │            │
+│  log-rotat│   Actions   6 of 56                                                     │            │
 │  container│   Snippets: Run snippet                                             r   │            │
 │  certbot-r│   Snippets: Run on all visible                                      R   │            │
 │  pm2-statu│   Hosts: Add host                                                   a   │            │

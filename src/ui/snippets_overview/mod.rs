@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, Paragraph};
 
 use crate::app::{App, ViewMode};
-use crate::ui::host_list::top_bar_spans;
+use crate::ui::host_list::top_bar_spans_for;
 use crate::ui::{design, theme};
 
 const TOP_BAR_HEIGHT: u16 = 3;
@@ -125,7 +125,8 @@ fn render_top_bar(frame: &mut Frame, app: &App, area: Rect) {
         inner.width.saturating_sub(1),
         1,
     );
-    frame.render_widget(Paragraph::new(Line::from(top_bar_spans(app))), content_area);
+    let line = Line::from(top_bar_spans_for(app, content_area.width));
+    frame.render_widget(Paragraph::new(line), content_area);
 }
 
 fn render_search_bar(frame: &mut Frame, app: &App, area: Rect, visible: usize, total: usize) {

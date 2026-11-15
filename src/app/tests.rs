@@ -7611,12 +7611,14 @@ fn jump_commands_have_unique_keys_per_target() {
     let mut seen_tunnels = std::collections::HashSet::new();
     let mut seen_containers = std::collections::HashSet::new();
     let mut seen_keys = std::collections::HashSet::new();
+    let mut seen_ai = std::collections::HashSet::new();
     for cmd in commands {
         let bucket = match cmd.target {
             crate::app::JumpActionTarget::Hosts => &mut seen_hosts,
             crate::app::JumpActionTarget::Tunnels => &mut seen_tunnels,
             crate::app::JumpActionTarget::Containers => &mut seen_containers,
             crate::app::JumpActionTarget::Keys => &mut seen_keys,
+            crate::app::JumpActionTarget::Ai => &mut seen_ai,
         };
         assert!(
             bucket.insert((cmd.key, cmd.modifiers)),
