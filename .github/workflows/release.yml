@@ -149,8 +149,8 @@ jobs:
           set -euo pipefail
           # Unpack the bundle to a temp dir, exercise the binary inside it
           # against a literal ${HOME} arg (the case Claude Desktop does NOT
-          # substitute) and verify the JSON-RPC tools/list returns the three
-          # read-only tools. This is the integration check that catches the
+          # substitute) and verify the JSON-RPC tools/list returns every tool
+          # the manifest lists. This is the integration check that catches the
           # bug class where the bundle ships but silently returns empty
           # results in the client.
           WORK="$(mktemp -d)"
@@ -164,15 +164,18 @@ jobs:
             '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
-            | HOME="$FAKE_HOME" "$WORK/server/purple" \
+            | env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME \
+                -u XDG_CACHE_HOME HOME="$FAKE_HOME" "$WORK/server/purple" \
                 --config '${HOME}/.ssh/config' \
-                mcp --read-only \
+                mcp \
                 --audit-log '${HOME}/.purple/mcp-audit.log' \
             > "$OUT"
-          # Last JSON-RPC line is the tools/list response. Expect 3 tools.
-          TOOL_COUNT="$(tail -1 "$OUT" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); print(len(r["result"]["tools"]))')"
-          if [ "$TOOL_COUNT" != "3" ]; then
-            echo "::error::.mcpb smoke test failed: expected 3 tools, got $TOOL_COUNT"
+          # Last JSON-RPC line is the tools/list response. The server has to
+          # offer exactly the tools the manifest in the bundle names.
+          EXPECTED_TOOLS="$(python3 -c 'import sys,json; print(" ".join(sorted(t["name"] for t in json.load(open(sys.argv[1]))["tools"])))' "$WORK/manifest.json")"
+          SERVED_TOOLS="$(tail -1 "$OUT" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); print(" ".join(sorted(t["name"] for t in r["result"]["tools"])))')"
+          if [ -z "$EXPECTED_TOOLS" ] || [ "$SERVED_TOOLS" != "$EXPECTED_TOOLS" ]; then
+            echo "::error::.mcpb smoke test failed: expected [$EXPECTED_TOOLS], got [$SERVED_TOOLS]"
             cat "$OUT"
             exit 1
           fi
@@ -181,7 +184,7 @@ jobs:
             echo "::error::audit log not written; \${HOME} not expanded"
             exit 1
           fi
-          echo "Smoke test passed: 3 tools returned, audit log written"
+          echo "Smoke test passed: tools [$SERVED_TOOLS], audit log written"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7

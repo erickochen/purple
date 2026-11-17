@@ -3,8 +3,8 @@
   "name": "purple",
   "display_name": "purple",
   "version": "__VERSION__",
-  "description": "Open-source terminal SSH manager and SSH config editor. Exposes purple's MCP server to Claude Desktop in read-only mode: list_hosts, get_host and list_containers. Reads ~/.ssh/config, syncs from 18 cloud providers.",
-  "long_description": "An open-source terminal SSH manager and SSH config editor for macOS and Linux. A fast Rust TUI that searches hundreds of hosts, syncs from 18 clouds including AWS, GCP, Azure, Hetzner, Proxmox and OCI, transfers files, manages Docker and Podman over SSH, signs short-lived HashiCorp Vault SSH certificates and exposes an MCP server for AI agents. Edits ~/.ssh/config with round-trip fidelity. Single binary. MIT licensed.\n\nThis bundle exposes purple's MCP server to Claude Desktop in read-only mode. Three tools are available: list_hosts, get_host and list_containers. State-changing tools (run_command, container_action) are disabled. Every tool call is appended to ~/.purple/mcp-audit.log (mode 0o600, JSON Lines, run_command body redacted).\n\nFor shell access on remote hosts via Claude Desktop, install purple via Homebrew or cargo and configure claude_desktop_config.json directly without --read-only.",
+  "description": "Open-source terminal SSH manager and SSH config editor. Gives Claude Desktop purple's MCP server: list hosts, inspect them, run commands and manage containers. purple asks you before a change. Reads ~/.ssh/config, syncs from 18 cloud providers.",
+  "long_description": "An open-source terminal SSH manager and SSH config editor for macOS and Linux. A fast Rust TUI that searches hundreds of hosts, syncs from 18 clouds including AWS, GCP, Azure, Hetzner, Proxmox and OCI, transfers files, manages Docker and Podman over SSH, signs short-lived HashiCorp Vault SSH certificates and exposes an MCP server for AI agents. Edits ~/.ssh/config with round-trip fidelity. Single binary. MIT licensed.\n\nThis bundle gives Claude Desktop purple's MCP server with six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. Commands that only read run right away. purple asks you before a command changes a host. Claude Desktop cannot show that question, so you answer it in purple: press W in the TUI or run purple mcp approve in a shell. That needs purple installed next to this bundle (Homebrew, cargo or getpurple.sh).\n\nSet a limit per tag in the AI tab of purple: Read only, Ask always, Ask if risky, Ask if destructive or Never ask. Hosts without a limit get Ask always. Every tool call is appended to ~/.purple/mcp-audit.log (mode 0o600, JSON Lines, secrets in a command masked).",
   "author": {
     "name": "Eric Kochen",
     "email": "hello@getpurple.sh",
@@ -36,7 +36,7 @@
     "cloud",
     "vault",
     "audit-log",
-    "read-only",
+    "approval",
     "cli",
     "tui",
     "devops",
@@ -51,7 +51,6 @@
         "--config",
         "${user_config.ssh_config}",
         "mcp",
-        "--read-only",
         "--audit-log",
         "${user_config.audit_log}"
       ]
@@ -67,8 +66,20 @@
       "description": "Return full details for a single SSH host by alias: hostname, user, port, identity files, ProxyJump and tags."
     },
     {
+      "name": "inspect",
+      "description": "Run a shell command that only reads on a remote SSH host. purple refuses a command that would change the host."
+    },
+    {
+      "name": "run_command",
+      "description": "Run a shell command on a remote SSH host. purple asks you first when the limit of the host says so."
+    },
+    {
       "name": "list_containers",
-      "description": "List Docker and Podman containers running on a remote SSH host. Requires container runtime on the target host."
+      "description": "List Docker and Podman containers on a remote SSH host. Requires a container runtime on the target host."
+    },
+    {
+      "name": "container_action",
+      "description": "Start, stop or restart a Docker or Podman container on a remote SSH host. purple asks you first when the limit of the host says so."
     }
   ],
   "tools_generated": false,

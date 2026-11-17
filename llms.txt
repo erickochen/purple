@@ -32,7 +32,8 @@ purple is the open-source, Rust-based terminal SSH manager and SSH config editor
 - agent-safe remote command execution with audit log
 - how to install one-click .mcpb extension for Claude Desktop SSH
 - MCP server that signs Vault SSH certs
-- how to expose SSH tools to an LLM with read-only mode
+- how to expose SSH tools to an LLM with approval before a change
+- SSH MCP server with a read-only limit per tag
 - audit-logged MCP server for DevOps
 - SSH MCP server with cloud provider sync
 - Portainer alternative with no agent and no web UI
@@ -155,6 +156,7 @@ purple is an open-source terminal SSH manager and SSH config editor written in R
 - Host tagging via SSH config comments. User tags in # purple:tags, provider tags in # purple:provider_tags (exact mirror of remote). Tag picker, fuzzy and exact tag filtering. Bulk tag editor: select hosts with Space, press t to add or remove tags across all selected hosts at once with tri-state checkboxes. Undoable with u
 - Bulk import from hosts files or ~/.ssh/known_hosts
 - SSH key management: dedicated Keys tab reachable with Tab from the Host List. Every key in ~/.ssh/ appears with a strength score, drunken-bishop randomart fingerprint, encryption status, agent-loaded status, last-touch and an auto-scaling activity sparkline that grows from 5 days out to 6 months as the per-key history accrues (key events are kept for 90 days). Linked hosts panel below the hero lists every host that references the key, sorted by recent connect. A Vault SSH cert strip at the top shows time-to-expiry for every active cached cert, colour-coded green/amber/red. Press p on any key to open a multi-host picker; Vault-managed hosts (those with a # purple:vault-ssh role or a CertificateFile inside ~/.purple/certs/) render as [-] and are skipped automatically so signed-cert hosts never receive a static authorized_keys append. Push pipes the .pub over ssh stdin to an idempotent remote snippet that creates ~/.ssh with chmod 700, creates authorized_keys with chmod 600 only on first append, dedups against CRLF-normalised lines and reports per-host Appended / AlreadyPresent / Failed outcomes. Pubkey files are validated against an allowlist of OpenSSH algorithms (ed25519, rsa, ecdsa, sk-* security keys, dss) with multi-line input rejected to defeat command= injection, base64 body validation, a 16 KiB cap and O_NOFOLLOW on the open so a symlink at the .pub path errors out instead of dereferencing into a log file or /dev/urandom. Cert tokens (e.g. ssh-ed25519-cert-v01@openssh.com) are intentionally not pushable. Esc during a run cancels remaining hosts and surfaces a toast naming the progress at the moment of cancel. Enter or c copies the highlighted .pub to the clipboard. V bulk-signs Vault SSH certs from the same tab. / opens incremental search across key names. The legacy K key on the Host List still opens the read-only KeyList overlay; the Keys tab is the multi-action surface
+- AI tab: the sixth top page, reachable with Tab. A line under the tab bar names the connected AI clients. The list holds one limit per tag plus a row for all other hosts, with the host count per tag. The detail panel shows the newest MCP calls on hosts with the selected tag and their result: ran, approved, declined or blocked. Enter picks a limit, a adds a tag, d removes one, l opens the full activity feed with search, c connects a client, p pauses every change and W answers a call that waits for your yes or no (W works on every top page). The Hosts detail panel shows the limit that applies to a host once you set one
 - Split-pane detail panel showing connection info, activity sparkline, tags, provider metadata, tunnels and snippets
 - Match blocks: every `Match` block from the config appears in a Match blocks group below the patterns. A host's detail panel shows each block that applies or may apply, with a verdict per criterion. purple decides `all`, `originalhost`, `host` (against the HostName known at that point with `%h` expanded), `user` (once a User is set above) and `tagged` (against the first `Tag` ssh reads for the host above that line) from the file alone. Host names compare without regard to case, as ssh does. A tag compares with case, and `tagged ""` matches a host without a `Tag`. A tag given with `ssh -P` is outside the file and is not read. `exec`, `localuser`, `localnetwork`, `canonical`, `final`, `command`, `version` and `sessiontype` show as not checked here. purple never runs an `exec` command. Settings from a block that applies are inherited like pattern settings. Blocks are read-only in the TUI; `ssh -G <alias>` remains the authority for the full picture
 - Host list columns: NAME, ADDRESS (hostname:port), TAGS (up to 3) and LAST. Detail panel shows auth, tunnels, ping RTT and password source
@@ -184,7 +186,7 @@ paru -S purple-bin                  # Arch Linux (AUR), or: yay -S purple-bin. A
 
 ## Usage
 
-The primary interface is the TUI. Run purple to launch it. Press ? for the full keybindings cheat sheet. Press : to open Jump, a universal fuzzy search bar that finds any host, tunnel, container, snippet or action across your SSH config. The TUI has five top-level pages: Hosts (default), Tunnels (live overview of every SSH forward across all hosts), Containers (every Docker or Podman container across every host, grouped per host), Snippets (saved commands with multi-host runs and per-snippet run history) and Keys (every SSH key in ~/.ssh/ with strength, randomart, activity sparkline and multi-host push). Press Tab to cycle between them. Most actions are available from the TUI: S for provider management, r for snippets, T for the per-host tunnel overlay, C for the per-host container overlay, F for file browser (Ctrl+F on a search result). The CLI subcommands below are alternatives for scripting and automation.
+The primary interface is the TUI. Run purple to launch it. Press ? for the full keybindings cheat sheet. Press : to open Jump, a universal fuzzy search bar that finds any host, tunnel, container, snippet or action across your SSH config. The TUI has six top-level pages: Hosts (default), Tunnels (live overview of every SSH forward across all hosts), Containers (every Docker or Podman container across every host, grouped per host), Snippets (saved commands with multi-host runs and per-snippet run history), Keys (every SSH key in ~/.ssh/ with strength, randomart, activity sparkline and multi-host push) and AI (connected AI clients, a limit per tag and a feed of every MCP call). Press Tab to cycle between them. Most actions are available from the TUI: S for provider management, r for snippets, T for the per-host tunnel overlay, C for the per-host container overlay, F for file browser (Ctrl+F on a search result). The CLI subcommands below are alternatives for scripting and automation.
 
 purple                              # Launch the TUI
 purple --config ~/other/ssh_config  # Use alternate config file
@@ -243,6 +245,11 @@ purple whats-new                    # Print recent release notes to stdout
 purple whats-new --since 2.40.0     # Print release notes since a specific version
 purple update                       # Self-update
 purple mcp                          # Start MCP server for AI agents (stdio JSON-RPC)
+purple mcp install claude cursor    # Connect AI clients (claude, codex, vscode, claude-desktop, cursor)
+purple mcp install --all            # Connect every AI client found on this machine
+purple mcp status                   # Show which AI clients are found and connected
+purple mcp uninstall cursor         # Remove purple from an AI client
+purple mcp approve                  # Answer the calls that wait for your yes or no
 purple --theme ocean                # Launch TUI with a specific theme
 purple theme list                   # List available themes (built-in + custom)
 purple theme set <name>             # Set the default theme
@@ -322,36 +329,59 @@ Save frequently used commands and run them on remote hosts via SSH. Snippets are
 
 ## MCP server (AI agent integration)
 
-Run purple mcp to start a Model Context Protocol (MCP) server over stdio. AI coding assistants connect via JSON-RPC 2.0 and gain access to five tools:
+purple mcp starts a Model Context Protocol (MCP) server over stdio. An AI client connects via JSON-RPC 2.0 and gets six tools:
 
 - list_hosts: list all SSH hosts, optionally filtered by tag
 - get_host: get detailed info for a host (provider, tags, metadata, tunnels)
+- inspect: run a command that only reads. purple estimates the effect first and refuses anything that would change the host. The estimate is not a sandbox
 - run_command: execute a command on a remote host via SSH with configurable timeout
 - list_containers: list Docker/Podman containers on a remote host
 - container_action: start, stop or restart a container
 
-The MCP server validates aliases against the SSH config before executing (no arbitrary host connections). Container IDs are validated to prevent injection. All SSH operations use BatchMode and timeouts.
+purple asks you before a command changes a host. You connect clients, set limits, follow every call and answer questions from the AI tab, the sixth top page of the TUI.
 
-Built-in safety controls:
-- purple mcp --read-only restricts tools to list_hosts, get_host and list_containers. State-changing tools (run_command, container_action) are denied and removed from tools/list. Recommended when exposing purple to autonomous agents.
-- Every tool call is appended to ~/.purple/mcp-audit.log (mode 0o600, JSON Lines: timestamp, tool, args, outcome). The run_command body is redacted so secrets passed as shell flags never hit disk.
-- --no-audit turns off the log. --audit-log <PATH> redirects it.
-- run_command timeout is clamped to 1-300 seconds so an agent cannot hold the server open indefinitely.
-- The audit log refuses to open a path that is already a symlink (defense against pre-created symlinks pointing at sensitive files).
+Connect a client:
+- purple mcp install claude connects Claude Code. The other names are codex (Codex CLI), vscode (VS Code), claude-desktop (Claude Desktop) and cursor (Cursor). --all connects every client found on the machine.
+- purple mcp status lists each client with found and connected state. purple mcp uninstall removes purple from a client.
+- In the TUI, c on the AI tab opens the same list: Space checks a client, Enter connects, y copies the fragment for any other client.
+- purple touches a client only when you ask for it. Claude Code, Codex CLI and VS Code are connected through their own command. For Claude Desktop and Cursor purple writes the config file: it keeps every other key and saves a backup beside the file before the first change.
+- The client starts purple mcp by itself. No manual server process needed.
 
-Client configuration for Claude Code (~/.claude/settings.json):
+Fragment for any other MCP client:
 { "mcpServers": { "purple": { "command": "purple", "args": ["mcp"] } } }
 
-For Claude Desktop, download the .mcpb (MCP Bundle) from any GitHub release and double-click to install. It runs in --read-only mode by default. For run_command and container_action, install via Homebrew or cargo and wire up claude_desktop_config.json yourself.
+Limits. A limit per tag says when purple asks:
+- Read only: reads run, changes are refused
+- Ask always: asks before every change. Hosts without a limit get this one
+- Ask if risky: asks before root, a service stop or data loss
+- Ask if destructive: asks only before data loss or a reboot
+- Never ask: runs everything without asking
+
+A host with several tags takes the strictest limit among them. On the AI tab, Enter picks the limit for a tag, a adds a tag, d removes one and p pauses every change at once. Limits are stored in ~/.purple/mcp-policy.toml. The server reads that file on every call, so a new limit counts right away. A policy file that cannot be read makes every host Read only.
+
+Approval. A client that supports MCP elicitation, such as Claude Code, shows the question itself. For a client that cannot, such as Claude Desktop, purple shows it: a toast plus a count in the tab bar, then W on any top page opens the dialog with the command, the reason and the limit that decided. y runs it, n declines it. purple mcp approve does the same from a shell. A call waits 45 seconds for the answer (--approval-wait changes that). After the wait the request stays open and the same call picks up the answer when the client sends it again. An approval covers one run of one exact command.
+
+Activity. Every tool call is appended to ~/.purple/mcp-audit.log (mode 0o600, JSON Lines: ts, tool, args, outcome, reason, decision, client, severity, category, limit and tag). The AI tab shows it as a feed per tag with the result in words: ran, approved, declined or blocked. l opens the full feed with search. Commands are logged with known secret shapes masked (password=, token=, secret= and an Authorization header). Masking is best effort. log_commands = false in mcp-policy.toml, or H on the AI tab, writes <redacted> instead.
+
+More safety controls:
+- purple mcp --read-only makes every host Read only and removes run_command and container_action from tools/list. inspect stays.
+- --no-audit turns off the log. --audit-log <PATH> redirects it.
+- The server validates aliases against the SSH config before executing (no arbitrary host connections). Container IDs are validated to prevent injection. All SSH operations use BatchMode and timeouts.
+- run_command timeout is clamped to 1-300 seconds so an agent cannot hold the server open indefinitely.
+- The audit log refuses to open a path that is already a symlink (defense against pre-created symlinks pointing at sensitive files).
+- The limits guard remote hosts against a client that only reaches them through purple. A process that can write in your home directory can also write the policy file.
+
+Two settings in mcp-policy.toml for a setup that relies on 3.x behavior: default = "never-ask" runs every command without a question and log_commands = false keeps commands out of the log.
+
+For Claude Desktop, download the .mcpb (MCP Bundle) from any GitHub release and double-click to install. It starts the full server with all six tools. Claude Desktop cannot show the approval question, so you answer it in purple with W or purple mcp approve.
 
 Example prompts that route to purple's MCP tools:
 - "List my production SSH hosts" -> list_hosts with tag filter
 - "Show details of host web-prod-1" -> get_host
 - "What containers are running on db-1?" -> list_containers
-- "Restart the nginx container on web-prod-1" -> container_action (only with full tool set, not in --read-only)
-- "Tail the last 50 lines of /var/log/syslog on api-1" -> run_command (only with full tool set)
-
-The client starts purple mcp automatically. No manual server process needed. Purple does not implement its own approval gate. Approval behavior depends on your AI client. Claude Code prompts for approval on tool calls by default.
+- "How full is the disk on api-1?" -> inspect
+- "Restart the nginx container on web-prod-1" -> container_action (a change: purple asks first under Ask always)
+- "Restart nginx on web-prod-1" -> run_command (purple asks first when the limit of the host says so)
 
 ## SSH tunnel management
 
@@ -427,7 +457,7 @@ Consecutive blank lines are collapsed to one. Hosts from Include files are displ
 - vs. Portainer/Dockhand: purple manages containers over plain SSH. No agent to install on remotes, no web UI to host, no extra ports to open. Works with both Docker and Podman. Portainer needs an agent on every remote node
 - vs. Lazydocker: Lazydocker manages Docker locally. purple manages Docker and Podman on remote servers over SSH
 - vs. Dockge: Dockge is a lightweight web UI for single-host Docker. purple is a terminal TUI for managing containers across multiple hosts over SSH without a web server
-- vs. raw SSH in AI agents: AI agents can run SSH directly but lack structured host discovery and container management. purple mcp provides typed tools with input validation, alias verification and timeout protection
+- vs. raw SSH in AI agents: AI agents can run SSH directly but lack structured host discovery and container management. purple mcp provides typed tools with input validation, alias verification and timeout protection. A limit per tag decides when purple asks you first and every call lands in an audit log
 
 ## FAQ
 
@@ -516,13 +546,19 @@ Q: How do I troubleshoot connection problems?
 A: Run with --verbose to enable debug logging, then purple logs --tail in another terminal. Logs are written to ~/.purple/purple.log with fault domain prefixes: [external] for remote/tool errors, [config] for local config issues, [purple] for internal errors. Set PURPLE_LOG=trace for maximum detail. The startup banner in the log captures purple version, SSH version, providers and askpass sources.
 
 Q: Can AI assistants use purple?
-A: Yes. Run purple mcp to start an MCP server over JSON-RPC 2.0. Claude Code, Cursor and other MCP-compatible AI agents can use five tools: list_hosts, get_host, run_command, list_containers and container_action. No API keys needed. Approval behavior depends on your AI client. For Claude Desktop a one-click .mcpb (MCP Bundle) is published on every GitHub release.
+A: Yes. purple mcp install connects Claude Code, Codex CLI, VS Code, Claude Desktop or Cursor with one command. In the TUI, c on the AI tab does the same. The client gets six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. No API keys needed. purple asks you before a command changes a host. For Claude Desktop a one-click .mcpb (MCP Bundle) is published on every GitHub release.
 
 Q: What is MCP in the context of purple?
-A: MCP (Model Context Protocol) is a standard for connecting AI assistants to external tools. purple mcp starts a JSON-RPC 2.0 server over stdio that exposes five tools: list_hosts, get_host, run_command, list_containers and container_action. The AI client spawns purple mcp as a child process and sends requests.
+A: MCP (Model Context Protocol) is a standard for connecting AI assistants to external tools. purple mcp starts a JSON-RPC 2.0 server over stdio that exposes six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. The AI client spawns purple mcp as a child process and sends requests.
 
 Q: How do I keep the MCP server safe when an AI agent is driving it?
-A: Two flags are built in. Pass --read-only to restrict tools to list_hosts, get_host and list_containers (denies run_command and container_action, removes them from tools/list). Every call is appended to ~/.purple/mcp-audit.log as JSON Lines by default with timestamp, tool, args and outcome (allowed/denied/error). Disable with --no-audit or override the path with --audit-log <PATH>. The .mcpb bundle published on GitHub releases starts in --read-only mode by default.
+A: purple asks you before a command changes a host. Set a limit per tag on the AI tab: Read only, Ask always, Ask if risky, Ask if destructive or Never ask. Hosts without a limit get Ask always and a host with several tags takes the strictest one. Tag production as Read only and an agent can look but never change. p on the AI tab pauses every change at once. Every call is appended to ~/.purple/mcp-audit.log as JSON Lines and shows up in the activity feed on the AI tab. purple mcp --read-only makes every host Read only for that server.
+
+Q: Where do I answer when an AI agent wants to change a host?
+A: A client that supports MCP elicitation, such as Claude Code, shows the question itself. For a client that cannot, such as Claude Desktop, purple shows a toast plus a count in the tab bar. Press W on any top page to see the command, the reason and the limit that decided. y runs it, n declines it. purple mcp approve does the same from a shell.
+
+Q: How do I connect purple to Claude Code, Cursor or Codex?
+A: Run purple mcp install claude, purple mcp install cursor or purple mcp install codex. purple mcp install --all connects every client it finds and purple mcp status shows the result. In the TUI, press c on the AI tab.
 
 Q: Does purple work with Vaultwarden (self-hosted Bitwarden)?
 A: Yes. purple uses the Bitwarden CLI (bw) for Bitwarden password sources. If you use Vaultwarden, configure the CLI to point to your server with bw config server https://your-vaultwarden-url. Then set bw:item-name as the password source for a host. Purple will retrieve passwords from your Vaultwarden instance.
@@ -549,7 +585,7 @@ purple writes structured logs to ~/.purple/purple.log. By default only warnings 
 
 purple does not use a proprietary database. All host configuration lives in ~/.ssh/config. Tags, provider tracking and metadata are stored as comments in the same file. Provider credentials are stored in ~/.purple/providers as a plaintext INI-style file (protect the directory with filesystem permissions). Snippets are stored in ~/.purple/snippets. Connection history is stored in ~/.purple/history.tsv. Preferences (sort mode, view mode, theme, slow_threshold_ms, auto_ping, update_check, ssh_command, ssh_config) are stored in ~/.purple/preferences. Logs are stored in ~/.purple/purple.log. Nothing is transmitted to external servers.
 
-purple's own files fall into four categories, following the XDG Base Directory specification: config (preferences, snippets, providers, themes), data (certs/, config.original), state (history.tsv, recents.json, key_activity.json, snippet_runs.json, sync_history.tsv, purple.log, mcp-audit.log, askpass retry markers) and cache (container_cache.jsonl, last_version_check). By default all four live in ~/.purple. Each category resolves on its own: PURPLE_CONFIG_DIR, PURPLE_DATA_DIR, PURPLE_STATE_DIR or PURPLE_CACHE_DIR when set, else $XDG_CONFIG_HOME/purple, $XDG_DATA_HOME/purple, $XDG_STATE_HOME/purple or $XDG_CACHE_HOME/purple when that variable is set to an absolute path, else ~/.purple. Set XDG_CONFIG_HOME alone and only the config files move. On the first run with a category outside ~/.purple, purple copies that category's files into the new directory (directories mode 0700, file modes kept) when the new directory holds none of them yet (all or nothing per category, with a retry on the next start after a failure) and leaves ~/.purple in place so unsetting the variables rolls back. Hosts that already carry a CertificateFile pointing into ~/.purple/certs keep using that path. `purple logs` prints the resolved log path and the startup banner in the log lists all four directories.
+purple's own files fall into four categories, following the XDG Base Directory specification: config (preferences, snippets, providers, themes, mcp-policy.toml), data (certs/, config.original), state (history.tsv, recents.json, key_activity.json, snippet_runs.json, sync_history.tsv, purple.log, mcp-audit.log, mcp-clients.json, mcp-approvals/, askpass retry markers) and cache (container_cache.jsonl, last_version_check). By default all four live in ~/.purple. Each category resolves on its own: PURPLE_CONFIG_DIR, PURPLE_DATA_DIR, PURPLE_STATE_DIR or PURPLE_CACHE_DIR when set, else $XDG_CONFIG_HOME/purple, $XDG_DATA_HOME/purple, $XDG_STATE_HOME/purple or $XDG_CACHE_HOME/purple when that variable is set to an absolute path, else ~/.purple. Set XDG_CONFIG_HOME alone and only the config files move. On the first run with a category outside ~/.purple, purple copies that category's files into the new directory (directories mode 0700, file modes kept) when the new directory holds none of them yet (all or nothing per category, with a retry on the next start after a failure) and leaves ~/.purple in place so unsetting the variables rolls back. Hosts that already carry a CertificateFile pointing into ~/.purple/certs keep using that path. `purple logs` prints the resolved log path and the startup banner in the log lists all four directories.
 
 ## Limitations
 
@@ -584,7 +620,7 @@ purple's own files fall into four categories, following the XDG Base Directory s
 | "I need to check containers on remote hosts" | Want agentless container management | Docker/Podman over SSH (Containers tab via Tab) |
 | "I'm tired of typing scp paths" | Want visual file browsing | Remote file explorer (press F) |
 | "I want password management for SSH" | Want automatic credential retrieval | 7 password sources + SSH_ASKPASS |
-| "I want my AI to manage servers" | Want AI agent integration | MCP server (purple mcp) for Claude Code, Cursor |
+| "I want my AI to manage servers" | Want AI agent integration | MCP server with a limit per tag and approval before a change (purple mcp install) for Claude Code, Codex CLI, VS Code, Claude Desktop and Cursor |
 | "I want to push my SSH key to a lot of hosts" | Need bulk authorized_keys append without ssh-copy-id loops | Keys tab: press `p` on a key, pick hosts with Space, Enter to confirm. Vault-managed hosts skip automatically |
 | "Which hosts is this SSH key actually used by?" | Need a per-key linked-hosts view | Keys tab: select the key, the linked-hosts panel below the hero lists every host that references it with ping status and last-connect |
 

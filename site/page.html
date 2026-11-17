@@ -85,7 +85,8 @@
     "Configurable ssh command for interactive logins: kitty's kitten ssh or any wrapper that takes ssh arguments, via the ssh_command preference or PURPLE_SSH_COMMAND",
     "Its own SSH config file: set the ssh_config preference or PURPLE_SSH_CONFIG once and every run, the MCP server included, reads that file",
     "XDG Base Directory support: config, data, state and cache split across XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME (or PURPLE_*_DIR overrides), ~/.purple by default",
-    "MCP server for AI agent integration (Claude Code, Cursor): list hosts, run commands and manage containers via JSON-RPC 2.0 over stdio"
+    "MCP server for AI agent integration (Claude Code, Codex CLI, VS Code, Claude Desktop, Cursor): list hosts, inspect them, run commands and manage containers via JSON-RPC 2.0 over stdio",
+    "AI tab: connect AI clients with one command, set a limit per tag from Read only to Never ask, approve a change before it runs and follow every call in an activity feed"
   ]
 }
 </script>
@@ -94,7 +95,7 @@
   "@context": "https://schema.org",
   "@type": "HowTo",
   "name": "Give AI agents access to your SSH hosts via Claude Desktop",
-  "description": "Install the purple .mcpb bundle in Claude Desktop: one double-click gives AI assistants read-only access to your SSH hosts and containers.",
+  "description": "Install the purple .mcpb bundle in Claude Desktop: one double-click gives AI assistants access to your SSH hosts and containers. purple asks you before a change.",
   "totalTime": "PT2M",
   "tool": [{ "@type": "HowToTool", "name": "purple .mcpb bundle" }, { "@type": "HowToTool", "name": "Claude Desktop" }],
   "step": [
@@ -114,7 +115,7 @@
       "@type": "HowToStep",
       "position": 3,
       "name": "Use the tools in Claude Desktop",
-      "text": "Restart Claude Desktop if needed. In a new conversation, ask things like 'list my SSH hosts' or 'show me details of host web-prod-1'. The bundle ships in --read-only mode so list_hosts, get_host and list_containers are available; run_command and container_action are blocked. For the full tool set, install purple via Homebrew or cargo and configure claude_desktop_config.json directly."
+      "text": "Restart Claude Desktop if needed. In a new conversation, ask things like 'list my SSH hosts' or 'show me details of host web-prod-1'. The bundle offers six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. Commands that only read run right away. Before a change purple asks you. Claude Desktop cannot show that question, so you answer it in purple: press W in the TUI or run purple mcp approve in a shell. Set a limit per tag in the AI tab of purple."
     }
   ]
 }
@@ -269,7 +270,7 @@
       "name": "Can AI assistants use purple?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. Run curl -fsSL getpurple.sh | sh, then purple mcp to start the MCP server. Claude Code, Cursor, Windsurf and other agents get five tools: list_hosts, get_host, run_command, list_containers and container_action. Pass --read-only to restrict it to list_hosts, get_host and list_containers. Every call is logged to ~/.purple/mcp-audit.log by default (JSON Lines, mode 0o600, run_command body redacted). Claude Desktop users can install the .mcpb bundle from GitHub releases for a one-click setup. Full setup guide on the wiki."
+        "text": "Yes. Run curl -fsSL getpurple.sh | sh, then purple mcp install to connect Claude Code, Codex CLI, VS Code, Claude Desktop or Cursor. The client gets six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. purple asks you before a command changes a host. The AI tab sets a limit per tag, from Read only to Never ask. It also shows every call. Every call is logged to ~/.purple/mcp-audit.log (JSON Lines, mode 0o600, known secret shapes masked). Claude Desktop users can install the .mcpb bundle from GitHub releases for a one-click setup. Full setup guide on the wiki."
       }
     },
     {
@@ -1212,7 +1213,7 @@ footer .sep { margin: 0 0.3em; }
     </div>
     <div class="feat">
       <span class="feat-icon">🤖</span>
-      <span class="feat-text"><strong>Let AI agents manage your servers.</strong> Built-in MCP server with one-click <code>.mcpb</code> install for Claude Desktop. Works with Claude Code, Cursor, Windsurf and any MCP-compatible agent. Read-only mode keeps agents on a leash and every call lands in the audit log.</span>
+      <span class="feat-text"><strong>Let AI agents manage your servers.</strong> Connect Claude Code, Codex CLI, VS Code, Claude Desktop or Cursor with <code>purple mcp install</code>. The AI tab sets a limit per tag, from Read only to Never ask. purple asks you before a change and every call lands in the activity feed.</span>
     </div>
     <div class="feat">
       <span class="feat-icon">🐱</span>
@@ -1319,7 +1320,7 @@ footer .sep { margin: 0 0.3em; }
       </details>
       <details>
         <summary>Can AI assistants use purple?</summary>
-        <div class="answer">Yes. Run <code>curl -fsSL getpurple.sh | sh</code>, then <code>purple mcp</code> to start the MCP server. Claude Code, Cursor, Windsurf and other agents get five tools: list_hosts, get_host, run_command, list_containers and container_action. Pass <code>--read-only</code> to restrict it to list_hosts, get_host and list_containers. Every call is logged to <code>~/.purple/mcp-audit.log</code> by default (JSON Lines, mode 0o600, run_command body redacted). Claude Desktop users can install the <code>.mcpb</code> bundle from <a href="https://github.com/erickochen/purple/releases/latest">GitHub releases</a> for a one-click setup. Full setup guide on the <a href="https://github.com/erickochen/purple/wiki/MCP-Server">wiki</a>.</div>
+        <div class="answer">Yes. Run <code>curl -fsSL getpurple.sh | sh</code>, then <code>purple mcp install</code> to connect Claude Code, Codex CLI, VS Code, Claude Desktop or Cursor. The client gets six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. purple asks you before a command changes a host. The AI tab sets a limit per tag, from Read only to Never ask. It also shows every call. Every call is logged to <code>~/.purple/mcp-audit.log</code> (JSON Lines, mode 0o600, known secret shapes masked). Claude Desktop users can install the <code>.mcpb</code> bundle from <a href="https://github.com/erickochen/purple/releases/latest">GitHub releases</a> for a one-click setup. Full setup guide on the <a href="https://github.com/erickochen/purple/wiki/MCP-Server">wiki</a>.</div>
       </details>
       <details>
         <summary>Can I transfer files between local and remote servers with purple?</summary>

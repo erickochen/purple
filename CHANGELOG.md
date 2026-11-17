@@ -1,3 +1,13 @@
+## 4.0.0 - 2026-11-17
+
+- feat: An AI tab: you decide what your AI agents may do.
+- feat: Connect your AI client with one `purple mcp install`.
+- feat: Set a limit per tag, from Read only to Never ask.
+- feat: Approve a change with W before it touches a host.
+- feat: Follow every call your agents make in a live activity feed.
+- change: Changes ask first. Set a tag to Never ask to skip that.
+- How it works: see the MCP Server page on the wiki.
+
 ## 3.40.1 - 2026-12-22
 
 - fix: Tunnels and pattern tags land exactly where you expect.

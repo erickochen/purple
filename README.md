@@ -55,7 +55,7 @@ cd purple && cargo build --release
 ```
 </details>
 
-Claude Desktop users can install the [.mcpb bundle](https://github.com/erickochen/purple/releases/latest) for one-click MCP integration (read-only by default). Setup details on the [MCP Server wiki](https://github.com/erickochen/purple/wiki/MCP-Server). No data leaves your machine. See [PRIVACY.md](PRIVACY.md).
+Connect an AI client with `purple mcp install` or from the AI tab. purple asks you before a command changes a host. Claude Desktop users can also install the [.mcpb bundle](https://github.com/erickochen/purple/releases/latest) with one click. Setup details on the [MCP Server wiki](https://github.com/erickochen/purple/wiki/MCP-Server). No data leaves your machine. See [PRIVACY.md](PRIVACY.md).
 
 Run `purple`. Press `?` on any screen for help. That's it.
 
@@ -126,7 +126,7 @@ Short-lived certificates from the HashiCorp Vault SSH secrets engine get a TTL s
 - Visual file transfer with a split-pane local and remote explorer.
 - Automatic password retrieval from OS Keychain, 1Password, Bitwarden, pass, the HashiCorp Vault KV secrets engine and Proton Pass.
 - Short-lived SSH certificates signed via the HashiCorp Vault SSH secrets engine.
-- MCP server for AI agents like Claude Code and Cursor, with a read-only mode and a JSON Lines audit log.
+- MCP server for AI agents like Claude Code and Cursor. An AI tab connects clients, sets a limit per tag and shows every call. purple asks before a change.
 - Your own ssh wrapper for interactive logins, such as kitty's `kitten ssh`, via one preference or `PURPLE_SSH_COMMAND`.
 - XDG Base Directory support: set `XDG_CONFIG_HOME` and friends (or `PURPLE_CONFIG_DIR` and friends) and purple splits its files into config, data, state and cache. Unset, everything stays in `~/.purple`.
 

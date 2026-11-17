@@ -189,7 +189,6 @@ fn mcp_subprocess_expands_literal_home_in_args() {
             "--config",
             "${HOME}/.ssh/config",
             "mcp",
-            "--read-only",
             "--audit-log",
             "${HOME}/.purple/mcp-audit.log",
         ])
