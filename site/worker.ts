@@ -1,5 +1,3 @@
-import * as BunnySDK from "@bunny.net/edgescript-sdk";
-
 // Embedded copy of site/install.sh (source of truth).
 // Must stay in sync — CI checks for drift on every PR and push (site.yml).
 const INSTALL_SCRIPT = ``;
@@ -8,7 +6,11 @@ const LANDING_PAGE = ``;
 
 const LLMS_TXT = ``;
 
-BunnySDK.net.http.serve(async (request: Request): Promise<Response> => {
+// The answer on "/" depends on the user agent. Shared caches must not hand the
+// page to curl. Browsers check back, so a release shows up right away.
+const PER_CLIENT_CACHE = { "cache-control": "no-cache", vary: "User-Agent" };
+
+async function handle(request: Request): Promise<Response> {
   const url = new URL(request.url);
 
   // Redirect purple-ssh.com → getpurple.sh
@@ -49,7 +51,7 @@ BunnySDK.net.http.serve(async (request: Request): Promise<Response> => {
     return new Response(INSTALL_SCRIPT, {
       headers: {
         "content-type": "text/plain; charset=utf-8",
-        "cache-control": "public, max-age=300",
+        ...PER_CLIENT_CACHE,
       },
     });
   }
@@ -57,7 +59,9 @@ BunnySDK.net.http.serve(async (request: Request): Promise<Response> => {
   return new Response(LANDING_PAGE, {
     headers: {
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "public, max-age=3600",
+      ...PER_CLIENT_CACHE,
     },
   });
-});
+}
+
+export default { fetch: handle };

@@ -7,6 +7,8 @@
 
 # Generated at deploy time by scripts/site/build.mjs from the source docs.
 /site/worker.generated.ts
+# Local state from a wrangler run in site/.
+/site/.wrangler/
 
 # macOS
 .DS_Store
