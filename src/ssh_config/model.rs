@@ -208,15 +208,15 @@ pub struct InheritedHints {
 
 use super::pattern::apply_first_match_values;
 /// Returns true if the host pattern contains wildcards, character classes,
-/// negation or whitespace-separated multi-patterns (*, ?, [], !, space/tab).
+/// negation or space- or tab-separated multi-patterns (*, ?, [], !, space/tab).
 /// These are SSH match patterns, not concrete hosts.
 // Pattern-matching lives in `ssh_config::pattern`. These re-exports preserve
 // the old `ssh_config::model::*` import paths used across the codebase and in
 // the model_tests file mounted below.
 #[allow(unused_imports)]
 pub use super::pattern::{
-    host_pattern_matches, is_host_pattern, pattern_list_matches, proxy_jump_contains_self,
-    ssh_pattern_match,
+    host_pattern_matches, host_pattern_tokens, is_host_pattern, pattern_list_matches,
+    proxy_jump_contains_self, ssh_pattern_match,
 };
 
 #[allow(unused_imports)]
@@ -355,8 +355,9 @@ fn block_proxy_command(block: &HostBlock) -> Option<bool> {
 }
 
 /// The alias a concrete `Host` line names, quotes removed as OpenSSH does.
+/// Only spaces and tabs are trimmed; other whitespace is part of the alias.
 fn unquoted_alias(host_pattern: &str) -> &str {
-    let t = host_pattern.trim();
+    let t = host_pattern.trim_matches([' ', '\t']);
     if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
         &t[1..t.len() - 1]
     } else {
@@ -971,9 +972,7 @@ impl SshConfigFile {
                     if b.host_pattern == alias {
                         return Some(Vec::new());
                     }
-                    let tokens: Vec<String> = b
-                        .host_pattern
-                        .split_whitespace()
+                    let tokens: Vec<String> = host_pattern_tokens(&b.host_pattern)
                         .map(String::from)
                         .collect();
                     if tokens.iter().any(|t| t == alias) {
@@ -988,7 +987,7 @@ impl SshConfigFile {
     }
 
     /// Find a mutable top-level `HostBlock` whose `host_pattern` contains
-    /// `alias` as one of its whitespace-separated tokens.
+    /// `alias` as one of its patterns (see `host_pattern_tokens`).
     ///
     /// Mirrors the matching used by read-path helpers like `has_host` and
     /// `find_tunnel_directives`, so that any host visible in the TUI is also
@@ -1004,7 +1003,7 @@ impl SshConfigFile {
     /// A block matches when either (a) its full `host_pattern` equals
     /// `alias` (used by the pattern browser for blocks like `web-* db-*`
     /// or `web-01 web-01.prod` whose full pattern is the caller's key) or
-    /// (b) `alias` appears as one of the whitespace-separated tokens (used
+    /// (b) `alias` appears as one of the space- or tab-separated tokens (used
     /// by the host list for multi-alias blocks). The full-pattern match is
     /// tried first so callers that pass a pattern string do not
     /// accidentally trigger the token-strip path.
@@ -1033,7 +1032,7 @@ impl SshConfigFile {
     }
 
     /// Check if a host alias is from an included file (read-only).
-    /// Handles multi-pattern Host lines by splitting on whitespace.
+    /// Handles multi-pattern Host lines by splitting on spaces and tabs.
     pub fn is_included_host(&self, alias: &str) -> bool {
         // Not in top-level elements → must be in an Include
         for e in &self.elements {
@@ -1214,9 +1213,7 @@ impl SshConfigFile {
             let new_pattern: String = if is_full_pattern_match {
                 safe_alias.to_string()
             } else {
-                block
-                    .host_pattern
-                    .split_whitespace()
+                host_pattern_tokens(&block.host_pattern)
                     .map(|t| {
                         if t == old_alias {
                             safe_alias.as_ref()
@@ -1548,7 +1545,7 @@ impl SshConfigFile {
 
     /// Add a forwarding directive to a host block.
     /// Inserts at `content_end()` (before trailing blanks), using detected indentation.
-    /// Uses split_whitespace matching for multi-pattern Host lines.
+    /// Finds the block that lists `alias` as one of its Host patterns.
     pub fn add_forward(&mut self, alias: &str, directive_key: &str, value: &str) {
         for element in &mut self.elements {
             if let ConfigElement::HostBlock(block) = element
@@ -1572,7 +1569,7 @@ impl SshConfigFile {
 
     /// Remove a specific forwarding directive from a host block.
     /// Matches key (case-insensitive) and value (whitespace-normalized).
-    /// Uses split_whitespace matching for multi-pattern Host lines.
+    /// Finds the block that lists `alias` as one of its Host patterns.
     /// Returns true if a directive was actually removed.
     pub fn remove_forward(&mut self, alias: &str, directive_key: &str, value: &str) -> bool {
         for element in &mut self.elements {
@@ -1594,7 +1591,7 @@ impl SshConfigFile {
     }
 
     /// Check if a host block has a specific forwarding directive.
-    /// Uses whitespace-normalized value comparison and split_whitespace host matching.
+    /// Compares values whitespace-normalized; finds the block by Host pattern.
     pub fn has_forward(&self, alias: &str, directive_key: &str, value: &str) -> bool {
         for element in &self.elements {
             if let ConfigElement::HostBlock(block) = element
@@ -1611,8 +1608,7 @@ impl SshConfigFile {
     }
 
     /// Find tunnel directives for a host alias, searching all elements including
-    /// Include files. Uses split_whitespace matching like has_host() for multi-pattern
-    /// Host lines.
+    /// Include files. Matches Host patterns like has_host() does.
     pub fn find_tunnel_directives(&self, alias: &str) -> Vec<crate::tunnel::TunnelRule> {
         Self::find_tunnel_directives_in(&self.elements, alias)
     }
@@ -1829,7 +1825,7 @@ impl SshConfigFile {
     pub fn set_host_vault_addr(&mut self, alias: &str, url: &str) -> bool {
         // Same guard as `set_host_certificate_file`: refuse empty aliases
         // and any SSH pattern shape. `is_host_pattern` already covers
-        // wildcards, negation and whitespace-separated multi-host forms.
+        // wildcards, negation and space- or tab-separated multi-host forms.
         if alias.is_empty() || is_host_pattern(alias) {
             return false;
         }
@@ -1871,7 +1867,7 @@ impl SshConfigFile {
     pub fn set_host_certificate_file(&mut self, alias: &str, path: &str) -> bool {
         // Defense in depth: refuse to mutate a host block when the requested
         // alias is empty or matches any SSH pattern shape (`*`, `?`, `[`,
-        // leading `!`, or whitespace-separated multi-host form like
+        // leading `!`, or space- or tab-separated multi-host form like
         // `Host web-* db-*`). Writing `CertificateFile` onto a pattern
         // block is almost never what a user intends and would affect every
         // host that resolves through that pattern. Reusing `is_host_pattern`
@@ -2083,7 +2079,7 @@ impl SshConfigFile {
         //     entire block (plus duplicates). Used by the pattern browser,
         //     where `alias` is a full pattern string like `web-* db-*` or
         //     `web-01 web-01.prod`.
-        //   - Token match: alias appears as one of the whitespace-separated
+        //   - Token match: alias appears as one of the space- or tab-separated
         //     tokens. Strips just that token from a multi-alias block and
         //     removes single-alias blocks outright. Used by the host list.
         // Full-pattern is checked first so pattern-browser deletes never
@@ -2167,7 +2163,7 @@ impl SshConfigFile {
         // when no token-only sibling exists.
         for el in &mut self.elements {
             if let ConfigElement::HostBlock(block) = el {
-                let tokens: Vec<&str> = block.host_pattern.split_whitespace().collect();
+                let tokens: Vec<&str> = host_pattern_tokens(&block.host_pattern).collect();
                 if tokens.len() > 1 && tokens.contains(&alias) {
                     let new_pattern = tokens
                         .iter()
@@ -2182,7 +2178,7 @@ impl SshConfigFile {
         }
         self.elements.retain(|e| match e {
             ConfigElement::HostBlock(block) => {
-                let mut tokens = block.host_pattern.split_whitespace();
+                let mut tokens = host_pattern_tokens(&block.host_pattern);
                 !matches!(
                     (tokens.next(), tokens.next()),
                     (Some(first), None) if first == alias
@@ -2234,7 +2230,7 @@ impl SshConfigFile {
                 _ => false,
             })?;
             if let ConfigElement::HostBlock(b) = &self.elements[token_pos]
-                && b.host_pattern.split_whitespace().count() > 1
+                && host_pattern_tokens(&b.host_pattern).count() > 1
             {
                 return None;
             }
@@ -2380,13 +2376,13 @@ impl SshConfigFile {
     }
 }
 
-/// Check whether `host_pattern` contains `alias` as one of its
-/// whitespace-separated tokens, with quote-stripping. OpenSSH accepts
+/// Check whether `host_pattern` contains `alias` as one of its patterns
+/// (see `host_pattern_tokens`), with quote-stripping. OpenSSH accepts
 /// `Host "alpha"` as `Host alpha`; without quote-stripping the stored pattern
 /// `"alpha"` (with literal quote characters) would never match the typed
 /// alias `alpha`, leaving the block unreachable to the mutation API.
 pub(super) fn pattern_contains_token(host_pattern: &str, alias: &str) -> bool {
-    host_pattern.split_whitespace().any(|t| {
+    host_pattern_tokens(host_pattern).any(|t| {
         let unquoted = if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
             &t[1..t.len() - 1]
         } else {
@@ -2397,8 +2393,8 @@ pub(super) fn pattern_contains_token(host_pattern: &str, alias: &str) -> bool {
 }
 
 /// Rebuild a `Host` line with a new pattern, preserving the original line's
-/// keyword form (`Host` vs `HOST`, with or without `=`), separator (space vs
-/// tab) and trailing inline comment. Used by delete-token and rename paths
+/// indent, keyword form (`Host` vs `HOST`, with or without `=`), separator
+/// (space vs tab) and trailing inline comment. Used by delete-token and rename paths
 /// so that an unrelated edit on a multi-alias block never silently drops the
 /// inline comment or tab style the user typed.
 ///
@@ -2433,32 +2429,18 @@ pub(super) fn rebuild_host_line(original: &str, new_pattern: &str) -> String {
         }
     };
 
-    // Split body into keyword + separator + (existing pattern, which we drop).
-    // Accept tab or space and optional `=`, matching parse_host_line.
-    let bytes = body.as_bytes();
-    if bytes.len() < 5 || !bytes[..4].eq_ignore_ascii_case(b"host") {
-        return format!("Host {}", new_pattern);
+    // Keep the indent, the keyword casing (`Host` vs `HOST`) and the
+    // separator span the parser skipped, so `Host\tweb-01` stays
+    // tab-separated and `Host=foo` stays equals-separated. The existing
+    // pattern is dropped.
+    let keyword_start = body.trim_start_matches(super::parser::HOST_KEYWORD_SEPARATORS);
+    let indent = &body[..body.len() - keyword_start.len()];
+    match super::parser::split_host_keyword(keyword_start) {
+        Some((keyword_and_separator, _)) => {
+            format!("{indent}{keyword_and_separator}{new_pattern}{suffix}")
+        }
+        None => format!("Host {}", new_pattern),
     }
-    let sep = bytes[4];
-    if !sep.is_ascii_whitespace() && sep != b'=' {
-        return format!("Host {}", new_pattern);
-    }
-
-    // Preserve the original keyword casing (`Host` vs `HOST` vs `host`).
-    let keyword = &body[..4];
-
-    // Capture the original separator span between keyword and pattern so a
-    // tab-separated `Host\tweb-01` stays tab-separated and `Host=foo` stays
-    // equals-separated.
-    let after_keyword = &body[4..];
-    let pattern_start = after_keyword
-        .char_indices()
-        .find(|(_, c)| !c.is_whitespace() && *c != '=')
-        .map(|(i, _)| i)
-        .unwrap_or(after_keyword.len());
-    let separator = &after_keyword[..pattern_start];
-
-    format!("{}{}{}{}", keyword, separator, new_pattern, suffix)
 }
 
 #[cfg(test)]

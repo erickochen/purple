@@ -14,6 +14,14 @@ pub fn is_host_pattern(pattern: &str) -> bool {
         || pattern.contains('\t')
 }
 
+/// The patterns on a `Host` line. OpenSSH separates them with spaces and
+/// tabs only, so any other whitespace stays inside a pattern.
+pub fn host_pattern_tokens(host_pattern: &str) -> impl Iterator<Item = &str> {
+    host_pattern
+        .split([' ', '\t'])
+        .filter(|token| !token.is_empty())
+}
+
 /// Match a text string against an SSH host pattern.
 /// Supports `*` (any sequence), `?` (single char), `[charset]` (character class),
 /// `[!charset]`/`[^charset]` (negated class), `[a-z]` (ranges) and `!pattern` (negation).
@@ -145,7 +153,7 @@ fn unquote_pattern_token(token: &str) -> &str {
 /// OpenSSH `Host` keyword matches only against the target alias typed on the
 /// command line, never against the resolved HostName.
 pub fn host_pattern_matches(host_pattern: &str, alias: &str) -> bool {
-    let patterns: Vec<&str> = host_pattern.split_whitespace().collect();
+    let patterns: Vec<&str> = host_pattern_tokens(host_pattern).collect();
     if patterns.is_empty() {
         return false;
     }

@@ -224,15 +224,13 @@ impl SshConfigFile {
 }
 
 /// True when `line` begins a top-level block (`Host`/`Match` at column 0).
-/// Keyword match is case-insensitive, matching the parser's own detection.
+/// Uses the parser's own detection, so the writer never puts a separator
+/// before a line the parser keeps inside the previous block.
 fn is_block_start(line: &str) -> bool {
     if line.starts_with(char::is_whitespace) {
         return false;
     }
-    match line.split_whitespace().next() {
-        Some(kw) => kw.eq_ignore_ascii_case("Host") || kw.eq_ignore_ascii_case("Match"),
-        None => false,
-    }
+    SshConfigFile::parse_host_line(line).is_some() || SshConfigFile::is_match_line(line.trim())
 }
 
 /// Insert a single blank line before each top-level block that runs directly
@@ -437,6 +435,36 @@ Host myserver
         let input = lines(&["# purple:group DigitalOcean", "Host a", "  HostName 1"]);
         let out = ensure_block_separators(&input);
         assert_eq!(out, input);
+    }
+
+    #[test]
+    fn ensure_block_separators_follows_the_parser_on_host_lines() {
+        // The parser keeps these lines inside the previous block, so the
+        // writer must not split that block in two.
+        for glued in ["Host\u{0C}beta", "Host\u{0B}beta", "Host\u{A0}beta", "Host"] {
+            let input = lines(&["Host a", "  HostName 1", glued]);
+            assert_eq!(ensure_block_separators(&input), input, "{glued:?}");
+            let config = parse_str(&format!("Host a\n  HostName 1\n{glued}\n"));
+            let aliases: Vec<String> = config.host_entries().into_iter().map(|e| e.alias).collect();
+            assert_eq!(aliases, vec!["a".to_string()], "{glued:?}");
+        }
+        // These the parser reads as Host lines, so they get a separator.
+        for glued in ["Host=beta", "HOST\tbeta", "Host\rbeta"] {
+            let input = lines(&["Host a", "  HostName 1", glued]);
+            let out = ensure_block_separators(&input);
+            assert_eq!(
+                out,
+                lines(&["Host a", "  HostName 1", "", glued]),
+                "{glued:?}"
+            );
+            let config = parse_str(&format!("Host a\n  HostName 1\n{glued}\n"));
+            let aliases: Vec<String> = config.host_entries().into_iter().map(|e| e.alias).collect();
+            assert_eq!(
+                aliases,
+                vec!["a".to_string(), "beta".to_string()],
+                "{glued:?}"
+            );
+        }
     }
 
     #[test]

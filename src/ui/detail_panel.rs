@@ -252,13 +252,11 @@ fn wrap_tags<'a>(tags: &'a [String], max_width: usize) -> Vec<Vec<&'a str>> {
     rows
 }
 
-/// Split a space-separated SSH `Host` pattern string into a list of
-/// individual patterns that have each been truncated to fit in
-/// `max_width`. Used by the PATTERN MATCH card to render long pattern
-/// lists across multiple rows.
+/// Split an SSH `Host` pattern string into a list of individual patterns
+/// that have each been truncated to fit in `max_width`. Used by the PATTERN
+/// MATCH card to render long pattern lists across multiple rows.
 fn split_patterns_truncated(pattern: &str, max_width: usize) -> Vec<String> {
-    pattern
-        .split_whitespace()
+    crate::ssh_config::model::host_pattern_tokens(pattern)
         .map(|p| super::truncate(p, max_width))
         .collect()
 }
