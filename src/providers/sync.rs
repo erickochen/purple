@@ -5,6 +5,9 @@ use crate::ssh_config::model::{ConfigElement, HostEntry, SshConfigFile};
 use super::config::ProviderSection;
 use super::{Provider, ProviderHost};
 
+/// The port ssh uses when a host block sets none.
+const DEFAULT_SSH_PORT: u16 = 22;
+
 /// Result of a sync operation.
 #[derive(Debug, Default)]
 pub struct SyncResult {
@@ -268,9 +271,24 @@ pub fn sync_provider(
                     && entry.provider_key.is_none()
                     && !key_changed;
 
+                // The configured SSH port follows the same marker rule, kept
+                // in # purple:provider_port. A host without a marker only
+                // adopts it while it still uses the default port, so a Port
+                // set by hand survives. A port the provider API reports wins.
+                let section_port = section.ssh_port.filter(|_| remote.port.is_none());
+                let port_managed = match entry.provider_port {
+                    Some(marker) => entry.port == marker,
+                    None => entry.port == DEFAULT_SSH_PORT,
+                };
+                let config_port_changed =
+                    section_port.is_some_and(|port| port_managed && entry.port != port);
+                let port_needs_baseline = section_port
+                    .is_some_and(|port| entry.provider_port.is_none() && entry.port == port);
+
                 if alias_changed
                     || ip_changed
                     || port_changed
+                    || config_port_changed
                     || directives_changed
                     || tags_changed
                     || meta_changed
@@ -281,6 +299,7 @@ pub fn sync_provider(
                     || key_changed
                     || user_needs_baseline
                     || key_needs_baseline
+                    || port_needs_baseline
                 {
                     if dry_run {
                         result.updated += 1;
@@ -299,6 +318,7 @@ pub fn sync_provider(
                         if alias_changed
                             || ip_changed
                             || port_changed
+                            || config_port_changed
                             || directives_changed
                             || tags_changed
                             || meta_changed
@@ -309,17 +329,23 @@ pub fn sync_provider(
                             || key_changed
                             || user_needs_baseline
                             || key_needs_baseline
+                            || port_needs_baseline
                         {
                             if alias_changed
                                 || ip_changed
                                 || port_changed
+                                || config_port_changed
                                 || user_changed
                                 || key_changed
                             {
+                                let port = match section_port {
+                                    Some(port) if config_port_changed => port,
+                                    _ => remote.port.unwrap_or(entry.port),
+                                };
                                 let updated = HostEntry {
                                     alias: new_alias.clone(),
                                     hostname: remote.ip.clone(),
-                                    port: remote.port.unwrap_or(entry.port),
+                                    port,
                                     user: if user_changed {
                                         section.user.clone()
                                     } else {
@@ -356,6 +382,16 @@ pub fn sync_provider(
                             } else if key_needs_baseline {
                                 let _ =
                                     config.set_host_provider_key(tags_alias, &entry.identity_file);
+                            }
+                            if let Some(port) = section_port
+                                && (config_port_changed || port_needs_baseline)
+                            {
+                                let _ = config.set_host_provider_port(tags_alias, port);
+                                if config_port_changed {
+                                    log::debug!(
+                                        "[purple] sync set Port {port} on '{tags_alias}' from the provider config"
+                                    );
+                                }
                             }
                             if tags_changed || first_migration {
                                 let _ = config.set_host_provider_tags(tags_alias, &trimmed_remote);
@@ -563,10 +599,12 @@ fn add_remote_host(
         *needs_header = false;
     }
 
+    // A port the provider API reports wins over the configured one.
+    let config_port = section.ssh_port.filter(|_| remote.port.is_none());
     let entry = HostEntry {
         alias: alias.clone(),
         hostname: remote.ip.clone(),
-        port: remote.port.unwrap_or(22),
+        port: remote.port.or(config_port).unwrap_or(DEFAULT_SSH_PORT),
         user: section.user.clone(),
         identity_file: section.identity_file.clone(),
         provider: Some(provider.name().to_string()),
@@ -638,6 +676,9 @@ fn add_remote_host(
     }
     if !section.identity_file.is_empty() {
         let _ = config.set_host_provider_key(&alias, &section.identity_file);
+    }
+    if let Some(port) = config_port {
+        let _ = config.set_host_provider_port(&alias, port);
     }
 }
 

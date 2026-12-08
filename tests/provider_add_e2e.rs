@@ -417,6 +417,124 @@ fn e2e_provider_add_netbox_keeps_stored_url_and_filter_on_update() {
     );
 }
 
+const NETBOX_BASE_ARGS: [&str; 5] = [
+    "netbox",
+    "--url",
+    "https://netbox.example.com",
+    "--token",
+    "tk",
+];
+
+fn netbox_add(fixture: &Fixture, extra: &[&str]) -> Output {
+    let args: Vec<&str> = NETBOX_BASE_ARGS.iter().chain(extra).copied().collect();
+    provider_add(fixture, &args)
+}
+
+#[test]
+fn e2e_provider_add_netbox_saves_interface_and_ssh_port() {
+    let fixture = setup();
+    let output = netbox_add(&fixture, &["--interface", " mgmt0 ", "--ssh-port", "2222"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let saved = saved_config(&fixture);
+    assert!(saved.contains("interface=mgmt0\n"), "interface: {saved:?}");
+    assert!(saved.contains("ssh_port=2222\n"), "ssh_port: {saved:?}");
+}
+
+#[test]
+fn e2e_provider_add_netbox_keeps_interface_and_ssh_port_on_update() {
+    let fixture = setup();
+    let first = netbox_add(&fixture, &["--interface", "mgmt0", "--ssh-port", "2222"]);
+    assert!(first.status.success(), "setup add failed");
+
+    let second = provider_add(&fixture, &["netbox", "--token", "tk-new"]);
+    assert!(
+        second.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let saved = saved_config(&fixture);
+    assert!(
+        saved.contains("interface=mgmt0\n"),
+        "interface lost: {saved:?}"
+    );
+    assert!(
+        saved.contains("ssh_port=2222\n"),
+        "ssh_port lost: {saved:?}"
+    );
+}
+
+#[test]
+fn e2e_provider_add_netbox_empty_values_clear_interface_and_ssh_port() {
+    let fixture = setup();
+    let first = netbox_add(&fixture, &["--interface", "mgmt0", "--ssh-port", "2222"]);
+    assert!(first.status.success(), "setup add failed");
+
+    let second = provider_add(&fixture, &["netbox", "--interface", "", "--ssh-port", ""]);
+    assert!(
+        second.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let saved = saved_config(&fixture);
+    assert!(!saved.contains("interface="), "interface kept: {saved:?}");
+    assert!(!saved.contains("ssh_port="), "ssh_port kept: {saved:?}");
+    assert!(saved.contains("token=tk\n"), "stored token lost: {saved:?}");
+    assert!(
+        saved.contains("url=https://netbox.example.com\n"),
+        "stored url lost: {saved:?}"
+    );
+}
+
+#[test]
+fn e2e_provider_add_netbox_refuses_an_invalid_ssh_port() {
+    for port in ["0", "65536", "ssh"] {
+        let fixture = setup();
+        let output = netbox_add(&fixture, &["--ssh-port", port]);
+        assert!(!output.status.success(), "port {port} was accepted");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("1 to 65535"),
+            "stderr for {port}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            saved_config(&fixture).is_empty(),
+            "a refused add must not write a provider config"
+        );
+    }
+}
+
+#[test]
+fn e2e_provider_add_interface_and_ssh_port_ignored_for_other_providers() {
+    let fixture = setup();
+    let output = provider_add(
+        &fixture,
+        &[
+            "hetzner",
+            "--token",
+            "tk",
+            "--interface",
+            "mgmt0",
+            "--ssh-port",
+            "2222",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--interface"), "stderr: {stderr}");
+    assert!(stderr.contains("--ssh-port"), "stderr: {stderr}");
+    let saved = saved_config(&fixture);
+    assert!(!saved.contains("interface="), "{saved:?}");
+    assert!(!saved.contains("ssh_port="), "{saved:?}");
+}
+
 #[test]
 fn e2e_provider_add_filter_ignored_for_other_providers() {
     let fixture = setup();

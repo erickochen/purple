@@ -1,0 +1,25 @@
+{
+    "_meta": {
+        "provider": "netbox",
+        "endpoint": "GET /api/ipam/ip-addresses/",
+        "spec_url": "https://netboxlabs.com/docs/netbox/integrations/rest-api/",
+        "spec_version": "4.7",
+        "last_verified": "2026-12-08"
+    },
+    "fixture": "netbox_ip_addresses.json",
+    "required_paths": [
+        "count",
+        "next",
+        "results",
+        "results[0].address",
+        "results[0].status.value",
+        "results[0].role",
+        "results[0].assigned_object.name",
+        "results[0].assigned_object.device.id",
+        "results[1].address",
+        "results[1].status.value",
+        "results[1].role.value",
+        "results[1].assigned_object.name",
+        "results[1].assigned_object.virtual_machine.id"
+    ]
+}

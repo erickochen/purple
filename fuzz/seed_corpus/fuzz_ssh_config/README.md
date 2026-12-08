@@ -22,6 +22,8 @@ Covered features:
 - `13_match_criteria.conf`: Match criteria with negation, comma lists, a
   quoted exec, the `=` and glued `host=` forms, an inline comment and a tab
   indent
+- `14_provider_port_marker.conf`: `# purple:provider_port` next to a matching
+  Port, a Port set by hand, values that are not a port and a tab indent
 - `15_host_line_whitespace.conf`: Host lines holding a carriage return, a
   vertical tab or a no-break space, each next to a host with the plain name,
   plus a tab-separated multi-alias line
