@@ -16,10 +16,10 @@ use crate::event::AppEvent;
 /// cache (read on open), the containers-tab overview (to mark an auto-list
 /// in flight), the active-tunnel set (read-only, so a listing reuses an open
 /// tunnel), the status center, the screen, and the process bits a background
-/// SSH call needs (demo flag, config path, askpass session). It never reaches
-/// into providers, vault or any other domain. Every container action spawns a
-/// background thread that owns its inputs, so there is no whole-App effect to
-/// defer.
+/// SSH call needs (demo flag, BatchMode gate, config path, askpass session).
+/// It never reaches into providers, vault or any other domain. Every
+/// container action spawns a background thread that owns its inputs, so
+/// there is no whole-App effect to defer.
 struct ContainersCtx<'a> {
     session: &'a mut Option<ContainerSession>,
     container_state: &'a mut ContainerState,
@@ -34,6 +34,8 @@ struct ContainersCtx<'a> {
     session_passwords: &'a crate::app::SessionPasswords,
     /// Proven security key PINs a container call may hand out.
     security_key: crate::security_key::SecurityKeyRun,
+    /// Decides which container calls leave out BatchMode.
+    batch_mode: crate::askpass_env::BatchModeGate<'a>,
     config_path: &'a Path,
     env: std::sync::Arc<crate::runtime::env::Env>,
 }
@@ -64,6 +66,10 @@ impl ContainersCtx<'_> {
             bw_session: app.bw_session.as_deref(),
             session_passwords: &app.session_passwords,
             security_key,
+            batch_mode: crate::askpass_env::BatchModeGate::new(
+                app.hosts_state.ssh_config(),
+                &app.ssh_forces_askpass,
+            ),
             config_path: app.reload.config_path(),
             env: std::sync::Arc::clone(&app.env),
         }
@@ -87,6 +93,7 @@ impl ContainersCtx<'_> {
             trust_new_host_key: false,
             security_key: self.security_key.clone(),
             env: std::sync::Arc::clone(&self.env),
+            skip_batch_mode: self.batch_mode.skips(alias),
         }
     }
 
@@ -180,6 +187,7 @@ impl ContainersCtx<'_> {
             trust_new_host_key: false,
             security_key: self.security_key.clone(),
             env: std::sync::Arc::clone(&self.env),
+            skip_batch_mode: self.batch_mode.skips(&alias),
         };
         let tx = events_tx.clone();
         crate::containers::spawn_container_action(
@@ -378,4 +386,25 @@ fn containers_key(
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_context_asks_the_gate_about_the_host() {
+        let mut app = App::new(crate::ssh_config::model::SshConfigFile {
+            elements: crate::ssh_config::model::SshConfigFile::parse_content(
+                "Host yk\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+                 Host plain\n  HostName 1.1.1.1\n",
+            ),
+            path: std::path::PathBuf::from("/tmp/cfg"),
+            crlf: false,
+            bom: false,
+        });
+        let ctx = ContainersCtx::ctx_from_app(&mut app);
+        assert!(ctx.ssh_context("yk", None).skip_batch_mode);
+        assert!(!ctx.ssh_context("plain", None).skip_batch_mode);
+    }
 }

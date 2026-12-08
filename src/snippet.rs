@@ -789,7 +789,8 @@ fn read_pipe_capped<R: io::Read>(reader: R, alias: &str, stream: &str) -> String
 /// tty: `-o StrictHostKeyChecking=yes` turns an unknown host into an error
 /// (`accept-new` when `trust_new_host_key` is set by a retry after the trust
 /// dialog) and `-o BatchMode=yes` turns a password prompt into `Permission
-/// denied` when no source and no session password can answer it. Background
+/// denied` when no source and no session password can answer it. A PKCS#11
+/// host leaves BatchMode out and relies on the forced askpass. Background
 /// fetches (container listings, file browser listings, captured snippet
 /// output) pass `true`. Direct CLI use passes `false` so users retain normal
 /// host-key trust-on-first-use behavior and ssh's own prompt.
@@ -809,6 +810,7 @@ fn base_ssh_command(
     trust_new_host_key: bool,
     no_pty: bool,
     security_key: &crate::security_key::SecurityKeyRun,
+    skip_batch_mode: bool,
 ) -> Command {
     let mut cmd = Command::new("ssh");
     cmd.arg("-F")
@@ -834,7 +836,7 @@ fn base_ssh_command(
             .arg(strict)
             .arg("-o")
             .arg(crate::askpass_env::SINGLE_PASSWORD_PROMPT_OPT);
-        if crate::askpass_env::needs_batch_mode(askpass, session_password) {
+        if crate::askpass_env::needs_batch_mode(askpass, session_password, skip_batch_mode) {
             cmd.arg("-o").arg(crate::askpass_env::BATCH_MODE_OPT);
         }
     }
@@ -873,6 +875,7 @@ fn build_snippet_command(ctx: &crate::ssh_context::SshContext<'_>, command: &str
         ctx.trust_new_host_key,
         false,
         ctx.security_key,
+        ctx.skip_batch_mode,
     );
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1003,6 +1006,7 @@ pub fn spawn_snippet_execution(
     command: String,
     bw_session: Option<String>,
     tunnel_aliases: std::collections::HashSet<String>,
+    skip_batch_aliases: std::collections::HashSet<String>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     tx: std::sync::mpsc::Sender<crate::event::AppEvent>,
     parallel: bool,
@@ -1055,6 +1059,7 @@ pub fn spawn_snippet_execution(
                     let bw_session = bw_session.clone();
                     let security_key = security_key.clone();
                     let has_tunnel = tunnel_aliases.contains(&alias);
+                    let skip_batch_mode = skip_batch_aliases.contains(&alias);
                     let tx = tx.clone();
                     let slot_tx = slot_tx.clone();
                     let guards = guards.clone();
@@ -1083,6 +1088,7 @@ pub fn spawn_snippet_execution(
                             trust_new_host_key: false,
                             security_key: &security_key,
                             env: &env,
+                            skip_batch_mode,
                         };
                         let guard = execute_host(run_id, &host_ctx, &command, &tx);
 
@@ -1124,6 +1130,7 @@ pub fn spawn_snippet_execution(
                         trust_new_host_key: false,
                         security_key: &security_key,
                         env: &env,
+                        skip_batch_mode: skip_batch_aliases.contains(&alias),
                     };
                     let guard = execute_host(run_id, &host_ctx, &command, &tx);
 
@@ -1159,6 +1166,7 @@ pub fn run_snippet(
     bw_session: Option<&str>,
     capture: bool,
     has_active_tunnel: bool,
+    skip_batch_mode: bool,
 ) -> anyhow::Result<SnippetResult> {
     let ctx = crate::ssh_context::SshContext {
         alias,
@@ -1170,6 +1178,7 @@ pub fn run_snippet(
         trust_new_host_key: false,
         security_key: &crate::security_key::NO_SECURITY_KEY,
         env,
+        skip_batch_mode,
     };
     run_snippet_ctx(&ctx, command, capture)
 }
@@ -1219,6 +1228,7 @@ fn run_ctx(
         ctx.trust_new_host_key,
         no_pty,
         ctx.security_key,
+        ctx.skip_batch_mode,
     );
 
     if capture {

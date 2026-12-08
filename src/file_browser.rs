@@ -487,11 +487,26 @@ fn shell_escape(path: &str) -> String {
 
 /// Get the remote home directory via `pwd`.
 pub fn get_remote_home(ctx: &SshContext<'_>) -> anyhow::Result<String> {
-    let result = crate::snippet::run_parsed_ctx(ctx, "pwd")?;
+    let result = crate::snippet::run_parsed_ctx(ctx, "pwd").inspect_err(|e| {
+        log::error!(
+            "[external] remote home lookup spawn failed: alias={}: {e}",
+            ctx.alias
+        );
+    })?;
     if result.status.success() {
         Ok(result.stdout.trim().to_string())
     } else {
         let msg = filter_ssh_warnings(result.stderr.trim());
+        log::warn!(
+            "[external] remote home lookup failed: alias={} status={} stderr={}",
+            ctx.alias,
+            result.status,
+            if msg.is_empty() {
+                "<empty>"
+            } else {
+                msg.as_str()
+            },
+        );
         if msg.is_empty() {
             anyhow::bail!("Failed to connect.")
         } else {
@@ -711,7 +726,8 @@ pub(crate) fn build_scp_command(ctx: &SshContext<'_>, scp_args: &[String]) -> Co
         .arg(strict)
         .arg("-o")
         .arg(crate::askpass_env::SINGLE_PASSWORD_PROMPT_OPT);
-    if crate::askpass_env::needs_batch_mode(ctx.askpass, ctx.session_password) {
+    if crate::askpass_env::needs_batch_mode(ctx.askpass, ctx.session_password, ctx.skip_batch_mode)
+    {
         cmd.arg("-o").arg(crate::askpass_env::BATCH_MODE_OPT);
     }
 

@@ -1712,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "purple-ssh"
-version = "3.34.2"
+version = "3.34.3"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

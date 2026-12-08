@@ -255,6 +255,23 @@ pub struct AliasResolution {
     pub match_blocks: Vec<MatchBlockMatch>,
     /// True when the first `ProxyCommand` ssh reads for this alias is not `none`.
     pub has_proxy_command: bool,
+    /// True when a section that applies or may apply loads a PKCS#11 token.
+    pub uses_pkcs11: bool,
+}
+
+/// URI scheme an `IdentityFile` uses to name a key on a PKCS#11 token.
+const PKCS11_URI_SCHEME: &str = "pkcs11:";
+
+/// True when one directive makes ssh load a PKCS#11 token: a
+/// `PKCS11Provider` (or its `SmartcardDevice` alias) other than `none`, or
+/// an `IdentityFile` with a `pkcs11:` URI.
+fn loads_pkcs11(key: &str, value: &str) -> bool {
+    let value = value.trim();
+    if key.eq_ignore_ascii_case("PKCS11Provider") || key.eq_ignore_ascii_case("SmartcardDevice") {
+        !value.is_empty() && !value.eq_ignore_ascii_case("none")
+    } else {
+        key.eq_ignore_ascii_case("IdentityFile") && value.starts_with(PKCS11_URI_SCHEME)
+    }
 }
 
 /// A value ssh resolves top to bottom: the first setter wins. Once an
@@ -310,6 +327,9 @@ pub struct SectionIndex<'a> {
     shared: Vec<IndexedSection<'a>>,
     /// Concrete host blocks by alias, each list in reading order.
     concrete: std::collections::HashMap<&'a str, Vec<IndexedSection<'a>>>,
+    /// True when a line above the first section loads a PKCS#11 token.
+    /// Those lines apply to every host.
+    leading_pkcs11: bool,
 }
 
 /// First value of `key` in a block, empty when it is not set.
@@ -342,9 +362,15 @@ fn unquoted_alias(host_pattern: &str) -> &str {
 
 impl<'a> SectionIndex<'a> {
     fn build(elements: &'a [ConfigElement]) -> Self {
+        let mut leading = Vec::new();
+        super::match_block::push_leading_lines(elements, &mut leading);
         let mut index = SectionIndex {
             shared: Vec::new(),
             concrete: std::collections::HashMap::new(),
+            leading_pkcs11: leading
+                .iter()
+                .filter_map(|line| SshConfigFile::parse_directive(line.trim()))
+                .any(|(key, value)| loads_pkcs11(&key, &value)),
         };
         let mut order = 0;
         walk_sections(elements, None, &mut order, &mut |s| match s {
@@ -411,9 +437,19 @@ impl<'a> SectionIndex<'a> {
         self.walk_alias(alias, false).1
     }
 
+    /// Whether ssh may load a PKCS#11 token for `alias`. A Match block that
+    /// may apply counts and the order of a `PKCS11Provider none` is not
+    /// weighed, so an unsure answer is yes.
+    pub fn uses_pkcs11(&self, alias: &str) -> bool {
+        self.walk_alias(alias, false).0.uses_pkcs11
+    }
+
     fn walk_alias(&self, alias: &str, keep: bool) -> (AliasResolution, Vec<(usize, BlockStatus)>) {
         let own: &[IndexedSection<'a>] = self.concrete.get(alias).map_or(&[], Vec::as_slice);
-        let mut res = AliasResolution::default();
+        let mut res = AliasResolution {
+            uses_pkcs11: self.leading_pkcs11,
+            ..AliasResolution::default()
+        };
         let mut statuses = Vec::new();
         let mut hostname = Tracked::default();
         let mut user = Tracked::default();
@@ -441,6 +477,10 @@ impl<'a> SectionIndex<'a> {
                     seen_host = true;
                     hostname.offer(first_value(block, "HostName"));
                     user.offer(first_value(block, "User"));
+                    res.uses_pkcs11 |= block
+                        .directives
+                        .iter()
+                        .any(|d| !d.is_non_directive && loads_pkcs11(&d.key, &d.value));
                     true
                 }
                 IndexedKind::Pattern(p) => {
@@ -449,6 +489,7 @@ impl<'a> SectionIndex<'a> {
                     }
                     hostname.offer(&p.hostname);
                     user.offer(&p.user);
+                    res.uses_pkcs11 |= p.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
                     if keep {
                         res.sources.push(InheritSource::Pattern(p.clone()));
                     }
@@ -499,6 +540,7 @@ impl<'a> SectionIndex<'a> {
                         }
                         BlockStatus::Skipped => continue,
                     }
+                    res.uses_pkcs11 |= entry.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
                     statuses.push((entry.order, status));
                     if !keep {
                         continue;
@@ -696,6 +738,12 @@ impl SshConfigFile {
     /// Match blocks that apply or may apply to `alias`, in reading order.
     pub fn matching_match_blocks(&self, alias: &str) -> Vec<MatchBlockMatch> {
         self.resolve_alias(alias).match_blocks
+    }
+
+    /// Whether ssh may load a PKCS#11 token for `alias`. See
+    /// `SectionIndex::uses_pkcs11`, which answers many aliases from one index.
+    pub fn uses_pkcs11(&self, alias: &str) -> bool {
+        self.section_index().uses_pkcs11(alias)
     }
 
     fn collect_pattern_entries(elements: &[ConfigElement], entries: &mut Vec<PatternEntry>) {

@@ -598,6 +598,11 @@ pub mod askpass {
     /// Toast once the PIN went out with the operation that asked for it.
     pub const PIN_TOUCH_KEY: &str = "Touch your security key when it blinks.";
 
+    /// Shown on the terminal when ssh asks for a PKCS#11 token PIN, which
+    /// purple never answers.
+    pub const PKCS11_PIN_REFUSED: &str =
+        "purple does not answer a PKCS#11 token PIN. Add the token to ssh-agent with ssh-add -s.";
+
     /// Shown in the TUI and on the terminal when the typed PIN is too short
     /// to ever be right.
     pub fn pin_too_short() -> String {

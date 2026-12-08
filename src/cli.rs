@@ -1265,6 +1265,10 @@ pub fn handle_snippet_command(
                 std::process::exit(1);
             };
 
+            let ssh_forces_askpass = std::cell::OnceCell::new();
+            let skip_batch = crate::askpass_env::BatchModeGate::new(&config, &ssh_forces_askpass)
+                .skipping(targets.iter().map(|h| h.alias.as_str()));
+
             if targets.len() == 1 {
                 // Single host: run directly
                 let host = targets[0];
@@ -1284,6 +1288,7 @@ pub fn handle_snippet_command(
                     bw_session.as_deref(),
                     false,
                     false,
+                    skip_batch.contains(&host.alias),
                 );
                 // Drop the retry marker this run may have armed, before any
                 // exit path. Left behind, it reads as a rejected password on
@@ -1350,13 +1355,13 @@ pub fn handle_snippet_command(
                             .clone()
                             .or_else(|| preferences::load_askpass_default(env.paths()));
                         super::ensure_keychain_password(env, &h.alias, askpass.as_deref());
-                        (h.alias.clone(), askpass)
+                        (h.alias.clone(), askpass, skip_batch.contains(&h.alias))
                     })
                     .collect();
                 let command = snip.remote_command();
                 let env = std::sync::Arc::new(env.clone());
                 thread::spawn(move || {
-                    for (alias, askpass) in targets_info {
+                    for (alias, askpass, skip_batch_mode) in targets_info {
                         let _ = slot_rx.recv();
                         let slot_tx = slot_tx.clone();
                         let tx = tx.clone();
@@ -1374,6 +1379,7 @@ pub fn handle_snippet_command(
                                 bw_session.as_deref(),
                                 true,
                                 false,
+                                skip_batch_mode,
                             );
                             let _ = tx.send((alias, result));
                             let _ = slot_tx.send(());
@@ -1434,6 +1440,7 @@ pub fn handle_snippet_command(
                         bw_session.as_deref(),
                         false,
                         false,
+                        skip_batch.contains(&host.alias),
                     );
                     crate::askpass::cleanup_marker(env.paths(), &host.alias);
                     match result {

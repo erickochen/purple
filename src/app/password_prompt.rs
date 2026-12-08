@@ -313,6 +313,7 @@ impl App {
         crate::ssh_context::OwnedSshContext {
             session_password: self.session_password_for(&alias),
             has_tunnel: self.tunnels.active_contains(&alias),
+            skip_batch_mode: self.batch_mode_gate().skips(&alias),
             alias,
             config_path: self.reload.config_path().to_path_buf(),
             askpass,
@@ -321,6 +322,14 @@ impl App {
             security_key: self.security_key_confirmed_run(),
             env: std::sync::Arc::clone(&self.env),
         }
+    }
+
+    /// Decides which background ssh runs leave out BatchMode.
+    pub(crate) fn batch_mode_gate(&self) -> crate::askpass_env::BatchModeGate<'_> {
+        crate::askpass_env::BatchModeGate::new(
+            self.hosts_state.ssh_config(),
+            &self.ssh_forces_askpass,
+        )
     }
 
     /// `ssh_context_for` for a file browser listing, which may ask for a
@@ -534,6 +543,24 @@ mod tests {
         assert_eq!(ctx.session_password.as_deref(), Some("hunter2"));
         assert!(!ctx.trust_new_host_key);
         assert!(!ctx.has_tunnel);
+    }
+
+    #[test]
+    fn ssh_context_for_skips_batch_mode_for_a_pkcs11_host() {
+        let app = app_with(
+            "Host yk\n  HostName 1.1.1.1\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+             Host plain\n  HostName 2.2.2.2\n",
+        );
+        assert!(app.ssh_context_for("yk", None).skip_batch_mode);
+        assert!(!app.ssh_context_for("plain", None).skip_batch_mode);
+    }
+
+    #[test]
+    fn ssh_context_for_keeps_batch_mode_on_an_ssh_without_askpass_require() {
+        // Without SSH_ASKPASS_REQUIRE an ssh would ask on the terminal.
+        let mut app = app_with("Host yk\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n");
+        app.ssh_forces_askpass = std::cell::OnceCell::from(false);
+        assert!(!app.ssh_context_for("yk", None).skip_batch_mode);
     }
 
     #[test]
