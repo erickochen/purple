@@ -2424,6 +2424,247 @@ fn test_sync_new_host_writes_provider_user_and_key_markers() {
 }
 
 // =========================================================================
+// SSH port from the provider config (# purple:provider_port)
+// =========================================================================
+
+fn resync(config: &mut SshConfigFile, section: &ProviderSection) -> SyncResult {
+    let remote = vec![ProviderHost::new(
+        "1".to_string(),
+        "web".to_string(),
+        "1.2.3.4".to_string(),
+        Vec::new(),
+    )];
+    sync_provider(config, &MockProvider, &remote, section, false, false, false)
+}
+
+fn config_from(content: &str) -> SshConfigFile {
+    SshConfigFile {
+        elements: SshConfigFile::parse_content(content),
+        path: test_config_path(),
+        crlf: false,
+        bom: false,
+    }
+}
+
+#[test]
+fn test_sync_new_host_gets_the_configured_port_and_marker() {
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let config = sync_one(&section);
+    let entry = &config.host_entries()[0];
+    assert_eq!(entry.port, 2222);
+    assert_eq!(entry.provider_port, Some(2222));
+}
+
+#[test]
+fn test_sync_new_host_without_a_configured_port_uses_22_and_no_marker() {
+    let config = sync_one(&make_section());
+    let entry = &config.host_entries()[0];
+    assert_eq!(entry.port, 22);
+    assert_eq!(entry.provider_port, None);
+}
+
+#[test]
+fn test_sync_propagates_a_changed_port_to_existing_hosts() {
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let mut config = sync_one(&section);
+
+    section.ssh_port = Some(2200);
+    let result = resync(&mut config, &section);
+    let entry = &config.host_entries()[0];
+    assert_eq!(entry.port, 2200);
+    assert_eq!(entry.provider_port, Some(2200));
+    assert_eq!(result.updated, 1);
+}
+
+#[test]
+fn test_sync_preserves_a_manual_port_override() {
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let mut config = sync_one(&section);
+
+    let mut edited = config.host_entries()[0].clone();
+    edited.port = 2300;
+    config.update_host("do-web", &edited);
+
+    section.ssh_port = Some(2200);
+    resync(&mut config, &section);
+    assert_eq!(
+        config.host_entries()[0].port,
+        2300,
+        "a Port set by hand must survive a provider port change"
+    );
+}
+
+#[test]
+fn test_sync_cleared_port_leaves_existing_hosts_alone() {
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let mut config = sync_one(&section);
+
+    section.ssh_port = None;
+    let result = resync(&mut config, &section);
+    assert_eq!(config.host_entries()[0].port, 2222);
+    assert_eq!(result.unchanged, 1);
+}
+
+#[test]
+fn test_sync_legacy_host_on_the_default_port_adopts_the_configured_port() {
+    let mut config = config_from(
+        "Host do-web\n  HostName 1.2.3.4\n  User root\n  # purple:provider digitalocean:1\n",
+    );
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let result = resync(&mut config, &section);
+    let entry = &config.host_entries()[0];
+    assert_eq!(entry.port, 2222);
+    assert_eq!(entry.provider_port, Some(2222));
+    assert_eq!(result.updated, 1);
+}
+
+#[test]
+fn test_sync_legacy_host_with_a_hand_set_port_keeps_it() {
+    let mut config = config_from(
+        "Host do-web\n  HostName 1.2.3.4\n  User root\n  Port 2300\n  # purple:provider digitalocean:1\n",
+    );
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    resync(&mut config, &section);
+    let entry = &config.host_entries()[0];
+    assert_eq!(entry.port, 2300);
+    assert_eq!(entry.provider_port, None);
+}
+
+#[test]
+fn test_sync_baselines_a_legacy_host_already_on_the_configured_port() {
+    let mut config = config_from(
+        "Host do-web\n  HostName 1.2.3.4\n  User root\n  Port 2222\n  # purple:provider digitalocean:1\n",
+    );
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    resync(&mut config, &section);
+    assert_eq!(config.host_entries()[0].provider_port, Some(2222));
+
+    section.ssh_port = Some(2200);
+    resync(&mut config, &section);
+    assert_eq!(config.host_entries()[0].port, 2200);
+}
+
+#[test]
+fn test_sync_port_from_the_provider_api_wins_over_the_configured_port() {
+    let mut config = empty_config();
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let mut remote = ProviderHost::new(
+        "1".to_string(),
+        "web".to_string(),
+        "1.2.3.4".to_string(),
+        Vec::new(),
+    );
+    remote.port = Some(3022);
+    sync_provider(
+        &mut config,
+        &MockProvider,
+        &[remote],
+        &section,
+        false,
+        false,
+        false,
+    );
+    let entry = &config.host_entries()[0];
+    assert_eq!(entry.port, 3022);
+    assert_eq!(entry.provider_port, None);
+}
+
+#[test]
+fn test_sync_port_from_the_provider_api_wins_on_an_existing_host() {
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let mut config = sync_one(&section);
+
+    let mut remote = ProviderHost::new(
+        "1".to_string(),
+        "web".to_string(),
+        "1.2.3.4".to_string(),
+        Vec::new(),
+    );
+    remote.port = Some(3022);
+    sync_provider(
+        &mut config,
+        &MockProvider,
+        &[remote],
+        &section,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(config.host_entries()[0].port, 3022);
+}
+
+#[test]
+fn test_sync_moves_the_port_and_its_marker_along_with_a_renamed_alias() {
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let mut config = sync_one(&section);
+
+    section.alias_prefix = "ocean".to_string();
+    section.ssh_port = Some(2200);
+    let result = resync(&mut config, &section);
+    let entry = &config.host_entries()[0];
+    assert_eq!(entry.alias, "ocean-web");
+    assert_eq!(entry.port, 2200);
+    assert_eq!(entry.provider_port, Some(2200));
+    assert_eq!(result.renames.len(), 1);
+}
+
+#[test]
+fn test_sync_configured_port_22_drops_the_port_line_and_stays_stable() {
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let mut config = sync_one(&section);
+
+    section.ssh_port = Some(22);
+    resync(&mut config, &section);
+    let entry = &config.host_entries()[0];
+    assert_eq!(entry.port, 22);
+    assert_eq!(entry.provider_port, Some(22));
+    let serialized = config.serialize();
+    assert!(!serialized.contains("Port 2222"), "{serialized}");
+    assert!(!serialized.contains("\n  Port "), "{serialized}");
+
+    let again = resync(&mut config, &section);
+    assert_eq!(again.unchanged, 1);
+    assert_eq!(again.updated, 0);
+}
+
+#[test]
+fn test_sync_dry_run_counts_a_port_change_without_writing_it() {
+    let mut section = make_section();
+    section.ssh_port = Some(2222);
+    let mut config = sync_one(&section);
+
+    section.ssh_port = Some(2200);
+    let remote = vec![ProviderHost::new(
+        "1".to_string(),
+        "web".to_string(),
+        "1.2.3.4".to_string(),
+        Vec::new(),
+    )];
+    let result = sync_provider(
+        &mut config,
+        &MockProvider,
+        &remote,
+        &section,
+        false,
+        false,
+        true,
+    );
+    assert_eq!(result.updated, 1);
+    assert_eq!(config.host_entries()[0].port, 2222);
+}
+
+// =========================================================================
 // SyncResult struct
 // =========================================================================
 

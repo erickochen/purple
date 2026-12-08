@@ -9,7 +9,7 @@
 │   ● monitorin├─ Filter ───────────────────────────────────────────────────────────┤1.3           │
 │   ● gateway-v│ status=active&tag=ssh                                              │              │
 │   ● podman-ed├─ Interface ────────────────────────────────────────────────────────┤9             │
-│   ● prod-eu1 │                                                                    │              │
+│   ● prod-eu1 │ mgmt0                                                              │              │
 │   ● prod-eu2 ├─ SSH Port ─────────────────────────────────────────────────────────┤              │
 │   ● customer-│                                                                    │──────────────╯
 │   ● customer-├─ Alias Prefix ─────────────────────────────────────────────────────┤──────────────╮
@@ -991,6 +991,11 @@
 (13,11) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,11) fg=DarkGray bg=Reset mod=DIM
 (15,11) fg=Reset bg=Reset mod=DIM
+(17,11) fg=Reset bg=Reset mod=BOLD
+(18,11) fg=Reset bg=Reset mod=BOLD
+(19,11) fg=Reset bg=Reset mod=BOLD
+(20,11) fg=Reset bg=Reset mod=BOLD
+(21,11) fg=Reset bg=Reset mod=BOLD
 (84,11) fg=Reset bg=Reset mod=DIM
 (85,11) fg=DarkGray bg=Reset mod=DIM
 (86,11) fg=DarkGray bg=Reset mod=DIM

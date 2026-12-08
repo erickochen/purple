@@ -6,6 +6,11 @@
     {
       "id": 601,
       "address": "198.51.100.42/24",
+      "status": {
+        "value": "active",
+        "label": "Active"
+      },
+      "role": null,
       "assigned_object_type": "dcim.interface",
       "assigned_object_id": 114771,
       "assigned_object": {
@@ -21,6 +26,14 @@
     {
       "id": 602,
       "address": "203.0.113.9/24",
+      "status": {
+        "value": "dhcp",
+        "label": "DHCP"
+      },
+      "role": {
+        "value": "secondary",
+        "label": "Secondary"
+      },
       "assigned_object_type": "virtualization.vminterface",
       "assigned_object_id": 2045,
       "assigned_object": {

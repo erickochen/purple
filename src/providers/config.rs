@@ -103,6 +103,11 @@ pub fn validate_label(label: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Read an SSH port from 1 to 65535, ignoring surrounding whitespace.
+pub fn parse_ssh_port(value: &str) -> Option<u16> {
+    value.trim().parse::<u16>().ok().filter(|port| *port > 0)
+}
+
 /// A configured provider section from ~/.purple/providers.
 #[derive(Clone)]
 pub struct ProviderSection {
@@ -120,9 +125,11 @@ pub struct ProviderSection {
     pub compartment: String,
     /// Raw NetBox query parameters scoping which objects sync. NetBox only.
     pub filter: String,
-    /// NetBox interface name whose assigned IP should be used when set.
+    /// Interface whose address hosts get over SSH. Empty uses the primary
+    /// IP. NetBox only.
     pub interface: String,
-    /// Optional SSH port override for NetBox hosts.
+    /// SSH port written to synced hosts, tracked per host in
+    /// `# purple:provider_port` so a Port set by hand survives. NetBox only.
     pub ssh_port: Option<u16>,
     pub vault_role: String,
     /// Optional `VAULT_ADDR` override passed to the `vault` CLI when signing
@@ -410,9 +417,7 @@ impl ProviderConfig {
                     "compartment" => section.compartment = value,
                     "filter" => section.filter = value,
                     "interface" => section.interface = value,
-                    "ssh_port" => {
-                        section.ssh_port = value.parse::<u16>().ok().filter(|port| *port > 0)
-                    }
+                    "ssh_port" => section.ssh_port = parse_ssh_port(&value),
                     "vault_role" => {
                         // Silently drop invalid roles so parsing stays infallible.
                         section.vault_role = if crate::vault_ssh::is_valid_role(&value) {

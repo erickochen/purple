@@ -388,7 +388,7 @@ fn apply_stored_provider_defaults(
     compartment: &mut Option<String>,
     filter: &mut Option<String>,
     interface: &mut Option<String>,
-    ssh_port: &mut Option<u16>,
+    ssh_port: &mut Option<String>,
 ) {
     // URL fallback only applies to providers that use the url field
     if kind.is_some_and(ProviderKind::requires_url) && url.is_none() && !existing.url.is_empty() {
@@ -444,8 +444,11 @@ fn apply_stored_provider_defaults(
     if kind == Some(ProviderKind::NetBox) && interface.is_none() && !existing.interface.is_empty() {
         *interface = Some(existing.interface.clone());
     }
-    if kind == Some(ProviderKind::NetBox) && ssh_port.is_none() {
-        *ssh_port = existing.ssh_port;
+    if kind == Some(ProviderKind::NetBox)
+        && ssh_port.is_none()
+        && let Some(port) = existing.ssh_port
+    {
+        *ssh_port = Some(port.to_string());
     }
 }
 
@@ -468,31 +471,50 @@ fn resolve_ssm_mode(raw: Option<&str>) -> providers::aws_ssm::SsmMode {
     }
 }
 
-fn resolve_netbox_ssh_port(kind: Option<ProviderKind>, port: Option<u16>) -> Option<u16> {
-    if kind != Some(ProviderKind::NetBox) {
-        if port.is_some() {
-            eprintln!("{}", crate::messages::cli::WARN_SSH_PORT_NOT_USED);
+/// The NetBox-only flags `--filter`, `--interface` and `--ssh-port`: kept
+/// for NetBox with the interface name trimmed, warned about and dropped for
+/// every other provider.
+fn netbox_only_flags(
+    kind: Option<ProviderKind>,
+    filter: Option<String>,
+    interface: Option<String>,
+    ssh_port: Option<String>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    if kind == Some(ProviderKind::NetBox) {
+        let interface = interface.map(|name| name.trim().to_string());
+        return (filter, interface, ssh_port);
+    }
+    for (given, warning) in [
+        (filter.is_some(), crate::messages::cli::WARN_FILTER_NOT_USED),
+        (
+            interface.is_some(),
+            crate::messages::cli::WARN_INTERFACE_NOT_USED,
+        ),
+        (
+            ssh_port.is_some(),
+            crate::messages::cli::WARN_SSH_PORT_NOT_USED,
+        ),
+    ] {
+        if given {
+            eprintln!("{warning}");
         }
-        return None;
     }
-    if port == Some(0) {
-        eprintln!("{}", crate::messages::SSH_PORT_INVALID);
-        std::process::exit(1);
-    }
-    port
+    (None, None, None)
 }
 
-fn resolve_netbox_interface(
-    kind: Option<ProviderKind>,
-    interface: Option<String>,
-) -> Option<String> {
-    if kind == Some(ProviderKind::NetBox) {
-        interface
-    } else {
-        if interface.is_some() {
-            eprintln!("{}", crate::messages::cli::WARN_INTERFACE_NOT_USED);
+/// The `--ssh-port` value as a port. Empty clears it; anything that is not a
+/// port from 1 to 65535 is refused.
+fn parse_cli_ssh_port(raw: Option<&str>) -> Option<u16> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    match providers::config::parse_ssh_port(raw) {
+        Some(port) => Some(port),
+        None => {
+            eprintln!("{}", crate::messages::cli::SSH_PORT_INVALID);
+            std::process::exit(1);
         }
-        None
     }
 }
 
@@ -515,7 +537,7 @@ pub fn handle_provider_command(
             mut regions,
             mut project,
             mut compartment,
-            mut filter,
+            filter,
             interface,
             ssh_port,
             no_verify_tls,
@@ -533,8 +555,8 @@ pub fn handle_provider_command(
             };
             // provider is validated above, so from_str always returns Some here.
             let kind = provider.parse::<ProviderKind>().ok();
-            let mut interface = resolve_netbox_interface(kind, interface);
-            let mut ssh_port = resolve_netbox_ssh_port(kind, ssh_port);
+            let (mut filter, mut interface, mut ssh_port) =
+                netbox_only_flags(kind, filter, interface, ssh_port);
 
             // --url, --no-verify-tls and --verify-tls only apply to providers
             // with a self-hosted endpoint; clear them for the rest
@@ -579,10 +601,6 @@ pub fn handle_provider_command(
                 eprintln!("{}", crate::messages::cli::WARN_COMPARTMENT_NOT_USED);
                 compartment = None;
             }
-            if kind != Some(ProviderKind::NetBox) && filter.is_some() {
-                eprintln!("{}", crate::messages::cli::WARN_FILTER_NOT_USED);
-                filter = None;
-            }
             // When updating an existing section, fall back to stored values for
             // fields not supplied. Matched on the exact id being written: a
             // lookup by provider name alone returns the first section, which
@@ -620,6 +638,7 @@ pub fn handle_provider_command(
                     &mut ssh_port,
                 );
             }
+            let ssh_port = parse_cli_ssh_port(ssh_port.as_deref());
 
             // Providers with a self-hosted endpoint require --url
             if kind.is_some_and(ProviderKind::requires_url) {
@@ -721,6 +740,7 @@ pub fn handle_provider_command(
             let project_value = project.clone().unwrap_or_default();
             let compartment_value = compartment.clone().unwrap_or_default();
             let filter_value = filter.clone().unwrap_or_default();
+            let interface_value = interface.clone().unwrap_or_default();
             for (value, name) in [
                 (&url_value, "URL"),
                 (&token, "Token"),
@@ -732,6 +752,7 @@ pub fn handle_provider_command(
                 (&regions_value, "Regions"),
                 (&compartment_value, "Compartment"),
                 (&filter_value, "Filter"),
+                (&interface_value, "Interface"),
             ] {
                 if value.chars().any(|c| c.is_control()) {
                     eprintln!("{}", crate::messages::cli::control_chars(name));

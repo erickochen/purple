@@ -1,3 +1,11 @@
+## 3.35.0 - 2026-12-08
+
+- feat: Reach NetBox hosts on their management interface.
+- feat: Give all NetBox hosts one SSH port; ports set by hand stay.
+- feat: Edits always land on the host OpenSSH connects to.
+- How it works: see the Cloud Providers page on the wiki.
+- Thanks to @iliesh for adding this in #183
+
 ## 3.34.3 - 2026-12-08
 
 - feat: PIV and smart card hosts work everywhere in the TUI.

@@ -112,6 +112,9 @@ pub struct HostEntry {
     /// Last-synced provider identity file from purple:provider_key comment.
     /// Same override-detection role as provider_user for IdentityFile.
     pub provider_key: Option<String>,
+    /// Last-synced provider SSH port from purple:provider_port comment.
+    /// Same override-detection role as provider_user for Port.
+    pub provider_port: Option<u16>,
 }
 
 impl Default for HostEntry {
@@ -139,6 +142,7 @@ impl Default for HostEntry {
             stale: None,
             provider_user: None,
             provider_key: None,
+            provider_port: None,
         }
     }
 }
@@ -1739,6 +1743,23 @@ impl SshConfigFile {
             return false;
         }
         block.set_provider_key(key);
+        true
+    }
+
+    /// Record the last-synced provider SSH port on a host block by alias.
+    /// Same safety invariants as `set_host_provider_user`.
+    #[must_use = "check the return value to detect silently-skipped mutations (renamed, deleted or shared-block hosts)"]
+    pub fn set_host_provider_port(&mut self, alias: &str, port: u16) -> bool {
+        if alias.is_empty() || is_host_pattern(alias) {
+            return false;
+        }
+        let Some(block) = self.find_host_block_mut(alias) else {
+            return false;
+        };
+        if is_host_pattern(&block.host_pattern) {
+            return false;
+        }
+        block.set_provider_port(port);
         true
     }
 

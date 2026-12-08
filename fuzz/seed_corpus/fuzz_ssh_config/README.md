@@ -22,6 +22,8 @@ Covered features:
 - `13_match_criteria.conf`: Match criteria with negation, comma lists, a
   quoted exec, the `=` and glued `host=` forms, an inline comment and a tab
   indent
+- `14_provider_port_marker.conf`: `# purple:provider_port` next to a matching
+  Port, a Port set by hand, values that are not a port and a tab indent
 
 ## Running the fuzzer
 

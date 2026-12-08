@@ -288,10 +288,14 @@ fn contract_netbox_ip_addresses() {
     assert_has_key(&v, "results");
     let device_ip = &v["results"][0];
     assert_has_key(device_ip, "address");
+    assert_has_key(device_ip, "status.value");
+    assert_has_key(device_ip, "role");
     assert_has_key(device_ip, "assigned_object.name");
     assert_has_key(device_ip, "assigned_object.device.id");
     let vm_ip = &v["results"][1];
     assert_has_key(vm_ip, "address");
+    assert_has_key(vm_ip, "status.value");
+    assert_has_key(vm_ip, "role.value");
     assert_has_key(vm_ip, "assigned_object.virtual_machine.id");
 }
 

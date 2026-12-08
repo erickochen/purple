@@ -114,6 +114,14 @@ impl HostBlock {
         self.single_value_marker("# purple:provider_key")
     }
 
+    /// Extract the last-synced provider SSH port from a purple:provider_port
+    /// comment. Returns `None` when absent, empty or not a valid port.
+    pub fn provider_port(&self) -> Option<u16> {
+        self.single_value_marker("# purple:provider_port")
+            .and_then(|value| value.parse::<u16>().ok())
+            .filter(|port| *port > 0)
+    }
+
     /// Read a single-value `# purple:<name> <value>` comment, trimmed.
     /// Returns `None` when the comment is absent or carries no value.
     fn single_value_marker(&self, prefix: &str) -> Option<String> {
@@ -618,6 +626,11 @@ impl HostBlock {
         self.set_single_value_marker("# purple:provider_key", key);
     }
 
+    /// Set the last-synced provider SSH port marker.
+    pub fn set_provider_port(&mut self, port: u16) {
+        self.set_single_value_marker("# purple:provider_port", &port.to_string());
+    }
+
     /// Replace (or, when `value` is empty, remove) a single-value
     /// `# purple:<name> <value>` comment. Routes the value through
     /// `sanitize_raw_line_value` so a stray newline cannot inject directives.
@@ -709,6 +722,7 @@ impl HostBlock {
         entry.stale = self.stale();
         entry.provider_user = self.provider_user();
         entry.provider_key = self.provider_key();
+        entry.provider_port = self.provider_port();
         entry
     }
 

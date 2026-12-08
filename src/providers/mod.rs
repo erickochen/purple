@@ -412,7 +412,6 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
                 verify_tls: s.verify_tls,
                 filter: s.filter,
                 interface: s.interface,
-                ssh_port: s.ssh_port,
             })
         },
     },

@@ -313,4 +313,40 @@ fuzz_target!(|data: &[u8]| {
             "forward / askpass / provider_tags mutators broke round-trip"
         );
     }
+
+    // 12. The provider port marker is a comment: writing it on one host must
+    //     round-trip, read back on that host and leave every host's own
+    //     directives exactly as they were.
+    let own = |c: &purple_ssh::ssh_config::model::SshConfigFile| {
+        c.own_host_entries()
+            .into_iter()
+            .map(|h| (h.alias, h.hostname, h.user, h.port, h.identity_file, h.proxy_jump))
+            .collect::<Vec<_>>()
+    };
+    let directives_before = own(&reparsed);
+    for entry in &reparsed.host_entries() {
+        let mut c = reparsed.clone();
+        let wrote = c.set_host_provider_port(&entry.alias, 2222);
+        let s1 = c.serialize();
+        let c2 = purple_ssh::ssh_config::model::SshConfigFile {
+            elements: purple_ssh::ssh_config::model::SshConfigFile::parse_content(&s1),
+            path: PathBuf::from("/tmp/fuzz_config"),
+            crlf: s1.contains("\r\n"),
+            bom: s1.starts_with('\u{FEFF}'),
+        };
+        assert_eq!(s1, c2.serialize(), "set_host_provider_port broke round-trip");
+        assert_eq!(
+            directives_before,
+            own(&c2),
+            "set_host_provider_port changed a host directive"
+        );
+        if wrote {
+            let marker = c2
+                .own_host_entries()
+                .into_iter()
+                .find(|h| h.alias == entry.alias)
+                .and_then(|h| h.provider_port);
+            assert_eq!(marker, Some(2222), "provider port marker did not read back");
+        }
+    }
 });

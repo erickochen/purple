@@ -60,8 +60,60 @@ fn map_object_maps_a_device() {
 fn map_object_uses_the_selected_interface_ip() {
     let obj: NetBoxObject =
         serde_json::from_str(&device_json(42, "db-01", Some("192.0.2.10/24"))).unwrap();
-    let host = map_object_with_ip(&obj, ObjectKind::Device, Some("198.51.100.10/24")).unwrap();
+    let addr = "198.51.100.10".parse().unwrap();
+    let host = map_object_with_ip(&obj, ObjectKind::Device, Some(addr)).unwrap();
     assert_eq!(host.ip, "198.51.100.10");
+}
+
+fn assigned_ip(address: &str, status: Option<&str>, role: Option<&str>) -> NetBoxAssignedIp {
+    let choice = |value: Option<&str>| match value {
+        Some(v) => format!("{{\"value\": \"{v}\"}}"),
+        None => "null".to_string(),
+    };
+    let json = format!(
+        "{{\"address\": \"{address}\", \"status\": {}, \"role\": {}, \
+         \"assigned_object\": {{\"name\": \"ens192\", \"device\": {{\"id\": 1}}}}}}",
+        choice(status),
+        choice(role)
+    );
+    serde_json::from_str(&json).unwrap()
+}
+
+#[test]
+fn host_address_needs_an_in_use_status() {
+    for status in ["active", "dhcp", "slaac"] {
+        assert!(is_host_address(&assigned_ip(
+            "192.0.2.1/24",
+            Some(status),
+            None
+        )));
+    }
+    for status in ["reserved", "deprecated"] {
+        assert!(!is_host_address(&assigned_ip(
+            "192.0.2.1/24",
+            Some(status),
+            None
+        )));
+    }
+    assert!(is_host_address(&assigned_ip("192.0.2.1/24", None, None)));
+}
+
+#[test]
+fn host_address_skips_shared_roles() {
+    for role in ["anycast", "vip", "vrrp", "hsrp", "glbp", "carp"] {
+        assert!(!is_host_address(&assigned_ip(
+            "192.0.2.1/24",
+            Some("active"),
+            Some(role)
+        )));
+    }
+    for role in ["loopback", "secondary"] {
+        assert!(is_host_address(&assigned_ip(
+            "192.0.2.1/24",
+            Some("active"),
+            Some(role)
+        )));
+    }
 }
 
 #[test]
@@ -133,7 +185,6 @@ fn netbox() -> NetBox {
         verify_tls: true,
         filter: String::new(),
         interface: String::new(),
-        ssh_port: None,
     }
 }
 
@@ -167,9 +218,7 @@ fn fetch_from_walks_devices_then_vms() {
         )
         .create();
 
-    let mut nb = netbox();
-    nb.ssh_port = Some(2222);
-    let hosts = nb
+    let hosts = netbox()
         .fetch_from(&server.url(), "tk-1", &AtomicBool::new(false))
         .unwrap();
     devices.assert();
@@ -177,8 +226,6 @@ fn fetch_from_walks_devices_then_vms() {
     assert_eq!(hosts.len(), 2);
     assert_eq!(hosts[0].server_id, "device-42");
     assert_eq!(hosts[1].server_id, "vm-42");
-    assert_eq!(hosts[0].port, Some(2222));
-    assert_eq!(hosts[1].port, Some(2222));
 }
 
 #[test]
@@ -311,7 +358,6 @@ fn fetch_from_uses_the_selected_interface_for_devices_and_vms() {
 
     let mut nb = netbox();
     nb.interface = "ens192".to_string();
-    nb.ssh_port = Some(2222);
     let hosts = nb
         .fetch_from(&server.url(), "tk-1", &AtomicBool::new(false))
         .unwrap();
@@ -322,12 +368,98 @@ fn fetch_from_uses_the_selected_interface_for_devices_and_vms() {
     assert_eq!(hosts.len(), 2);
     assert_eq!(hosts[0].ip, "198.51.100.42");
     assert_eq!(hosts[1].ip, "203.0.113.9");
-    assert_eq!(hosts[0].port, Some(2222));
-    assert_eq!(hosts[1].port, Some(2222));
+}
+
+/// One device page holding device 42 with primary IP 192.0.2.10, no VMs,
+/// and an IP list for device 42 with the given results.
+fn interface_server(ip_results: &str) -> (mockito::ServerGuard, mockito::Mock) {
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/api/dcim/devices/")
+        .match_query(mockito::Matcher::Any)
+        .with_body(format!(
+            r#"{{"count": 1, "next": null, "previous": null, "results": [{}]}}"#,
+            device_json(42, "db-01", Some("192.0.2.10/24"))
+        ))
+        .create();
+    server
+        .mock("GET", "/api/virtualization/virtual-machines/")
+        .match_query(mockito::Matcher::Any)
+        .with_body(empty_page())
+        .create();
+    let ips = server
+        .mock("GET", "/api/ipam/ip-addresses/")
+        .match_query(mockito::Matcher::UrlEncoded(
+            "device_id".into(),
+            "42".into(),
+        ))
+        .with_body(format!(
+            r#"{{"count": 1, "next": null, "previous": null, "results": [{ip_results}]}}"#
+        ))
+        .create();
+    (server, ips)
+}
+
+fn fetch_with_interface(server: &mockito::ServerGuard, interface: &str) -> Vec<ProviderHost> {
+    let mut nb = netbox();
+    nb.interface = interface.to_string();
+    nb.fetch_from(&server.url(), "tk-1", &AtomicBool::new(false))
+        .unwrap()
 }
 
 #[test]
-fn fetch_from_skips_objects_without_the_selected_interface_ip() {
+fn fetch_from_falls_back_to_the_primary_ip_without_an_interface_address() {
+    let (server, ips) = interface_server(
+        r#"{"address": "198.51.100.42/24", "status": {"value": "active"},
+            "assigned_object": {"name": "eth0", "device": {"id": 42}}}"#,
+    );
+    let hosts = fetch_with_interface(&server, "ens192");
+    ips.assert();
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].ip, "192.0.2.10");
+}
+
+#[test]
+fn fetch_from_keeps_every_host_when_the_interface_name_matches_nothing() {
+    let (server, _ips) = interface_server("");
+    let hosts = fetch_with_interface(&server, "typo0");
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].ip, "192.0.2.10");
+}
+
+#[test]
+fn fetch_from_picks_ipv4_then_the_lowest_usable_address() {
+    let (server, _ips) = interface_server(
+        r#"{"address": "2001:db8::5/64", "status": {"value": "active"},
+            "assigned_object": {"name": "ens192", "device": {"id": 42}}},
+           {"address": "198.51.100.50/24", "status": {"value": "active"},
+            "assigned_object": {"name": "ens192", "device": {"id": 42}}},
+           {"address": "198.51.100.7/24", "status": {"value": "deprecated"},
+            "assigned_object": {"name": "ens192", "device": {"id": 42}}},
+           {"address": "198.51.100.8/24", "status": {"value": "active"},
+            "role": {"value": "vip"},
+            "assigned_object": {"name": "ens192", "device": {"id": 42}}},
+           {"address": "198.51.100.20/24", "status": {"value": "dhcp"},
+            "assigned_object": {"name": "ens192", "device": {"id": 42}}},
+           {"address": "198.51.100.1/24", "status": {"value": "active"},
+            "assigned_object": {"name": "eth0", "device": {"id": 42}}}"#,
+    );
+    let hosts = fetch_with_interface(&server, "ens192");
+    assert_eq!(hosts[0].ip, "198.51.100.20");
+}
+
+#[test]
+fn fetch_from_uses_an_ipv6_interface_address_over_the_primary_ipv4() {
+    let (server, _ips) = interface_server(
+        r#"{"address": "2001:db8::42/64", "status": {"value": "active"},
+            "assigned_object": {"name": "ens192", "device": {"id": 42}}}"#,
+    );
+    let hosts = fetch_with_interface(&server, "ens192");
+    assert_eq!(hosts[0].ip, "2001:db8::42");
+}
+
+#[test]
+fn fetch_from_follows_next_on_the_ip_list() {
     let mut server = mockito::Server::new();
     let _devices = server
         .mock("GET", "/api/dcim/devices/")
@@ -342,25 +474,51 @@ fn fetch_from_skips_objects_without_the_selected_interface_ip() {
         .match_query(mockito::Matcher::Any)
         .with_body(empty_page())
         .create();
-    let _ips = server
+    let page1 = server
         .mock("GET", "/api/ipam/ip-addresses/")
-        .match_query(mockito::Matcher::UrlEncoded(
-            "device_id".into(),
-            "42".into(),
-        ))
+        .match_query(mockito::Matcher::UrlEncoded("offset".into(), "0".into()))
         .with_body(
-            r#"{"count": 1, "next": null, "previous": null, "results":
-                             [{"address": "198.51.100.42/24", "assigned_object":
-                                 {"name": "eth0", "device": {"id": 42}}}]}"#,
+            r#"{"count": 101, "next": "https://netbox.example.com/next", "previous": null,
+                "results": [{"address": "198.51.100.1/24", "status": {"value": "active"},
+                "assigned_object": {"name": "eth0", "device": {"id": 42}}}]}"#,
         )
         .create();
+    let page2 = server
+        .mock("GET", "/api/ipam/ip-addresses/")
+        .match_query(mockito::Matcher::UrlEncoded("offset".into(), "100".into()))
+        .with_body(
+            r#"{"count": 101, "next": null, "previous": null,
+                "results": [{"address": "198.51.100.42/24", "status": {"value": "active"},
+                "assigned_object": {"name": "ens192", "device": {"id": 42}}}]}"#,
+        )
+        .create();
+    let hosts = fetch_with_interface(&server, "ens192");
+    page1.assert();
+    page2.assert();
+    assert_eq!(hosts[0].ip, "198.51.100.42");
+}
 
-    let mut nb = netbox();
-    nb.interface = "ens192".to_string();
-    let hosts = nb
-        .fetch_from(&server.url(), "tk-1", &AtomicBool::new(false))
-        .unwrap();
-    assert!(hosts.is_empty());
+#[test]
+fn interface_lookup_stops_before_any_request_once_sync_is_stopped() {
+    let mut server = mockito::Server::new();
+    let ips = server
+        .mock("GET", "/api/ipam/ip-addresses/")
+        .match_query(mockito::Matcher::Any)
+        .expect(0)
+        .create();
+    let obj: NetBoxObject =
+        serde_json::from_str(&device_json(42, "db-01", Some("192.0.2.10/24"))).unwrap();
+    let result = fetch_interface_ips(
+        &crate::providers::http_agent(),
+        &server.url(),
+        "Token tk",
+        &[obj],
+        ObjectKind::Device,
+        "ens192",
+        &AtomicBool::new(true),
+    );
+    assert!(result.is_err());
+    ips.assert();
 }
 
 #[test]
@@ -648,7 +806,6 @@ fn fetch_hosts_rejects_missing_and_non_https_urls() {
         verify_tls: true,
         filter: String::new(),
         interface: String::new(),
-        ssh_port: None,
     };
     assert!(matches!(
         http_only.fetch_hosts_cancellable("tk", &AtomicBool::new(false), &env),

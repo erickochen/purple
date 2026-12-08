@@ -1046,6 +1046,7 @@ fn submit_provider_form(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
             (&pf.project, "Project ID"),
             (&pf.regions, "Regions"),
             (&pf.filter, "Filter"),
+            (&pf.interface, "Interface"),
             (&pf.ssh_port, "SSH Port"),
         ]
         .into_iter()
@@ -1153,14 +1154,11 @@ fn submit_provider_form(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
         let value = app.providers.form().ssh_port.trim();
         if value.is_empty() {
             None
+        } else if let Some(port) = providers::config::parse_ssh_port(value) {
+            Some(port)
         } else {
-            match value.parse::<u16>() {
-                Ok(port) if port > 0 => Some(port),
-                _ => {
-                    app.notify_warning(crate::messages::SSH_PORT_INVALID);
-                    return;
-                }
-            }
+            app.notify_warning(crate::messages::SSH_PORT_INVALID);
+            return;
         }
     } else {
         None

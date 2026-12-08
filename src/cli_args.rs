@@ -290,13 +290,13 @@ pub enum ProviderCommands {
         #[arg(long)]
         filter: Option<String>,
 
-        /// NetBox interface name to use instead of the primary IP
+        /// NetBox interface whose address hosts get (empty for the primary IP)
         #[arg(long)]
         interface: Option<String>,
 
-        /// NetBox SSH port override (1-65535)
+        /// NetBox SSH port for synced hosts, 1-65535 (empty to clear)
         #[arg(long)]
-        ssh_port: Option<u16>,
+        ssh_port: Option<String>,
 
         /// Skip TLS certificate verification (for self-signed certs)
         #[arg(long, conflicts_with = "verify_tls")]

@@ -20,6 +20,9 @@ pub use super::contains_control_chars as control_chars;
 pub use super::AWS_SSM_WITHOUT_PROFILE;
 pub use super::aws_ssm_profile_unsafe;
 
+// One port rule for the provider form and `provider add --ssh-port`.
+pub use super::SSH_PORT_INVALID;
+
 pub use super::welcome_aboard as welcome;
 
 // ── Asset generation (internal) ─────────────────────────────────

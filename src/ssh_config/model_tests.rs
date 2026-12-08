@@ -1672,6 +1672,63 @@ fn test_set_host_provider_user_refuses_pattern_alias() {
     let mut config = parse_str("Host *.prod\n  User root\n");
     assert!(!config.set_host_provider_user("*.prod", "admin"));
     assert!(!config.set_host_provider_key("*.prod", "~/.ssh/id"));
+    assert!(!config.set_host_provider_port("*.prod", 2222));
+}
+
+#[test]
+fn test_provider_port_parsing() {
+    let config = parse_str("Host s\n  HostName 10.0.0.1\n  # purple:provider_port 2222\n");
+    assert_eq!(
+        first_block(&config).to_host_entry().provider_port,
+        Some(2222)
+    );
+}
+
+#[test]
+fn test_invalid_provider_port_marker_parses_as_none() {
+    for value in ["", "0", "65536", "ssh", "22 23"] {
+        let config = parse_str(&format!(
+            "Host s\n  HostName 10.0.0.1\n  # purple:provider_port {value}\n"
+        ));
+        assert_eq!(
+            first_block(&config).to_host_entry().provider_port,
+            None,
+            "value {value:?}"
+        );
+    }
+}
+
+#[test]
+fn test_set_host_provider_port_round_trip() {
+    let mut config = parse_str("Host s\n  HostName 10.0.0.1\n  Port 2222\n");
+    assert!(config.set_host_provider_port("s", 2222));
+    let serialized = config.serialize();
+    assert!(
+        serialized.contains("  # purple:provider_port 2222\n"),
+        "{serialized}"
+    );
+    let reparsed = parse_str(&serialized);
+    assert_eq!(reparsed.host_entries()[0].provider_port, Some(2222));
+    assert_eq!(reparsed.host_entries()[0].port, 2222);
+    assert_eq!(reparsed.serialize(), serialized);
+}
+
+#[test]
+fn test_set_provider_port_replaces_the_marker_and_keeps_the_provider_marker() {
+    let mut config = parse_str(
+        "Host s\n  HostName 10.0.0.1\n  # purple:provider netbox:device-1\n  # purple:provider_port 2222\n",
+    );
+    assert!(config.set_host_provider_port("s", 2200));
+    let block = first_block(&config);
+    assert_eq!(
+        block.provider(),
+        Some(("netbox".to_string(), "device-1".to_string()))
+    );
+    assert_eq!(block.to_host_entry().provider_port, Some(2200));
+    assert_eq!(
+        config.serialize().matches("purple:provider_port").count(),
+        1
+    );
 }
 
 #[test]
