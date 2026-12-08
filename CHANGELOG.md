@@ -1,8 +1,11 @@
-## Unreleased
+## 3.34.3 - 2026-12-08
 
-- feat: Choose a NetBox interface for SSH addresses; existing configs keep using the primary IP.
-- feat: Set a custom SSH port for hosts synced from NetBox.
-- fix: Preserve system SSH authentication settings when connecting with the default config.
+- feat: PIV and smart card hosts work everywhere in the TUI.
+- feat: Browse files, run tunnels and list containers on those hosts.
+- change: purple never enters a token PIN, so no attempt goes to waste.
+- fix: File explorer errors show every line, with the last one in view.
+- How it works: see the Password Management page on the wiki.
+- Thanks to @glukozka-dev for reporting this in #196
 
 ## 3.34.2 - 2026-11-04
 

@@ -940,6 +940,7 @@ fn handle_pending_snippet(
             app.bw_session.as_deref(),
             false,
             has_tunnel,
+            app.batch_mode_gate().skips(alias),
         ) {
             Ok(r) => {
                 if snippet::not_found_hint_applies(snip.interactive, r.status.code()) {

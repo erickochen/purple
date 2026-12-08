@@ -26,6 +26,8 @@ struct FileBrowserCtx<'a> {
     session_passwords: &'a crate::app::SessionPasswords,
     /// Security key PINs a listing or transfer on this host may hand out.
     security_key: crate::security_key::SecurityKeyRun,
+    /// Decides whether a listing or transfer leaves out BatchMode.
+    batch_mode: crate::askpass_env::BatchModeGate<'a>,
     config_path: &'a std::path::Path,
     env: std::sync::Arc<crate::runtime::env::Env>,
     effects: Effects,
@@ -54,6 +56,7 @@ fn fb_ssh_context(
     session_passwords: &crate::app::SessionPasswords,
     bw_session: Option<&str>,
     security_key: &crate::security_key::SecurityKeyRun,
+    batch_mode: &crate::askpass_env::BatchModeGate<'_>,
     config_path: &std::path::Path,
     env: &std::sync::Arc<crate::runtime::env::Env>,
 ) -> crate::ssh_context::OwnedSshContext {
@@ -67,6 +70,7 @@ fn fb_ssh_context(
         trust_new_host_key: false,
         security_key: security_key.clone(),
         env: std::sync::Arc::clone(env),
+        skip_batch_mode: batch_mode.skips(alias),
     }
 }
 
@@ -84,6 +88,10 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<
             bw_session: app.bw_session.as_deref(),
             session_passwords: &app.session_passwords,
             security_key,
+            batch_mode: crate::askpass_env::BatchModeGate::new(
+                app.hosts_state.ssh_config(),
+                &app.ssh_forces_askpass,
+            ),
             config_path: app.reload.config_path(),
             env: std::sync::Arc::clone(&app.env),
             effects: Effects::default(),
@@ -135,6 +143,7 @@ fn file_browser_key(ctx: &mut FileBrowserCtx, key: KeyEvent, events_tx: &mpsc::S
                     ctx.session_passwords,
                     ctx.bw_session,
                     &ctx.security_key,
+                    &ctx.batch_mode,
                     ctx.config_path,
                     &ctx.env,
                 );
@@ -223,6 +232,7 @@ fn file_browser_key(ctx: &mut FileBrowserCtx, key: KeyEvent, events_tx: &mpsc::S
                 bw_session.as_deref(),
                 session_password.as_deref(),
                 &ctx.security_key,
+                &ctx.batch_mode,
                 has_tunnel,
                 events_tx,
             );
@@ -282,6 +292,7 @@ fn file_browser_key(ctx: &mut FileBrowserCtx, key: KeyEvent, events_tx: &mpsc::S
                             ctx.session_passwords,
                             ctx.bw_session,
                             &ctx.security_key,
+                            &ctx.batch_mode,
                             ctx.config_path,
                             &ctx.env,
                         );
@@ -392,6 +403,7 @@ fn file_browser_key(ctx: &mut FileBrowserCtx, key: KeyEvent, events_tx: &mpsc::S
                     ctx.session_passwords,
                     ctx.bw_session,
                     &ctx.security_key,
+                    &ctx.batch_mode,
                     ctx.config_path,
                     &ctx.env,
                 );
@@ -434,6 +446,7 @@ fn file_browser_key(ctx: &mut FileBrowserCtx, key: KeyEvent, events_tx: &mpsc::S
                     ctx.session_passwords,
                     ctx.bw_session,
                     &ctx.security_key,
+                    &ctx.batch_mode,
                     ctx.config_path,
                     &ctx.env,
                 );
@@ -573,8 +586,8 @@ pub(super) fn fb_send(
 
 /// `Enter` in the file browser: navigate into a directory, ascend via the
 /// `..` row, or stage an scp copy of the selection. `config_path`,
-/// `bw_session`, `session_password` and `has_tunnel` are resolved by the
-/// caller because `fb` borrows the same `App`.
+/// `bw_session`, `session_password`, `batch_mode` and `has_tunnel` are
+/// resolved by the caller because `fb` borrows the same `App`.
 #[allow(clippy::too_many_arguments)]
 fn fb_enter(
     fb: &mut crate::file_browser::FileBrowserSession,
@@ -583,6 +596,7 @@ fn fb_enter(
     bw_session: Option<&str>,
     session_password: Option<&str>,
     security_key: &crate::security_key::SecurityKeyRun,
+    batch_mode: &crate::askpass_env::BatchModeGate<'_>,
     has_tunnel: bool,
     events_tx: &mpsc::Sender<AppEvent>,
 ) {
@@ -687,6 +701,7 @@ fn fb_enter(
                         trust_new_host_key: false,
                         security_key: security_key.clone(),
                         env: std::sync::Arc::clone(&env),
+                        skip_batch_mode: batch_mode.skips(&fb.alias),
                     };
                     let show_hidden = fb.show_hidden;
                     let sort = fb.sort;
@@ -733,6 +748,7 @@ fn fb_enter(
                         trust_new_host_key: false,
                         security_key: security_key.clone(),
                         env: std::sync::Arc::clone(&env),
+                        skip_batch_mode: batch_mode.skips(&fb.alias),
                     };
                     let show_hidden = fb.show_hidden;
                     let sort = fb.sort;
@@ -753,5 +769,40 @@ fn fb_enter(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fb_ssh_context_asks_the_gate_about_the_browsed_host() {
+        let app = App::new(crate::ssh_config::model::SshConfigFile {
+            elements: crate::ssh_config::model::SshConfigFile::parse_content(
+                "Host yk\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+                 Host plain\n  HostName 1.1.1.1\n",
+            ),
+            path: std::path::PathBuf::from("/tmp/cfg"),
+            crlf: false,
+            bom: false,
+        });
+        let forced = std::cell::OnceCell::from(true);
+        let gate = crate::askpass_env::BatchModeGate::new(app.hosts_state.ssh_config(), &forced);
+        let ctx = |alias: &str| {
+            fb_ssh_context(
+                alias,
+                None,
+                &app.tunnels,
+                &app.session_passwords,
+                None,
+                &crate::security_key::NO_SECURITY_KEY,
+                &gate,
+                std::path::Path::new("/tmp/cfg"),
+                &app.env,
+            )
+        };
+        assert!(ctx("yk").skip_batch_mode);
+        assert!(!ctx("plain").skip_batch_mode);
     }
 }

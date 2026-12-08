@@ -18,6 +18,8 @@ pub struct SshContext<'a> {
     /// a missing one.
     pub security_key: &'a crate::security_key::SecurityKeyRun,
     pub env: &'a crate::runtime::env::Env,
+    /// A background run leaves out BatchMode, see `askpass_env::BatchModeGate`.
+    pub skip_batch_mode: bool,
 }
 
 /// Owned variant for spawning into threads.
@@ -31,6 +33,7 @@ pub struct OwnedSshContext {
     pub trust_new_host_key: bool,
     pub security_key: crate::security_key::SecurityKeyRun,
     pub env: std::sync::Arc<crate::runtime::env::Env>,
+    pub skip_batch_mode: bool,
 }
 
 impl OwnedSshContext {
@@ -46,6 +49,7 @@ impl OwnedSshContext {
             trust_new_host_key: self.trust_new_host_key,
             security_key: &self.security_key,
             env: &self.env,
+            skip_batch_mode: self.skip_batch_mode,
         }
     }
 }

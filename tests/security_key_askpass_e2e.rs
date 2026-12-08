@@ -262,3 +262,15 @@ fn a_pin_prompt_leaves_the_password_prompt_after_it_untouched() {
     assert!(password.status.success());
     assert_eq!(stdout(&password), SOURCE_SECRET);
 }
+
+#[test]
+fn a_pkcs11_pin_prompt_gets_no_source_and_arms_no_retry_marker() {
+    // A PIV token locks after three wrong PINs, so the source never answers.
+    let f = setup();
+    let pin = askpass(&f, "Enter PIN for 'YubiKey PIV #12345678': ", &[]);
+    assert!(!pin.status.success());
+    assert_eq!(stdout(&pin), "");
+    let password = askpass(&f, "ops@target.example.com's password: ", &[]);
+    assert!(password.status.success());
+    assert_eq!(stdout(&password), SOURCE_SECRET);
+}

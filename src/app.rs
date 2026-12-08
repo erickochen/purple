@@ -202,6 +202,8 @@ pub struct App {
     pub(crate) security_key_pins: SecurityKeyPins,
     /// Whether the installed OpenSSH may receive PINs, asked once.
     pub(crate) ssh_allows_security_key_pins: std::cell::OnceCell<bool>,
+    /// Whether the installed OpenSSH honors `SSH_ASKPASS_REQUIRE`, asked once.
+    pub(crate) ssh_forces_askpass: std::cell::OnceCell<bool>,
     /// Payload of `Screen::PasswordPrompt`; Some while the prompt is open.
     pub(crate) password_prompt: Option<PasswordPromptState>,
 
@@ -304,6 +306,7 @@ impl App {
             session_passwords: SessionPasswords::new(),
             security_key_pins: SecurityKeyPins::default(),
             ssh_allows_security_key_pins: ssh_version_gate_for_build(),
+            ssh_forces_askpass: ssh_version_gate_for_build(),
             password_prompt: None,
             file_browser_state: FileBrowserState::default(),
             file_browser_session: None,

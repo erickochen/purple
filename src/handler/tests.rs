@@ -11139,6 +11139,41 @@ fn containers_overview_refresh_all_caps_in_flight_at_max_parallel() {
 }
 
 #[test]
+fn containers_overview_refresh_all_marks_hosts_that_load_a_pkcs11_token() {
+    // The listing worker has no App access, so the queued item carries it.
+    let mut app = make_containers_overview_app();
+    app.hosts_state.ssh_config_mut().elements =
+        crate::ssh_config::model::SshConfigFile::parse_content(
+            "Host *\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n",
+        );
+    app.container_state.clear_cache();
+    for i in 0..10 {
+        app.container_state.insert_cache_entry(
+            format!("h{}", i),
+            crate::containers::ContainerCacheEntry {
+                timestamp: 100,
+                runtime: crate::containers::ContainerRuntime::Docker,
+                engine_version: None,
+                containers: vec![],
+            },
+        );
+    }
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('R')), &tx);
+
+    let batch = app
+        .containers_overview
+        .refresh_batch()
+        .expect("R must start a batch");
+    assert!(!batch.queue.is_empty());
+    assert!(
+        batch.queue.iter().all(|item| item.skip_batch_mode),
+        "got: {:?}",
+        batch.queue
+    );
+}
+
+#[test]
 fn containers_overview_refresh_all_in_demo_mode_starts_synthetic_batch() {
     // Demo mode runs a synthetic refresh so reviewers see the same
     // progress footer and freshness flip as a live SSH batch. The
@@ -12363,6 +12398,38 @@ fn ensure_inspect_for_host_header_dedups_on_repeated_call() {
         "in_flight set must not grow on a repeated call against the same host"
     );
     assert!(first > 0, "first call must seed at least one in-flight id");
+}
+
+#[test]
+fn ensure_inspect_for_host_header_asks_ssh_only_when_it_spawns() {
+    // The helper runs on every key in the Containers tab.
+    let mut app = make_containers_overview_app();
+    app.demo_mode = false;
+    app.hosts_state.ssh_config_mut().elements =
+        crate::ssh_config::model::SshConfigFile::parse_content(
+            "Host web\n  HostName 1.2.3.4\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n",
+        );
+    app.ui.containers_overview_state_mut().select(Some(2));
+    for id in ["c1", "c2"] {
+        app.containers_overview
+            .inspect_cache_mut()
+            .in_flight
+            .insert(id.to_string());
+    }
+    app.ssh_forces_askpass = std::cell::OnceCell::new();
+    let (tx, _rx) = mpsc::channel();
+    super::containers_overview::ensure_inspect_for_host_header(&mut app, &tx);
+    assert!(app.ssh_forces_askpass.get().is_none());
+
+    app.containers_overview
+        .inspect_cache_mut()
+        .in_flight
+        .remove("c2");
+    super::containers_overview::ensure_inspect_for_host_header(&mut app, &tx);
+    assert!(
+        app.ssh_forces_askpass.get().is_some(),
+        "a spawn for a token host consults the gate"
+    );
 }
 
 #[test]

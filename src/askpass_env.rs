@@ -36,6 +36,74 @@ pub(crate) const BATCH_MODE_OPT: &str = "BatchMode=yes";
 /// a person really can type a different password.
 pub(crate) const SINGLE_PASSWORD_PROMPT_OPT: &str = "NumberOfPasswordPrompts=1";
 
+/// First OpenSSH release that reads `SSH_ASKPASS_REQUIRE`. An older ssh asks
+/// on the terminal when no `DISPLAY` is set, whatever askpass says.
+const ASKPASS_REQUIRE_OPENSSH: (u32, u32) = (8, 4);
+
+/// True when `ssh -V` names an OpenSSH that honors `SSH_ASKPASS_REQUIRE`.
+/// Unknown versions count as too old.
+pub(crate) fn ssh_forces_askpass(version: &str) -> bool {
+    crate::security_key::openssh_release(version)
+        .is_some_and(|release| release >= ASKPASS_REQUIRE_OPENSSH)
+}
+
+/// Ask the local ssh whether it honors `SSH_ASKPASS_REQUIRE`.
+pub(crate) fn probe_askpass_require() -> bool {
+    let version = crate::logging::query_ssh_version().unwrap_or_default();
+    let forced = ssh_forces_askpass(&version);
+    log::debug!("[purple] askpass require honored={forced} ssh={version}");
+    forced
+}
+
+/// Decides per host whether a background ssh leaves out `BATCH_MODE_OPT`.
+/// A host that may load a PKCS#11 token runs without it, because BatchMode
+/// makes ssh skip the token's keys. That needs an ssh that honors
+/// `SSH_ASKPASS_REQUIRE`, which keeps every prompt off the terminal. The
+/// version is asked once, and only when a host may load a token.
+#[derive(Clone, Copy)]
+pub(crate) struct BatchModeGate<'a> {
+    config: &'a crate::ssh_config::model::SshConfigFile,
+    askpass_forced: &'a std::cell::OnceCell<bool>,
+}
+
+impl<'a> BatchModeGate<'a> {
+    pub(crate) fn new(
+        config: &'a crate::ssh_config::model::SshConfigFile,
+        askpass_forced: &'a std::cell::OnceCell<bool>,
+    ) -> Self {
+        Self {
+            config,
+            askpass_forced,
+        }
+    }
+
+    /// True when a background ssh for `alias` runs without BatchMode.
+    pub(crate) fn skips(&self, alias: &str) -> bool {
+        self.config.uses_pkcs11(alias) && self.askpass_forced()
+    }
+
+    /// The aliases that run without BatchMode, reading the config once.
+    pub(crate) fn skipping<'s>(
+        &self,
+        aliases: impl IntoIterator<Item = &'s str>,
+    ) -> std::collections::HashSet<String> {
+        let index = self.config.section_index();
+        let tokens: std::collections::HashSet<String> = aliases
+            .into_iter()
+            .filter(|alias| index.uses_pkcs11(alias))
+            .map(str::to_string)
+            .collect();
+        if tokens.is_empty() || !self.askpass_forced() {
+            return std::collections::HashSet::new();
+        }
+        tokens
+    }
+
+    fn askpass_forced(&self) -> bool {
+        *self.askpass_forced.get_or_init(probe_askpass_require)
+    }
+}
+
 /// True in an askpass helper started by a background run. Only those runs
 /// carry `SINGLE_ATTEMPT_VAR`; a terminal run has a tty to ask on.
 pub(crate) fn runs_in_background(env: &crate::runtime::env::Env) -> bool {
@@ -45,9 +113,14 @@ pub(crate) fn runs_in_background(env: &crate::runtime::env::Env) -> bool {
 /// True when a background ssh child has no way to answer a password prompt:
 /// no configured source and no password typed earlier this session. The
 /// caller then passes `BATCH_MODE_OPT` so ssh exits with `Permission denied`
-/// instead of blocking on a hidden prompt.
-pub(crate) fn needs_batch_mode(askpass: Option<&str>, session_password: Option<&str>) -> bool {
-    askpass.is_none() && session_password.is_none()
+/// instead of blocking on a hidden prompt. `skip_batch_mode` comes from
+/// `BatchModeGate`.
+pub(crate) fn needs_batch_mode(
+    askpass: Option<&str>,
+    session_password: Option<&str>,
+    skip_batch_mode: bool,
+) -> bool {
+    askpass.is_none() && session_password.is_none() && !skip_batch_mode
 }
 
 /// Wire every authentication input an ssh child can use: the askpass
@@ -207,10 +280,83 @@ mod tests {
 
     #[test]
     fn needs_batch_mode_only_without_source_and_session_password() {
-        assert!(needs_batch_mode(None, None));
-        assert!(!needs_batch_mode(Some("keychain"), None));
-        assert!(!needs_batch_mode(None, Some("hunter2")));
-        assert!(!needs_batch_mode(Some("bw:item"), Some("hunter2")));
+        assert!(needs_batch_mode(None, None, false));
+        assert!(!needs_batch_mode(Some("keychain"), None, false));
+        assert!(!needs_batch_mode(None, Some("hunter2"), false));
+        assert!(!needs_batch_mode(Some("bw:item"), Some("hunter2"), false));
+    }
+
+    #[test]
+    fn needs_batch_mode_never_when_the_gate_skips_it() {
+        // BatchMode makes ssh skip a PKCS#11 token's keys, so IdentitiesOnly
+        // leaves nothing to offer and the run fails.
+        assert!(!needs_batch_mode(None, None, true));
+    }
+
+    #[test]
+    fn only_an_openssh_that_reads_askpass_require_forces_askpass() {
+        assert!(ssh_forces_askpass(
+            "OpenSSH_10.2p1, OpenSSL 3.5.9 29 Sep 2026"
+        ));
+        assert!(ssh_forces_askpass("OpenSSH_8.4p1 Debian-5+deb11u3"));
+        assert!(!ssh_forces_askpass("OpenSSH_8.3p1"));
+        assert!(!ssh_forces_askpass(
+            "OpenSSH_8.0p1, OpenSSL 1.1.1k  FIPS 25 Mar 2021"
+        ));
+        assert!(!ssh_forces_askpass("unknown"));
+    }
+
+    fn pkcs11_config() -> crate::ssh_config::model::SshConfigFile {
+        crate::ssh_config::model::SshConfigFile {
+            elements: crate::ssh_config::model::SshConfigFile::parse_content(
+                "Host yk\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+                 Host plain\n  HostName 1.1.1.1\n",
+            ),
+            path: PathBuf::from("/tmp/cfg"),
+            crlf: false,
+            bom: false,
+        }
+    }
+
+    #[test]
+    fn batch_mode_gate_skips_a_pkcs11_host_on_a_new_enough_ssh() {
+        let config = pkcs11_config();
+        let forced = std::cell::OnceCell::from(true);
+        let gate = BatchModeGate::new(&config, &forced);
+        assert!(gate.skips("yk"));
+        assert!(!gate.skips("plain"));
+        // An older ssh would ask on the terminal without BatchMode.
+        let old = std::cell::OnceCell::from(false);
+        assert!(!BatchModeGate::new(&config, &old).skips("yk"));
+    }
+
+    #[test]
+    fn batch_mode_gate_lists_the_hosts_that_skip_it() {
+        let config = pkcs11_config();
+        let forced = std::cell::OnceCell::from(true);
+        let skipping = BatchModeGate::new(&config, &forced).skipping(["yk", "plain"]);
+        assert_eq!(
+            skipping,
+            std::collections::HashSet::from(["yk".to_string()])
+        );
+        let old = std::cell::OnceCell::from(false);
+        assert!(
+            BatchModeGate::new(&config, &old)
+                .skipping(["yk"])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn batch_mode_gate_asks_ssh_only_for_a_host_with_a_token() {
+        // Asking runs `ssh -V`, which the UI thread should not pay for a
+        // config without PKCS#11.
+        let config = pkcs11_config();
+        let unasked = std::cell::OnceCell::new();
+        let gate = BatchModeGate::new(&config, &unasked);
+        assert!(!gate.skips("plain"));
+        assert!(gate.skipping(["plain"]).is_empty());
+        assert!(unasked.get().is_none());
     }
 
     #[test]

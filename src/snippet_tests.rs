@@ -1265,6 +1265,7 @@ fn base_ssh_for_test(
         trust_new_host_key,
         no_pty,
         &crate::security_key::NO_SECURITY_KEY,
+        false,
     )
 }
 
@@ -1340,6 +1341,31 @@ fn base_ssh_non_interactive_without_auth_sets_batch_mode() {
     // of asking on the tty behind the TUI.
     let args = base_ssh_args_with(None, None, true, false);
     assert!(has_opt(&args, "BatchMode=yes"), "got: {args:?}");
+}
+
+#[test]
+fn base_ssh_non_interactive_for_a_pkcs11_host_omits_batch_mode() {
+    // BatchMode makes ssh skip the token's keys, so a host with
+    // IdentitiesOnly has nothing left to offer.
+    let args = args_of(&base_ssh_command(
+        "host1",
+        std::path::Path::new("/tmp/cfg"),
+        "true",
+        None,
+        None,
+        None,
+        false,
+        true,
+        false,
+        true,
+        &crate::security_key::NO_SECURITY_KEY,
+        true,
+    ));
+    assert!(!has_opt(&args, "BatchMode=yes"), "got: {args:?}");
+    assert!(
+        has_opt(&args, "StrictHostKeyChecking=yes"),
+        "the run stays non-interactive: {args:?}"
+    );
 }
 
 #[test]

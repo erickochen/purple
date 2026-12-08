@@ -201,12 +201,16 @@ impl App {
         })
     }
 
-    /// Seed the gate with the `ssh -V` output read at startup, so the TUI
-    /// never runs it again.
+    /// Seed the version gates with the `ssh -V` output read at startup, so
+    /// the TUI never runs it again.
     pub(crate) fn seed_ssh_version(&self, version: &str) {
         let allowed = sk::ssh_version_allows_pins(version);
         if self.ssh_allows_security_key_pins.set(allowed).is_ok() {
             log::debug!("[purple] security key: PIN hand-out allowed={allowed} ssh={version}");
+        }
+        let forced = crate::askpass_env::ssh_forces_askpass(version);
+        if self.ssh_forces_askpass.set(forced).is_ok() {
+            log::debug!("[purple] askpass require honored={forced} ssh={version}");
         }
     }
 

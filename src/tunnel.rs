@@ -357,7 +357,8 @@ pub fn format_uptime(elapsed: Duration) -> String {
 ///
 /// Without a password source and without a session password, `BatchMode=yes`
 /// makes ssh fail at once on a password-only host, so the tunnel never sits
-/// in "connecting" while ssh waits on a tty nobody can see. No
+/// in "connecting" while ssh waits on a tty nobody can see. `skip_batch_mode`
+/// from `askpass_env::BatchModeGate` leaves it out for a PKCS#11 host. No
 /// `StrictHostKeyChecking` override here: a user's own setting keeps working
 /// for tunnels.
 pub(crate) fn build_tunnel_command(
@@ -367,6 +368,7 @@ pub(crate) fn build_tunnel_command(
     session_password: Option<&str>,
     bw_session: Option<&str>,
     security_key: &crate::security_key::SecurityKeyRun,
+    skip_batch_mode: bool,
 ) -> Command {
     let mut cmd = Command::new("ssh");
     cmd.arg("-F")
@@ -378,7 +380,7 @@ pub(crate) fn build_tunnel_command(
         .arg("-N")
         .arg("-o")
         .arg(crate::askpass_env::SINGLE_PASSWORD_PROMPT_OPT);
-    if crate::askpass_env::needs_batch_mode(askpass, session_password) {
+    if crate::askpass_env::needs_batch_mode(askpass, session_password, skip_batch_mode) {
         cmd.arg("-o").arg(crate::askpass_env::BATCH_MODE_OPT);
     }
     cmd.arg("--")
@@ -414,6 +416,7 @@ pub fn start_tunnel(
     session_password: Option<&str>,
     bw_session: Option<&str>,
     security_key: &crate::security_key::SecurityKeyRun,
+    skip_batch_mode: bool,
 ) -> Result<Child> {
     let mut cmd = build_tunnel_command(
         alias,
@@ -422,6 +425,7 @@ pub fn start_tunnel(
         session_password,
         bw_session,
         security_key,
+        skip_batch_mode,
     );
 
     #[cfg(unix)]
@@ -442,6 +446,9 @@ pub fn start_tunnel(
         "[external] Tunnel SSH command: ssh -v -N -F {} -- {alias}",
         config_path.display()
     );
+    if skip_batch_mode {
+        debug!("[purple] Tunnel runs without BatchMode for PKCS#11 host: alias={alias}");
+    }
 
     cmd.spawn()
         .map_err(|e| anyhow::anyhow!("Failed to start tunnel: {}", e))
@@ -1093,6 +1100,14 @@ mod tests {
     // `start_tunnel` spawns ssh; the builder is the part under test.
 
     fn tunnel_args(askpass: Option<&str>, session_password: Option<&str>) -> Vec<String> {
+        tunnel_args_for(askpass, session_password, false)
+    }
+
+    fn tunnel_args_for(
+        askpass: Option<&str>,
+        session_password: Option<&str>,
+        skip_batch_mode: bool,
+    ) -> Vec<String> {
         build_tunnel_command(
             "web1",
             std::path::Path::new("/tmp/cfg"),
@@ -1100,6 +1115,7 @@ mod tests {
             session_password,
             None,
             &crate::security_key::NO_SECURITY_KEY,
+            skip_batch_mode,
         )
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
@@ -1114,6 +1130,7 @@ mod tests {
             None,
             bw_session,
             &crate::security_key::NO_SECURITY_KEY,
+            false,
         )
         .get_envs()
         .filter_map(|(k, v)| {
@@ -1177,6 +1194,14 @@ mod tests {
     }
 
     #[test]
+    fn start_tunnel_for_a_pkcs11_host_omits_batch_mode() {
+        // BatchMode makes ssh skip the token's keys, so the tunnel would
+        // never authenticate on a host with IdentitiesOnly.
+        let args = tunnel_args_for(None, None, true);
+        assert!(!has_opt(&args, "BatchMode=yes"), "got: {args:?}");
+    }
+
+    #[test]
     fn start_tunnel_with_source_omits_batch_mode() {
         let args = tunnel_args(Some("keychain"), None);
         assert!(!has_opt(&args, "BatchMode=yes"), "got: {args:?}");
@@ -1221,6 +1246,7 @@ mod tests {
             None,
             None,
             &run,
+            false,
         );
         assert!(cmd.get_args().all(|a| a != "4242"));
         let envs: Vec<(String, String)> = cmd

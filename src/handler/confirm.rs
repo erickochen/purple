@@ -1019,6 +1019,7 @@ pub(crate) fn push_auth_for(
         trust_new_host_key,
         security_key: app.security_key_run_for(alias, crate::security_key::PinFlow::KeyPush),
         paths: app.env().paths().cloned(),
+        skip_batch_mode: app.batch_mode_gate().skips(alias),
     }
 }
 
@@ -1471,6 +1472,23 @@ mod key_push_confirm_tests {
         let bare = push_auth_for(&app, "ghost", false);
         assert!(bare.askpass.is_none());
         assert!(bare.session_password.is_none());
+    }
+
+    #[test]
+    fn push_auth_skips_batch_mode_for_a_pkcs11_host() {
+        let scratch = tempfile::tempdir().expect("tempdir").keep();
+        let config = SshConfigFile {
+            elements: SshConfigFile::parse_content(
+                "Host yk\n  HostName 1.1.1.1\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+                 Host plain\n  HostName 2.2.2.2\n",
+            ),
+            path: scratch.join("cfg"),
+            crlf: false,
+            bom: false,
+        };
+        let app = App::new(config);
+        assert!(push_auth_for(&app, "yk", false).skip_batch_mode);
+        assert!(!push_auth_for(&app, "plain", false).skip_batch_mode);
     }
 
     #[test]

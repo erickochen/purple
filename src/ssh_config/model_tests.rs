@@ -5893,3 +5893,102 @@ fn matching_match_blocks_overrides_own_needs_an_applying_block() {
     assert_eq!(m[0].status, BlockStatus::Undecided);
     assert!(m[0].overrides_own.is_empty());
 }
+
+#[test]
+fn uses_pkcs11_reads_the_provider_from_the_host_block() {
+    let cfg = parse_str(
+        "Host yk\n  HostName 1\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+         Host plain\n  HostName 2\n",
+    );
+    assert!(cfg.uses_pkcs11("yk"));
+    assert!(!cfg.uses_pkcs11("plain"));
+}
+
+#[test]
+fn uses_pkcs11_treats_none_as_no_provider() {
+    let cfg = parse_str("Host yk\n  PKCS11Provider NONE\n");
+    assert!(!cfg.uses_pkcs11("yk"));
+}
+
+#[test]
+fn uses_pkcs11_reads_the_smartcard_device_keyword() {
+    let cfg = parse_str("Host yk\n  SmartcardDevice /usr/lib64/opensc-pkcs11.so\n");
+    assert!(cfg.uses_pkcs11("yk"));
+}
+
+#[test]
+fn uses_pkcs11_reads_a_pkcs11_identity_uri() {
+    let cfg = parse_str(
+        "Host yk\n  IdentityFile \"pkcs11:token=piv?module-path=/usr/lib64/libykcs11.so.2\"\n\n\
+         Host key\n  IdentityFile ~/.ssh/id_ed25519\n",
+    );
+    assert!(cfg.uses_pkcs11("yk"));
+    assert!(!cfg.uses_pkcs11("key"));
+}
+
+#[test]
+fn uses_pkcs11_inherits_from_a_matching_pattern() {
+    let cfg = parse_str(
+        "Host *.prod\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+         Host web.prod\n  HostName 1\n\n\
+         Host web.dev\n  HostName 2\n",
+    );
+    assert!(cfg.uses_pkcs11("web.prod"));
+    assert!(!cfg.uses_pkcs11("web.dev"));
+}
+
+#[test]
+fn uses_pkcs11_counts_a_match_block_that_may_apply() {
+    let cfg = parse_str(
+        "Host db\n  HostName 1\n\n\
+         Host api\n  HostName 2\n\n\
+         Match originalhost db exec \"test -e /run/yk\"\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+         Match originalhost web\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n",
+    );
+    assert!(
+        cfg.uses_pkcs11("db"),
+        "an undecided block may load the token"
+    );
+    assert!(!cfg.uses_pkcs11("api"), "a skipped block never does");
+}
+
+#[test]
+fn uses_pkcs11_counts_a_match_block_that_applies() {
+    let cfg = parse_str("Host db\n  HostName 1\n\nMatch all\n  SmartcardDevice /usr/lib64/x.so\n");
+    assert!(cfg.uses_pkcs11("db"));
+}
+
+#[test]
+fn uses_pkcs11_reads_quoted_and_equals_forms() {
+    let cfg = parse_str(
+        "Host off\n  PKCS11Provider=\"none\"\n\n\
+         Host on\n  PKCS11Provider = \"/usr/lib64/libykcs11.so.2\"\n",
+    );
+    assert!(!cfg.uses_pkcs11("off"));
+    assert!(cfg.uses_pkcs11("on"));
+}
+
+#[test]
+fn uses_pkcs11_reads_an_include_above_the_first_host() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("tokens");
+    std::fs::write(&inc, "PKCS11Provider /usr/lib64/libykcs11.so.2\n").expect("write include");
+    let main = dir.path().join("config");
+    let content = format!("Include {}\nHost a\n  HostName 1\n", inc.display());
+    std::fs::write(&main, content).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    assert!(cfg.uses_pkcs11("a"));
+}
+
+#[test]
+fn resolve_alias_reports_a_provider_above_the_first_host() {
+    let cfg = parse_str("PKCS11Provider /usr/lib64/libykcs11.so.2\n\nHost db\n  HostName 1\n");
+    assert!(cfg.resolve_alias("db").uses_pkcs11);
+}
+
+#[test]
+fn uses_pkcs11_reads_lines_above_the_first_host() {
+    let cfg = parse_str("PKCS11Provider /usr/lib64/libykcs11.so.2\n\nHost db\n  HostName 1\n");
+    assert!(cfg.uses_pkcs11("db"));
+}

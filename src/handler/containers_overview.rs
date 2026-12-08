@@ -515,6 +515,7 @@ fn spawn_refresh(
         trust_new_host_key: false,
         security_key,
         env,
+        skip_batch_mode: item.skip_batch_mode,
     };
     let tx = events_tx.clone();
     crate::containers::spawn_container_listing(ctx, item.cached_runtime, move |a, result| {
@@ -564,6 +565,7 @@ fn refresh_selected_host(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
         .and_then(|h| h.askpass.clone());
     let has_tunnel = app.tunnels.active_contains(&alias);
     let session_password = app.session_password_for(&alias);
+    let skip_batch_mode = app.batch_mode_gate().skips(&alias);
     log::debug!("[purple] container refresh: alias={}", alias);
     app.notify(crate::messages::container_refreshing(&alias));
     // Mark the alias as in-flight so the post-key auto-refresh in
@@ -582,6 +584,7 @@ fn refresh_selected_host(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
             session_password,
             cached_runtime,
             has_tunnel,
+            skip_batch_mode,
         },
         events_tx,
     );
@@ -598,6 +601,9 @@ pub(crate) fn auto_fetch_new_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEv
     if app.demo_mode || drained.is_empty() {
         return;
     }
+    let skipping = app
+        .batch_mode_gate()
+        .skipping(drained.iter().map(String::as_str));
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut new_items: std::collections::VecDeque<crate::app::RefreshQueueItem> =
         std::collections::VecDeque::new();
@@ -617,12 +623,14 @@ pub(crate) fn auto_fetch_new_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEv
         let askpass = host.askpass.clone();
         let has_tunnel = app.tunnels.active_contains(&alias);
         let session_password = app.session_password_for(&alias);
+        let skip_batch_mode = skipping.contains(&alias);
         new_items.push_back(crate::app::RefreshQueueItem {
             alias,
             askpass,
             session_password,
             cached_runtime: None, // first fetch. runtime is detected on the SSH side
             has_tunnel,
+            skip_batch_mode,
         });
     }
     if new_items.is_empty() {
@@ -735,6 +743,9 @@ fn refresh_all_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
         });
         return;
     }
+    let skipping = app
+        .batch_mode_gate()
+        .skipping(app.container_state.cache().keys().map(String::as_str));
     let mut queue: std::collections::VecDeque<crate::app::RefreshQueueItem> =
         std::collections::VecDeque::new();
     for (alias, entry) in app.container_state.cache() {
@@ -746,12 +757,14 @@ fn refresh_all_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
             .and_then(|h| h.askpass.clone());
         let has_tunnel = app.tunnels.active_contains(alias);
         let session_password = app.session_passwords.get(alias).cloned();
+        let skip_batch_mode = skipping.contains(alias);
         queue.push_back(crate::app::RefreshQueueItem {
             alias: alias.clone(),
             askpass,
             session_password,
             cached_runtime: Some(entry.runtime),
             has_tunnel,
+            skip_batch_mode,
         });
     }
     let total = queue.len();
@@ -1199,6 +1212,7 @@ pub(crate) fn prefetch_inspect_for_listing(
         .and_then(|h| h.askpass.clone());
     let has_tunnel = app.tunnels.active_contains(alias);
     let session_password = app.session_password_for(alias);
+    let skip_batch_mode = app.batch_mode_gate().skips(alias);
     let config_path = app.reload.config_path().to_path_buf();
     let bw_session = app.bw_session.clone();
     for c in containers {
@@ -1236,6 +1250,7 @@ pub(crate) fn prefetch_inspect_for_listing(
             trust_new_host_key: false,
             security_key: app.security_key_confirmed_run(),
             env: std::sync::Arc::clone(&app.env),
+            skip_batch_mode,
         };
         let tx = events_tx.clone();
         crate::containers::spawn_container_inspect_listing(
@@ -1380,6 +1395,8 @@ pub(super) fn ensure_inspect_for_host_header(app: &mut App, events_tx: &mpsc::Se
     let session_password = app.session_password_for(&alias);
     let config_path = app.reload.config_path().to_path_buf();
     let bw_session = app.bw_session.clone();
+    // Runs on every key in the Containers tab, so the gate waits for a spawn.
+    let mut skip_batch_mode: Option<bool> = None;
 
     let mut fired: usize = 0;
     for container_id in ordered {
@@ -1403,6 +1420,8 @@ pub(super) fn ensure_inspect_for_host_header(app: &mut App, events_tx: &mpsc::Se
             .inspect_cache_mut()
             .in_flight
             .insert(container_id.clone());
+        let skip_batch_mode =
+            *skip_batch_mode.get_or_insert_with(|| app.batch_mode_gate().skips(&alias));
         let ctx = crate::ssh_context::OwnedSshContext {
             alias: alias.clone(),
             config_path: config_path.clone(),
@@ -1413,6 +1432,7 @@ pub(super) fn ensure_inspect_for_host_header(app: &mut App, events_tx: &mpsc::Se
             trust_new_host_key: false,
             security_key: app.security_key_confirmed_run(),
             env: std::sync::Arc::clone(&app.env),
+            skip_batch_mode,
         };
         let tx = events_tx.clone();
         crate::containers::spawn_container_inspect_listing(
@@ -1487,6 +1507,7 @@ pub(super) fn ensure_list_for_selected_host(app: &mut App, events_tx: &mpsc::Sen
         .and_then(|h| h.askpass.clone());
     let has_tunnel = app.tunnels.active_contains(&alias);
     let session_password = app.session_password_for(&alias);
+    let skip_batch_mode = app.batch_mode_gate().skips(&alias);
     log::debug!("[purple] auto-list refresh: alias={}", alias);
     spawn_refresh(
         app.reload.config_path().to_path_buf(),
@@ -1499,6 +1520,7 @@ pub(super) fn ensure_list_for_selected_host(app: &mut App, events_tx: &mpsc::Sen
             session_password,
             cached_runtime,
             has_tunnel,
+            skip_batch_mode,
         },
         events_tx,
     );

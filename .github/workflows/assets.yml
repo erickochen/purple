@@ -8,7 +8,7 @@ name: Regenerate marketing assets
 # to a 2x PNG via fontconfig fallback. The shipped PNGs are pixels, so no font
 # is committed. The animated demo is recorded with VHS in the same fonts.
 #
-# Berkeley Mono is fetched at build time from Bunny (woff2 not committed, per
+# Berkeley Mono is fetched at build time from Cloudflare R2 (woff2 not committed, per
 # the foundry's webfont license) and decompressed to TTF for fontconfig.
 #
 # Regenerates whenever the UI, demo data, exporter, tapes or this workflow
@@ -33,7 +33,7 @@ permissions:
   contents: write
 
 env:
-  BERKELEY_BASE: https://getpurple-assets.b-cdn.net/fonts
+  BERKELEY_BASE: https://assets.getpurple.sh/fonts
 
 jobs:
   regenerate:
@@ -48,7 +48,7 @@ jobs:
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev librsvg2-bin pngquant woff2 gifsicle ffmpeg
 
-      - name: Install fonts (JetBrains Mono fallback + Berkeley Mono from Bunny)
+      - name: Install fonts (JetBrains Mono fallback + Berkeley Mono from R2)
         run: |
           set -euo pipefail
           FONTS="$HOME/.local/share/fonts"

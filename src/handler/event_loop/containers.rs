@@ -152,6 +152,7 @@ pub(crate) fn drive_refresh_batch(app: &mut App, alias: &str, events_tx: &mpsc::
             trust_new_host_key: false,
             security_key: app.security_key_confirmed_run(),
             env: std::sync::Arc::clone(&app.env),
+            skip_batch_mode: item.skip_batch_mode,
         };
         let tx = events_tx.clone();
         containers::spawn_container_listing(ctx, item.cached_runtime, move |a, r| {

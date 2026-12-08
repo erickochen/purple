@@ -66,6 +66,8 @@ pub struct PushAuth {
     pub security_key: crate::security_key::SecurityKeyRun,
     /// Where a security key refusal is recorded.
     pub paths: Option<crate::runtime::env::Paths>,
+    /// Leave BatchMode out, see `askpass_env::BatchModeGate`.
+    pub skip_batch_mode: bool,
 }
 
 // Hand-written so a stray `{:?}` can never print the password or the
@@ -78,6 +80,7 @@ impl std::fmt::Debug for PushAuth {
             .field("bw_session", &self.bw_session.is_some())
             .field("trust_new_host_key", &self.trust_new_host_key)
             .field("security_key", &self.security_key)
+            .field("skip_batch_mode", &self.skip_batch_mode)
             .finish_non_exhaustive()
     }
 }
@@ -230,7 +233,8 @@ fn scrub_stderr(raw: &str) -> String {
 /// The child never reaches the tty: strict host key checking turns an
 /// unknown host into an error (`accept-new` on the retry after the trust
 /// dialog) and `BatchMode=yes` turns a password prompt into `Permission
-/// denied` when neither a source nor a session password can answer it.
+/// denied` when neither a source nor a session password can answer it. A
+/// PKCS#11 host leaves BatchMode out and relies on the forced askpass.
 pub(crate) fn build_push_command(alias: &str, config_path: &Path, auth: &PushAuth) -> Command {
     let mut cmd = Command::new("ssh");
     cmd.arg("-F")
@@ -263,6 +267,7 @@ pub(crate) fn build_push_command(alias: &str, config_path: &Path, auth: &PushAut
     if crate::askpass_env::needs_batch_mode(
         auth.askpass.as_deref(),
         auth.session_password.as_deref(),
+        auth.skip_batch_mode,
     ) {
         cmd.arg("-o").arg(crate::askpass_env::BATCH_MODE_OPT);
     }
@@ -954,6 +959,19 @@ mod tests {
         let names = push_env_names(&auth);
         assert!(names.iter().any(|n| n == "SSH_ASKPASS"));
         assert!(names.iter().any(|n| n == "SSH_ASKPASS_REQUIRE"));
+    }
+
+    #[test]
+    fn build_push_command_for_a_pkcs11_host_omits_batch_mode() {
+        // BatchMode makes ssh skip the token's keys, so the push could
+        // never authenticate on a host with IdentitiesOnly.
+        let auth = PushAuth {
+            skip_batch_mode: true,
+            ..Default::default()
+        };
+        let args = push_args(&auth);
+        assert!(!has_opt(&args, "BatchMode=yes"), "got: {args:?}");
+        assert!(has_opt(&args, "StrictHostKeyChecking=yes"), "got: {args:?}");
     }
 
     #[test]
