@@ -313,4 +313,52 @@ fuzz_target!(|data: &[u8]| {
             "forward / askpass / provider_tags mutators broke round-trip"
         );
     }
+
+    // 12. A write by alias lands only on the first block that names that
+    //     alias. That is the block OpenSSH reads first for `ssh <alias>`.
+    // Same rule as the alias lookup: the block's own pattern, or that
+    // pattern with one pair of surrounding quotes removed.
+    let names = |block_alias: &str, alias: &str| {
+        let unquoted = if block_alias.len() >= 2
+            && block_alias.starts_with('"')
+            && block_alias.ends_with('"')
+        {
+            &block_alias[1..block_alias.len() - 1]
+        } else {
+            block_alias
+        };
+        block_alias == alias || unquoted == alias
+    };
+    let tags_of = |c: &purple_ssh::ssh_config::model::SshConfigFile| {
+        c.own_host_entries()
+            .into_iter()
+            .map(|h| (h.alias, h.tags))
+            .collect::<Vec<_>>()
+    };
+    let tags_before = tags_of(&reparsed);
+    for entry in &reparsed.host_entries() {
+        let mut c = reparsed.clone();
+        if !c.set_host_tags(&entry.alias, &["fuzz-mark".to_string()]) {
+            continue;
+        }
+        let s1 = c.serialize();
+        let c2 = purple_ssh::ssh_config::model::SshConfigFile {
+            elements: purple_ssh::ssh_config::model::SshConfigFile::parse_content(&s1),
+            path: PathBuf::from("/tmp/fuzz_config"),
+            crlf: s1.contains("\r\n"),
+            bom: s1.starts_with('\u{FEFF}'),
+        };
+        let tags_after = tags_of(&c2);
+        assert_eq!(tags_before.len(), tags_after.len(), "a tag write changed the host count");
+        let target = tags_before
+            .iter()
+            .position(|(alias, _)| names(alias, &entry.alias));
+        for (i, (before, after)) in tags_before.iter().zip(&tags_after).enumerate() {
+            if Some(i) == target {
+                assert_eq!(after.1, vec!["fuzz-mark".to_string()], "tag missed its host");
+            } else {
+                assert_eq!(before, after, "tag write for {:?} hit another host", entry.alias);
+            }
+        }
+    }
 });

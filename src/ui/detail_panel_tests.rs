@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn pattern_card_splits_host_patterns_like_openssh() {
+    assert_eq!(
+        split_patterns_truncated("web-*\tdb-*  !lab", 40),
+        vec!["web-*", "db-*", "!lab"]
+    );
+    assert_eq!(
+        split_patterns_truncated("*.lab\u{A0}beta", 40),
+        vec!["*.lab\u{A0}beta"]
+    );
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

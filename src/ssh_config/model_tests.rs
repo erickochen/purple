@@ -5992,3 +5992,250 @@ fn uses_pkcs11_reads_lines_above_the_first_host() {
     let cfg = parse_str("PKCS11Provider /usr/lib64/libykcs11.so.2\n\nHost db\n  HostName 1\n");
     assert!(cfg.uses_pkcs11("db"));
 }
+
+// OpenSSH splits a Host line on spaces and tabs only (`ssh -G` on OpenSSH
+// 10.6p1): a carriage return, vertical tab or no-break space stays inside one
+// alias, so `Host beta<CR>n` never matches `beta`.
+const NON_SEPARATOR_WHITESPACE: [char; 3] = ['\r', '\u{0B}', '\u{A0}'];
+
+fn odd_whitespace_config(ws: char) -> SshConfigFile {
+    parse_str(&format!(
+        "Host beta{ws}n\n  HostName 10.9.9.1\n\nHost beta\n  HostName 10.9.9.2\n"
+    ))
+}
+
+#[test]
+fn host_pattern_tokens_split_on_space_and_tab_only() {
+    let tokens: Vec<&str> = host_pattern_tokens(" web-01\t\tweb-01.prod  10.0.1.5 ").collect();
+    assert_eq!(tokens, vec!["web-01", "web-01.prod", "10.0.1.5"]);
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let pattern = format!("beta{ws}n");
+        let tokens: Vec<&str> = host_pattern_tokens(&pattern).collect();
+        assert_eq!(tokens, vec![pattern.as_str()], "{ws:?}");
+    }
+}
+
+#[test]
+fn host_pattern_matches_keeps_odd_whitespace_inside_a_pattern() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let pattern = format!("*.lab{ws}beta");
+        assert!(!host_pattern_matches(&pattern, "beta"), "{ws:?}");
+        assert!(!host_pattern_matches(&pattern, "db.lab"), "{ws:?}");
+    }
+    assert!(host_pattern_matches("*.lab\tbeta", "beta"));
+}
+
+#[test]
+fn host_lines_split_on_space_and_tab_only() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let config = odd_whitespace_config(ws);
+        let aliases: Vec<String> = config.host_entries().into_iter().map(|e| e.alias).collect();
+        assert_eq!(
+            aliases,
+            vec![format!("beta{ws}n"), "beta".to_string()],
+            "{ws:?}"
+        );
+        assert!(config.has_host("beta"), "{ws:?}");
+        assert!(!config.has_host("n"), "{ws:?}");
+        assert!(
+            config.siblings_of(&format!("beta{ws}n")).is_empty(),
+            "{ws:?}"
+        );
+    }
+}
+
+#[test]
+fn edits_by_alias_land_on_the_block_openssh_would_use() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let mut config = odd_whitespace_config(ws);
+        assert!(
+            config.set_host_tags("beta", &["edited".to_string()]),
+            "{ws:?}"
+        );
+        config.add_forward("beta", "LocalForward", "8080 localhost:80");
+        let mut entry = config.host_entries()[1].clone();
+        entry.hostname = "10.9.9.3".to_string();
+        config.update_host("beta", &entry);
+
+        let entries = config.host_entries();
+        assert_eq!(entries[0].hostname, "10.9.9.1", "{ws:?}");
+        assert!(entries[0].tags.is_empty(), "{ws:?}");
+        assert_eq!(entries[0].tunnel_count, 0, "{ws:?}");
+        assert_eq!(entries[1].hostname, "10.9.9.3", "{ws:?}");
+        assert_eq!(entries[1].tags, vec!["edited".to_string()], "{ws:?}");
+        assert_eq!(entries[1].tunnel_count, 1, "{ws:?}");
+    }
+}
+
+#[test]
+fn delete_by_alias_removes_the_block_openssh_would_use() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let mut config = odd_whitespace_config(ws);
+        config.delete_host("beta");
+        let aliases: Vec<String> = config.host_entries().into_iter().map(|e| e.alias).collect();
+        assert_eq!(aliases, vec![format!("beta{ws}n")], "{ws:?}");
+
+        let mut undoable = odd_whitespace_config(ws);
+        let (_, position) = undoable.delete_host_undoable("beta").unwrap();
+        assert_eq!(position, 1, "{ws:?}");
+    }
+}
+
+#[test]
+fn multi_alias_lines_with_tabs_still_rename_and_delete_by_token() {
+    let mut config = parse_str("Host web-01\tweb-01.prod\n  HostName 10.0.1.5\n");
+    assert!(config.has_host("web-01.prod"));
+    assert_eq!(
+        config.siblings_of("web-01"),
+        vec!["web-01.prod".to_string()]
+    );
+
+    let mut renamed = config.clone();
+    let entry = HostEntry {
+        alias: "web-02.prod".to_string(),
+        hostname: "10.0.1.5".to_string(),
+        ..Default::default()
+    };
+    renamed.update_host("web-01.prod", &entry);
+    let renamed_text = renamed.serialize();
+    assert!(
+        renamed_text.starts_with("Host web-01 web-02.prod\n"),
+        "{renamed_text}"
+    );
+
+    config.delete_host("web-01");
+    let serialized = config.serialize();
+    assert!(serialized.starts_with("Host web-01.prod\n"), "{serialized}");
+}
+
+fn odd_whitespace_multi_alias(ws: char) -> SshConfigFile {
+    parse_str(&format!(
+        "Host beta{ws}n other\n  HostName 10.9.9.1\n\nHost beta\n  HostName 10.9.9.2\n"
+    ))
+}
+
+#[test]
+fn siblings_keep_odd_whitespace_inside_one_alias() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let config = odd_whitespace_multi_alias(ws);
+        assert_eq!(
+            config.siblings_of("other"),
+            vec![format!("beta{ws}n")],
+            "{ws:?}"
+        );
+        assert!(config.siblings_of("beta").is_empty(), "{ws:?}");
+        assert!(config.siblings_of("n").is_empty(), "{ws:?}");
+    }
+}
+
+#[test]
+fn renaming_one_alias_keeps_odd_whitespace_in_its_sibling() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let mut config = odd_whitespace_multi_alias(ws);
+        let entry = HostEntry {
+            alias: "renamed".to_string(),
+            hostname: "10.9.9.1".to_string(),
+            ..Default::default()
+        };
+        config.update_host("other", &entry);
+        let serialized = config.serialize();
+        assert!(
+            serialized.starts_with(&format!("Host beta{ws}n renamed\n")),
+            "{ws:?}: {serialized:?}"
+        );
+    }
+}
+
+#[test]
+fn deleting_one_alias_keeps_odd_whitespace_in_its_sibling() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let mut config = odd_whitespace_multi_alias(ws);
+        config.delete_host("other");
+        let serialized = config.serialize();
+        assert!(
+            serialized.starts_with(&format!("Host beta{ws}n\n")),
+            "{ws:?}: {serialized:?}"
+        );
+        assert!(
+            serialized.contains("\nHost beta\n"),
+            "{ws:?}: {serialized:?}"
+        );
+    }
+}
+
+#[test]
+fn section_index_keeps_edge_whitespace_inside_the_alias() {
+    for ws in ['\u{0B}', '\u{A0}'] {
+        for host_line in [format!("Host beta{ws}"), format!("Host {ws}beta")] {
+            let config = parse_str(&format!(
+                "{host_line}\n  PKCS11Provider /usr/lib/x.so\n  HostName 1.1.1.1\n\nHost beta\n  HostName 2.2.2.2\n"
+            ));
+            assert!(!config.uses_pkcs11("beta"), "{host_line:?}");
+            let alias = &config.host_entries()[0].alias;
+            assert!(config.uses_pkcs11(alias), "{host_line:?}");
+        }
+    }
+}
+
+#[test]
+fn renaming_next_to_a_leading_odd_whitespace_alias_is_stable() {
+    for ws in ['\u{0B}', '\u{A0}'] {
+        let mut config = parse_str(&format!("Host {ws}beta other\n  HostName 1.1.1.1\n"));
+        for name in ["renamed", "again"] {
+            let old = config.siblings_of(&format!("{ws}beta"))[0].clone();
+            let entry = HostEntry {
+                alias: name.to_string(),
+                hostname: "1.1.1.1".to_string(),
+                ..Default::default()
+            };
+            config.update_host(&old, &entry);
+            let serialized = config.serialize();
+            assert!(
+                serialized.starts_with(&format!("Host {ws}beta {name}\n")),
+                "{ws:?}: {serialized:?}"
+            );
+        }
+    }
+}
+
+fn rename_b_to_c(host_line: &str) -> String {
+    let mut config = parse_str(&format!("{host_line}\n  HostName 1.1.1.1\n"));
+    let entry = HostEntry {
+        alias: "c".to_string(),
+        hostname: "1.1.1.1".to_string(),
+        ..Default::default()
+    };
+    config.update_host("b", &entry);
+    config.serialize().lines().next().unwrap().to_string()
+}
+
+#[test]
+fn renaming_one_alias_keeps_the_host_line_style() {
+    for (before, after) in [
+        ("Host a b", "Host a c"),
+        ("Host=a b", "Host=a c"),
+        ("Host = a b", "Host = a c"),
+        ("HOST\ta b", "HOST\ta c"),
+        ("host a\tb", "host a c"),
+        ("Host a b # note", "Host a c # note"),
+        ("Host ==a b", "Host ==a c"),
+        ("  Host a b", "  Host a c"),
+        ("\tHost = a b # note", "\tHost = a c # note"),
+    ] {
+        assert_eq!(rename_b_to_c(before), after, "{before:?}");
+    }
+}
+
+#[test]
+fn deleting_one_alias_keeps_the_host_line_style() {
+    for (before, after) in [
+        ("  Host a b", "  Host a"),
+        ("HOST=a b # note", "HOST=a # note"),
+        ("\tHost\ta b", "\tHost\ta"),
+    ] {
+        let mut config = parse_str(&format!("{before}\n  HostName 1.1.1.1\n"));
+        config.delete_host("b");
+        let first = config.serialize().lines().next().unwrap().to_string();
+        assert_eq!(first, after, "{before:?}");
+    }
+}
