@@ -369,7 +369,7 @@ fn dispatch_event(
             );
         }
         Some(AppEvent::VaultSignAllDone {
-            signed,
+            signed_aliases,
             failed,
             skipped,
             cancelled,
@@ -378,7 +378,7 @@ fn dispatch_event(
         }) => {
             if handler::event_loop::handle_vault_sign_all_done(
                 app,
-                signed,
+                &signed_aliases,
                 failed,
                 skipped,
                 cancelled,

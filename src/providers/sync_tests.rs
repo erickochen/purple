@@ -7956,3 +7956,66 @@ fn sync_never_writes_values_inherited_from_a_pattern() {
         assert_eq!(out, expected, "section user {section_user:?}");
     }
 }
+
+const SYNCED_HOST_WITH_CERT: &str = "\
+Host do-web-1
+  HostName 1.2.3.4
+  User root
+  # purple:provider digitalocean:123
+  # purple:provider_tags opentofu
+  # purple:meta region=ams3,plan=small
+  # purple:provider_user root
+  CertificateFile ~/.ssh/corp-cert.pub
+
+Host other
+  HostName 5.6.7.8
+";
+
+fn resync_web_1_as(name: &str, plan: &str) -> (String, SyncResult) {
+    let mut config = config_from(SYNCED_HOST_WITH_CERT);
+    let mut remote = ProviderHost::new(
+        "123".to_string(),
+        name.to_string(),
+        "1.2.3.4".to_string(),
+        vec!["opentofu".to_string()],
+    );
+    remote.metadata = vec![
+        ("region".to_string(), "ams3".to_string()),
+        ("plan".to_string(), plan.to_string()),
+    ];
+    let result = sync_provider(
+        &mut config,
+        &MockProvider,
+        &[remote],
+        &make_section(),
+        false,
+        false,
+        false,
+    );
+    (config.serialize(), result)
+}
+
+#[test]
+fn sync_meta_change_keeps_every_line_of_the_block_in_place() {
+    let (out, result) = resync_web_1_as("web-1", "large");
+    assert_eq!(result.updated, 1);
+    assert_eq!(
+        out,
+        SYNCED_HOST_WITH_CERT.replace("plan=small", "plan=large")
+    );
+}
+
+#[test]
+fn sync_rename_keeps_every_line_of_the_block_in_place() {
+    let (out, result) = resync_web_1_as("web-2", "large");
+    assert_eq!(
+        result.renames,
+        vec![("do-web-1".to_string(), "do-web-2".to_string())]
+    );
+    assert_eq!(
+        out,
+        SYNCED_HOST_WITH_CERT
+            .replace("Host do-web-1", "Host do-web-2")
+            .replace("plan=small", "plan=large")
+    );
+}

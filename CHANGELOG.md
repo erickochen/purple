@@ -1,3 +1,13 @@
+## 3.35.1 - 2026-12-16
+
+- feat: Your SSH config keeps its line order on every update.
+- feat: Renamed hosts keep their Vault SSH cert and connect right away.
+- feat: Hosts renamed earlier find their own cert on the next connect or sign.
+- feat: Hosts with a provider Vault SSH role keep their cert on edit.
+- feat: Vault SSH certificates now work with XDG data folders.
+- feat: Vault SSH warnings only show when a host needs your action.
+- How it works: see the Vault SSH Certificates page on the wiki.
+
 ## 3.35.0 - 2026-12-08
 
 - feat: Reach NetBox hosts on their management interface.

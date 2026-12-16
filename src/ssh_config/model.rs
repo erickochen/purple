@@ -1865,6 +1865,27 @@ impl SshConfigFile {
     /// surfaced to the user instead of pretending the cert was wired up.
     #[must_use = "check the return value to detect silently-skipped mutations (renamed or deleted hosts)"]
     pub fn set_host_certificate_file(&mut self, alias: &str, path: &str) -> bool {
+        self.set_host_certificate_file_with(alias, path, &is_purple_managed_cert_value)
+    }
+
+    /// `set_host_certificate_file` with `is_purple` deciding which values
+    /// are purple's cert paths, so a resolved certs directory such as an
+    /// XDG data dir counts too.
+    #[must_use = "check the return value to detect silently-skipped mutations (renamed or deleted hosts)"]
+    pub fn set_host_certificate_file_with(
+        &mut self,
+        alias: &str,
+        path: &str,
+        is_purple: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        let is_purple = |value: &str| {
+            let trimmed = value.trim();
+            let unquoted = trimmed
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(trimmed);
+            is_purple(unquoted)
+        };
         // Defense in depth: refuse to mutate a host block when the requested
         // alias is empty or matches any SSH pattern shape (`*`, `?`, `[`,
         // leading `!`, or space- or tab-separated multi-host form like
@@ -1891,7 +1912,7 @@ impl SshConfigFile {
         let purple_pos = block.directives.iter().position(|d| {
             !d.is_non_directive
                 && d.key.eq_ignore_ascii_case("CertificateFile")
-                && is_purple_managed_cert_value(&d.value)
+                && is_purple(&d.value)
         });
 
         if path.is_empty() {
@@ -1923,7 +1944,7 @@ impl SshConfigFile {
                 let rendered = HostBlock::render_value(&sanitized);
                 d.raw_line = format!("{}{}{}{}{}", indent, d.key, sep, rendered, comment_suffix);
             }
-        } else if is_purple_managed_cert_value(sanitized.as_ref()) {
+        } else if is_purple(sanitized.as_ref()) {
             // Defensive gate: only insert a NEW CertificateFile line when
             // the caller's path is itself purple-managed. The rollback flow
             // in `app/hosts.rs` may pass `old_entry.certificate_file` which

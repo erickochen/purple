@@ -131,7 +131,8 @@ pub enum AppEvent {
         total: usize,
     },
     VaultSignAllDone {
-        signed: u32,
+        /// Aliases signed in this run, in signing order.
+        signed_aliases: Vec<String>,
         failed: u32,
         skipped: u32,
         cancelled: bool,
@@ -407,7 +408,7 @@ mod tests {
         );
         assert!(
             AppEvent::VaultSignAllDone {
-                signed: 0,
+                signed_aliases: Vec::new(),
                 failed: 0,
                 skipped: 0,
                 cancelled: false,

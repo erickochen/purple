@@ -71,15 +71,18 @@ impl App {
             // come from the form itself (a power user pasting one in). Honor
             // the same invariant as edit_host_from_form: never overwrite a
             // user-set custom path.
-            if crate::should_write_certificate_file(&entry.certificate_file) {
+            if crate::should_write_certificate_file(self.env(), &alias, &entry.certificate_file) {
                 let cert_path = crate::vault_ssh::cert_path_for(self.env().paths(), &alias)
                     .map_err(|e| crate::messages::cert_path_resolve_failed(&e))?;
                 // The host block was just upserted above, so the alias MUST
                 // exist. Assert the invariant to catch regressions early.
-                let wired = self
-                    .hosts_state
-                    .ssh_config
-                    .set_host_certificate_file(&alias, &cert_path.to_string_lossy());
+                let paths = self.env().paths().cloned();
+                let wired = crate::vault_ssh::set_purple_certificate_file(
+                    paths.as_ref(),
+                    &mut self.hosts_state.ssh_config,
+                    &alias,
+                    &cert_path.to_string_lossy(),
+                );
                 debug_assert!(
                     wired,
                     "add_host_from_form: alias '{}' missing immediately after upsert",
@@ -224,47 +227,82 @@ impl App {
         // HostForm does not track CertificateFile, so the source of truth for
         // the host's existing CertificateFile is `old_entry` (loaded from
         // disk), not `entry` (rebuilt from the form, which always has it
-        // empty). Both branches below honor that distinction so a user-set
-        // custom CertificateFile is preserved across an edit.
-        if entry.vault_ssh.is_some() {
-            if crate::should_write_certificate_file(&old_entry.certificate_file) {
+        // empty). A user-set custom CertificateFile is preserved across an
+        // edit. The role may come from the form or from the provider.
+        let role_after = !self.forms.host.is_pattern
+            && crate::vault_ssh::resolve_vault_role(
+                entry.vault_ssh.as_deref(),
+                old_entry.provider.as_deref(),
+                old_entry.provider_label.as_deref(),
+                &self.providers.config,
+            )
+            .is_some();
+        // A purple cert line of the old alias follows the rename first, with
+        // or without a role, so the cert file can move along after the write.
+        if alias != old_alias {
+            let paths = self.env().paths().cloned();
+            crate::vault_ssh::follow_cert_renames(
+                paths.as_ref(),
+                &mut self.hosts_state.ssh_config,
+                &[(old_alias.to_string(), alias.clone())],
+            );
+        }
+        if role_after {
+            if crate::should_write_certificate_file(
+                self.env(),
+                &entry.alias,
+                &old_entry.certificate_file,
+            ) {
                 let cert_path = crate::vault_ssh::cert_path_for(self.env().paths(), &entry.alias)
                     .map_err(|e| crate::messages::cert_path_resolve_failed(&e))?;
                 // Synchronous mutation: the host block was just updated, so
                 // the alias MUST exist. Assert the invariant.
-                let wired = self
-                    .hosts_state
-                    .ssh_config
-                    .set_host_certificate_file(&entry.alias, &cert_path.to_string_lossy());
+                let paths = self.env().paths().cloned();
+                let wired = crate::vault_ssh::set_purple_certificate_file(
+                    paths.as_ref(),
+                    &mut self.hosts_state.ssh_config,
+                    &entry.alias,
+                    &cert_path.to_string_lossy(),
+                );
                 debug_assert!(
                     wired,
                     "edit_host_from_form: alias '{}' missing immediately after update_host",
                     entry.alias
                 );
+                log::debug!(
+                    "[purple] host edit set CertificateFile: alias={} path={} previous={:?}",
+                    entry.alias,
+                    cert_path.display(),
+                    old_entry.certificate_file
+                );
             }
-        } else {
-            // Vault SSH role removed: clear the CertificateFile only if it
-            // points at purple's managed cert path. A user-set custom path is
-            // left alone. Compare the expanded form on both sides so a
-            // tilde-relative directive (`~/.purple/certs/...`) and the
-            // absolute path produced by `cert_path_for` match.
-            let purple_managed =
-                crate::vault_ssh::cert_path_for(self.env().paths(), &entry.alias).ok();
-            let existing_resolved = if old_entry.certificate_file.is_empty() {
-                None
-            } else {
-                crate::vault_ssh::resolve_cert_path(
-                    self.env().paths(),
+        } else if old_entry.vault_ssh.is_some() {
+            // The edit removed the last Vault SSH role: clear the
+            // CertificateFile only if it is purple's cert of this host under
+            // its old or new alias. A user-set custom path is left alone.
+            let paths = self.env().paths();
+            let existing = crate::vault_ssh::resolve_cert_path(
+                paths,
+                &entry.alias,
+                &old_entry.certificate_file,
+            )
+            .ok();
+            let ours = [old_alias, entry.alias.as_str()]
+                .iter()
+                .filter_map(|a| crate::vault_ssh::cert_path_for(paths, a).ok())
+                .any(|own| !old_entry.certificate_file.is_empty() && existing == Some(own));
+            if ours {
+                let paths = self.env().paths().cloned();
+                let _ = crate::vault_ssh::set_purple_certificate_file(
+                    paths.as_ref(),
+                    &mut self.hosts_state.ssh_config,
                     &entry.alias,
-                    &old_entry.certificate_file,
-                )
-                .ok()
-            };
-            if purple_managed.is_some() && purple_managed == existing_resolved {
-                let _ = self
-                    .hosts_state
-                    .ssh_config
-                    .set_host_certificate_file(&entry.alias, "");
+                    "",
+                );
+                log::debug!(
+                    "[purple] host edit cleared CertificateFile: alias={} role removed",
+                    entry.alias
+                );
             }
         }
         if let Err(e) = self.hosts_state.ssh_config.write() {
@@ -289,21 +327,16 @@ impl App {
                     old_entry.vault_addr.as_deref().unwrap_or(""),
                 );
             }
-            if old_entry.vault_ssh.is_some() {
-                // Rollback restores the old host's actual CertificateFile
-                // value (which may be a user-set custom path), not purple's
-                // default. Falling back to the default would silently rewrite
-                // the directive on a write failure.
-                let _ = self
-                    .hosts_state
-                    .ssh_config
-                    .set_host_certificate_file(&old_entry.alias, &old_entry.certificate_file);
-            } else {
-                let _ = self
-                    .hosts_state
-                    .ssh_config
-                    .set_host_certificate_file(&old_entry.alias, "");
-            }
+            // Rollback restores the old host's actual CertificateFile value
+            // (empty, purple's path or a user-set path), whatever gave the
+            // host its role.
+            let paths = self.env().paths().cloned();
+            let _ = crate::vault_ssh::set_purple_certificate_file(
+                paths.as_ref(),
+                &mut self.hosts_state.ssh_config,
+                &old_entry.alias,
+                &old_entry.certificate_file,
+            );
             log::warn!(
                 "[config] failed to save host edit: alias={alias} old_alias={old_alias}: {e}"
             );
@@ -335,42 +368,35 @@ impl App {
 
     /// Apply a batch of `(old, new)` alias renames after the SSH config
     /// has been written. Single entry point: orders cache migration,
-    /// stale-cert cleanup, reload and persistent-state migration so
-    /// callers cannot forget a step. Used by `submit_form` (host edit)
-    /// and provider sync. Empty `renames` collapses to a plain reload.
+    /// cert moves, reload and persistent-state migration so callers
+    /// cannot forget a step. Used by `submit_form` (host edit) and
+    /// provider sync. Empty `renames` collapses to a plain reload.
     pub(crate) fn rename_aliases(&mut self, renames: &[(String, String)]) {
         self.migrate_alias_keyed_caches(renames);
-        self.cleanup_stale_cert_files_for_renames(renames);
+        self.move_cert_files_for_renames(renames);
         self.reload_hosts();
         self.apply_alias_renames(renames);
     }
 
-    /// Best-effort: remove on-disk Vault SSH cert files keyed under the
-    /// pre-rename alias. NotFound is fine (no cert was ever signed); any
-    /// other failure surfaces via `vault.cleanup_warning` so the status
+    /// Best-effort: move each renamed host's Vault SSH cert to its new
+    /// alias. A failure surfaces via `vault.cleanup_warning` so the status
     /// bar shows it. Skipped in demo mode.
-    fn cleanup_stale_cert_files_for_renames(&mut self, renames: &[(String, String)]) {
+    fn move_cert_files_for_renames(&mut self, renames: &[(String, String)]) {
         if crate::demo_flag::is_demo() {
             return;
         }
+        let paths = self.env().paths().cloned();
         for (old_alias, new_alias) in renames {
-            if old_alias == new_alias {
-                continue;
-            }
-            let Ok(old_cert) = crate::vault_ssh::cert_path_for(self.env().paths(), old_alias)
-            else {
-                continue;
-            };
-            match std::fs::remove_file(&old_cert) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    self.vault.cleanup_warning = Some(format!(
-                        "Warning: failed to clean up old Vault SSH cert {}: {}",
-                        old_cert.display(),
-                        e
-                    ));
-                }
+            if let Err(e) = crate::vault_ssh::move_cert_for_rename(
+                paths.as_ref(),
+                &self.hosts_state.ssh_config,
+                old_alias,
+                new_alias,
+            ) {
+                log::warn!(
+                    "[config] Vault SSH cert did not follow rename {old_alias} -> {new_alias}: {e:#}"
+                );
+                self.vault.cleanup_warning = Some(crate::messages::vault_cert_rename_warning(&e));
             }
         }
     }
@@ -613,6 +639,17 @@ impl App {
             partial, // suppress stale marking on partial failures
             false,
         );
+        let paths = self.env().paths().cloned();
+        let certs_followed = crate::vault_ssh::follow_cert_renames(
+            paths.as_ref(),
+            &mut self.hosts_state.ssh_config,
+            &result.renames,
+        );
+        if certs_followed > 0 {
+            log::debug!(
+                "[purple] sync renames moved {certs_followed} CertificateFile line(s) for provider={provider}"
+            );
+        }
         let total = result.added + result.updated + result.unchanged;
         if result.added > 0 || result.updated > 0 || result.stale > 0 {
             // External-change guard: provider sync runs in the background
@@ -701,9 +738,10 @@ impl App {
 
 /// File-level rename migration for the CLI `purple sync` subcommand,
 /// which writes the SSH config without an `App` in the picture and so
-/// cannot use `App::apply_alias_renames`. Performs the same persistent
-/// migrations: `~/.purple/history.tsv`, `~/.purple/recents.json`, and
-/// the `containers_collapsed_hosts` line in `~/.purple/preferences`.
+/// cannot use `App::rename_aliases`. Performs the same persistent
+/// migrations: `~/.purple/history.tsv`, `~/.purple/recents.json`, the
+/// `containers_collapsed_hosts` line in `~/.purple/preferences` and the
+/// Vault SSH cert file.
 ///
 /// Pairs where `old == new` are skipped so a caller can hand over the
 /// raw `SyncResult.renames` vec without filtering.
@@ -714,6 +752,7 @@ impl App {
 /// SSH config diverged from the on-disk per-host state stores.
 pub fn migrate_renames_persistent_state(
     paths: Option<&crate::runtime::env::Paths>,
+    config: &crate::ssh_config::model::SshConfigFile,
     renames: &[(String, String)],
 ) {
     for (old_alias, new_alias) in renames {
@@ -737,6 +776,13 @@ pub fn migrate_renames_persistent_state(
             if let Err(e) = crate::preferences::save_containers_collapsed_hosts(paths, &collapsed) {
                 log::warn!("[config] failed to save collapsed_hosts after cli sync rename: {e}");
             }
+        }
+
+        if let Err(e) = crate::vault_ssh::move_cert_for_rename(paths, config, old_alias, new_alias)
+        {
+            log::warn!(
+                "[config] Vault SSH cert did not follow cli sync rename {old_alias} -> {new_alias}: {e:#}"
+            );
         }
     }
 }

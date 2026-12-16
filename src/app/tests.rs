@@ -9338,6 +9338,7 @@ fn migrate_renames_persistent_state_moves_history_recents_and_collapsed_on_disk(
 
     crate::app::migrate_renames_persistent_state(
         Some(&paths),
+        &no_hosts(),
         &[("web-old".to_string(), "web-new".to_string())],
     );
 
@@ -9369,6 +9370,35 @@ fn migrate_renames_persistent_state_moves_history_recents_and_collapsed_on_disk(
     assert!(!collapsed_after.contains("web-old"));
 }
 
+fn no_hosts() -> SshConfigFile {
+    SshConfigFile {
+        elements: Vec::new(),
+        path: PathBuf::from("/nonexistent/purple-test-config"),
+        crlf: false,
+        bom: false,
+    }
+}
+
+#[test]
+fn migrate_renames_persistent_state_moves_the_vault_cert() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = crate::runtime::env::Paths::new(dir.path());
+    std::fs::create_dir_all(paths.certs_dir()).unwrap();
+    std::fs::write(paths.cert_for("web-old"), "signed").unwrap();
+
+    crate::app::migrate_renames_persistent_state(
+        Some(&paths),
+        &no_hosts(),
+        &[("web-old".to_string(), "web-new".to_string())],
+    );
+
+    assert!(!paths.cert_for("web-old").exists());
+    assert_eq!(
+        std::fs::read_to_string(paths.cert_for("web-new")).unwrap(),
+        "signed"
+    );
+}
+
 #[test]
 fn migrate_renames_persistent_state_skips_identity_pairs() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -9383,6 +9413,7 @@ fn migrate_renames_persistent_state_skips_identity_pairs() {
 
     crate::app::migrate_renames_persistent_state(
         Some(&paths),
+        &no_hosts(),
         &[("web".to_string(), "web".to_string())],
     );
 
@@ -9395,7 +9426,7 @@ fn migrate_renames_persistent_state_empty_input_is_no_op() {
     let dir = tempfile::tempdir().expect("tempdir");
     let paths = crate::runtime::env::Paths::new(dir.path());
     // History file deliberately absent. The helper must not panic.
-    crate::app::migrate_renames_persistent_state(Some(&paths), &[]);
+    crate::app::migrate_renames_persistent_state(Some(&paths), &no_hosts(), &[]);
 }
 
 #[test]
@@ -10317,4 +10348,137 @@ fn reload_hosts_restores_selected_match_block_in_search_mode() {
     let text = app.selected_match_block().map(|m| m.criteria_text.as_str());
     assert_eq!(text, Some("all"));
     assert_eq!(app.hosts_state.match_blocks().len(), 2);
+}
+
+fn do_section(vault_role: &str) -> crate::providers::config::ProviderSection {
+    crate::providers::config::ProviderSection {
+        filter: String::new(),
+        interface: String::new(),
+        ssh_port: None,
+        id: crate::providers::config::ProviderConfigId::bare("digitalocean"),
+        token: "secret-token".to_string(),
+        alias_prefix: "do".to_string(),
+        user: String::new(),
+        identity_file: String::new(),
+        url: String::new(),
+        verify_tls: true,
+        auto_sync: true,
+        profile: String::new(),
+        regions: String::new(),
+        project: String::new(),
+        compartment: String::new(),
+        vault_role: vault_role.to_string(),
+        vault_addr: String::new(),
+        ssm: crate::providers::aws_ssm::SsmMode::default(),
+    }
+}
+
+/// Writes `body` as the signed cert of `alias` in the app's sandbox.
+fn seed_cert(app: &App, alias: &str, body: &str) -> PathBuf {
+    let cert = crate::vault_ssh::cert_path_for(app.env().paths(), alias).unwrap();
+    std::fs::create_dir_all(cert.parent().unwrap()).unwrap();
+    std::fs::write(&cert, body).unwrap();
+    cert
+}
+
+#[test]
+fn editing_a_host_with_a_provider_role_keeps_its_certificate_file() {
+    let content = "Host do-web\n  HostName 1.2.3.4\n  # purple:provider digitalocean:1\n  CertificateFile ~/.purple/certs/do-web-cert.pub\n";
+    let mut app = make_app(content);
+    app.providers.config.set_section(do_section("ssh/sign/do"));
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.user = "admin".to_string();
+
+    app.edit_host_from_form("do-web").unwrap();
+    let serialized = app.hosts_state.ssh_config.serialize();
+    assert!(
+        serialized.contains("CertificateFile ~/.purple/certs/do-web-cert.pub"),
+        "{serialized}"
+    );
+}
+
+#[test]
+fn renaming_a_host_in_the_form_moves_its_cert_and_certificate_file() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let content = "Host old\n  HostName 1.2.3.4\n  CertificateFile ~/.purple/certs/old-cert.pub\n  # purple:vault-ssh ssh/sign/web\n";
+    let mut app = make_app(content);
+    let old_cert = seed_cert(&app, "old", "signed");
+    let new_cert = crate::vault_ssh::cert_path_for(app.env().paths(), "new").unwrap();
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.alias = "new".to_string();
+
+    app.edit_host_from_form("old").unwrap();
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        content.replace("Host old", "Host new").replace(
+            "~/.purple/certs/old-cert.pub",
+            &new_cert.display().to_string()
+        )
+    );
+    assert!(!old_cert.exists());
+    assert_eq!(std::fs::read_to_string(&new_cert).unwrap(), "signed");
+}
+
+#[test]
+fn renaming_a_host_without_a_role_moves_its_cert_and_certificate_file() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let content = "Host web\n  HostName 1.2.3.4\n  CertificateFile ~/.purple/certs/web-cert.pub\n  User root\n";
+    let mut app = make_app(content);
+    let old_cert = seed_cert(&app, "web", "signed by hand");
+    let new_cert = crate::vault_ssh::cert_path_for(app.env().paths(), "web2").unwrap();
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.alias = "web2".to_string();
+
+    app.edit_host_from_form("web").unwrap();
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        content.replace("Host web", "Host web2").replace(
+            "~/.purple/certs/web-cert.pub",
+            &new_cert.display().to_string()
+        )
+    );
+    assert!(!old_cert.exists());
+    assert_eq!(
+        std::fs::read_to_string(&new_cert).unwrap(),
+        "signed by hand"
+    );
+}
+
+#[test]
+fn a_sync_rename_moves_the_cert_and_keeps_the_block_order() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let content = "Host do-web-1\n  HostName 1.2.3.4\n  # purple:provider digitalocean:123\n  CertificateFile ~/.purple/certs/do-web-1-cert.pub\n";
+    let mut app = make_app(content);
+    app.providers.config.set_section(do_section(""));
+    let old_cert = seed_cert(&app, "do-web-1", "signed");
+    let new_cert = crate::vault_ssh::cert_path_for(app.env().paths(), "do-web-2").unwrap();
+    let remote = crate::providers::ProviderHost::new(
+        "123".to_string(),
+        "web-2".to_string(),
+        "1.2.3.4".to_string(),
+        Vec::new(),
+    );
+
+    let (msg, is_error, ..) = app.apply_sync_result("digitalocean", vec![remote], false);
+    assert!(!is_error, "{msg}");
+    let serialized = app.hosts_state.ssh_config.serialize();
+    let marker = serialized
+        .find("# purple:provider digitalocean:123")
+        .unwrap();
+    let cert_line = serialized
+        .find(&format!("CertificateFile {}", new_cert.display()))
+        .unwrap_or_else(|| panic!("{serialized}"));
+    assert!(serialized.starts_with("Host do-web-2\n"), "{serialized}");
+    assert!(marker < cert_line, "{serialized}");
+    assert!(!old_cert.exists());
+    assert_eq!(std::fs::read_to_string(&new_cert).unwrap(), "signed");
 }

@@ -56,6 +56,50 @@ impl HostBlock {
         "  ".to_string()
     }
 
+    /// Write, replace or remove the `# purple:<name>` comment that `prefix`
+    /// names. An existing line is rewritten where it stands with its own
+    /// indent and later duplicates are dropped. A new line goes before the
+    /// trailing blanks. `None` removes every match.
+    fn upsert_purple_comment(&mut self, prefix: &str, body: Option<&str>) {
+        let with_space = format!("{} ", prefix);
+        let is_match = |d: &Directive| {
+            d.is_non_directive && {
+                let t = d.raw_line.trim();
+                t == prefix || t.starts_with(with_space.as_str())
+            }
+        };
+        let Some(body) = body else {
+            self.directives.retain(|d| !is_match(d));
+            return;
+        };
+        match self.directives.iter().position(is_match) {
+            Some(first) => {
+                let line = &self.directives[first].raw_line;
+                let indent = line[..line.len() - line.trim_start().len()].to_string();
+                self.directives[first].raw_line = format!("{}{}", indent, body);
+                let mut index = 0;
+                self.directives.retain(|d| {
+                    let keep = index <= first || !is_match(d);
+                    index += 1;
+                    keep
+                });
+            }
+            None => {
+                let indent = self.detect_indent();
+                let pos = self.content_end();
+                self.directives.insert(
+                    pos,
+                    Directive {
+                        key: String::new(),
+                        value: String::new(),
+                        raw_line: format!("{}{}", indent, body),
+                        is_non_directive: true,
+                    },
+                );
+            }
+        }
+    }
+
     /// Extract tags from purple:tags comment in directives.
     pub fn tags(&self) -> Vec<String> {
         for d in &self.directives {
@@ -256,20 +300,8 @@ impl HostBlock {
         // returning `123\n  ProxyJump attacker` would otherwise inject a
         // ProxyJump directive into the user's config.
         let server_id = Self::sanitize_raw_line_value(server_id);
-        let indent = self.detect_indent();
-        self.directives.retain(|d| {
-            !(d.is_non_directive && d.raw_line.trim().starts_with("# purple:provider "))
-        });
-        let pos = self.content_end();
-        self.directives.insert(
-            pos,
-            Directive {
-                key: String::new(),
-                value: String::new(),
-                raw_line: format!("{}# purple:provider {}:{}", indent, id, server_id),
-                is_non_directive: true,
-            },
-        );
+        let body = format!("# purple:provider {}:{}", id, server_id);
+        self.upsert_purple_comment("# purple:provider", Some(&body));
     }
 
     /// Extract askpass source from purple:askpass comment in directives.
@@ -307,25 +339,8 @@ impl HostBlock {
     /// Set vault-ssh role. Replaces existing comment or adds one. Empty string removes.
     pub fn set_vault_ssh(&mut self, role: &str) {
         let role = Self::sanitize_raw_line_value(role);
-        let indent = self.detect_indent();
-        self.directives.retain(|d| {
-            !(d.is_non_directive && {
-                let t = d.raw_line.trim();
-                t == "# purple:vault-ssh" || t.starts_with("# purple:vault-ssh ")
-            })
-        });
-        if !role.is_empty() {
-            let pos = self.content_end();
-            self.directives.insert(
-                pos,
-                Directive {
-                    key: String::new(),
-                    value: String::new(),
-                    raw_line: format!("{}# purple:vault-ssh {}", indent, role),
-                    is_non_directive: true,
-                },
-            );
-        }
+        let body = (!role.is_empty()).then(|| format!("# purple:vault-ssh {}", role));
+        self.upsert_purple_comment("# purple:vault-ssh", body.as_deref());
     }
 
     /// Extract the Vault SSH endpoint from a `# purple:vault-addr` comment.
@@ -353,50 +368,16 @@ impl HostBlock {
     /// (e.g. via `is_valid_vault_addr`) — this function does not re-validate.
     pub fn set_vault_addr(&mut self, url: &str) {
         let url = Self::sanitize_raw_line_value(url);
-        let indent = self.detect_indent();
-        self.directives.retain(|d| {
-            !(d.is_non_directive && {
-                let t = d.raw_line.trim();
-                t == "# purple:vault-addr" || t.starts_with("# purple:vault-addr ")
-            })
-        });
-        if !url.is_empty() {
-            let pos = self.content_end();
-            self.directives.insert(
-                pos,
-                Directive {
-                    key: String::new(),
-                    value: String::new(),
-                    raw_line: format!("{}# purple:vault-addr {}", indent, url),
-                    is_non_directive: true,
-                },
-            );
-        }
+        let body = (!url.is_empty()).then(|| format!("# purple:vault-addr {}", url));
+        self.upsert_purple_comment("# purple:vault-addr", body.as_deref());
     }
 
     /// Set askpass source on a host block. Replaces existing purple:askpass comment or adds one.
     /// Pass an empty string to remove the comment.
     pub fn set_askpass(&mut self, source: &str) {
         let source = Self::sanitize_raw_line_value(source);
-        let indent = self.detect_indent();
-        self.directives.retain(|d| {
-            !(d.is_non_directive && {
-                let t = d.raw_line.trim();
-                t == "# purple:askpass" || t.starts_with("# purple:askpass ")
-            })
-        });
-        if !source.is_empty() {
-            let pos = self.content_end();
-            self.directives.insert(
-                pos,
-                Directive {
-                    key: String::new(),
-                    value: String::new(),
-                    raw_line: format!("{}# purple:askpass {}", indent, source),
-                    is_non_directive: true,
-                },
-            );
-        }
+        let body = (!source.is_empty()).then(|| format!("# purple:askpass {}", source));
+        self.upsert_purple_comment("# purple:askpass", body.as_deref());
     }
 
     /// Extract provider metadata from purple:meta comment in directives.
@@ -428,14 +409,7 @@ impl HostBlock {
     /// Set provider metadata on a host block. Replaces existing purple:meta comment or adds one.
     /// Pass an empty slice to remove the comment.
     pub fn set_meta(&mut self, meta: &[(String, String)]) {
-        let indent = self.detect_indent();
-        self.directives.retain(|d| {
-            !(d.is_non_directive && {
-                let t = d.raw_line.trim();
-                t == "# purple:meta" || t.starts_with("# purple:meta ")
-            })
-        });
-        if !meta.is_empty() {
+        let body = (!meta.is_empty()).then(|| {
             let encoded: Vec<String> = meta
                 .iter()
                 .map(|(k, v)| {
@@ -444,17 +418,9 @@ impl HostBlock {
                     format!("{}={}", clean_k, clean_v)
                 })
                 .collect();
-            let pos = self.content_end();
-            self.directives.insert(
-                pos,
-                Directive {
-                    key: String::new(),
-                    value: String::new(),
-                    raw_line: format!("{}# purple:meta {}", indent, encoded.join(",")),
-                    is_non_directive: true,
-                },
-            );
-        }
+            format!("# purple:meta {}", encoded.join(","))
+        });
+        self.upsert_purple_comment("# purple:meta", body.as_deref());
     }
 
     /// Extract stale timestamp from purple:stale comment in directives.
@@ -474,28 +440,13 @@ impl HostBlock {
     /// Mark a host block as stale with a unix timestamp.
     /// Replaces existing purple:stale comment or adds one.
     pub fn set_stale(&mut self, timestamp: u64) {
-        let indent = self.detect_indent();
-        self.clear_stale();
-        let pos = self.content_end();
-        self.directives.insert(
-            pos,
-            Directive {
-                key: String::new(),
-                value: String::new(),
-                raw_line: format!("{}# purple:stale {}", indent, timestamp),
-                is_non_directive: true,
-            },
-        );
+        let body = format!("# purple:stale {}", timestamp);
+        self.upsert_purple_comment("# purple:stale", Some(&body));
     }
 
     /// Remove stale marking from a host block.
     pub fn clear_stale(&mut self) {
-        self.directives.retain(|d| {
-            !(d.is_non_directive && {
-                let t = d.raw_line.trim();
-                t == "# purple:stale" || t.starts_with("# purple:stale ")
-            })
-        });
+        self.upsert_purple_comment("# purple:stale", None);
     }
 
     /// Sanitize a tag value: strip control characters, commas (delimiter),
@@ -558,62 +509,30 @@ impl HostBlock {
 
     /// Set user tags on a host block. Replaces existing purple:tags comment or adds one.
     pub fn set_tags(&mut self, tags: &[String]) {
-        let indent = self.detect_indent();
-        self.directives.retain(|d| {
-            !(d.is_non_directive && {
-                let t = d.raw_line.trim();
-                t == "# purple:tags" || t.starts_with("# purple:tags ")
-            })
-        });
         let sanitized: Vec<String> = tags
             .iter()
             .map(|t| Self::sanitize_tag(t))
             .filter(|t| !t.is_empty())
             .collect();
-        if !sanitized.is_empty() {
-            let pos = self.content_end();
-            self.directives.insert(
-                pos,
-                Directive {
-                    key: String::new(),
-                    value: String::new(),
-                    raw_line: format!("{}# purple:tags {}", indent, sanitized.join(",")),
-                    is_non_directive: true,
-                },
-            );
-        }
+        let body =
+            (!sanitized.is_empty()).then(|| format!("# purple:tags {}", sanitized.join(",")));
+        self.upsert_purple_comment("# purple:tags", body.as_deref());
     }
 
     /// Set provider-synced tags. Replaces existing purple:provider_tags comment.
     /// Always writes the comment (even when empty) as a migration sentinel.
     pub fn set_provider_tags(&mut self, tags: &[String]) {
-        let indent = self.detect_indent();
-        self.directives.retain(|d| {
-            !(d.is_non_directive && {
-                let t = d.raw_line.trim();
-                t == "# purple:provider_tags" || t.starts_with("# purple:provider_tags ")
-            })
-        });
         let sanitized: Vec<String> = tags
             .iter()
             .map(|t| Self::sanitize_tag(t))
             .filter(|t| !t.is_empty())
             .collect();
-        let raw = if sanitized.is_empty() {
-            format!("{}# purple:provider_tags", indent)
+        let body = if sanitized.is_empty() {
+            "# purple:provider_tags".to_string()
         } else {
-            format!("{}# purple:provider_tags {}", indent, sanitized.join(","))
+            format!("# purple:provider_tags {}", sanitized.join(","))
         };
-        let pos = self.content_end();
-        self.directives.insert(
-            pos,
-            Directive {
-                key: String::new(),
-                value: String::new(),
-                raw_line: raw,
-                is_non_directive: true,
-            },
-        );
+        self.upsert_purple_comment("# purple:provider_tags", Some(&body));
     }
 
     /// Set the last-synced provider username marker. Empty value removes it.
@@ -635,27 +554,9 @@ impl HostBlock {
     /// `# purple:<name> <value>` comment. Routes the value through
     /// `sanitize_raw_line_value` so a stray newline cannot inject directives.
     fn set_single_value_marker(&mut self, prefix: &str, value: &str) {
-        let indent = self.detect_indent();
-        let with_space = format!("{} ", prefix);
-        self.directives.retain(|d| {
-            !(d.is_non_directive && {
-                let t = d.raw_line.trim();
-                t == prefix || t.starts_with(with_space.as_str())
-            })
-        });
         let value = Self::sanitize_raw_line_value(value.trim());
-        if !value.is_empty() {
-            let pos = self.content_end();
-            self.directives.insert(
-                pos,
-                Directive {
-                    key: String::new(),
-                    value: String::new(),
-                    raw_line: format!("{}{} {}", indent, prefix, value),
-                    is_non_directive: true,
-                },
-            );
-        }
+        let body = (!value.is_empty()).then(|| format!("{} {}", prefix, value));
+        self.upsert_purple_comment(prefix, body.as_deref());
     }
 
     /// Extract a convenience HostEntry view from this block.

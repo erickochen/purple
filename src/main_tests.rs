@@ -1454,23 +1454,34 @@ fn cli_vault_sign_vault_addr_flag_parsing() {
 }
 
 #[test]
-fn should_write_certificate_file_only_when_empty() {
-    // Empty string: purple owns the cert path, write it.
-    assert!(should_write_certificate_file(""));
-    // Whitespace-only is treated as empty so a stray space typed in the
-    // form does not lock purple out of writing the directive.
-    assert!(should_write_certificate_file(" "));
-    assert!(should_write_certificate_file("\t"));
-    assert!(should_write_certificate_file("   \t  "));
-    // Any user-set value (default purple path included): never overwrite,
-    // because the user may rely on a custom path and we never want to
-    // silently change it.
-    assert!(!should_write_certificate_file("/custom/path/cert.pub"));
-    assert!(!should_write_certificate_file("~/.ssh/my-cert.pub"));
-    assert!(!should_write_certificate_file("relative/path"));
-    // A path with leading/trailing space is still a real path; trim is
-    // applied to the emptiness check, not the value itself.
-    assert!(!should_write_certificate_file(" /tmp/cert.pub "));
+fn should_write_certificate_file_when_empty_or_a_missing_purple_cert() {
+    let home = tempfile::tempdir().unwrap();
+    let env = crate::runtime::env::Env::for_test(home.path());
+    let write = |existing: &str| should_write_certificate_file(&env, "web", existing);
+    let in_home = |rest: &str| home.path().join(rest).display().to_string();
+    // Empty or whitespace only: purple owns the cert path, write it.
+    for empty in ["", " ", "\t", "   \t  "] {
+        assert!(write(empty), "{empty:?}");
+    }
+    // A missing purple cert of another alias, as a rename leaves it behind.
+    assert!(write("~/.purple/certs/old-web-cert.pub"));
+    assert!(write(&in_home(".purple/certs/old-web-cert.pub")));
+    // This host's own cert, tilde or absolute: already right.
+    assert!(!write("~/.purple/certs/web-cert.pub"));
+    assert!(!write(&in_home(".purple/certs/web-cert.pub")));
+    // Paths the user chose stay as they are.
+    for user in [
+        "/custom/path/cert.pub",
+        "~/.ssh/my-cert.pub",
+        "relative/path",
+        " /tmp/cert.pub ",
+        "~/.purple/certs/manual.pub",
+        "~/.purple/certs/%n-cert.pub",
+        "${HOME}/.purple/certs/old-web-cert.pub",
+        "/home/someone-else/.purple/certs/old-web-cert.pub",
+    ] {
+        assert!(!write(user), "{user:?}");
+    }
 }
 
 #[test]

@@ -27,6 +27,9 @@ Covered features:
 - `15_host_line_whitespace.conf`: Host lines holding a carriage return, a
   vertical tab or a no-break space, each next to a host with the plain name,
   plus a tab-separated multi-alias line
+- `16_marker_updates_in_place.conf`: `# purple:*` markers above regular
+  directives, duplicate markers, a marker with its own indent and bare
+  markers without a value
 
 ## Running the fuzzer
 

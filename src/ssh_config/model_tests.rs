@@ -6296,3 +6296,172 @@ fn deleting_one_alias_keeps_the_host_line_style() {
         assert_eq!(first, after, "{before:?}");
     }
 }
+
+const EVERY_PURPLE_MARKER: &str = "\
+Host web
+  HostName 1.2.3.4
+  # purple:provider digitalocean:1
+  # purple:provider_tags a
+  # purple:meta region=ams3
+  # purple:provider_user root
+  # purple:provider_key ~/.ssh/id_a
+  # purple:provider_port 2222
+  # purple:tags t1
+  # purple:askpass keychain
+  # purple:vault-ssh ssh/sign/a
+  # purple:vault-addr https://a.example
+  # purple:stale 100
+  CertificateFile ~/.purple/certs/web-cert.pub
+
+Host next
+  HostName 5.6.7.8
+";
+
+#[test]
+fn every_purple_marker_update_keeps_its_line_in_place() {
+    type Setter = fn(&mut HostBlock);
+    let cases: [(Setter, &str, &str); 11] = [
+        (
+            |b| {
+                b.set_provider_id(
+                    &crate::providers::config::ProviderConfigId::bare("digitalocean"),
+                    "2",
+                )
+            },
+            "# purple:provider digitalocean:1",
+            "# purple:provider digitalocean:2",
+        ),
+        (
+            |b| b.set_provider_tags(&["b".to_string()]),
+            "# purple:provider_tags a",
+            "# purple:provider_tags b",
+        ),
+        (
+            |b| b.set_meta(&[("region".to_string(), "fra1".to_string())]),
+            "# purple:meta region=ams3",
+            "# purple:meta region=fra1",
+        ),
+        (
+            |b| b.set_provider_user("admin"),
+            "# purple:provider_user root",
+            "# purple:provider_user admin",
+        ),
+        (
+            |b| b.set_provider_key("~/.ssh/id_b"),
+            "# purple:provider_key ~/.ssh/id_a",
+            "# purple:provider_key ~/.ssh/id_b",
+        ),
+        (
+            |b| b.set_provider_port(2200),
+            "# purple:provider_port 2222",
+            "# purple:provider_port 2200",
+        ),
+        (
+            |b| b.set_tags(&["t2".to_string()]),
+            "# purple:tags t1",
+            "# purple:tags t2",
+        ),
+        (
+            |b| b.set_askpass("op://vault/item/pw"),
+            "# purple:askpass keychain",
+            "# purple:askpass op://vault/item/pw",
+        ),
+        (
+            |b| b.set_vault_ssh("ssh/sign/b"),
+            "# purple:vault-ssh ssh/sign/a",
+            "# purple:vault-ssh ssh/sign/b",
+        ),
+        (
+            |b| b.set_vault_addr("https://b.example"),
+            "# purple:vault-addr https://a.example",
+            "# purple:vault-addr https://b.example",
+        ),
+        (
+            |b| b.set_stale(200),
+            "# purple:stale 100",
+            "# purple:stale 200",
+        ),
+    ];
+    for (set, old, new) in cases {
+        let mut config = parse_str(EVERY_PURPLE_MARKER);
+        set(first_block_mut(&mut config));
+        assert_eq!(
+            config.serialize(),
+            EVERY_PURPLE_MARKER.replace(old, new),
+            "{old:?}"
+        );
+    }
+}
+
+#[test]
+fn a_new_purple_marker_lands_before_the_trailing_blank_line() {
+    let mut config = parse_str("Host web\n  HostName 1.2.3.4\n\nHost next\n  HostName 5.6.7.8\n");
+    first_block_mut(&mut config).set_meta(&[("region".to_string(), "ams3".to_string())]);
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  HostName 1.2.3.4\n  # purple:meta region=ams3\n\nHost next\n  HostName 5.6.7.8\n"
+    );
+}
+
+#[test]
+fn a_purple_marker_update_keeps_the_indent_of_its_own_line() {
+    let mut config =
+        parse_str("Host web\n  HostName 1.2.3.4\n    # purple:meta region=ams3\n  User root\n");
+    first_block_mut(&mut config).set_meta(&[("region".to_string(), "fra1".to_string())]);
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  HostName 1.2.3.4\n    # purple:meta region=fra1\n  User root\n"
+    );
+}
+
+#[test]
+fn a_purple_marker_update_drops_later_duplicates_and_keeps_the_first_spot() {
+    let mut config = parse_str(
+        "Host web\n  # purple:meta region=a\n  HostName 1.2.3.4\n  # purple:meta region=b\n  User root\n",
+    );
+    first_block_mut(&mut config).set_meta(&[("region".to_string(), "c".to_string())]);
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  # purple:meta region=c\n  HostName 1.2.3.4\n  User root\n"
+    );
+}
+
+#[test]
+fn set_host_certificate_file_with_recognizes_a_resolved_certs_dir() {
+    let certs = "/home/u/.local/share/purple/certs/";
+    let is_purple = |value: &str| value.starts_with(certs);
+    let content = format!(
+        "Host web\n  HostName 1.2.3.4\n  CertificateFile {certs}old-cert.pub\n  User root\n"
+    );
+    let mut config = parse_str(&content);
+    let own = format!("{certs}web-cert.pub");
+    assert!(config.set_host_certificate_file_with("web", &own, &is_purple));
+    assert_eq!(
+        config.serialize(),
+        content.replace("old-cert.pub", "web-cert.pub")
+    );
+    assert!(config.set_host_certificate_file_with("web", "", &is_purple));
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  HostName 1.2.3.4\n  User root\n"
+    );
+    // A user path stays, and is never inserted as purple's line.
+    let mut user = parse_str("Host web\n  CertificateFile ~/.ssh/corp-cert.pub\n");
+    assert!(user.set_host_certificate_file_with("web", "~/.ssh/other-cert.pub", &is_purple));
+    assert_eq!(
+        user.serialize(),
+        "Host web\n  CertificateFile ~/.ssh/corp-cert.pub\n"
+    );
+}
+
+#[test]
+fn removing_a_purple_marker_drops_every_copy_and_nothing_else() {
+    let mut config = parse_str(
+        "Host web\n  # purple:stale 1\n  HostName 1.2.3.4\n  # purple:stale 2\n  User root\n",
+    );
+    first_block_mut(&mut config).clear_stale();
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  HostName 1.2.3.4\n  User root\n"
+    );
+}

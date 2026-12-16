@@ -336,7 +336,9 @@ pub fn handle_sync(
             log::warn!("[config] cli sync: skipping ssh config write due to hard failures");
             eprintln!("{}", crate::messages::cli::SYNC_SKIP_WRITE);
         } else {
-            log::debug!("[config] cli sync: writing ssh config");
+            let certs_followed =
+                crate::vault_ssh::follow_cert_renames(env.paths(), &mut config, &all_renames);
+            log::debug!("[config] cli sync: writing ssh config (certs_followed={certs_followed})");
             config.write()?;
             log::info!("[purple] cli sync: ssh config written");
             // Migrate per-host state keyed by alias for every host the
@@ -348,7 +350,7 @@ pub fn handle_sync(
                     "[purple] cli sync: migrating per-host state for {} rename(s)",
                     all_renames.len()
                 );
-                crate::app::migrate_renames_persistent_state(env.paths(), &all_renames);
+                crate::app::migrate_renames_persistent_state(env.paths(), &config, &all_renames);
             }
         }
     }
@@ -1627,6 +1629,7 @@ pub fn handle_vault_sign_command(
         let mut signed = 0u32;
         let mut failed = 0u32;
         let mut skipped = 0u32;
+        let mut repointed = 0u32;
 
         for entry in &entries {
             let role = match vault_ssh::resolve_vault_role(
@@ -1651,10 +1654,31 @@ pub fn handle_vault_sign_command(
                 }
             };
             let cert_path =
-                vault_ssh::resolve_cert_path(env.paths(), &entry.alias, &entry.certificate_file)?;
+                vault_ssh::signing_cert_path(env, &entry.alias, &entry.certificate_file)?;
             let status = vault_ssh::check_cert_validity(env, &cert_path);
 
             if !vault_ssh::needs_renewal(&status) {
+                if should_write_certificate_file(env, &entry.alias, &entry.certificate_file)
+                    && vault_ssh::set_purple_certificate_file(
+                        env.paths(),
+                        &mut config,
+                        &entry.alias,
+                        &cert_path.to_string_lossy(),
+                    )
+                    && vault_ssh::certificate_file_points_at(
+                        env.paths(),
+                        &config,
+                        &entry.alias,
+                        &cert_path,
+                    )
+                {
+                    repointed += 1;
+                    log::debug!(
+                        "[purple] cli vault sign: CertificateFile set on valid cert: alias={} path={}",
+                        entry.alias,
+                        cert_path.display()
+                    );
+                }
                 skipped += 1;
                 continue;
             }
@@ -1680,8 +1704,10 @@ pub fn handle_vault_sign_command(
                     println!("\u{2713}");
                     // Honor the same invariant as the TUI paths: never
                     // overwrite a user-set CertificateFile.
-                    if should_write_certificate_file(&entry.certificate_file) {
-                        let updated = config.set_host_certificate_file(
+                    if should_write_certificate_file(env, &entry.alias, &entry.certificate_file) {
+                        let updated = vault_ssh::set_purple_certificate_file(
+                            env.paths(),
+                            &mut config,
                             &entry.alias,
                             &result.cert_path.to_string_lossy(),
                         );
@@ -1700,10 +1726,16 @@ pub fn handle_vault_sign_command(
                 }
             }
         }
-        if signed > 0
-            && let Err(e) = config.write()
-        {
-            eprintln!("{}", crate::messages::cli::vault_config_update_warning(&e));
+        if signed > 0 || repointed > 0 {
+            match config.write() {
+                Ok(()) => log::debug!(
+                    "[purple] cli vault sign: config written (signed={signed} repointed={repointed})"
+                ),
+                Err(e) => {
+                    log::warn!("[config] cli vault sign: config write failed: {e}");
+                    eprintln!("{}", crate::messages::cli::vault_config_update_warning(&e));
+                }
+            }
         }
         println!(
             "\nSigned: {}, failed: {}, skipped (valid): {}",
@@ -1739,11 +1771,15 @@ pub fn handle_vault_sign_command(
             vault_ssh::sign_certificate(env, &role, &pubkey, &alias, resolved_addr.as_deref())?;
         // Honor the same invariant as the TUI paths: never overwrite a
         // user-set CertificateFile. Only write the directive (and the
-        // SSH config) when the host has none yet.
-        if should_write_certificate_file(&entry.certificate_file) {
-            let updated =
-                config.set_host_certificate_file(&alias, &result.cert_path.to_string_lossy());
-            if !updated {
+        // SSH config) when it is empty or names another alias's cert.
+        if should_write_certificate_file(env, &alias, &entry.certificate_file) {
+            let updated = vault_ssh::set_purple_certificate_file(
+                env.paths(),
+                &mut config,
+                &alias,
+                &result.cert_path.to_string_lossy(),
+            );
+            if !updated && entry.certificate_file.trim().is_empty() {
                 // Host disappeared between the `entries` snapshot and
                 // the config mutation. In the single-host CLI path
                 // both reads happen back-to-back in the same process,
@@ -1756,9 +1792,31 @@ pub fn handle_vault_sign_command(
                     result.cert_path.display()
                 );
             }
-            config
-                .write()
-                .with_context(|| "Failed to update SSH config with CertificateFile")?;
+            if !updated {
+                // A stale line in a shared or included block stays as is.
+                log::warn!("[config] cli vault sign: stale CertificateFile left on '{alias}'");
+                eprintln!(
+                    "{}",
+                    crate::messages::vault_cert_directive_left(&alias, &result.cert_path)
+                );
+            } else if vault_ssh::certificate_file_points_at(
+                env.paths(),
+                &config,
+                &alias,
+                &result.cert_path,
+            ) {
+                config
+                    .write()
+                    .with_context(|| "Failed to update SSH config with CertificateFile")?;
+                log::debug!(
+                    "[purple] cli vault sign: CertificateFile set: alias={alias} path={}",
+                    result.cert_path.display()
+                );
+            } else {
+                log::debug!(
+                    "[purple] cli vault sign: CertificateFile of '{alias}' unchanged: purple does not manage this cert path"
+                );
+            }
         }
         println!(
             "{}",

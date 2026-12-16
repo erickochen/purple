@@ -483,7 +483,7 @@ fn start_vault_bulk_sign(
     let spawn_result = std::thread::Builder::new()
         .name("vault-bulk-sign".into())
         .spawn(move || {
-            let mut signed = 0u32;
+            let mut signed_aliases: Vec<String> = Vec::new();
             let mut failed = 0u32;
             let mut skipped = 0u32;
             let mut consecutive_failures = 0usize;
@@ -531,27 +531,26 @@ fn start_vault_bulk_sign(
                     total,
                 });
 
-                let cert_path =
-                    match crate::vault_ssh::resolve_cert_path(env.paths(), alias, cert_file) {
-                        Ok(p) => p,
-                        Err(e) => {
-                            failed += 1;
-                            consecutive_failures += 1;
-                            let scrubbed = crate::vault_ssh::scrub_vault_stderr(&e.to_string());
-                            if first_error.is_none() {
-                                first_error = Some(scrubbed);
-                            }
-                            remove_in_flight(&in_flight, alias);
-                            if consecutive_failures >= 3 {
-                                aborted_message = Some(crate::messages::vault_signing_aborted(
-                                    failed,
-                                    first_error.as_deref(),
-                                ));
-                                break;
-                            }
-                            continue;
+                let cert_path = match crate::vault_ssh::signing_cert_path(&env, alias, cert_file) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        failed += 1;
+                        consecutive_failures += 1;
+                        let scrubbed = crate::vault_ssh::scrub_vault_stderr(&e.to_string());
+                        if first_error.is_none() {
+                            first_error = Some(scrubbed);
                         }
-                    };
+                        remove_in_flight(&in_flight, alias);
+                        if consecutive_failures >= 3 {
+                            aborted_message = Some(crate::messages::vault_signing_aborted(
+                                failed,
+                                first_error.as_deref(),
+                            ));
+                            break;
+                        }
+                        continue;
+                    }
+                };
                 let status = crate::vault_ssh::check_cert_validity(&env, &cert_path);
                 if !crate::vault_ssh::needs_renewal(&status) {
                     skipped += 1;
@@ -579,7 +578,7 @@ fn start_vault_bulk_sign(
                             success: true,
                             message: String::new(),
                         });
-                        signed += 1;
+                        signed_aliases.push(alias.clone());
                         consecutive_failures = 0;
                     }
                     Err(e) => {
@@ -609,7 +608,7 @@ fn start_vault_bulk_sign(
 
             let cancelled = cancel.load(Ordering::Relaxed);
             let _ = tx.send(AppEvent::VaultSignAllDone {
-                signed,
+                signed_aliases,
                 failed,
                 skipped,
                 cancelled,
