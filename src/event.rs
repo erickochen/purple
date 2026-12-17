@@ -12,6 +12,8 @@ pub enum AppEvent {
     Tick,
     PingResult {
         alias: String,
+        /// The address this result measured.
+        target: crate::app::ProbeTarget,
         rtt_ms: Option<u32>,
         generation: u64,
     },
@@ -321,6 +323,7 @@ mod tests {
         assert!(
             AppEvent::PingResult {
                 alias: "h".into(),
+                target: crate::app::ProbeTarget::new("10.0.0.1", 22),
                 rtt_ms: None,
                 generation: 0,
             }
@@ -452,6 +455,7 @@ mod tests {
             .tx
             .send(AppEvent::PingResult {
                 alias: "h".into(),
+                target: crate::app::ProbeTarget::new("10.0.0.1", 22),
                 rtt_ms: Some(12),
                 generation: 1,
             })

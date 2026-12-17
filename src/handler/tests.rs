@@ -7441,8 +7441,16 @@ fn handle_ping_result_records_last_checked_for_alias_and_dependents() {
         "Host bastion\n  HostName 1.1.1.1\nHost web1\n  HostName 10.0.0.1\n  ProxyJump bastion\n",
     );
     app.ping.set_generation(0);
+    let target = crate::app::ProbeTarget::new("1.1.1.1", 22);
+    app.ping.start_check("bastion".to_string(), target.clone());
     let before = std::time::Instant::now();
-    super::event_loop::handle_ping_result(&mut app, "bastion".to_string(), Some(15), 0);
+    super::event_loop::handle_ping_result(
+        &mut app,
+        "bastion".to_string(),
+        target.clone(),
+        Some(15),
+        0,
+    );
     let after = std::time::Instant::now();
     let bastion_ts = *app.ping.last_checked_at("bastion").unwrap();
     let web1_ts = *app.ping.last_checked_at("web1").unwrap();
@@ -7453,6 +7461,602 @@ fn handle_ping_result_records_last_checked_for_alias_and_dependents() {
         app.ping.status_of("web1"),
         Some(crate::app::PingStatus::Reachable { .. })
     ));
+    // And the address it was checked against, so a bastion move drops it.
+    assert_eq!(app.ping.target_of("web1"), Some(&target));
+}
+
+#[test]
+fn handle_ping_result_drops_a_result_for_an_old_address() {
+    let mut app = make_app("Host web1\n  HostName 10.0.0.1\n  Port 2222\n");
+    app.ping.start_check(
+        "web1".to_string(),
+        crate::app::ProbeTarget::new("10.0.0.1", 2222),
+    );
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(
+        &mut app,
+        "web1".to_string(),
+        crate::app::ProbeTarget::new("10.0.0.1", 22),
+        None,
+        generation,
+    );
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Checking),
+        "the check on the new port still decides"
+    );
+    assert!(app.ping.last_checked_at("web1").is_none());
+}
+
+/// App with `web1` on 127.0.0.1:59998, already checked and down. Loopback
+/// answers a closed port at once, so a probe in these tests ends quickly.
+fn app_with_checked_web1(config: &str) -> App {
+    let mut app = make_app(config);
+    app.history = crate::history::ConnectionHistory::from_entries(std::collections::HashMap::new());
+    app.ping.start_check(
+        "web1".to_string(),
+        crate::app::ProbeTarget::new("127.0.0.1", 59998),
+    );
+    app.ping
+        .insert_status("web1".to_string(), crate::app::PingStatus::Unreachable);
+    app.ping
+        .record_check("web1".to_string(), std::time::Instant::now());
+    app
+}
+
+/// Open the edit form for `alias` with the host's own values, let `change`
+/// adjust them and press Enter.
+fn save_edit(app: &mut App, alias: &str, change: impl FnOnce(&mut HostForm)) {
+    let entry = app
+        .hosts_state
+        .list()
+        .iter()
+        .find(|h| h.alias == alias)
+        .cloned()
+        .expect("host in list");
+    let mut form = HostForm::from_entry(&entry, Default::default());
+    change(&mut form);
+    app.screen = Screen::EditHost {
+        alias: alias.to_string(),
+    };
+    *app.forms.host_mut() = form;
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(app, key(KeyCode::Enter), &tx);
+    assert_eq!(app.screen, Screen::HostList, "the form saved and closed");
+}
+
+#[test]
+fn saving_a_new_port_drops_the_old_result_and_checks_the_new_one() {
+    let mut app = app_with_checked_web1("Host web1\n  HostName 127.0.0.1\n  Port 59998\n");
+    app.ping.set_auto_ping(true);
+    save_edit(&mut app, "web1", |f| f.port = "59999".to_string());
+    assert!(
+        app.ping.status_of("web1").is_none(),
+        "the down result of the old port is gone"
+    );
+    let (tx, _rx) = mpsc::channel();
+    super::drain_queued_ping_refresh(&mut app, &tx);
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Checking)
+    );
+    assert_eq!(
+        app.ping.target_of("web1"),
+        Some(&crate::app::ProbeTarget::new("127.0.0.1", 59999))
+    );
+}
+
+#[test]
+fn saving_a_new_port_without_auto_ping_leaves_the_host_unchecked() {
+    let mut app = app_with_checked_web1("Host web1\n  HostName 127.0.0.1\n  Port 59998\n");
+    app.ping.set_auto_ping(false);
+    save_edit(&mut app, "web1", |f| f.port = "59999".to_string());
+    let (tx, rx) = mpsc::channel::<crate::event::AppEvent>();
+    super::drain_queued_ping_refresh(&mut app, &tx);
+    assert!(app.ping.status_of("web1").is_none());
+    assert!(rx.try_recv().is_err(), "no probe without auto-ping");
+    assert!(
+        app.ping.take_queued_refresh().is_none(),
+        "the queue is drained"
+    );
+}
+
+#[test]
+fn saving_only_the_user_keeps_the_result() {
+    let mut app = app_with_checked_web1("Host web1\n  HostName 127.0.0.1\n  Port 59998\n");
+    app.ping.set_auto_ping(true);
+    save_edit(&mut app, "web1", |f| f.user = "deploy".to_string());
+    let (tx, _rx) = mpsc::channel();
+    super::drain_queued_ping_refresh(&mut app, &tx);
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Unreachable),
+        "a fresh result for the same address stays"
+    );
+}
+
+#[test]
+fn renaming_a_host_keeps_its_result() {
+    let mut app = app_with_checked_web1("Host web1\n  HostName 127.0.0.1\n  Port 59998\n");
+    save_edit(&mut app, "web1", |f| f.alias = "web2".to_string());
+    assert_eq!(
+        app.ping.status_of("web2"),
+        Some(&crate::app::PingStatus::Unreachable)
+    );
+    assert_eq!(
+        app.ping.target_of("web2"),
+        Some(&crate::app::ProbeTarget::new("127.0.0.1", 59998))
+    );
+}
+
+#[test]
+fn moving_a_bastion_drops_the_results_of_hosts_behind_it() {
+    let mut app = make_app(
+        "Host bastion\n  HostName 127.0.0.1\n  Port 59998\n\
+         Host web1\n  HostName 10.0.0.1\n  ProxyJump bastion\n",
+    );
+    let target = crate::app::ProbeTarget::new("127.0.0.1", 59998);
+    app.ping.start_check("bastion".to_string(), target.clone());
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(
+        &mut app,
+        "bastion".to_string(),
+        target,
+        None,
+        generation,
+    );
+    assert!(app.ping.status_of("web1").is_some());
+    save_edit(&mut app, "bastion", |f| f.port = "59999".to_string());
+    assert!(app.ping.status_of("bastion").is_none());
+    assert!(app.ping.status_of("web1").is_none());
+}
+
+#[test]
+fn adding_a_host_checks_it_at_once_with_auto_ping() {
+    let mut app = make_app("Host web1\n  HostName 127.0.0.1\n  Port 59998\n");
+    app.ping.set_auto_ping(true);
+    app.screen = Screen::AddHost;
+    *app.forms.host_mut() = HostForm::new();
+    app.forms.host_mut().alias = "web2".to_string();
+    app.forms.host_mut().hostname = "127.0.0.1".to_string();
+    app.forms.host_mut().port = "59999".to_string();
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    super::drain_queued_ping_refresh(&mut app, &tx);
+    assert_eq!(
+        app.ping.status_of("web2"),
+        Some(&crate::app::PingStatus::Checking)
+    );
+}
+
+#[test]
+fn a_config_edited_outside_purple_clears_results_and_their_addresses() {
+    let mut app = app_with_checked_web1("Host web1\n  HostName 127.0.0.1\n  Port 59998\n");
+    let path = app.reload.config_path().to_path_buf();
+    // Same address, so only the external-change reset can clear it.
+    std::fs::write(
+        &path,
+        "Host web1\n  HostName 127.0.0.1\n  Port 59998\n  User deploy\n",
+    )
+    .unwrap();
+    app.check_config_changed();
+    assert!(app.ping.status_of("web1").is_none());
+    assert!(app.ping.target_of("web1").is_none());
+}
+
+#[test]
+fn a_reloaded_config_drops_a_result_for_the_old_port() {
+    let mut app = app_with_checked_web1("Host web1\n  HostName 127.0.0.1\n  Port 59998\n");
+    let path = app.hosts_state.ssh_config().path.clone();
+    app.hosts_state.set_ssh_config(SshConfigFile {
+        elements: SshConfigFile::parse_content("Host web1\n  HostName 127.0.0.1\n  Port 59999\n"),
+        path,
+        crlf: false,
+        bom: false,
+    });
+    app.reload_hosts();
+    assert!(app.ping.status_of("web1").is_none());
+}
+
+#[test]
+fn p_on_a_proxyjump_host_checks_it_against_the_bastion_address() {
+    let mut app = make_app(
+        "Host bastion\n  HostName 127.0.0.1\n  Port 59999\n\
+         Host web1\n  HostName 10.0.0.1\n  ProxyJump bastion\n",
+    );
+    app.select_next();
+    assert_eq!(app.selected_host().map(|h| h.alias.as_str()), Some("web1"));
+    let (tx, _rx) = mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('p')), &tx).unwrap();
+    let bastion = crate::app::ProbeTarget::new("127.0.0.1", 59999);
+    assert_eq!(app.ping.target_of("web1"), Some(&bastion));
+    assert_eq!(app.ping.target_of("bastion"), Some(&bastion));
+}
+
+#[test]
+fn a_bastion_behind_a_bastion_keeps_its_own_check_when_the_outer_one_answers() {
+    let mut app = make_app(
+        "Host b2\n  HostName 127.0.0.2\n\
+         Host b1\n  HostName 127.0.0.1\n  ProxyJump b2\n\
+         Host web\n  HostName 10.0.0.1\n  ProxyJump b1\n\
+         Host x\n  HostName 10.0.0.2\n  ProxyJump b2\n",
+    );
+    let inner = crate::app::ProbeTarget::new("127.0.0.1", 22);
+    let outer = crate::app::ProbeTarget::new("127.0.0.2", 22);
+    // `p` on web pings b1 itself; a stale refresh on x pings b2.
+    app.ping.start_check("web".to_string(), inner.clone());
+    app.ping.start_check("b1".to_string(), inner.clone());
+    app.ping.start_check("x".to_string(), outer.clone());
+    app.ping.start_check("b2".to_string(), outer.clone());
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(&mut app, "b2".into(), outer, Some(5), generation);
+    assert_eq!(
+        app.ping.status_of("b1"),
+        Some(&crate::app::PingStatus::Checking),
+        "b1 waits for its own answer"
+    );
+    assert_eq!(
+        app.ping.status_of("x"),
+        Some(&crate::app::PingStatus::Reachable { rtt_ms: 5 })
+    );
+    super::event_loop::handle_ping_result(&mut app, "b1".into(), inner, None, generation);
+    assert_eq!(
+        app.ping.status_of("web"),
+        Some(&crate::app::PingStatus::Unreachable),
+        "b1's own answer reaches the host behind it"
+    );
+}
+
+#[test]
+fn a_host_behind_a_bastion_takes_the_probe_it_waits_for_after_the_bastion_moves_on() {
+    let mut app = make_app(
+        "Host b2\n  HostName 127.0.0.2\n\
+         Host b1\n  HostName 127.0.0.1\n  ProxyJump b2\n\
+         Host h\n  HostName 10.0.0.1\n  ProxyJump b1\n",
+    );
+    let inner = crate::app::ProbeTarget::new("127.0.0.1", 22);
+    let outer = crate::app::ProbeTarget::new("127.0.0.2", 22);
+    // `p` on h probes b1 itself; `p` on b1 then probes b2.
+    app.ping.start_check("h".to_string(), inner.clone());
+    app.ping.start_check("b1".to_string(), inner.clone());
+    app.ping.start_check("b1".to_string(), outer.clone());
+    app.ping.start_check("b2".to_string(), outer.clone());
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(&mut app, "b1".into(), inner, None, generation);
+    assert_eq!(
+        app.ping.status_of("h"),
+        Some(&crate::app::PingStatus::Unreachable),
+        "h waited for this probe"
+    );
+    assert_eq!(
+        app.ping.status_of("b1"),
+        Some(&crate::app::PingStatus::Checking),
+        "b1's own check is for b2 now"
+    );
+    super::event_loop::handle_ping_result(&mut app, "b2".into(), outer, Some(5), generation);
+    assert_eq!(
+        app.ping.status_of("b1"),
+        Some(&crate::app::PingStatus::Reachable { rtt_ms: 5 })
+    );
+}
+
+const PROD_PATTERN_CONFIG: &str =
+    "Host *.prod\n  Port 59997\n\nHost web1.prod\n  HostName 127.0.0.1\n";
+
+/// Open the real edit form for the first host, let `change` adjust it, press
+/// Enter and return the saved config. It comes from memory, because another
+/// test may switch on demo mode, which skips the write to disk.
+fn edit_first_host(app: &mut App, change: impl FnOnce(&mut HostForm)) -> String {
+    let host = app.hosts_state.list()[0].clone();
+    assert!(app.open_host_edit_form(host, None));
+    change(app.forms.host_mut());
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(app, key(KeyCode::Enter), &tx);
+    assert_eq!(app.screen, Screen::HostList, "the form saved and closed");
+    app.hosts_state.ssh_config().serialize()
+}
+
+#[test]
+fn saving_a_host_with_an_inherited_port_writes_no_port_line() {
+    let mut app = make_app(PROD_PATTERN_CONFIG);
+    assert_eq!(app.hosts_state.list()[0].port, 59997);
+    let written = edit_first_host(&mut app, |f| f.user = "deploy".to_string());
+    assert!(written.contains("User deploy"), "{written}");
+    assert_eq!(
+        written.matches("Port").count(),
+        1,
+        "only the pattern sets Port:\n{written}"
+    );
+    assert_eq!(app.hosts_state.list()[0].port, 59997);
+}
+
+#[test]
+fn typing_a_port_over_an_inherited_one_writes_it_to_the_host() {
+    let mut app = make_app(PROD_PATTERN_CONFIG);
+    let written = edit_first_host(&mut app, |f| f.port = "59998".to_string());
+    assert!(written.contains("  Port 59998"), "{written}");
+    assert_eq!(app.hosts_state.list()[0].port, 59998);
+}
+
+#[test]
+fn typing_22_over_an_inherited_port_writes_port_22() {
+    let mut app = make_app(PROD_PATTERN_CONFIG);
+    let written = edit_first_host(&mut app, |f| f.port = "22".to_string());
+    assert!(written.contains("  Port 22\n"), "{written}");
+    assert_eq!(app.hosts_state.list()[0].port, 22);
+}
+
+const OWN_PORT_22_CONFIG: &str =
+    "Host web1\n  HostName 127.0.0.1\n  Port 22\n\nHost *\n  Port 59997\n";
+
+#[test]
+fn editing_a_host_keeps_its_own_port_22() {
+    let mut app = make_app(OWN_PORT_22_CONFIG);
+    assert_eq!(app.hosts_state.list()[0].port, 22);
+    let written = edit_first_host(&mut app, |f| f.user = "deploy".to_string());
+    assert!(written.contains("  Port 22\n"), "{written}");
+    assert_eq!(app.hosts_state.list()[0].port, 22);
+}
+
+#[test]
+fn cloning_a_host_keeps_its_own_port_22() {
+    let mut app = make_app(OWN_PORT_22_CONFIG);
+    let (tx, _rx) = mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('c')), &tx).unwrap();
+    assert_eq!(app.screen, Screen::AddHost);
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    assert_eq!(app.screen, Screen::HostList, "the clone saved");
+    let copy = app
+        .hosts_state
+        .list()
+        .iter()
+        .find(|h| h.alias == "web1-copy")
+        .cloned()
+        .expect("the clone is in the list");
+    assert_eq!(copy.port, 22);
+}
+
+#[test]
+fn cloning_a_host_writes_its_inherited_port() {
+    let mut app = make_app(PROD_PATTERN_CONFIG);
+    let (tx, _rx) = mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('c')), &tx).unwrap();
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    assert_eq!(app.screen, Screen::HostList, "the clone saved");
+    let written = app.hosts_state.ssh_config().serialize();
+    assert_eq!(
+        written.matches("Port 59997").count(),
+        2,
+        "the copy states the port itself:\n{written}"
+    );
+}
+
+#[test]
+fn p_checks_a_host_on_its_inherited_port() {
+    let mut app = make_app(PROD_PATTERN_CONFIG);
+    let (tx, _rx) = mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('p')), &tx).unwrap();
+    assert_eq!(
+        app.ping.target_of("web1.prod"),
+        Some(&crate::app::ProbeTarget::new("127.0.0.1", 59997))
+    );
+}
+
+#[test]
+fn a_new_port_on_a_pattern_drops_the_result_of_hosts_that_inherit_it() {
+    let mut app = make_app(PROD_PATTERN_CONFIG);
+    app.ping.start_check(
+        "web1.prod".to_string(),
+        crate::app::ProbeTarget::new("127.0.0.1", 59997),
+    );
+    app.ping
+        .insert_status("web1.prod".to_string(), crate::app::PingStatus::Unreachable);
+    let path = app.hosts_state.ssh_config().path.clone();
+    let mut reload = |content: &str| {
+        app.hosts_state.set_ssh_config(SshConfigFile {
+            elements: SshConfigFile::parse_content(content),
+            path: path.clone(),
+            crlf: false,
+            bom: false,
+        });
+        app.reload_hosts();
+        app.ping.status_of("web1.prod").cloned()
+    };
+    assert_eq!(
+        reload("Host *.prod\n  Port 59997\n  User ops\n\nHost web1.prod\n  HostName 127.0.0.1\n"),
+        Some(crate::app::PingStatus::Unreachable),
+        "the inherited port is unchanged, so the result stays"
+    );
+    assert_eq!(
+        reload("Host *.prod\n  Port 59998\n\nHost web1.prod\n  HostName 127.0.0.1\n"),
+        None
+    );
+}
+
+#[test]
+fn shift_p_checks_every_host_against_the_address_it_probes() {
+    let mut app = make_app(
+        "Host bastion\n  HostName 127.0.0.1\n  Port 59999\n\
+         Host web1\n  HostName 10.0.0.1\n  ProxyJump bastion\n\
+         Host web2\n  HostName 10.0.0.2\n  ProxyJump ghost\n",
+    );
+    let (tx, _rx) = mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('P')), &tx).unwrap();
+    let bastion = crate::app::ProbeTarget::new("127.0.0.1", 59999);
+    assert_eq!(app.ping.target_of("bastion"), Some(&bastion));
+    assert_eq!(app.ping.target_of("web1"), Some(&bastion));
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Checking)
+    );
+    assert!(app.ping.target_of("web2").is_none());
+}
+
+#[test]
+fn shift_p_shows_hosts_behind_an_unpinged_bastion_as_proxied() {
+    let mut app = make_app(
+        "Host gateway\n  HostName 127.0.0.1\n  Port 59999\n\
+         Host chained\n  HostName 10.0.0.2\n  ProxyJump gateway\n\
+         Host tp\n  HostName node1\n  ProxyCommand nc %h %p\n\
+         Host nameless\n  User ops\n\
+         Host behind-chained\n  HostName 10.0.0.3\n  ProxyJump chained\n\
+         Host behind-tp\n  HostName 10.0.0.4\n  ProxyJump tp\n\
+         Host behind-nameless\n  HostName 10.0.0.5\n  ProxyJump nameless\n\
+         Host behind-ghost\n  HostName 10.0.0.6\n  ProxyJump ghost\n",
+    );
+    let (tx, _rx) = mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('P')), &tx).unwrap();
+    // Only gateway is pinged, so only the host behind it waits for an answer.
+    assert_eq!(
+        app.ping.status_of("chained"),
+        Some(&crate::app::PingStatus::Checking)
+    );
+    for alias in [
+        "behind-chained",
+        "behind-tp",
+        "behind-nameless",
+        "behind-ghost",
+    ] {
+        assert_eq!(
+            app.ping.status_of(alias),
+            Some(&crate::app::PingStatus::Skipped),
+            "{alias} must not wait for a bastion nobody pings"
+        );
+    }
+}
+
+/// Press `p` on `web1` behind `bastion`, reload with nothing changed, then
+/// let the bastion answer. The answer must still reach `web1`.
+fn p_reload_then_bastion_answers(config: &str) -> App {
+    let mut app = make_app(config);
+    let row = app
+        .hosts_state
+        .display_list()
+        .iter()
+        .position(|item| match item {
+            crate::app::HostListItem::Host { index } => {
+                app.hosts_state.list()[*index].alias == "web1"
+            }
+            _ => false,
+        })
+        .expect("web1 row");
+    app.ui.list_state_mut().select(Some(row));
+    assert_eq!(app.selected_host().map(|h| h.alias.as_str()), Some("web1"));
+    let (tx, _rx) = mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('p')), &tx).unwrap();
+    app.reload_hosts();
+    let target = crate::app::ProbeTarget::new("127.0.0.1", 59998);
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(
+        &mut app,
+        "bastion".to_string(),
+        target,
+        None,
+        generation,
+    );
+    app
+}
+
+#[test]
+fn a_bastion_with_a_proxycommand_keeps_its_check_across_a_reload() {
+    let app = p_reload_then_bastion_answers(
+        "Host bastion\n  HostName 127.0.0.1\n  Port 59998\n  ProxyCommand nc %h %p\n\
+         Host web1\n  HostName 10.0.0.1\n  ProxyJump bastion\n",
+    );
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Unreachable)
+    );
+}
+
+#[test]
+fn a_bastion_behind_another_bastion_keeps_its_check_across_a_reload() {
+    let app = p_reload_then_bastion_answers(
+        "Host gateway\n  HostName 10.0.0.254\n\
+         Host bastion\n  HostName 127.0.0.1\n  Port 59998\n  ProxyJump gateway\n\
+         Host web1\n  HostName 10.0.0.1\n  ProxyJump bastion\n",
+    );
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Unreachable)
+    );
+}
+
+#[test]
+fn removing_a_proxyjump_checks_a_host_that_was_proxied() {
+    let mut app = make_app("Host web1\n  HostName 127.0.0.1\n  Port 59999\n  ProxyJump ghost\n");
+    app.ping.set_auto_ping(true);
+    // Startup auto-ping marks every ProxyJump host proxied.
+    app.ping
+        .insert_status("web1".to_string(), crate::app::PingStatus::Skipped);
+    save_edit(&mut app, "web1", |f| f.proxy_jump.clear());
+    assert!(app.ping.status_of("web1").is_none());
+    let (tx, _rx) = mpsc::channel();
+    super::drain_queued_ping_refresh(&mut app, &tx);
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Checking)
+    );
+}
+
+#[test]
+fn a_reload_during_startup_pings_keeps_chained_hosts_proxied() {
+    let mut app = make_app(
+        "Host b2\n  HostName 127.0.0.1\n  Port 59998\n\
+         Host b1\n  HostName 10.0.0.2\n  ProxyJump b2\n\
+         Host web1\n  HostName 10.0.0.1\n  ProxyJump b1\n",
+    );
+    // What startup auto-ping leaves behind while b2 is being checked.
+    let target = crate::app::ProbeTarget::new("127.0.0.1", 59998);
+    app.ping.start_check("b2".to_string(), target.clone());
+    app.ping
+        .insert_status("b1".to_string(), crate::app::PingStatus::Skipped);
+    app.ping
+        .insert_status("web1".to_string(), crate::app::PingStatus::Skipped);
+    app.reload_hosts();
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(&mut app, "b2".to_string(), target, None, generation);
+    assert_eq!(
+        app.ping.status_of("b1"),
+        Some(&crate::app::PingStatus::Unreachable)
+    );
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Skipped)
+    );
+}
+
+#[test]
+fn a_bastion_result_on_a_proxycommand_host_survives_a_reload() {
+    let mut app = make_app(
+        "Host bastion\n  HostName 127.0.0.1\n  Port 59998\n\
+         Host web1\n  HostName 10.0.0.1\n  ProxyCommand nc %h %p\n  ProxyJump bastion\n",
+    );
+    let target = crate::app::ProbeTarget::new("127.0.0.1", 59998);
+    app.ping.start_check("bastion".to_string(), target.clone());
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(
+        &mut app,
+        "bastion".to_string(),
+        target,
+        None,
+        generation,
+    );
+    let before = app.ping.status_of("web1").cloned();
+    assert!(app.ping.target_of("web1").is_none());
+    app.reload_hosts();
+    assert_eq!(app.ping.status_of("web1").cloned(), before);
+}
+
+#[test]
+fn a_queued_refresh_for_a_pattern_does_nothing() {
+    let mut app = make_app("Host *.prod\n  User ops\n");
+    app.ping.set_auto_ping(true);
+    app.ping.queue_refresh("*.prod".to_string());
+    let (tx, rx) = mpsc::channel::<crate::event::AppEvent>();
+    super::drain_queued_ping_refresh(&mut app, &tx);
+    assert!(app.ping.status_is_empty());
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -11828,6 +12432,8 @@ fn reload_hosts_ghost_sweep_clears_every_alias_keyed_collection() {
     );
     app.ping
         .record_check(ghost.clone(), std::time::Instant::now());
+    app.ping
+        .record_target(ghost.clone(), crate::app::ProbeTarget::new("1.2.3.5", 22));
     app.tunnels
         .demo_live_snapshots_mut()
         .insert(ghost.clone(), empty_tunnel_live_snapshot());
@@ -11908,6 +12514,7 @@ fn reload_hosts_ghost_sweep_clears_every_alias_keyed_collection() {
         app.ping.last_checked_at(&ghost).is_none(),
         "ping.last_checked"
     );
+    assert!(app.ping.target_of(&ghost).is_none(), "ping.targets");
     assert!(
         !app.tunnels.demo_live_snapshots().contains_key(&ghost),
         "tunnels.demo_live_snapshots"

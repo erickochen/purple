@@ -149,6 +149,7 @@ impl App {
                     hostname: p.hostname.clone(),
                     user: p.user.clone(),
                     port: p.port,
+                    explicit_port: p.sets_port(),
                     identity_file: p.identity_file.clone(),
                     proxy_jump: p.proxy_jump.clone(),
                     tags: p.tags.clone(),

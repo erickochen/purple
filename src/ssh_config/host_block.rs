@@ -587,6 +587,7 @@ impl HostBlock {
             } else if d.key.eq_ignore_ascii_case("port") {
                 if !port_seen {
                     entry.port = d.value.parse().unwrap_or(22);
+                    entry.explicit_port = true;
                     port_seen = true;
                 }
             } else if d.key.eq_ignore_ascii_case("identityfile") {

@@ -92,7 +92,8 @@ pub use password_prompt::{
     source_allows_prompt,
 };
 pub use ping::{
-    PingState, PingStatus, classify_ping, ping_sort_key, propagate_ping_to_dependents, status_glyph,
+    PingState, PingStatus, ProbeTarget, classify_ping, ping_sort_key, probe_target,
+    propagate_ping_to_dependents, status_glyph,
 };
 pub use provider_state::{
     LabelMigrationField, PendingLabelMigration, PendingPurge, ProviderRow, ProviderState,
@@ -350,6 +351,23 @@ impl App {
         crate::key_activity::record_and_flush(&mut self.keys.activity, alias, now, paths.as_ref());
     }
 
+    /// Count an interactive ssh run in the history and key activity when it
+    /// reached the host. Returns whether it did.
+    pub fn record_session(&mut self, alias: &str, code: i32, stderr: &str) -> bool {
+        if !crate::connection::reached_host(code, stderr) {
+            return false;
+        }
+        if crate::connection::is_ssh_transport_failure(code) {
+            log::debug!(
+                "[purple] history: {alias} counted, its open session was closed (exit {code})"
+            );
+        }
+        self.history.record(alias);
+        self.record_key_use(alias, crate::key_activity::now_secs());
+        self.hosts_state.invalidate_render_cache();
+        true
+    }
+
     /// Snapshot the alias of every host currently loaded. Used as
     /// the "before" set for `queue_new_aliases_since` after a
     /// reload that may have added or removed hosts.
@@ -493,6 +511,8 @@ impl App {
             self.file_browser_state.prune_orphans(&valid_aliases);
             self.tunnels.prune_orphans(&valid_aliases);
             self.ping.prune_orphans(&valid_aliases);
+            // A result counts only for the address it measured.
+            self.ping.forget_moved(&self.hosts_state.list);
 
             // A session password belongs to a host in the list. One whose
             // host is gone waits for whatever takes that alias next, so it
@@ -1209,6 +1229,7 @@ impl App {
                 );
                 self.ping.status.clear();
                 self.ping.last_checked.clear();
+                self.ping.targets.clear();
                 self.ping.filter_down_only = false;
                 self.ping.checked_at = None;
                 self.reload_hosts();

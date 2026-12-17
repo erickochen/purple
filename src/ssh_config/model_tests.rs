@@ -2905,6 +2905,232 @@ fn inherited_hints_returned_even_when_host_has_own_values() {
     assert_eq!(val, "admin");
 }
 
+// =========================================================================
+// Port inheritance
+// =========================================================================
+
+#[test]
+fn host_entries_inherit_the_port_of_a_pattern() {
+    let config = parse_str("Host *.prod\n  Port 2222\n\nHost web1.prod\n  HostName 10.0.0.5\n");
+    assert_eq!(config.host_entries()[0].port, 2222);
+    let raw = config.raw_host_entry("web1.prod").unwrap();
+    assert_eq!(raw.port, 22, "the own block sets no Port");
+}
+
+#[test]
+fn the_own_port_wins_over_an_inherited_one() {
+    let config = parse_str(
+        "Host *\n  Port 2222\n\n\
+         Host default\n  HostName 1\n  Port 22\n\n\
+         Host custom\n  HostName 2\n  Port 2200\n",
+    );
+    let hosts = config.host_entries();
+    assert_eq!(hosts[0].port, 22, "an explicit Port 22 counts");
+    assert_eq!(hosts[1].port, 2200);
+}
+
+#[test]
+fn the_first_block_that_sets_a_port_wins() {
+    let config = parse_str(
+        "Host web-*\n  User team\n\n\
+         Host web-*\n  Port 2201\n\n\
+         Host *\n  Port 2202\n\n\
+         Host web-prod\n  HostName 1\n",
+    );
+    assert_eq!(config.host_entries()[0].port, 2201);
+}
+
+#[test]
+fn a_port_that_is_not_a_number_keeps_the_default() {
+    let config = parse_str(
+        "Host web-*\n  Port ssh-alt\n\n\
+         Host *\n  Port 2202\n\n\
+         Host web-prod\n  HostName 1\n",
+    );
+    assert_eq!(
+        config.host_entries()[0].port,
+        22,
+        "the first Port decides, even when it is not a number"
+    );
+}
+
+#[test]
+fn a_match_block_that_applies_gives_its_port() {
+    let config = parse_str(
+        "Host web\n  HostName 1\n\n\
+         Match originalhost web\n  Port 2203\n",
+    );
+    assert_eq!(config.host_entries()[0].port, 2203);
+}
+
+#[test]
+fn an_undecided_match_block_gives_no_port() {
+    let config = parse_str(
+        "Host web\n  HostName 1\n\n\
+         Match localnetwork 10.0.0.0/8\n  Port 2203\n\n\
+         Host *\n  Port 2204\n",
+    );
+    assert_eq!(
+        config.host_entries()[0].port,
+        2204,
+        "the block below is what ssh uses when the condition fails"
+    );
+}
+
+#[test]
+fn inherited_hints_name_the_source_of_the_port() {
+    let config = parse_str(
+        "Host web\n  HostName 1\n\n\
+         Host db\n  HostName 2\n\n\
+         Match originalhost db\n  Port 2203\n\n\
+         Host *.prod web\n  Port 2222\n",
+    );
+    let web = config.inherited_hints("web");
+    assert_eq!(
+        web.port,
+        Some(("2222".to_string(), "*.prod web".to_string()))
+    );
+    let db = config.inherited_hints("db");
+    let expected = Some(("2203".to_string(), "Match originalhost db".to_string()));
+    assert_eq!(db.port, expected);
+}
+
+#[test]
+fn every_block_of_an_alias_takes_the_first_own_port() {
+    let config = parse_str(
+        "Host web\n  HostName a\n\n\
+         Host web\n  Port 2200\n\n\
+         Host *\n  Port 3000\n",
+    );
+    let ports: Vec<u16> = config.host_entries().iter().map(|h| h.port).collect();
+    assert_eq!(ports, vec![2200, 2200]);
+    let config = parse_str("Host web\n  Port 2200\n\nHost web\n  Port 3300\n");
+    let ports: Vec<u16> = config.host_entries().iter().map(|h| h.port).collect();
+    assert_eq!(ports, vec![2200, 2200], "ssh uses the first Port");
+}
+
+#[test]
+fn a_match_block_above_the_host_gives_its_port() {
+    let config = parse_str(
+        "Match originalhost web\n  Port 2205\n\n\
+         Host web\n  HostName 1\n",
+    );
+    assert_eq!(config.host_entries()[0].port, 2205);
+}
+
+#[test]
+fn an_inherited_port_out_of_range_keeps_22_and_gives_no_hint() {
+    for value in ["0", "70000"] {
+        let config = parse_str(&format!(
+            "Host *\n  Port {value}\n\nHost web\n  HostName 1\n"
+        ));
+        assert_eq!(config.host_entries()[0].port, 22, "Port {value}");
+        assert!(config.inherited_hints("web").port.is_none(), "Port {value}");
+    }
+}
+
+#[test]
+fn a_port_line_marks_the_entry_explicit() {
+    let config = parse_str("Host a\n  HostName 1\n  Port 22\n\nHost b\n  HostName 2\n");
+    let hosts = config.own_host_entries();
+    assert!(hosts[0].explicit_port);
+    assert!(!hosts[1].explicit_port);
+}
+
+#[test]
+fn update_host_keeps_an_explicit_port_22() {
+    let mut config = parse_str(
+        "Host web\n  HostName 1\n  Port 22\n\n\
+         Host *\n  Port 2222\n",
+    );
+    let mut raw = config.raw_host_entry("web").unwrap();
+    raw.user = "deploy".to_string();
+    config.update_host("web", &raw);
+    let out = config.serialize();
+    assert!(out.contains("  Port 22\n"), "{out}");
+    assert_eq!(config.host_entries()[0].port, 22);
+}
+
+#[test]
+fn update_host_drops_a_port_22_that_is_not_explicit() {
+    let mut config = parse_str("Host web\n  HostName 1\n  Port 2200\n");
+    let entry = HostEntry {
+        alias: "web".to_string(),
+        hostname: "1".to_string(),
+        ..Default::default()
+    };
+    config.update_host("web", &entry);
+    assert!(!config.serialize().contains("Port"));
+}
+
+#[test]
+fn update_host_writes_to_the_exact_block_below_a_shared_line() {
+    let mut config = parse_str(
+        "Host web db\n  Port 2200\n\n\
+         Host web\n  HostName a\n",
+    );
+    let mut raw = config.raw_host_entry("web").unwrap();
+    raw.user = "deploy".to_string();
+    config.update_host("web", &raw);
+    let out = config.serialize();
+    assert!(
+        out.starts_with("Host web db\n  Port 2200\n\n"),
+        "the shared line stays as it was:\n{out}"
+    );
+    assert!(
+        out.contains("Host web\n  HostName a\n  User deploy\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn update_host_still_reaches_an_alias_on_a_shared_line() {
+    let mut config = parse_str("Host web db\n  HostName a\n");
+    let entry = HostEntry {
+        alias: "db".to_string(),
+        hostname: "b".to_string(),
+        ..Default::default()
+    };
+    config.update_host("db", &entry);
+    assert!(config.serialize().contains("HostName b"));
+}
+
+#[test]
+fn add_host_writes_an_explicit_port_22() {
+    let mut config = parse_str("Host *\n  Port 2222\n");
+    config.add_host(&HostEntry {
+        alias: "web".to_string(),
+        hostname: "1".to_string(),
+        explicit_port: true,
+        ..Default::default()
+    });
+    let out = config.serialize();
+    assert!(out.contains("  Port 22\n"), "{out}");
+    assert_eq!(config.host_entries()[0].port, 22);
+}
+
+#[test]
+fn inherited_hints_leave_out_the_port_when_the_host_sets_one() {
+    let config = parse_str("Host *\n  Port 2222\n\nHost web\n  HostName 1\n  Port 22\n");
+    assert!(config.inherited_hints("web").port.is_none());
+}
+
+#[test]
+fn a_port_inherited_from_an_included_pattern() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("defaults");
+    std::fs::write(&inc, "Host *.prod\n  Port 2222\n").expect("write include");
+    let main = dir.path().join("config");
+    let content = format!(
+        "Host web1.prod\n  HostName 1\n\nInclude {}\n",
+        inc.display()
+    );
+    std::fs::write(&main, content).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let config = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    assert_eq!(config.host_entries()[0].port, 2222);
+}
+
 #[test]
 fn inheritance_across_include_boundary() {
     // Pattern in an included file applies to a host in the main config.

@@ -34,12 +34,43 @@ pub(crate) fn refresh_selected_if_stale(app: &mut App, events_tx: &mpsc::Sender<
     let Some(host) = app.selected_host().cloned() else {
         return;
     };
+    refresh_host(app, &host, events_tx);
+}
+
+/// Check the host the form just saved, the same way selecting it would. A
+/// host whose address changed has no result left, so it is checked at once.
+pub(crate) fn drain_queued_ping_refresh(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
+    let Some(alias) = app.ping.take_queued_refresh() else {
+        return;
+    };
+    if !app.ping.auto_ping() {
+        log::debug!("[purple] saved-host refresh: {alias} skipped, auto-ping is off");
+        return;
+    }
+    let Some(host) = app
+        .hosts_state
+        .list()
+        .iter()
+        .find(|h| h.alias == alias)
+        .cloned()
+    else {
+        log::debug!("[purple] saved-host refresh: {alias} is not a host in the list");
+        return;
+    };
+    refresh_host(app, &host, events_tx);
+}
+
+fn refresh_host(
+    app: &mut App,
+    host: &crate::ssh_config::model::HostEntry,
+    events_tx: &mpsc::Sender<AppEvent>,
+) {
     let mut ctx = PingCtx {
         ping: &mut app.ping,
         hosts: &app.hosts_state,
         status: &mut app.status_center,
     };
-    refresh_stale(&mut ctx, &host, events_tx);
+    refresh_stale(&mut ctx, host, events_tx);
 }
 
 fn refresh_stale(
@@ -81,8 +112,10 @@ fn refresh_stale(
         hostname,
         port
     );
-    ctx.ping
-        .insert_status(ping_alias.clone(), crate::app::PingStatus::Checking);
+    ctx.ping.start_check(
+        ping_alias.clone(),
+        crate::app::ProbeTarget::new(hostname.as_str(), port),
+    );
     ping::ping_host(
         ping_alias,
         hostname,
@@ -128,8 +161,10 @@ fn ping_host_now(
     let (ping_alias, hostname, port) = if !host.proxy_jump.is_empty() {
         let bastion_alias = host.proxy_jump.clone();
         if let Some(bastion) = ctx.hosts.list().iter().find(|h| h.alias == bastion_alias) {
-            ctx.ping
-                .insert_status(alias.clone(), crate::app::PingStatus::Checking);
+            ctx.ping.start_check(
+                alias.clone(),
+                crate::app::ProbeTarget::new(bastion.hostname.as_str(), bastion.port),
+            );
             (
                 bastion.alias.clone(),
                 bastion.hostname.clone(),
@@ -142,8 +177,10 @@ fn ping_host_now(
     } else {
         (alias.clone(), host.hostname.clone(), host.port)
     };
-    ctx.ping
-        .insert_status(ping_alias.clone(), crate::app::PingStatus::Checking);
+    ctx.ping.start_check(
+        ping_alias.clone(),
+        crate::app::ProbeTarget::new(hostname.as_str(), port),
+    );
     if show_hint && !ctx.ping.has_pinged() {
         ctx.notify(crate::messages::pinging_host(&ping_alias, true));
         ctx.ping.set_has_pinged(true);

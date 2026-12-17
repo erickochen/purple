@@ -108,7 +108,11 @@ pub struct HostForm {
     pub alias: String,
     pub hostname: String,
     pub user: String,
+    /// Empty means the host sets no `Port` and uses the inherited one or 22.
     pub port: String,
+    /// True when a port of 22 gets its own `Port` line: the host has one, or
+    /// a pattern sets another port.
+    pub port_line: bool,
     pub identity_file: String,
     pub proxy_jump: String,
     pub askpass: String,
@@ -140,6 +144,7 @@ impl HostForm {
             hostname: String::new(),
             user: String::new(),
             port: "22".to_string(),
+            port_line: false,
             identity_file: String::new(),
             proxy_jump: String::new(),
             askpass: String::new(),
@@ -171,11 +176,19 @@ impl HostForm {
     ) -> Self {
         let alias = entry.alias.clone();
         let cursor_pos = alias.chars().count();
+        // A port hint means the host sets no Port, so the field stays empty
+        // and shows the inherited port.
+        let port = if inherited.port.is_some() {
+            String::new()
+        } else {
+            entry.port.to_string()
+        };
         Self {
             alias,
             hostname: entry.hostname.clone(),
             user: entry.user.clone(),
-            port: entry.port.to_string(),
+            port,
+            port_line: entry.explicit_port || inherited.port.is_some(),
             identity_file: entry.identity_file.clone(),
             proxy_jump: entry.proxy_jump.clone(),
             askpass: entry.askpass.clone().unwrap_or_default(),
@@ -224,6 +237,7 @@ impl HostForm {
             hostname: entry.hostname.clone(),
             user: entry.user.clone(),
             port: entry.port.to_string(),
+            port_line: entry.sets_port(),
             identity_file: entry.identity_file.clone(),
             proxy_jump: entry.proxy_jump.clone(),
             askpass: entry.askpass.clone().unwrap_or_default(),
@@ -369,7 +383,7 @@ impl HostForm {
         if self.user.is_empty() && !parsed.user.is_empty() {
             self.user = parsed.user;
         }
-        if self.port == "22" && parsed.port != 22 {
+        if (self.port.is_empty() || self.port == "22") && parsed.port != 22 {
             self.port = parsed.port.to_string();
         }
         self.alias = clean_alias;
@@ -485,12 +499,14 @@ impl HostForm {
         if self.user.trim().contains(char::is_whitespace) {
             return Err(crate::messages::USER_NO_WHITESPACE.to_string());
         }
-        let port: u16 = self
-            .port
-            .parse()
-            .map_err(|_| crate::messages::HOST_PORT_INVALID.to_string())?;
-        if port == 0 {
-            return Err(crate::messages::HOST_PORT_ZERO.to_string());
+        if !self.port.is_empty() {
+            let port: u16 = self
+                .port
+                .parse()
+                .map_err(|_| crate::messages::HOST_PORT_INVALID.to_string())?;
+            if port == 0 {
+                return Err(crate::messages::HOST_PORT_ZERO.to_string());
+            }
         }
         let vault_role = self.vault_ssh.trim();
         if !vault_role.is_empty() && !crate::vault_ssh::is_valid_role(vault_role) {
@@ -525,6 +541,8 @@ impl HostForm {
             hostname: self.hostname.trim().to_string(),
             user: self.user.trim().to_string(),
             port: self.port.parse().unwrap_or(22),
+            explicit_port: !self.port.is_empty()
+                && (self.port.parse::<u16>() != Ok(22) || self.port_line),
             identity_file: self.identity_file.trim().to_string(),
             proxy_jump: self.proxy_jump.trim().to_string(),
             tags: self
@@ -1655,6 +1673,108 @@ mod host_form_method_tests {
         };
         f.apply_smart_paste(parsed, "x".into());
         assert_eq!(f.port, "8022");
+    }
+
+    #[test]
+    fn apply_smart_paste_fills_an_empty_port() {
+        let mut f = HostForm::new();
+        f.port.clear();
+        let parsed = ParsedTarget {
+            user: "u".into(),
+            hostname: "h".into(),
+            port: 2222,
+        };
+        f.apply_smart_paste(parsed, "x".into());
+        assert_eq!(f.port, "2222");
+    }
+
+    fn port_hint(port: &str) -> crate::ssh_config::model::InheritedHints {
+        crate::ssh_config::model::InheritedHints {
+            port: Some((port.to_string(), "*.prod".to_string())),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn from_entry_leaves_the_port_empty_when_it_is_inherited() {
+        let entry = HostEntry {
+            alias: "web1.prod".into(),
+            hostname: "10.0.0.5".into(),
+            ..Default::default()
+        };
+        let f = HostForm::from_entry(&entry, port_hint("2222"));
+        assert_eq!(f.port, "");
+        assert_eq!(f.inherited.port, Some(("2222".into(), "*.prod".into())));
+        let plain = HostForm::from_entry(&entry, Default::default());
+        assert_eq!(plain.port, "22");
+    }
+
+    #[test]
+    fn an_empty_port_is_valid_and_saves_as_no_port() {
+        let entry = HostEntry {
+            alias: "web1.prod".into(),
+            hostname: "10.0.0.5".into(),
+            ..Default::default()
+        };
+        let f = HostForm::from_entry(&entry, port_hint("2222"));
+        assert_eq!(f.validate(), Ok(()));
+        assert_eq!(f.to_entry().port, 22, "22 writes no Port line");
+    }
+
+    #[test]
+    fn typing_22_over_an_inherited_port_makes_it_explicit() {
+        let entry = HostEntry {
+            alias: "web1.prod".into(),
+            hostname: "10.0.0.5".into(),
+            ..Default::default()
+        };
+        let mut f = HostForm::from_entry(&entry, port_hint("2222"));
+        assert!(!f.to_entry().explicit_port, "an empty field writes no line");
+        f.port = "22".into();
+        assert!(f.to_entry().explicit_port);
+    }
+
+    #[test]
+    fn a_new_host_on_port_22_writes_no_port_line() {
+        let mut f = HostForm::new();
+        f.alias = "web".into();
+        f.hostname = "10.0.0.5".into();
+        assert!(!f.to_entry().explicit_port);
+        f.port = "2200".into();
+        assert!(f.to_entry().explicit_port);
+    }
+
+    #[test]
+    fn an_own_port_line_stays_a_line_at_22() {
+        let entry = HostEntry {
+            alias: "web".into(),
+            hostname: "10.0.0.5".into(),
+            port: 2200,
+            explicit_port: true,
+            ..Default::default()
+        };
+        let mut f = HostForm::from_entry(&entry, Default::default());
+        f.port = "22".into();
+        assert!(f.to_entry().explicit_port);
+        f.port.clear();
+        assert!(!f.to_entry().explicit_port, "clearing the field drops it");
+    }
+
+    #[test]
+    fn a_typed_port_still_gets_checked() {
+        let mut f = HostForm::new();
+        f.alias = "web".into();
+        f.hostname = "10.0.0.5".into();
+        f.port = "0".into();
+        assert_eq!(
+            f.validate(),
+            Err(crate::messages::HOST_PORT_ZERO.to_string())
+        );
+        f.port = "abc".into();
+        assert_eq!(
+            f.validate(),
+            Err(crate::messages::HOST_PORT_INVALID.to_string())
+        );
     }
 
     #[test]

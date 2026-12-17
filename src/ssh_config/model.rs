@@ -69,6 +69,9 @@ pub struct HostEntry {
     pub hostname: String,
     pub user: String,
     pub port: u16,
+    /// True when the host's own block has a `Port` line. A port of 22 is then
+    /// written out too, so it still beats a port a pattern sets.
+    pub explicit_port: bool,
     pub identity_file: String,
     pub proxy_jump: String,
     /// True when a `ProxyCommand` other than `none` is set. Such a host is
@@ -124,6 +127,7 @@ impl Default for HostEntry {
             hostname: String::new(),
             user: String::new(),
             port: 22,
+            explicit_port: false,
             identity_file: String::new(),
             proxy_jump: String::new(),
             has_proxy_command: false,
@@ -197,6 +201,15 @@ pub struct PatternEntry {
     pub directives: Vec<(String, String)>,
 }
 
+impl PatternEntry {
+    /// True when the block has a `Port` line.
+    pub fn sets_port(&self) -> bool {
+        self.directives
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("Port"))
+    }
+}
+
 /// Inherited field hints from matching patterns. Each field is `Some((value,
 /// source_pattern))` when a pattern provides that directive, `None` otherwise.
 #[derive(Debug, Clone, Default)]
@@ -204,6 +217,9 @@ pub struct InheritedHints {
     pub proxy_jump: Option<(String, String)>,
     pub user: Option<(String, String)>,
     pub identity_file: Option<(String, String)>,
+    /// Only set when the host's own block has no `Port`, since a port of 22
+    /// does not show whether the host set it.
+    pub port: Option<(String, String)>,
 }
 
 use super::pattern::apply_first_match_values;
@@ -248,6 +264,25 @@ impl InheritSource {
             }
         }
     }
+
+    /// The first `Port` value in this block, as written.
+    fn port(&self) -> Option<&str> {
+        let directives = match self {
+            InheritSource::Pattern(p) => &p.directives,
+            InheritSource::Match(m) => &m.directives,
+        };
+        directives
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("Port"))
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn label(&self) -> String {
+        match self {
+            InheritSource::Pattern(p) => p.pattern.clone(),
+            InheritSource::Match(m) => m.display_label(),
+        }
+    }
 }
 
 /// Everything the file says about one alias, in reading order.
@@ -261,6 +296,28 @@ pub struct AliasResolution {
     pub has_proxy_command: bool,
     /// True when a section that applies or may apply loads a PKCS#11 token.
     pub uses_pkcs11: bool,
+    /// The first `Port` value in the host's own blocks, as written.
+    pub own_port: Option<String>,
+}
+
+impl AliasResolution {
+    /// The first `Port` a pattern or Match block gives, with its source, when
+    /// the host's own blocks set none. None when that value is not a port.
+    fn inherited_port(&self) -> Option<(u16, &InheritSource)> {
+        if self.own_port.is_some() {
+            return None;
+        }
+        let (value, source) = self
+            .sources
+            .iter()
+            .find_map(|source| source.port().map(|port| (port, source)))?;
+        parse_port(value).map(|port| (port, source))
+    }
+}
+
+/// A `Port` value as a port number. None when it is not one.
+fn parse_port(value: &str) -> Option<u16> {
+    value.parse().ok().filter(|&port| port != 0)
 }
 
 /// URI scheme an `IdentityFile` uses to name a key on a PKCS#11 token.
@@ -482,6 +539,10 @@ impl<'a> SectionIndex<'a> {
                     seen_host = true;
                     hostname.offer(first_value(block, "HostName"));
                     user.offer(first_value(block, "User"));
+                    let port = first_value(block, "Port");
+                    if res.own_port.is_none() && !port.is_empty() {
+                        res.own_port = Some(port.to_string());
+                    }
                     res.uses_pkcs11 |= block
                         .directives
                         .iter()
@@ -601,7 +662,7 @@ pub(super) use super::repair::provider_group_display_name;
 
 impl SshConfigFile {
     /// Get all host entries as convenience views (including from Include files).
-    /// Pattern-inherited directives (ProxyJump, User, IdentityFile) are merged
+    /// Pattern-inherited directives (ProxyJump, User, IdentityFile, Port) are merged
     /// using SSH-faithful alias-only matching so indicators like ↗ reflect what
     /// SSH will actually apply when connecting via `ssh <alias>`.
     pub fn host_entries(&self) -> Vec<HostEntry> {
@@ -655,11 +716,21 @@ impl SshConfigFile {
     /// blocks that certainly apply. Patterns match the alias only, as ssh does.
     /// The first `ProxyCommand` in reading order decides `has_proxy_command`,
     /// the host's own block included, because ssh gives it no precedence.
+    /// `Port` follows the same rule as User: the host's own value wins.
     fn apply_pattern_inheritance(&self, entries: &mut [HostEntry]) {
         let index = self.section_index();
         for entry in entries.iter_mut() {
             let resolution = index.resolve(&entry.alias);
             entry.has_proxy_command = resolution.has_proxy_command;
+            // The first own Port of the alias wins in every block of that
+            // alias. A value that is not a port number leaves the entry as is.
+            let port = match &resolution.own_port {
+                Some(own) => parse_port(own),
+                None => resolution.inherited_port().map(|(port, _)| port),
+            };
+            if let Some(port) = port {
+                entry.port = port;
+            }
             for source in &resolution.sources {
                 let (_, pj, u, idf) = source.inherited_fields();
                 apply_first_match_values(
@@ -680,12 +751,20 @@ impl SshConfigFile {
         }
     }
 
-    /// First-match hints for ProxyJump, User and IdentityFile with the source
-    /// label the form shows: the pattern text or `Match <criteria>`. Returned
-    /// whether or not the host sets the field itself; the form decides.
+    /// First-match hints for ProxyJump, User, IdentityFile and Port with the
+    /// source label the form shows: the pattern text or `Match <criteria>`.
+    /// The first three come whether or not the host sets the field itself;
+    /// the form decides.
     pub fn inherited_hints(&self, alias: &str) -> InheritedHints {
-        let mut hints = InheritedHints::default();
-        for source in &self.resolve_alias(alias).sources {
+        let resolution = self.resolve_alias(alias);
+        let mut hints = InheritedHints {
+            // Left out when the value is not a port, as the host list shows 22.
+            port: resolution
+                .inherited_port()
+                .map(|(port, source)| (port.to_string(), source.label())),
+            ..InheritedHints::default()
+        };
+        for source in &resolution.sources {
             let (label, pj, u, idf) = source.inherited_fields();
             if hints.proxy_jump.is_none() && !pj.is_empty() {
                 hints.proxy_jump = Some((pj.to_string(), label.clone()));
@@ -1011,14 +1090,21 @@ impl SshConfigFile {
         if alias.is_empty() {
             return None;
         }
-        self.elements.iter_mut().find_map(|el| match el {
-            ConfigElement::HostBlock(b)
-                if b.host_pattern == alias || pattern_contains_token(&b.host_pattern, alias) =>
-            {
-                Some(b)
-            }
+        // An exact block anywhere wins over a shared line above it, because
+        // that is the block the edit form reads.
+        let exact = self
+            .elements
+            .iter()
+            .position(|el| matches!(el, ConfigElement::HostBlock(b) if b.host_pattern == alias));
+        let pos = exact.or_else(|| {
+            self.elements.iter().position(|el| {
+                matches!(el, ConfigElement::HostBlock(b) if pattern_contains_token(&b.host_pattern, alias))
+            })
+        })?;
+        match &mut self.elements[pos] {
+            ConfigElement::HostBlock(b) => Some(b),
             _ => None,
-        })
+        }
     }
 
     /// Check if a host block with exactly this host_pattern exists (top-level only).
@@ -1231,11 +1317,11 @@ impl SshConfigFile {
         // Merge known directives (update existing, add missing, remove empty)
         Self::upsert_directive(block, "HostName", &entry.hostname);
         Self::upsert_directive(block, "User", &entry.user);
-        if entry.port != 22 {
+        if entry.port != 22 || entry.explicit_port {
             Self::upsert_directive(block, "Port", &entry.port.to_string());
         } else {
-            // Port 22 is the SSH default: drop the explicit directive so
-            // the rendered block stays minimal. Route through
+            // Port 22 is the SSH default: without `explicit_port` the
+            // directive goes so the rendered block stays minimal. Route through
             // `upsert_directive` with an empty value so the first-only
             // semantics match every other key here; a separate `retain`
             // would diverge from the cumulative-directive invariant.
@@ -2364,7 +2450,7 @@ impl SshConfigFile {
                 is_non_directive: false,
             });
         }
-        if entry.port != 22 {
+        if entry.port != 22 || entry.explicit_port {
             directives.push(Directive {
                 key: "Port".to_string(),
                 value: entry.port.to_string(),

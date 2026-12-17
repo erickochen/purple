@@ -168,6 +168,25 @@ pub fn ssh_exited_with_code(alias: &str, code: i32) -> String {
     format!("SSH to {} exited with code {}.", alias, code)
 }
 
+/// Toast shown when the server closed an open session, for example on a reboot.
+pub fn ssh_session_closed_by_server(alias: &str) -> String {
+    format!("Connection to {} closed by the server.", alias)
+}
+
+/// Toast shown when the server stopped answering during an open session.
+pub fn ssh_session_server_silent(alias: &str) -> String {
+    format!(
+        "Connection to {} lost. The server stopped responding.",
+        alias
+    )
+}
+
+/// Toast shown when an open session closed without an exit status and ssh
+/// does not say why, as after `~.` or a dropped shared connection.
+pub fn ssh_session_closed(alias: &str) -> String {
+    format!("Connection to {} closed.", alias)
+}
+
 // ── Transfer ────────────────────────────────────────────────────────
 
 pub const TRANSFER_COMPLETE: &str = "Transfer complete.";

@@ -30,6 +30,9 @@ Covered features:
 - `16_marker_updates_in_place.conf`: `# purple:*` markers above regular
   directives, duplicate markers, a marker with its own indent and bare
   markers without a value
+- `17_inherited_port.conf`: a Port from a pattern and from a Match block, an
+  explicit `Port 22` under a pattern with another port, two blocks for one
+  alias and a pattern Port that is out of range
 
 ## Running the fuzzer
 

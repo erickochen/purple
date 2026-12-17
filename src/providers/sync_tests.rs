@@ -2524,6 +2524,33 @@ fn test_sync_legacy_host_on_the_default_port_adopts_the_configured_port() {
 }
 
 #[test]
+fn test_sync_keeps_an_own_port_22_line_when_the_ip_changes() {
+    let mut config = config_from(
+        "Host do-web\n  HostName 1.2.3.4\n  User root\n  Port 22\n  # purple:provider digitalocean:1\n\n\
+         Host *\n  Port 2222\n",
+    );
+    let remote = vec![ProviderHost::new(
+        "1".to_string(),
+        "web".to_string(),
+        "5.6.7.8".to_string(),
+        Vec::new(),
+    )];
+    sync_provider(
+        &mut config,
+        &MockProvider,
+        &remote,
+        &make_section(),
+        false,
+        false,
+        false,
+    );
+    let out = config.serialize();
+    assert!(out.contains("HostName 5.6.7.8"), "{out}");
+    assert!(out.contains("  Port 22\n"), "{out}");
+    assert_eq!(config.host_entries()[0].port, 22);
+}
+
+#[test]
 fn test_sync_legacy_host_with_a_hand_set_port_keeps_it() {
     let mut config = config_from(
         "Host do-web\n  HostName 1.2.3.4\n  User root\n  Port 2300\n  # purple:provider digitalocean:1\n",

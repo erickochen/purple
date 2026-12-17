@@ -461,8 +461,9 @@ pub(super) fn toggle_down_filter(app: &mut App) {
 }
 
 /// `P` — ping every host. Clears existing results first when present
-/// (toggle-clear), otherwise marks ProxyJump hosts as Checking and fans out
-/// pings to all directly-reachable hosts.
+/// (toggle-clear), otherwise fans out pings to all directly-reachable hosts.
+/// A ProxyJump host whose bastion is one of them waits as Checking for that
+/// answer. Any other ProxyJump host shows as proxied, like at startup.
 pub(super) fn ping_all_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
     if !app.ping.status_is_empty() {
         log::debug!(
@@ -480,22 +481,41 @@ pub(super) fn ping_all_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) 
         .filter(|h| !h.hostname.is_empty() && h.proxy_jump.is_empty() && !h.has_proxy_command)
         .map(|h| (h.alias.clone(), h.hostname.clone(), h.port))
         .collect();
-    // Mark ProxyJump hosts as Checking (their status will be inherited from
-    // the bastion once it responds). ProxyCommand hosts have no bastion to
-    // probe, so they show as proxied.
+    // A bastion that is missing, nameless or reached through a proxy itself
+    // is not pinged here, so the hosts behind it would never get an answer.
+    let pinged: std::collections::HashSet<&str> = hosts_to_ping
+        .iter()
+        .map(|(alias, _, _)| alias.as_str())
+        .collect();
+    let mut proxied = 0usize;
     for h in app.hosts_state.list() {
         if h.has_proxy_command {
             app.ping
                 .insert_status(h.alias.clone(), crate::app::PingStatus::Skipped);
         } else if !h.proxy_jump.is_empty() {
-            app.ping
-                .insert_status(h.alias.clone(), crate::app::PingStatus::Checking);
+            match crate::app::probe_target(h, app.hosts_state.list()) {
+                Some(target) if pinged.contains(h.proxy_jump.as_str()) => {
+                    app.ping.start_check(h.alias.clone(), target)
+                }
+                _ => {
+                    app.ping
+                        .insert_status(h.alias.clone(), crate::app::PingStatus::Skipped);
+                    proxied += 1;
+                }
+            }
         }
     }
+    if proxied > 0 {
+        log::debug!(
+            "[purple] P: {proxied} ProxyJump host(s) marked proxied, their bastion is not pinged directly"
+        );
+    }
     if !hosts_to_ping.is_empty() {
-        for (alias, _, _) in &hosts_to_ping {
-            app.ping
-                .insert_status(alias.clone(), crate::app::PingStatus::Checking);
+        for (alias, hostname, port) in &hosts_to_ping {
+            app.ping.start_check(
+                alias.clone(),
+                crate::app::ProbeTarget::new(hostname.as_str(), *port),
+            );
         }
         app.notify_info(crate::messages::PINGING_ALL);
         crate::ping::ping_all(&hosts_to_ping, events_tx.clone(), app.ping.generation());

@@ -2697,6 +2697,7 @@ fn test_form_from_entry_with_inherited_hints() {
         proxy_jump: Some(("bastion".to_string(), "web-*".to_string())),
         user: Some(("admin".to_string(), "*".to_string())),
         identity_file: None,
+        port: None,
     };
     let form = HostForm::from_entry(&entry, hints);
     // Form fields are empty (raw entry has no own values).
@@ -2722,12 +2723,14 @@ fn test_form_clone_carries_enriched_values() {
         hostname: "10.0.0.1".to_string(),
         proxy_jump: "bastion".to_string(), // enriched: includes inherited
         user: "team".to_string(),
+        port: 2222,
         ..Default::default()
     };
     let form = HostForm::from_entry(&entry, Default::default());
     // Values are in the form fields (editable, not dimmed).
     assert_eq!(form.proxy_jump, "bastion");
     assert_eq!(form.user, "team");
+    assert_eq!(form.port, "2222");
     // No inherited hints (clone is self-contained).
     assert!(form.inherited.proxy_jump.is_none());
     assert!(form.inherited.user.is_none());
@@ -6801,7 +6804,13 @@ fn propagate_ping_bastion_reachable() {
     ping_status.insert("web2".to_string(), PingStatus::Checking);
 
     let status = PingStatus::Reachable { rtt_ms: 15 };
-    propagate_ping_to_dependents(&hosts, &mut ping_status, "bastion", &status);
+    propagate_ping_to_dependents(
+        &hosts,
+        &mut ping_status,
+        "bastion",
+        &status,
+        &Default::default(),
+    );
 
     assert_eq!(
         ping_status.get("web1"),
@@ -6827,8 +6836,30 @@ fn propagate_ping_bastion_unreachable() {
         &mut ping_status,
         "bastion",
         &PingStatus::Unreachable,
+        &Default::default(),
     );
 
+    assert_eq!(ping_status.get("web1"), Some(&PingStatus::Unreachable));
+}
+
+#[test]
+fn propagate_ping_leaves_a_waiting_dependent_alone() {
+    let hosts = vec![
+        make_host_entry("bastion", "1.1.1.1", ""),
+        make_host_entry("inner", "10.0.0.1", "bastion"),
+        make_host_entry("web1", "10.0.0.2", "bastion"),
+    ];
+    let mut ping_status = HashMap::new();
+    ping_status.insert("inner".to_string(), PingStatus::Checking);
+    let waiting = std::collections::HashSet::from(["inner".to_string()]);
+    propagate_ping_to_dependents(
+        &hosts,
+        &mut ping_status,
+        "bastion",
+        &PingStatus::Unreachable,
+        &waiting,
+    );
+    assert_eq!(ping_status.get("inner"), Some(&PingStatus::Checking));
     assert_eq!(ping_status.get("web1"), Some(&PingStatus::Unreachable));
 }
 
@@ -6843,6 +6874,7 @@ fn propagate_ping_no_dependents() {
         &mut ping_status,
         "standalone",
         &PingStatus::Reachable { rtt_ms: 10 },
+        &Default::default(),
     );
 
     assert!(!ping_status.contains_key("standalone"));
@@ -9288,6 +9320,45 @@ fn rename_aliases_full_protocol_migrates_caches_history_and_resorts() {
         Some("top-new"),
         "rename_aliases must re-sort so the migrated host keeps its recency slot"
     );
+}
+
+/// The two lines OpenSSH prints when the server ends an open session.
+const SESSION_CLOSED_BY_SERVER: &str =
+    "Connection to 1.1.1.1 closed by remote host.\r\nConnection to 1.1.1.1 closed.\r\n";
+
+#[test]
+fn a_session_the_server_closed_puts_the_host_on_top_of_most_recent() {
+    let mut app = make_app(
+        "Host web1\n  HostName 1.1.1.1\n\
+         Host web2\n  HostName 2.2.2.2\n",
+    );
+    app.history.upsert_entry(crate::history::HistoryEntry {
+        alias: "web2".to_string(),
+        last_connected: 1_700_000_000,
+        count: 1,
+        timestamps: vec![1_700_000_000],
+    });
+    app.hosts_state.sort_mode = crate::app::SortMode::MostRecent;
+    assert!(app.record_session("web1", 255, SESSION_CLOSED_BY_SERVER));
+    // The connect flow reloads the hosts once ssh returns.
+    app.reload_hosts();
+    let alias_at_0 = match app.hosts_state.display_list.first() {
+        Some(crate::app::HostListItem::Host { index }) => {
+            app.hosts_state.list.get(*index).map(|h| h.alias.as_str())
+        }
+        _ => None,
+    };
+    assert_eq!(alias_at_0, Some("web1"));
+}
+
+#[test]
+fn a_failed_login_stays_out_of_the_history() {
+    let mut app = make_app("Host web1\n  HostName 1.1.1.1\n");
+    let denied = "ekochen@1.1.1.1: Permission denied (publickey).\r\n";
+    assert!(!app.record_session("web1", 255, denied));
+    assert!(app.history.entry("web1").is_none());
+    assert!(app.record_session("web1", 0, ""));
+    assert_eq!(app.history.entry("web1").map(|e| e.count), Some(1));
 }
 
 #[test]

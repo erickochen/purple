@@ -84,6 +84,7 @@ fn ping_host_inner(
     );
     let _ = tx.send(AppEvent::PingResult {
         alias: alias.to_string(),
+        target: crate::app::ProbeTarget::new(hostname, port),
         rtt_ms,
         generation,
     });
@@ -115,4 +116,32 @@ pub fn ping_all(hosts: &[(String, String, u16)], tx: mpsc::Sender<AppEvent>, gen
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Longer than the probe's own timeout, so a result always arrives first.
+    const RESULT_WAIT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn a_result_names_the_address_it_measured() {
+        let (tx, rx) = mpsc::channel();
+        // Loopback refuses a closed port at once.
+        ping_host("web1".into(), "127.0.0.1".into(), 59999, tx, 3);
+        match rx.recv_timeout(RESULT_WAIT).expect("ping result") {
+            AppEvent::PingResult {
+                alias,
+                target,
+                generation,
+                ..
+            } => {
+                assert_eq!(alias, "web1");
+                assert_eq!(target, crate::app::ProbeTarget::new("127.0.0.1", 59999));
+                assert_eq!(generation, 3);
+            }
+            _ => panic!("expected a ping result"),
+        }
+    }
 }

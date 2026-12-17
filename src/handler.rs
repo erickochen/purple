@@ -41,6 +41,7 @@ mod welcome;
 mod whats_new;
 
 pub use confirm::{ConfirmAction, route_confirm_key};
+pub(crate) use ping::drain_queued_ping_refresh;
 pub(crate) use provider::zone_data_for;
 pub use sync::spawn_provider_sync;
 

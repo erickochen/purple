@@ -1,3 +1,13 @@
+## 3.35.2 - 2026-12-17
+
+- feat: Health status updates the moment you save a host.
+- feat: Hosts show and ping the port their Host pattern sets.
+- feat: Your own Port 22 line stays on edit, clone and sync.
+- feat: A server you reboot moves to the top of most recent.
+- feat: A session the server ends shows a notice, not a failure.
+- feat: Ping all (P) finishes for hosts behind a jump host too.
+- How it works: see the Host Patterns page on the wiki.
+
 ## 3.35.1 - 2026-12-16
 
 - feat: Your SSH config keeps its line order on every update.

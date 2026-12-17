@@ -346,6 +346,9 @@ pub fn sync_provider(
                                     alias: new_alias.clone(),
                                     hostname: remote.ip.clone(),
                                     port,
+                                    // A new port of 22 drops the line; an
+                                    // unchanged one keeps the host's own line.
+                                    explicit_port: entry.explicit_port && port == entry.port,
                                     user: if user_changed {
                                         section.user.clone()
                                     } else {
