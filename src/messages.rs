@@ -383,6 +383,16 @@ pub mod update {
     pub const SUDO_WARNING: &str =
         "Running via sudo. Consider fixing directory permissions instead.";
 
+    /// What the update badge asks for, one phrase per install method.
+    pub const HINT_SELF_UPDATE: &str = "run purple update";
+    pub const HINT_HOMEBREW: &str = "run brew upgrade erickochen/purple/purple";
+    pub const HINT_CARGO: &str = "run cargo install purple-ssh";
+    pub const HINT_NIX: &str = "update with Nix";
+
+    pub const NIX_INSTALL: &str = "purple appears to be installed via Nix.\n  \
+         Update it with Nix: upgrade your profile, or update the flake input \
+         or channel that provides purple and rebuild.";
+
     /// Two-space-indented progress prefixes printed before each step.
     /// Trailing space is intentional so the success/fail glyph or
     /// `DONE` constant follows on the same line, matching the visual

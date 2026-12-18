@@ -165,7 +165,7 @@ purple is an open-source terminal SSH manager and SSH config editor written in R
 - Include file support (read-only, recursive up to depth 16, tilde + glob expansion)
 - Host key reset: detects changed host keys after server reinstalls and offers to remove the old key and reconnect
 - Auto-reload: detects external config changes every 4 seconds
-- Self-update mechanism (macOS and Linux curl installs). Homebrew and cargo users update via their package manager
+- Self-update mechanism (macOS and Linux curl installs). Homebrew, cargo and Nix installs are detected and update via their package manager
 - Startup version check against GitHub releases, cached for 1h. Turn it off with `update_check=false` in ~/.purple/preferences or `PURPLE_NO_UPDATE_CHECK=1`. `purple update` keeps working either way
 - Shell completions (bash, zsh, fish)
 - Jump (: key): universal fuzzy search bar. Find any host, tunnel, container, snippet or action across the entire SSH config in one keystroke. Searches alias, hostname, tags, provider, the SSH `User` and `IdentityFile` directives, `ProxyJump` chains and Vault SSH roles. Field prefixes scope to a single directive: `user:eric`, `host:db`, `proxy:bastion`, `vault:prod-admin`, `tag:web`. Match-source hint surfaces non-visible matches inline (e.g. a host that matched on User shows `via eric`). Recent picks persist across sessions in `~/.purple/recents.json` and lead the empty-state list. Comparable to Linear's Cmd+K or Raycast, but in the terminal
