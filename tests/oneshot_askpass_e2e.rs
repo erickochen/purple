@@ -294,6 +294,31 @@ fn a_passphrase_prompt_is_still_refused() {
 }
 
 #[test]
+fn a_pkcs11_pin_prompt_never_receives_the_password() {
+    // A wrong PIN costs the token an attempt, and a PIV token locks after
+    // three. The single-hop fixture would answer an ordinary prompt.
+    let f = setup_single_hop();
+    let out = Command::new(purple_bin())
+        .env_clear()
+        .env("PURPLE_ASKPASS_MODE", "1")
+        .env("PURPLE_HOST_ALIAS", "solo")
+        .env("PURPLE_CONFIG_PATH", &f.config_path)
+        .env("HOME", f.home.path())
+        .env("PURPLE_ASKPASS_SINGLE_ATTEMPT", "1")
+        .env("PURPLE_ASKPASS_ONESHOT_ALIAS", "solo")
+        .env("PURPLE_ASKPASS_ONESHOT", "hunter2")
+        .arg("Enter PIN for 'YubiKey PIV #12345678': ")
+        .output()
+        .expect("failed to spawn purple binary");
+    assert!(!out.status.success());
+    assert!(
+        out.stdout.is_empty(),
+        "got: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
 fn a_host_key_question_is_still_refused() {
     let f = setup();
     let out = run_askpass(

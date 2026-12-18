@@ -361,7 +361,7 @@ impl MatchBlockEntry {
 
 /// Push the global lines a file starts with, up to its first Host or Match
 /// line. ssh reads on past a nested Include, so its lines count too.
-fn push_leading_lines<'a>(elements: &'a [ConfigElement], body: &mut Vec<&'a str>) {
+pub(super) fn push_leading_lines<'a>(elements: &'a [ConfigElement], body: &mut Vec<&'a str>) {
     for e in elements {
         match e {
             ConfigElement::GlobalLine(line) if !SshConfigFile::is_match_line(line.trim()) => {

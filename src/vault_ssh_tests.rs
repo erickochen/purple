@@ -1825,3 +1825,606 @@ fn vault_sign_target_debug_marks_none_vault_addr() {
     );
     assert!(!dbg.contains("<redacted>"));
 }
+
+#[test]
+fn stale_purple_cert_is_a_missing_cert_of_another_alias_in_purple_dir() {
+    let env = crate::runtime::env::Env::for_test("/home/u");
+    let stale = |value: &str| is_stale_purple_cert(&env, "web", value);
+    assert!(stale("~/.purple/certs/old-web-cert.pub"));
+    assert!(stale("/home/u/.purple/certs/db-cert.pub"));
+    for kept in [
+        "",
+        "~/.purple/certs/web-cert.pub",
+        "/home/u/.purple/certs/web-cert.pub",
+        "~/.purple/certs/manual.pub",
+        "~/.purple/certs/%n-cert.pub",
+        "${HOME}/.purple/certs/web-cert.pub",
+        "$HOME/.purple/certs/old-web-cert.pub",
+        "/home/other/.purple/certs/old-web-cert.pub",
+        "~/.purple/certs/../../.ssh/old-web-cert.pub",
+        "~/.purple/certs/sub/old-web-cert.pub",
+        "~/.ssh/old-web-cert.pub",
+        "/etc/ssh/db-cert.pub",
+    ] {
+        assert!(!stale(kept), "{kept:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_purple_cert_leaves_a_valid_cert_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let env = crate::runtime::env::Env::for_test(home.path())
+        .with_var("PATH", stub_path_var())
+        .with_var(
+            "MOCK_SSHKEYGEN_STDOUT",
+            "        Valid: from 2026-01-01T00:00:00 to 2099-01-01T00:00:00\n",
+        );
+    let admin = env.paths().unwrap().cert_for("admin");
+    std::fs::create_dir_all(admin.parent().unwrap()).unwrap();
+    std::fs::write(&admin, "signed by hand").unwrap();
+    assert!(!is_stale_purple_cert(
+        &env,
+        "web",
+        "~/.purple/certs/admin-cert.pub"
+    ));
+}
+
+#[test]
+fn stale_purple_cert_includes_the_legacy_dir_after_a_move_to_xdg() {
+    let paths = crate::runtime::env::Paths::resolve("/home/u", |key| {
+        (key == "XDG_DATA_HOME").then(|| "/home/u/.local/share".to_string())
+    });
+    assert_eq!(
+        cert_path_for(Some(&paths), "web").unwrap(),
+        std::path::Path::new("/home/u/.local/share/purple/certs/web-cert.pub")
+    );
+    let env = crate::runtime::env::Env::for_test("/home/u").with_paths(paths);
+    assert!(is_stale_purple_cert(
+        &env,
+        "web",
+        "~/.purple/certs/web-cert.pub"
+    ));
+    assert!(!is_stale_purple_cert(
+        &env,
+        "web",
+        "/home/u/.local/share/purple/certs/web-cert.pub"
+    ));
+}
+
+#[test]
+fn signing_cert_path_uses_the_own_cert_only_for_a_stale_directive() {
+    let env = crate::runtime::env::Env::for_test("/home/u");
+    let own = std::path::PathBuf::from("/home/u/.purple/certs/web-cert.pub");
+    let path = |value: &str| signing_cert_path(&env, "web", value).unwrap();
+    assert_eq!(path(""), own);
+    assert_eq!(path("~/.purple/certs/old-web-cert.pub"), own);
+    assert_eq!(
+        path("/etc/ssh/custom-cert.pub"),
+        std::path::PathBuf::from("/etc/ssh/custom-cert.pub")
+    );
+    assert_eq!(
+        path("~/.purple/certs/manual.pub"),
+        std::path::PathBuf::from("/home/u/.purple/certs/manual.pub")
+    );
+}
+
+fn config_with(content: &str) -> crate::ssh_config::model::SshConfigFile {
+    crate::ssh_config::model::SshConfigFile {
+        elements: crate::ssh_config::model::SshConfigFile::parse_content(content),
+        path: tempfile::tempdir().unwrap().keep().join("config"),
+        crlf: false,
+        bom: false,
+    }
+}
+
+#[test]
+fn follow_cert_renames_rewrites_only_the_old_alias_purple_cert() {
+    let paths = crate::runtime::env::Paths::new("/home/u");
+    let content = "\
+Host new
+  HostName 1.2.3.4
+  CertificateFile ~/.purple/certs/old-cert.pub
+  User root
+
+Host mine
+  HostName 5.6.7.8
+  CertificateFile /etc/ssh/mine-cert.pub
+
+Host other
+  CertificateFile ~/.purple/certs/someone-cert.pub
+";
+    let mut config = config_with(content);
+    let renames = [
+        ("old".to_string(), "new".to_string()),
+        ("mine-old".to_string(), "mine".to_string()),
+        ("other-old".to_string(), "other".to_string()),
+    ];
+    assert_eq!(follow_cert_renames(Some(&paths), &mut config, &renames), 1);
+    assert_eq!(
+        config.serialize(),
+        content.replace(
+            "~/.purple/certs/old-cert.pub",
+            "/home/u/.purple/certs/new-cert.pub"
+        )
+    );
+}
+
+#[test]
+fn follow_cert_renames_leaves_a_shared_block_alone() {
+    let paths = crate::runtime::env::Paths::new("/home/u");
+    let content = "Host new new.example\n  CertificateFile ~/.purple/certs/old-cert.pub\n";
+    let mut config = config_with(content);
+    let renames = [("old".to_string(), "new".to_string())];
+    assert_eq!(follow_cert_renames(Some(&paths), &mut config, &renames), 0);
+    assert_eq!(config.serialize(), content);
+}
+
+#[test]
+fn move_cert_for_rename_moves_the_cert_to_the_new_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::runtime::env::Paths::new(dir.path());
+    std::fs::create_dir_all(paths.certs_dir()).unwrap();
+    std::fs::write(paths.cert_for("old"), "signed").unwrap();
+    move_cert_for_rename(Some(&paths), &config_with(""), "old", "new").unwrap();
+    assert!(!paths.cert_for("old").exists());
+    assert_eq!(
+        std::fs::read_to_string(paths.cert_for("new")).unwrap(),
+        "signed"
+    );
+}
+
+#[test]
+fn move_cert_for_rename_replaces_a_leftover_at_the_new_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::runtime::env::Paths::new(dir.path());
+    std::fs::create_dir_all(paths.certs_dir()).unwrap();
+    std::fs::write(paths.cert_for("old"), "this host").unwrap();
+    std::fs::write(paths.cert_for("new"), "leftover").unwrap();
+    move_cert_for_rename(Some(&paths), &config_with(""), "old", "new").unwrap();
+    assert!(!paths.cert_for("old").exists());
+    assert_eq!(
+        std::fs::read_to_string(paths.cert_for("new")).unwrap(),
+        "this host"
+    );
+}
+
+#[test]
+fn move_cert_for_rename_leaves_a_cert_a_host_still_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::runtime::env::Paths::new(dir.path());
+    std::fs::create_dir_all(paths.certs_dir()).unwrap();
+    std::fs::write(paths.cert_for("old"), "signed").unwrap();
+    let config = config_with(&format!(
+        "Host new new.example\n  CertificateFile {}\n",
+        paths.cert_for("old").display()
+    ));
+    move_cert_for_rename(Some(&paths), &config, "old", "new").unwrap();
+    assert!(paths.cert_for("old").exists());
+    assert!(!paths.cert_for("new").exists());
+}
+
+#[cfg(unix)]
+const RENAMED_VAULT_HOST: &str = "\
+Host web
+  HostName 1.2.3.4
+  IdentityFile ~/.ssh/id_ed25519
+  CertificateFile ~/.purple/certs/old-web-cert.pub
+  # purple:vault-ssh ssh/sign/web
+";
+
+/// Runs the pre-connect renewal for `web` in `RENAMED_VAULT_HOST` with the
+/// shared stubs, which report every cert as valid until 2099. Checks that
+/// the directive now names the host's own cert. Returns the outcome plus
+/// whether vault was asked to sign.
+/// Sandbox env under `dir` with a public key and the shared stubs: vault
+/// signs and drops a file at `dir/vault-called`, ssh-keygen reports every
+/// cert as valid until 2099.
+#[cfg(unix)]
+fn vault_stub_env(dir: &std::path::Path) -> crate::runtime::env::Env {
+    let home = dir.join("home");
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(
+        home.join(".ssh/id_ed25519.pub"),
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI test@test\n",
+    )
+    .unwrap();
+    crate::runtime::env::Env::for_test(&home)
+        .with_var("PATH", stub_path_var())
+        .with_var(
+            "MOCK_VAULT_STDOUT",
+            "ssh-ed25519-cert-v01@openssh.com AAAAFAKECERT mock",
+        )
+        .with_var(
+            "MOCK_VAULT_CAPTURE",
+            dir.join("vault-called").display().to_string(),
+        )
+        .with_var(
+            "MOCK_SSHKEYGEN_STDOUT",
+            "        Valid: from 2026-01-01T00:00:00 to 2099-01-01T00:00:00\n",
+        )
+}
+
+#[cfg(unix)]
+fn seed_valid_cert(env: &crate::runtime::env::Env, alias: &str) -> PathBuf {
+    let cert = env.paths().unwrap().cert_for(alias);
+    std::fs::create_dir_all(cert.parent().unwrap()).unwrap();
+    std::fs::write(&cert, "cert").unwrap();
+    cert
+}
+
+#[cfg(unix)]
+fn backups_next_to(config_path: &std::path::Path) -> usize {
+    std::fs::read_dir(config_path.parent().unwrap())
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .is_ok_and(|e| e.file_name().to_string_lossy().contains(".bak."))
+        })
+        .count()
+}
+
+#[cfg(unix)]
+fn ensure_renamed_vault_host(own_cert_exists: bool) -> (Option<(String, bool)>, bool) {
+    // Config writes are skipped while a parallel test holds demo mode on.
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let env = vault_stub_env(dir.path());
+    let vault_called = dir.path().join("vault-called");
+    let own = env.paths().unwrap().cert_for("web");
+    if own_cert_exists {
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "cert").unwrap();
+    }
+    let config_path = dir.path().join("ssh_config");
+    std::fs::write(&config_path, RENAMED_VAULT_HOST).unwrap();
+    let mut config = crate::ssh_config::model::SshConfigFile::parse(&config_path).unwrap();
+    let host = config.host_entries().remove(0);
+    let result = crate::runtime::helpers::ensure_vault_ssh_if_needed(
+        &env,
+        "web",
+        &host,
+        &crate::providers::config::ProviderConfig::parse(""),
+        &mut config,
+    );
+    let expected = RENAMED_VAULT_HOST.replace(
+        "~/.purple/certs/old-web-cert.pub",
+        &own.display().to_string(),
+    );
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), expected);
+    assert!(own.exists());
+    (result, vault_called.exists())
+}
+
+#[cfg(unix)]
+#[test]
+fn ensure_vault_ssh_points_a_stale_certificate_file_at_a_valid_own_cert() {
+    let (result, vault_called) = ensure_renamed_vault_host(true);
+    assert_eq!(result, None);
+    assert!(!vault_called, "a valid own cert needs no signing");
+}
+
+#[cfg(unix)]
+#[test]
+fn ensure_vault_ssh_signs_and_points_a_stale_certificate_file_at_the_new_cert() {
+    let (result, vault_called) = ensure_renamed_vault_host(false);
+    assert!(matches!(result, Some((_, false))), "{result:?}");
+    assert!(vault_called);
+}
+
+#[cfg(unix)]
+fn xdg_stub_env(dir: &std::path::Path) -> crate::runtime::env::Env {
+    let data = dir.join("data").display().to_string();
+    let xdg = crate::runtime::env::Paths::resolve(dir.join("home"), move |k| {
+        (k == "XDG_DATA_HOME").then(|| data.clone())
+    });
+    vault_stub_env(dir).with_paths(xdg)
+}
+
+#[cfg(unix)]
+#[test]
+fn ensure_vault_ssh_under_xdg_sets_certificate_file_once() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let env = xdg_stub_env(dir.path());
+    let own = seed_valid_cert(&env, "web");
+    assert!(own.starts_with(dir.path().join("data/purple/certs")));
+    let content = "Host web\n  HostName 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  # purple:vault-ssh ssh/sign/web\n";
+    let config_path = dir.path().join("ssh_config");
+    std::fs::write(&config_path, content).unwrap();
+    for _ in 0..3 {
+        let mut config = crate::ssh_config::model::SshConfigFile::parse(&config_path).unwrap();
+        let host = config.host_entries().remove(0);
+        crate::runtime::helpers::ensure_vault_ssh_if_needed(
+            &env,
+            "web",
+            &host,
+            &crate::providers::config::ProviderConfig::parse(""),
+            &mut config,
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(&config_path).unwrap(),
+        format!("{content}  CertificateFile {}\n", own.display())
+    );
+    assert_eq!(backups_next_to(&config_path), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn follow_cert_renames_under_xdg_rewrites_the_old_alias_cert() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = xdg_stub_env(dir.path());
+    let paths = env.paths().unwrap();
+    let content = format!(
+        "Host new\n  HostName 1.2.3.4\n  CertificateFile {}\n",
+        paths.cert_for("old").display()
+    );
+    let mut config = config_with(&content);
+    let renames = [("old".to_string(), "new".to_string())];
+    assert_eq!(follow_cert_renames(Some(paths), &mut config, &renames), 1);
+    assert_eq!(
+        config.serialize(),
+        content.replace(
+            &paths.cert_for("old").display().to_string(),
+            &paths.cert_for("new").display().to_string()
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn bulk_sign_done_after_an_external_edit_sets_lines_only_for_signed_hosts() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let env = vault_stub_env(dir.path());
+    let signed = seed_valid_cert(&env, "a");
+    let host = |alias: &str| {
+        format!(
+            "Host {alias}\n  HostName 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  # purple:vault-ssh ssh/sign/{alias}\n"
+        )
+    };
+    let config_path = dir.path().join("ssh_config");
+    std::fs::write(&config_path, format!("{}\n{}", host("a"), host("b"))).unwrap();
+    let config = crate::ssh_config::model::SshConfigFile::parse(&config_path).unwrap();
+    let mut app = crate::app::App::with_env(config, std::sync::Arc::new(env));
+    let edited = format!(
+        "{}\n{}\nHost added\n  HostName 5.6.7.8\n",
+        host("a"),
+        host("b")
+    );
+    std::fs::write(&config_path, &edited).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&config_path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+
+    let _ = crate::handler::event_loop::handle_vault_sign_all_done(
+        &mut app,
+        &["a".to_string()],
+        0,
+        1,
+        false,
+        None,
+        None,
+    );
+    let expected = edited.replace(
+        "# purple:vault-ssh ssh/sign/a\n",
+        &format!(
+            "# purple:vault-ssh ssh/sign/a\n  CertificateFile {}\n",
+            signed.display()
+        ),
+    );
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn bulk_sign_done_points_a_stale_line_at_a_valid_own_cert() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let env = vault_stub_env(dir.path());
+    let own = seed_valid_cert(&env, "web");
+    let config_path = dir.path().join("ssh_config");
+    std::fs::write(&config_path, RENAMED_VAULT_HOST).unwrap();
+    let config = crate::ssh_config::model::SshConfigFile::parse(&config_path).unwrap();
+    let mut app = crate::app::App::with_env(config, std::sync::Arc::new(env));
+
+    let _ = crate::handler::event_loop::handle_vault_sign_all_done(
+        &mut app,
+        &[],
+        0,
+        1,
+        false,
+        None,
+        None,
+    );
+    assert_eq!(
+        std::fs::read_to_string(&config_path).unwrap(),
+        RENAMED_VAULT_HOST.replace(
+            "~/.purple/certs/old-web-cert.pub",
+            &own.display().to_string()
+        )
+    );
+}
+
+/// Builds an app on a config with Vault SSH host `a` and a valid cert for
+/// it, then replaces the file on disk with `edited` and a newer mtime.
+#[cfg(unix)]
+fn app_after_external_edit(
+    dir: &std::path::Path,
+    edited: impl Fn(&std::path::Path) -> String,
+) -> (crate::app::App, std::path::PathBuf, String) {
+    let env = vault_stub_env(dir);
+    let own = seed_valid_cert(&env, "a");
+    let config_path = dir.join("ssh_config");
+    std::fs::write(
+        &config_path,
+        "Host a\n  HostName 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  # purple:vault-ssh ssh/sign/a\n",
+    )
+    .unwrap();
+    let config = crate::ssh_config::model::SshConfigFile::parse(&config_path).unwrap();
+    let app = crate::app::App::with_env(config, std::sync::Arc::new(env));
+    let edited = edited(&own);
+    std::fs::write(&config_path, &edited).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&config_path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    (app, config_path, edited)
+}
+
+#[cfg(unix)]
+#[test]
+fn bulk_sign_done_after_an_external_edit_with_the_line_reports_the_summary() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, config_path, edited) = app_after_external_edit(dir.path(), |own| {
+        format!(
+            "Host a\n  HostName 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  # purple:vault-ssh ssh/sign/a\n  CertificateFile {}\n",
+            own.display()
+        )
+    });
+
+    let _ = crate::handler::event_loop::handle_vault_sign_all_done(
+        &mut app,
+        &["a".to_string()],
+        0,
+        0,
+        false,
+        None,
+        None,
+    );
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), edited);
+    let status = app.status_center.status().unwrap();
+    assert_eq!(status.text, crate::format_vault_sign_summary(1, 0, 0, None));
+    assert!(!status.is_error());
+}
+
+#[cfg(unix)]
+#[test]
+fn bulk_sign_done_after_an_external_edit_without_the_host_warns() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, config_path, edited) = app_after_external_edit(dir.path(), |_| {
+        "Host other\n  HostName 5.6.7.8\n".to_string()
+    });
+
+    let _ = crate::handler::event_loop::handle_vault_sign_all_done(
+        &mut app,
+        &["a".to_string()],
+        0,
+        0,
+        false,
+        None,
+        None,
+    );
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), edited);
+    let status = app.status_center.status().unwrap();
+    assert_eq!(
+        status.text,
+        crate::messages::vault_external_edits_no_write(&crate::format_vault_sign_summary(
+            1, 0, 0, None
+        ))
+    );
+    assert!(status.is_error());
+}
+
+#[cfg(unix)]
+#[test]
+fn concurrent_renewals_keep_every_certificate_file() {
+    const HOSTS: usize = 8;
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let env = vault_stub_env(dir.path());
+    let aliases: Vec<String> = (0..HOSTS).map(|i| format!("h{i}")).collect();
+    let content: String = aliases
+        .iter()
+        .map(|a| {
+            seed_valid_cert(&env, a);
+            format!(
+                "Host {a}\n  HostName 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  # purple:vault-ssh ssh/sign/{a}\n\n"
+            )
+        })
+        .collect();
+    let config_path = dir.path().join("ssh_config");
+    std::fs::write(&config_path, content).unwrap();
+    std::thread::scope(|scope| {
+        for alias in &aliases {
+            let (env, config_path) = (&env, &config_path);
+            scope.spawn(move || {
+                let mut config =
+                    crate::ssh_config::model::SshConfigFile::parse(config_path).unwrap();
+                let host = config
+                    .host_entries()
+                    .into_iter()
+                    .find(|h| &h.alias == alias)
+                    .unwrap();
+                crate::runtime::helpers::ensure_vault_ssh_if_needed(
+                    env,
+                    alias,
+                    &host,
+                    &crate::providers::config::ProviderConfig::parse(""),
+                    &mut config,
+                );
+            });
+        }
+    });
+    let written = crate::ssh_config::model::SshConfigFile::parse(&config_path).unwrap();
+    for entry in written.host_entries() {
+        assert_eq!(
+            std::path::PathBuf::from(&entry.certificate_file),
+            env.paths().unwrap().cert_for(&entry.alias),
+            "{}",
+            entry.alias
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_sign_warns_instead_of_failing_on_a_stale_line_it_cannot_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = vault_stub_env(dir.path());
+    let included = dir.path().join("included");
+    let host = "Host web\n  HostName 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  CertificateFile ~/.purple/certs/old-cert.pub\n  # purple:vault-ssh ssh/sign/web\n";
+    std::fs::write(&included, host).unwrap();
+    let content = format!("Include {}\n", included.display());
+    let config_path = dir.path().join("ssh_config");
+    std::fs::write(&config_path, &content).unwrap();
+    let config = crate::ssh_config::model::SshConfigFile::parse(&config_path).unwrap();
+    let result =
+        crate::cli::handle_vault_sign_command(&env, config, Some("web".to_string()), false, None);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), content);
+    assert_eq!(std::fs::read_to_string(&included).unwrap(), host);
+    assert!(env.paths().unwrap().cert_for("web").exists());
+}
+
+#[test]
+fn move_cert_for_rename_without_an_old_cert_does_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::runtime::env::Paths::new(dir.path());
+    move_cert_for_rename(Some(&paths), &config_with(""), "old", "new").unwrap();
+    assert!(!paths.cert_for("new").exists());
+}

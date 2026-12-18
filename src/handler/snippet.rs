@@ -36,6 +36,9 @@ struct SnippetCtx<'a> {
     bw_session: Option<&'a str>,
     /// Proven security key PINs a snippet run may hand out.
     security_key: crate::security_key::SecurityKeyRun,
+    /// Whether the installed OpenSSH honors `SSH_ASKPASS_REQUIRE`, asked on
+    /// first use.
+    ssh_forces_askpass: &'a std::cell::OnceCell<bool>,
 }
 
 impl Nav for SnippetCtx<'_> {
@@ -199,6 +202,7 @@ fn ctx_from_app(app: &mut App) -> SnippetCtx<'_> {
         config_path: app.reload.config_path(),
         bw_session: app.bw_session.as_deref(),
         security_key,
+        ssh_forces_askpass: &app.ssh_forces_askpass,
     }
 }
 
@@ -463,6 +467,9 @@ fn start_snippet_output(
 
     let tunnel_aliases: std::collections::HashSet<String> =
         ctx.tunnels.active().keys().cloned().collect();
+    let skip_batch_aliases =
+        crate::askpass_env::BatchModeGate::new(ctx.hosts.ssh_config(), ctx.ssh_forces_askpass)
+            .skipping(target_aliases.iter().map(String::as_str));
 
     let run_id = SNIPPET_RUN_COUNTER.fetch_add(1, Ordering::Relaxed);
     debug!(
@@ -498,6 +505,7 @@ fn start_snippet_output(
         snippet.remote_command(),
         ctx.bw_session.map(str::to_string),
         tunnel_aliases,
+        skip_batch_aliases,
         cancel,
         events_tx.clone(),
         target_aliases.len() > 1,

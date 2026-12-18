@@ -1,3 +1,47 @@
+## 3.36.0 - 2026-12-18
+
+- feat: Choose whether purple checks GitHub for new versions.
+- feat: Set update_check=false or PURPLE_NO_UPDATE_CHECK to opt out.
+- change: The privacy policy lists every startup connection.
+- How it works: see the Privacy page on the wiki.
+
+## 3.35.2 - 2026-12-17
+
+- feat: Health status updates the moment you save a host.
+- feat: Hosts show and ping the port their Host pattern sets.
+- feat: Your own Port 22 line stays on edit, clone and sync.
+- feat: A server you reboot moves to the top of most recent.
+- feat: A session the server ends shows a notice, not a failure.
+- feat: Ping all (P) finishes for hosts behind a jump host too.
+- How it works: see the Host Patterns page on the wiki.
+
+## 3.35.1 - 2026-12-16
+
+- feat: Your SSH config keeps its line order on every update.
+- feat: Renamed hosts keep their Vault SSH cert and connect right away.
+- feat: Hosts renamed earlier find their own cert on the next connect or sign.
+- feat: Hosts with a provider Vault SSH role keep their cert on edit.
+- feat: Vault SSH certificates now work with XDG data folders.
+- feat: Vault SSH warnings only show when a host needs your action.
+- How it works: see the Vault SSH Certificates page on the wiki.
+
+## 3.35.0 - 2026-12-08
+
+- feat: Reach NetBox hosts on their management interface.
+- feat: Give all NetBox hosts one SSH port; ports set by hand stay.
+- feat: Edits always land on the host OpenSSH connects to.
+- How it works: see the Cloud Providers page on the wiki.
+- Thanks to @iliesh for adding this in #183
+
+## 3.34.3 - 2026-12-08
+
+- feat: PIV and smart card hosts work everywhere in the TUI.
+- feat: Browse files, run tunnels and list containers on those hosts.
+- change: purple never enters a token PIN, so no attempt goes to waste.
+- fix: File explorer errors show every line, with the last one in view.
+- How it works: see the Password Management page on the wiki.
+- Thanks to @glukozka-dev for reporting this in #196
+
 ## 3.34.2 - 2026-11-04
 
 - feat: Copy files with any name, on any OpenSSH version.

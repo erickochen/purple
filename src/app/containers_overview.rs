@@ -16,6 +16,8 @@ pub struct RefreshQueueItem {
     pub session_password: Option<String>,
     pub cached_runtime: Option<ContainerRuntime>,
     pub has_tunnel: bool,
+    /// Leave BatchMode out, see `askpass_env::BatchModeGate`.
+    pub skip_batch_mode: bool,
 }
 
 // Hand-written so a stray `{:?}`, here or on the batch that holds a queue of
@@ -28,6 +30,7 @@ impl std::fmt::Debug for RefreshQueueItem {
             .field("session_password", &self.session_password.is_some())
             .field("cached_runtime", &self.cached_runtime)
             .field("has_tunnel", &self.has_tunnel)
+            .field("skip_batch_mode", &self.skip_batch_mode)
             .finish()
     }
 }

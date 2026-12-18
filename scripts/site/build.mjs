@@ -6,7 +6,7 @@
 // script injects the version + build date, then embeds the three documents
 // into the worker template (site/worker.ts, which holds the server logic and
 // empty constants). The committed worker.ts is never deployed;
-// worker.generated.ts is. Run from CI (site.yml) before the Bunny deploy, or
+// worker.generated.ts is. Run from CI (site.yml) before the Cloudflare deploy, or
 // locally to preview.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

@@ -9,6 +9,14 @@ use super::model::{
 
 const MAX_INCLUDE_DEPTH: usize = 16;
 
+/// What OpenSSH skips between the `Host` keyword and its first pattern, on
+/// either side of an optional `=`. Between patterns only space and tab count.
+pub(super) const HOST_KEYWORD_SEPARATORS: [char; 3] = [' ', '\t', '\r'];
+
+/// What OpenSSH strips from the end of a config line. Any other whitespace,
+/// such as a vertical tab or a no-break space, stays part of the last pattern.
+const LINE_END_WHITESPACE: [char; 5] = [' ', '\t', '\r', '\n', '\x0c'];
+
 impl SshConfigFile {
     /// Parse an SSH config file from the given path. Convenience wrapper that
     /// captures the process environment once for `${VAR}` / `~` expansion.
@@ -217,8 +225,11 @@ impl SshConfigFile {
                 continue;
             }
 
-            // Check if this line starts a new Host block
-            if let Some(pattern) = Self::parse_host_line(trimmed) {
+            // Check if this line starts a new Host block. Both ends of the
+            // line follow OpenSSH's own trimming, see `parse_host_line`.
+            if let Some(pattern) =
+                Self::parse_host_line(line.trim_start_matches(HOST_KEYWORD_SEPARATORS))
+            {
                 // Flush the previous block if any
                 if let Some(block) = current_block.take() {
                     elements.push(ConfigElement::HostBlock(block));
@@ -487,27 +498,17 @@ impl SshConfigFile {
 
     /// Check if a line is a `Host <pattern>` line.
     /// Returns the pattern if it is.
-    /// Handles space, tab and `=` between keyword and value (SSH allows all three).
-    /// Matches OpenSSH behavior: skip whitespace, optional `=`, more whitespace.
-    /// Strips inline comments (`# ...` preceded by whitespace) from the pattern.
-    fn parse_host_line(trimmed: &str) -> Option<String> {
-        let bytes = trimmed.as_bytes();
-        // "host" is 4 ASCII bytes; byte 4 must be whitespace or '='
-        if bytes.len() > 4 && bytes[..4].eq_ignore_ascii_case(b"host") {
-            let sep = bytes[4];
-            if sep.is_ascii_whitespace() || sep == b'=' {
-                // Reject "hostname", "hostkey" etc: after "host" + separator,
-                // the keyword must end. If sep is alphanumeric, it's a different keyword.
-                // Skip whitespace, optional '=', and more whitespace after keyword.
-                let rest = trimmed[4..].trim_start();
-                let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
-                let pattern = strip_inline_comment(rest).to_string();
-                if !pattern.is_empty() {
-                    return Some(pattern);
-                }
-            }
-        }
-        None
+    /// Trims the pattern the way OpenSSH does: `split_host_keyword` at the
+    /// start, `LINE_END_WHITESPACE` at the end, so other whitespace stays in
+    /// the alias. Strips inline comments (`# ...` preceded by a space or tab).
+    pub(super) fn parse_host_line(line: &str) -> Option<String> {
+        let (_, rest) = split_host_keyword(line)?;
+        let rest = match inline_comment_start(rest) {
+            Some(start) => &rest[..start],
+            None => rest,
+        };
+        let pattern = rest.trim_end_matches(LINE_END_WHITESPACE);
+        (!pattern.is_empty()).then(|| pattern.to_string())
     }
 
     /// Check if a line is a `Match ...` line (block boundary).
@@ -611,6 +612,34 @@ pub fn detect_crlf_majority(content: &str) -> bool {
 /// Strip an inline comment (`# ...` preceded by whitespace) from a parsed value,
 /// respecting double-quoted strings.
 pub(crate) fn strip_inline_comment(value: &str) -> &str {
+    match inline_comment_start(value) {
+        Some(start) => value[..start].trim_end(),
+        None => value,
+    }
+}
+
+/// Split a `Host` line into its keyword with separator, and the rest. The
+/// keyword ends at a space, tab, CR or `=`, as in OpenSSH, so `Hostname` and a
+/// keyword glued to another character are not Host lines.
+pub(super) fn split_host_keyword(line: &str) -> Option<(&str, &str)> {
+    let bytes = line.as_bytes();
+    if bytes.len() <= 4 || !bytes[..4].eq_ignore_ascii_case(b"host") {
+        return None;
+    }
+    if !matches!(bytes[4], b' ' | b'\t' | b'\r' | b'=') {
+        return None;
+    }
+    let rest = line[4..].trim_start_matches(HOST_KEYWORD_SEPARATORS);
+    let rest = rest
+        .strip_prefix('=')
+        .unwrap_or(rest)
+        .trim_start_matches(HOST_KEYWORD_SEPARATORS);
+    Some((&line[..line.len() - rest.len()], rest))
+}
+
+/// Byte index of an inline comment: a `#` after a space or tab, outside
+/// double quotes.
+fn inline_comment_start(value: &str) -> Option<usize> {
     let bytes = value.as_bytes();
     let mut in_quote = false;
     for i in 0..bytes.len() {
@@ -621,10 +650,10 @@ pub(crate) fn strip_inline_comment(value: &str) -> &str {
             && i > 0
             && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t')
         {
-            return value[..i].trim_end();
+            return Some(i);
         }
     }
-    value
+    None
 }
 
 #[cfg(test)]
@@ -649,6 +678,86 @@ mod tests {
     fn test_empty_config() {
         let config = parse_str("");
         assert!(config.host_entries().is_empty());
+    }
+
+    // Host line ends, as `ssh -G` on OpenSSH 10.6p1 reads them.
+    #[test]
+    fn host_pattern_keeps_whitespace_openssh_keeps() {
+        for (line, pattern) in [
+            ("Host beta\u{A0}", "beta\u{A0}"),
+            ("Host beta\u{0B}", "beta\u{0B}"),
+            ("Host \u{A0}beta", "\u{A0}beta"),
+            ("Host beta\u{A0}# note", "beta\u{A0}# note"),
+        ] {
+            assert_eq!(
+                SshConfigFile::parse_host_line(line).as_deref(),
+                Some(pattern),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn host_pattern_drops_whitespace_openssh_drops() {
+        for line in [
+            "Host beta",
+            "Host beta \t",
+            "Host beta\u{0C}",
+            "Host beta\r",
+            "Host\tbeta",
+            "Host = beta",
+            "Host=beta",
+            "Host beta # note",
+            "Host beta\t# note",
+            "Host\rbeta",
+            "Host \r= \rbeta",
+        ] {
+            assert_eq!(
+                SshConfigFile::parse_host_line(line).as_deref(),
+                Some("beta"),
+                "{line:?}"
+            );
+        }
+        assert_eq!(SshConfigFile::parse_host_line("Host   "), None);
+        assert_eq!(SshConfigFile::parse_host_line("Hostname beta"), None);
+    }
+
+    // OpenSSH rejects these lines as a config error.
+    #[test]
+    fn keyword_glued_to_other_whitespace_is_not_a_host_line() {
+        for line in ["Host\u{0C}beta", "Host\u{0B}beta", "Host\u{A0}beta"] {
+            assert_eq!(SshConfigFile::parse_host_line(line), None, "{line:?}");
+        }
+    }
+
+    // Before the keyword OpenSSH skips space, tab and CR only; anything
+    // else is a "Bad configuration option".
+    #[test]
+    fn host_keyword_may_follow_space_tab_or_cr_only() {
+        for lead in [" ", "\t", "\r", " \t\r"] {
+            let config = parse_str(&format!("{lead}Host beta\n  HostName 10.1.1.9\n"));
+            let aliases: Vec<String> = config.host_entries().into_iter().map(|e| e.alias).collect();
+            assert_eq!(aliases, vec!["beta".to_string()], "{lead:?}");
+        }
+        for lead in ["\u{0C}", "\u{0B}", "\u{A0}"] {
+            let content = format!("{lead}Host beta\n  HostName 10.1.1.9\n");
+            let config = parse_str(&content);
+            assert!(config.host_entries().is_empty(), "{lead:?}");
+            assert_eq!(config.serialize(), content, "{lead:?}");
+        }
+    }
+
+    #[test]
+    fn host_line_with_a_trailing_no_break_space_is_its_own_host() {
+        let config =
+            parse_str("Host beta\u{A0}\n  HostName 10.6.6.1\n\nHost beta\n  HostName 10.6.6.2\n");
+        let entries = config.host_entries();
+        assert_eq!(entries[0].alias, "beta\u{A0}");
+        assert_eq!(entries[1].alias, "beta");
+        assert_eq!(
+            config.serialize(),
+            "Host beta\u{A0}\n  HostName 10.6.6.1\n\nHost beta\n  HostName 10.6.6.2\n"
+        );
     }
 
     #[test]

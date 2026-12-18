@@ -412,6 +412,7 @@ url=https://netbox.example.com
 token=xxx
 alias_prefix=nb
 filter=status=active&tag=ssh
+interface=mgmt0
 auto_sync=false
 ";
 

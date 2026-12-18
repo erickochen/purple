@@ -179,6 +179,84 @@ pub(crate) fn is_ssh_transport_failure(code: i32) -> bool {
     code == 255
 }
 
+/// True when ssh's stderr shows a session that was open before ssh exited
+/// without an exit status, as on a server reboot. ssh exits 255 then too,
+/// like a failed login.
+pub(crate) fn session_was_open(stderr: &str) -> bool {
+    session_end(stderr).is_some()
+}
+
+/// How an open session ended, ordered from least to most specific.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SessionEnd {
+    /// The connection closed without saying by whom: `~.` or a dropped
+    /// ControlMaster connection.
+    Ended,
+    /// The server stopped answering keepalives.
+    Silent,
+    /// The server closed the connection.
+    Closed,
+}
+
+/// The way an open session ended, read from the last lines of ssh's stderr.
+/// None when ssh never had a session, such as on a failed login. A line
+/// after them means ssh went on and failed, as when only a ProxyJump hop
+/// dropped during the handshake. With `LogLevel` below INFO ssh prints only
+/// the "closed by remote host" line, so the other two kinds go unseen.
+pub(crate) fn session_end(stderr: &str) -> Option<SessionEnd> {
+    let mut end = None;
+    for line in stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !is_closing_log_line(l))
+    {
+        let kind = if line.starts_with("Connection to ")
+            && line.ends_with(" closed by remote host.")
+        {
+            SessionEnd::Closed
+        } else if line.starts_with("Timeout, server ") && line.ends_with(" not responding.") {
+            SessionEnd::Silent
+        } else if (line.starts_with("Connection to ") || line.starts_with("Shared connection to "))
+            && line.ends_with(" closed.")
+        {
+            SessionEnd::Ended
+        } else {
+            break;
+        };
+        end = end.max(Some(kind));
+    }
+    end
+}
+
+/// A line ssh logs at `LogLevel` VERBOSE or DEBUG while it shuts down.
+fn is_closing_log_line(line: &str) -> bool {
+    [
+        "Transferred: ",
+        "Bytes per second: ",
+        "debug1: ",
+        "debug2: ",
+        "debug3: ",
+    ]
+    .iter()
+    .any(|prefix| line.starts_with(prefix))
+}
+
+/// The warning shown when an open session on `alias` ended.
+pub(crate) fn session_end_notice(alias: &str, end: SessionEnd) -> String {
+    match end {
+        SessionEnd::Closed => crate::messages::ssh_session_closed_by_server(alias),
+        SessionEnd::Silent => crate::messages::ssh_session_server_silent(alias),
+        SessionEnd::Ended => crate::messages::ssh_session_closed(alias),
+    }
+}
+
+/// True when an interactive ssh run reached the host, so it counts as a
+/// connection in the history.
+pub(crate) fn reached_host(code: i32, stderr: &str) -> bool {
+    !is_ssh_transport_failure(code) || session_was_open(stderr)
+}
+
 /// Intended log severity for an ssh exit code. The single source of truth for
 /// the started/ended/failed routing in `spawn_ssh_and_wait` and the MCP
 /// `run_command` tool, so the error-vs-debug decision is testable as data.
@@ -283,7 +361,15 @@ fn spawn_ssh_and_wait(
             info!("[external] SSH {} ended: {alias} (exit 0)", log_label);
         }
         SshExitClass::TransportFailure => {
-            error!("[external] SSH {} failed: {alias} (exit {code})", log_label);
+            if let Some(end) = session_end(&stderr_output) {
+                // The session was open, so this is no failure to act on.
+                info!(
+                    "[external] SSH {} ended: {alias} (exit {code}, {end:?})",
+                    log_label
+                );
+            } else {
+                error!("[external] SSH {} failed: {alias} (exit {code})", log_label);
+            }
             if !stderr_output.is_empty() {
                 let stderr = stderr_output.trim();
                 let lower = stderr.to_lowercase();
@@ -608,6 +694,135 @@ pub fn parse_host_key_error(stderr: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What OpenSSH 10.6 prints when the server side of an open session dies.
+    const CLOSED_BY_SERVER: &str = "Connection to 10.0.0.5 closed by remote host.\r\n\
+                                    Connection to 10.0.0.5 closed.\r\n";
+
+    #[test]
+    fn a_session_the_server_closed_was_open() {
+        assert!(session_was_open(CLOSED_BY_SERVER));
+        assert!(session_was_open(
+            "Connection to 10.0.0.5 closed by remote host.\n"
+        ));
+        assert!(session_was_open(
+            "Timeout, server 10.0.0.5 not responding.\r\n"
+        ));
+    }
+
+    #[test]
+    fn a_failed_login_was_never_open() {
+        for stderr in [
+            "ekochen@10.0.0.5: Permission denied (publickey).\r\n",
+            "ssh: connect to host 10.0.0.5 port 22: Connection refused\r\n",
+            "kex_exchange_identification: Connection closed by remote host\r\n",
+            "Connection closed by 10.0.0.5 port 22\r\n",
+            "ssh: Could not resolve hostname web: nodename nor servname provided\r\n",
+            "",
+        ] {
+            assert!(!session_was_open(stderr), "{stderr:?}");
+        }
+    }
+
+    #[test]
+    fn session_end_tells_a_closed_session_from_a_silent_server() {
+        assert_eq!(session_end(CLOSED_BY_SERVER), Some(SessionEnd::Closed));
+        assert_eq!(
+            session_end("Timeout, server 10.0.0.5 not responding.\r\n"),
+            Some(SessionEnd::Silent)
+        );
+        assert_eq!(
+            session_end("ssh: connect to host 10.0.0.5 port 22: Connection refused\r\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_dropped_shared_connection_and_a_tilde_dot_quit_were_open() {
+        // What OpenSSH 10.6 prints for a ControlMaster drop and for `~.`.
+        assert_eq!(
+            session_end("Shared connection to 10.0.0.5 closed.\r\n"),
+            Some(SessionEnd::Ended)
+        );
+        assert_eq!(
+            session_end("Connection to 10.0.0.5 closed.\r\n"),
+            Some(SessionEnd::Ended)
+        );
+    }
+
+    #[test]
+    fn a_closed_session_is_seen_through_verbose_and_debug_logging() {
+        // The tails OpenSSH 10.6 prints at LogLevel VERBOSE and DEBUG.
+        let verbose = "Connection to 10.0.0.5 closed by remote host.\r\n\
+                       Connection to 10.0.0.5 closed.\r\n\
+                       Transferred: sent 3772, received 3580 bytes, in 0.0 seconds\r\n\
+                       Bytes per second: sent 152176.5, received 144430.5\r\n";
+        let debug = "Connection to 10.0.0.5 closed by remote host.\r\n\
+                     Connection to 10.0.0.5 closed.\r\n\
+                     debug1: channel 0: free: client-session, nchannels 1\r\n\
+                     Transferred: sent 3772, received 3580 bytes, in 0.0 seconds\r\n\
+                     Bytes per second: sent 291521.8, received 276682.9\r\n\
+                     debug1: Exit status -1\r\n";
+        assert_eq!(session_end(verbose), Some(SessionEnd::Closed));
+        assert_eq!(session_end(debug), Some(SessionEnd::Closed));
+        let deeper = "Connection to 10.0.0.5 closed by remote host.\r\n\
+                      debug3: send packet: type 1\r\n\
+                      Connection to 10.0.0.5 closed.\r\n\
+                      debug2: channel 0: garbage collecting\r\n";
+        assert_eq!(session_end(deeper), Some(SessionEnd::Closed));
+        let failed = "Connection to jump closed by remote host.\r\n\
+                      kex_exchange_identification: Connection closed by remote host\r\n\
+                      debug1: Exit status 255\r\n";
+        assert_eq!(
+            session_end(failed),
+            None,
+            "a failure line still ends the scan"
+        );
+        assert_eq!(
+            session_end("debug1: Exit status -1\r\n"),
+            None,
+            "log lines alone are no session end"
+        );
+    }
+
+    #[test]
+    fn a_dropped_jump_hop_before_the_session_is_a_failure() {
+        for stderr in [
+            "Connection to jump closed by remote host.\r\n\
+             kex_exchange_identification: Connection closed by remote host\r\n",
+            "Timeout, server jump not responding.\r\n\
+             Connection closed by UNKNOWN port 65535\r\n",
+        ] {
+            assert_eq!(session_end(stderr), None, "{stderr:?}");
+        }
+    }
+
+    #[test]
+    fn session_end_notice_names_the_host() {
+        assert_eq!(
+            session_end_notice("web1", SessionEnd::Closed),
+            "Connection to web1 closed by the server."
+        );
+        assert_eq!(
+            session_end_notice("web1", SessionEnd::Silent),
+            "Connection to web1 lost. The server stopped responding."
+        );
+        assert_eq!(
+            session_end_notice("web1", SessionEnd::Ended),
+            "Connection to web1 closed."
+        );
+    }
+
+    #[test]
+    fn reached_host_counts_remote_codes_and_closed_sessions() {
+        assert!(reached_host(0, ""));
+        assert!(reached_host(3, ""));
+        assert!(reached_host(255, CLOSED_BY_SERVER));
+        assert!(!reached_host(
+            255,
+            "ekochen@10.0.0.5: Permission denied (publickey).\r\n"
+        ));
+    }
 
     #[test]
     fn transport_failure_is_only_code_255() {

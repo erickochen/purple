@@ -37,6 +37,9 @@ pub(super) struct TunnelCtx<'a> {
     /// `security_key_allowed` says the installed OpenSSH may receive them.
     security_key_pins: &'a crate::app::SecurityKeyPins,
     security_key_allowed: bool,
+    /// Whether the installed OpenSSH honors `SSH_ASKPASS_REQUIRE`, asked on
+    /// first use.
+    ssh_forces_askpass: &'a std::cell::OnceCell<bool>,
     paths: Option<&'a crate::runtime::env::Paths>,
     config_path: &'a std::path::Path,
     pub(super) effects: Effects,
@@ -142,6 +145,11 @@ impl TunnelCtx<'_> {
                 name.to_ascii_lowercase()
             });
         let rules = self.hosts.ssh_config().find_tunnel_directives(alias);
+        let skip_batch_mode = crate::askpass_env::BatchModeGate::new(
+            self.hosts.ssh_config(),
+            self.ssh_forces_askpass,
+        )
+        .skips(alias);
         let session_password = self.session_passwords.get(alias).map(String::as_str);
         let security_key = if self.security_key_allowed {
             self.security_key_pins
@@ -156,6 +164,7 @@ impl TunnelCtx<'_> {
             session_password,
             self.bw_session,
             &security_key,
+            skip_batch_mode,
         ) {
             Ok(child) => {
                 for rule in &rules {
@@ -276,6 +285,7 @@ pub(super) fn ctx_from_app(app: &mut App) -> TunnelCtx<'_> {
         session_passwords: &app.session_passwords,
         security_key_pins: &app.security_key_pins,
         security_key_allowed,
+        ssh_forces_askpass: &app.ssh_forces_askpass,
         paths: app.env.paths(),
         config_path: app.reload.config_path(),
         effects: Effects::default(),

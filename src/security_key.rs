@@ -248,13 +248,16 @@ pub(crate) fn flow_from_env(env: &Env) -> Option<PinFlow> {
 /// True when `ssh -V` names an OpenSSH that cannot pass a server prompt off
 /// as a PIN prompt. Unknown versions count as too old.
 pub fn ssh_version_allows_pins(version: &str) -> bool {
-    let Some(rest) = version.split("OpenSSH_").nth(1) else {
-        return false;
-    };
+    openssh_release(version).is_some_and(|release| release >= SAFE_PROMPT_OPENSSH)
+}
+
+/// `(major, minor)` of the OpenSSH that `ssh -V` names, if it names one.
+pub(crate) fn openssh_release(version: &str) -> Option<(u32, u32)> {
+    let rest = version.split("OpenSSH_").nth(1)?;
     let mut parts = rest.split(|c: char| !c.is_ascii_digit());
-    let major = parts.next().and_then(|p| p.parse::<u32>().ok());
-    let minor = parts.next().and_then(|p| p.parse::<u32>().ok());
-    matches!((major, minor), (Some(ma), Some(mi)) if (ma, mi) >= SAFE_PROMPT_OPENSSH)
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    Some((major, minor))
 }
 
 fn key_digest(key_path: &str) -> String {

@@ -271,8 +271,8 @@ pub fn first_launch_init(paths: &crate::runtime::env::Paths, config_path: &Path)
 }
 
 /// Check and renew Vault SSH certificate if the host has a vault role configured.
-/// Writes the cert file to ~/.purple/certs/ AND sets CertificateFile on the host
-/// block when it is empty, so `ssh` actually uses the freshly signed cert.
+/// Writes the cert file to purple's certs directory and points CertificateFile
+/// at it when the directive is empty or stale, so `ssh` uses that cert.
 pub fn ensure_vault_ssh_if_needed(
     env: &crate::runtime::env::Env,
     alias: &str,
@@ -294,10 +294,11 @@ pub fn ensure_vault_ssh_if_needed(
         }
     };
 
-    let check_path =
-        vault_ssh::resolve_cert_path(env.paths(), alias, &host.certificate_file).ok()?;
+    let check_path = vault_ssh::signing_cert_path(env, alias, &host.certificate_file).ok()?;
     let status = vault_ssh::check_cert_validity(env, &check_path);
     if !vault_ssh::needs_renewal(&status) {
+        // A valid cert can still sit behind an empty or stale directive.
+        point_certificate_file(env, alias, host, &check_path, config, false);
         return None;
     }
 
@@ -316,21 +317,7 @@ pub fn ensure_vault_ssh_if_needed(
         vault_addr.as_deref(),
     ) {
         Ok(cert_path) => {
-            if should_write_certificate_file(&host.certificate_file) {
-                let cert_str = cert_path.to_string_lossy().to_string();
-                let updated = config.set_host_certificate_file(alias, &cert_str);
-                if !updated {
-                    eprintln!(
-                        "{}",
-                        crate::messages::vault_cert_host_block_missing(alias, &cert_path)
-                    );
-                } else if let Err(e) = config.write() {
-                    eprintln!(
-                        "{}",
-                        crate::messages::vault_cert_config_write_failed(alias, &e)
-                    );
-                }
-            }
+            point_certificate_file(env, alias, host, &cert_path, config, true);
             Some((crate::messages::vault_signed_pre_connect(alias), false))
         }
         Err(e) => {
@@ -343,6 +330,94 @@ pub fn ensure_vault_ssh_if_needed(
                 crate::messages::vault_sign_failed_pre_connect(alias, &msg),
                 true,
             ))
+        }
+    }
+}
+
+/// Serializes the read, change and write of the SSH config across threads,
+/// so two renewals never write over each other's CertificateFile.
+static CERT_DIRECTIVE_WRITE: Mutex<()> = Mutex::new(());
+
+/// Point the host's CertificateFile at `cert_path` when
+/// `should_write_certificate_file` says so, in `config` and on disk. The
+/// change is applied to the file as it is on disk now, and nothing is
+/// written when the line did not change. `report` prints failures to
+/// stderr; without it they only reach the log, because worker threads
+/// call this while the TUI owns the screen.
+fn point_certificate_file(
+    env: &crate::runtime::env::Env,
+    alias: &str,
+    host: &ssh_config::model::HostEntry,
+    cert_path: &Path,
+    config: &mut ssh_config::model::SshConfigFile,
+    report: bool,
+) {
+    if !should_write_certificate_file(env, alias, &host.certificate_file) {
+        return;
+    }
+    let paths = env.paths();
+    let cert_str = cert_path.to_string_lossy();
+    // Some(refused) when the line was not changed: refused means the host
+    // block would not take it, otherwise the line was already right.
+    let unchanged = |config: &mut ssh_config::model::SshConfigFile| {
+        if !vault_ssh::set_purple_certificate_file(paths, config, alias, &cert_str) {
+            Some(true)
+        } else if !vault_ssh::certificate_file_points_at(paths, config, alias, cert_path) {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    let not_set = |refused: bool| {
+        if refused && report {
+            warn!("[config] CertificateFile not set on '{alias}': no single host block to write");
+            let msg = if host.certificate_file.trim().is_empty() {
+                crate::messages::vault_cert_host_block_missing(alias, cert_path)
+            } else {
+                crate::messages::vault_cert_directive_left(alias, cert_path)
+            };
+            eprintln!("{msg}");
+        } else {
+            debug!("[config] CertificateFile not set on '{alias}': refused={refused}");
+        }
+    };
+    if let Some(refused) = unchanged(config) {
+        not_set(refused);
+        return;
+    }
+    let _guard = CERT_DIRECTIVE_WRITE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let mut on_disk = match ssh_config::model::SshConfigFile::parse_with_env(&config.path, env) {
+        Ok(c) => c,
+        Err(e) => {
+            warn!(
+                "[config] CertificateFile for '{alias}' not saved: re-reading the config failed: {e}"
+            );
+            return;
+        }
+    };
+    if vault_ssh::certificate_file_points_at(paths, &on_disk, alias, cert_path) {
+        debug!("[purple] CertificateFile of '{alias}' already set on disk");
+        return;
+    }
+    if let Some(refused) = unchanged(&mut on_disk) {
+        not_set(refused);
+        return;
+    }
+    match on_disk.write() {
+        Ok(()) => debug!(
+            "[purple] CertificateFile set: alias={alias} path={cert_str} previous={:?}",
+            host.certificate_file
+        ),
+        Err(e) => {
+            warn!("[config] Failed to save CertificateFile for '{alias}': {e}");
+            if report {
+                eprintln!(
+                    "{}",
+                    crate::messages::vault_cert_config_write_failed(alias, &e)
+                );
+            }
         }
     }
 }
@@ -442,13 +517,16 @@ pub fn ensure_vault_cert_for_alias(
     result
 }
 
-/// Decide whether to write a `CertificateFile` directive after a successful
-/// Vault SSH signing. Only write when the host has no existing
-/// `CertificateFile`. A user-set custom path must never be silently
-/// overwritten with purple's default cert path. Whitespace-only values count
-/// as empty.
-pub fn should_write_certificate_file(existing: &str) -> bool {
-    existing.trim().is_empty()
+/// Decide whether purple points a host's `CertificateFile` at its own cert.
+/// True when the directive is empty (whitespace counts as empty) or names
+/// a stale purple cert (`vault_ssh::is_stale_purple_cert`). A path the user
+/// chose stays as is.
+pub fn should_write_certificate_file(
+    env: &crate::runtime::env::Env,
+    alias: &str,
+    existing: &str,
+) -> bool {
+    existing.trim().is_empty() || vault_ssh::is_stale_purple_cert(env, alias, existing)
 }
 
 /// Pre-flight check for Bitwarden vault. If the askpass source uses `bw:` and

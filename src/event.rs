@@ -12,6 +12,8 @@ pub enum AppEvent {
     Tick,
     PingResult {
         alias: String,
+        /// The address this result measured.
+        target: crate::app::ProbeTarget,
         rtt_ms: Option<u32>,
         generation: u64,
     },
@@ -131,7 +133,8 @@ pub enum AppEvent {
         total: usize,
     },
     VaultSignAllDone {
-        signed: u32,
+        /// Aliases signed in this run, in signing order.
+        signed_aliases: Vec<String>,
         failed: u32,
         skipped: u32,
         cancelled: bool,
@@ -320,6 +323,7 @@ mod tests {
         assert!(
             AppEvent::PingResult {
                 alias: "h".into(),
+                target: crate::app::ProbeTarget::new("10.0.0.1", 22),
                 rtt_ms: None,
                 generation: 0,
             }
@@ -407,7 +411,7 @@ mod tests {
         );
         assert!(
             AppEvent::VaultSignAllDone {
-                signed: 0,
+                signed_aliases: Vec::new(),
                 failed: 0,
                 skipped: 0,
                 cancelled: false,
@@ -451,6 +455,7 @@ mod tests {
             .tx
             .send(AppEvent::PingResult {
                 alias: "h".into(),
+                target: crate::app::ProbeTarget::new("10.0.0.1", 22),
                 rtt_ms: Some(12),
                 generation: 1,
             })

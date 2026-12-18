@@ -1396,6 +1396,7 @@ fn scp_ctx<'a>(
         trust_new_host_key,
         security_key: &crate::security_key::NO_SECURITY_KEY,
         env,
+        skip_batch_mode: false,
     }
 }
 
@@ -1421,6 +1422,23 @@ fn scp_without_auth_sets_batch_mode_and_strict_checking() {
     let ctx = scp_ctx(&env, None, None, false);
     let args = scp_args_of(&build_scp_command(&ctx, &["--".to_string()]));
     assert!(scp_has_opt(&args, "BatchMode=yes"), "got: {args:?}");
+    assert!(
+        scp_has_opt(&args, "StrictHostKeyChecking=yes"),
+        "got: {args:?}"
+    );
+}
+
+#[test]
+fn scp_for_a_pkcs11_host_omits_batch_mode() {
+    // BatchMode makes ssh skip the token's keys, so the transfer could
+    // never authenticate on a host with IdentitiesOnly.
+    let env = crate::runtime::env::Env::for_test("/home/u");
+    let ctx = crate::ssh_context::SshContext {
+        skip_batch_mode: true,
+        ..scp_ctx(&env, None, None, false)
+    };
+    let args = scp_args_of(&build_scp_command(&ctx, &["--".to_string()]));
+    assert!(!scp_has_opt(&args, "BatchMode=yes"), "got: {args:?}");
     assert!(
         scp_has_opt(&args, "StrictHostKeyChecking=yes"),
         "got: {args:?}"

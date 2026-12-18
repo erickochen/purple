@@ -29,7 +29,7 @@ jobs:
 
   deploy:
     runs-on: ubuntu-latest
-    name: Deploy to Bunny Edge Scripting
+    name: Deploy to Cloudflare Workers
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     concurrency:
@@ -54,8 +54,9 @@ jobs:
           PURPLE_RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: node scripts/site/build.mjs
 
-      - uses: BunnyWay/actions/deploy-script@main
+      # site/wrangler.toml names the worker and its custom domains.
+      - uses: cloudflare/wrangler-action@v4
         with:
-          script_id: ${{ vars.BUNNY_SCRIPT_ID }}
-          deploy_key: ${{ secrets.BUNNY_DEPLOY_KEY }}
-          file: site/worker.generated.ts
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site

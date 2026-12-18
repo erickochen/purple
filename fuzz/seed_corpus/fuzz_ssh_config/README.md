@@ -22,6 +22,17 @@ Covered features:
 - `13_match_criteria.conf`: Match criteria with negation, comma lists, a
   quoted exec, the `=` and glued `host=` forms, an inline comment and a tab
   indent
+- `14_provider_port_marker.conf`: `# purple:provider_port` next to a matching
+  Port, a Port set by hand, values that are not a port and a tab indent
+- `15_host_line_whitespace.conf`: Host lines holding a carriage return, a
+  vertical tab or a no-break space, each next to a host with the plain name,
+  plus a tab-separated multi-alias line
+- `16_marker_updates_in_place.conf`: `# purple:*` markers above regular
+  directives, duplicate markers, a marker with its own indent and bare
+  markers without a value
+- `17_inherited_port.conf`: a Port from a pattern and from a Match block, an
+  explicit `Port 22` under a pattern with another port, two blocks for one
+  alias and a pattern Port that is out of range
 
 ## Running the fuzzer
 

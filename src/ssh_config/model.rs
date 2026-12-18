@@ -69,6 +69,9 @@ pub struct HostEntry {
     pub hostname: String,
     pub user: String,
     pub port: u16,
+    /// True when the host's own block has a `Port` line. A port of 22 is then
+    /// written out too, so it still beats a port a pattern sets.
+    pub explicit_port: bool,
     pub identity_file: String,
     pub proxy_jump: String,
     /// True when a `ProxyCommand` other than `none` is set. Such a host is
@@ -112,6 +115,9 @@ pub struct HostEntry {
     /// Last-synced provider identity file from purple:provider_key comment.
     /// Same override-detection role as provider_user for IdentityFile.
     pub provider_key: Option<String>,
+    /// Last-synced provider SSH port from purple:provider_port comment.
+    /// Same override-detection role as provider_user for Port.
+    pub provider_port: Option<u16>,
 }
 
 impl Default for HostEntry {
@@ -121,6 +127,7 @@ impl Default for HostEntry {
             hostname: String::new(),
             user: String::new(),
             port: 22,
+            explicit_port: false,
             identity_file: String::new(),
             proxy_jump: String::new(),
             has_proxy_command: false,
@@ -139,6 +146,7 @@ impl Default for HostEntry {
             stale: None,
             provider_user: None,
             provider_key: None,
+            provider_port: None,
         }
     }
 }
@@ -193,6 +201,15 @@ pub struct PatternEntry {
     pub directives: Vec<(String, String)>,
 }
 
+impl PatternEntry {
+    /// True when the block has a `Port` line.
+    pub fn sets_port(&self) -> bool {
+        self.directives
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("Port"))
+    }
+}
+
 /// Inherited field hints from matching patterns. Each field is `Some((value,
 /// source_pattern))` when a pattern provides that directive, `None` otherwise.
 #[derive(Debug, Clone, Default)]
@@ -200,19 +217,22 @@ pub struct InheritedHints {
     pub proxy_jump: Option<(String, String)>,
     pub user: Option<(String, String)>,
     pub identity_file: Option<(String, String)>,
+    /// Only set when the host's own block has no `Port`, since a port of 22
+    /// does not show whether the host set it.
+    pub port: Option<(String, String)>,
 }
 
 use super::pattern::apply_first_match_values;
 /// Returns true if the host pattern contains wildcards, character classes,
-/// negation or whitespace-separated multi-patterns (*, ?, [], !, space/tab).
+/// negation or space- or tab-separated multi-patterns (*, ?, [], !, space/tab).
 /// These are SSH match patterns, not concrete hosts.
 // Pattern-matching lives in `ssh_config::pattern`. These re-exports preserve
 // the old `ssh_config::model::*` import paths used across the codebase and in
 // the model_tests file mounted below.
 #[allow(unused_imports)]
 pub use super::pattern::{
-    host_pattern_matches, is_host_pattern, pattern_list_matches, proxy_jump_contains_self,
-    ssh_pattern_match,
+    host_pattern_matches, host_pattern_tokens, is_host_pattern, pattern_list_matches,
+    proxy_jump_contains_self, ssh_pattern_match,
 };
 
 #[allow(unused_imports)]
@@ -244,6 +264,25 @@ impl InheritSource {
             }
         }
     }
+
+    /// The first `Port` value in this block, as written.
+    fn port(&self) -> Option<&str> {
+        let directives = match self {
+            InheritSource::Pattern(p) => &p.directives,
+            InheritSource::Match(m) => &m.directives,
+        };
+        directives
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("Port"))
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn label(&self) -> String {
+        match self {
+            InheritSource::Pattern(p) => p.pattern.clone(),
+            InheritSource::Match(m) => m.display_label(),
+        }
+    }
 }
 
 /// Everything the file says about one alias, in reading order.
@@ -255,6 +294,45 @@ pub struct AliasResolution {
     pub match_blocks: Vec<MatchBlockMatch>,
     /// True when the first `ProxyCommand` ssh reads for this alias is not `none`.
     pub has_proxy_command: bool,
+    /// True when a section that applies or may apply loads a PKCS#11 token.
+    pub uses_pkcs11: bool,
+    /// The first `Port` value in the host's own blocks, as written.
+    pub own_port: Option<String>,
+}
+
+impl AliasResolution {
+    /// The first `Port` a pattern or Match block gives, with its source, when
+    /// the host's own blocks set none. None when that value is not a port.
+    fn inherited_port(&self) -> Option<(u16, &InheritSource)> {
+        if self.own_port.is_some() {
+            return None;
+        }
+        let (value, source) = self
+            .sources
+            .iter()
+            .find_map(|source| source.port().map(|port| (port, source)))?;
+        parse_port(value).map(|port| (port, source))
+    }
+}
+
+/// A `Port` value as a port number. None when it is not one.
+fn parse_port(value: &str) -> Option<u16> {
+    value.parse().ok().filter(|&port| port != 0)
+}
+
+/// URI scheme an `IdentityFile` uses to name a key on a PKCS#11 token.
+const PKCS11_URI_SCHEME: &str = "pkcs11:";
+
+/// True when one directive makes ssh load a PKCS#11 token: a
+/// `PKCS11Provider` (or its `SmartcardDevice` alias) other than `none`, or
+/// an `IdentityFile` with a `pkcs11:` URI.
+fn loads_pkcs11(key: &str, value: &str) -> bool {
+    let value = value.trim();
+    if key.eq_ignore_ascii_case("PKCS11Provider") || key.eq_ignore_ascii_case("SmartcardDevice") {
+        !value.is_empty() && !value.eq_ignore_ascii_case("none")
+    } else {
+        key.eq_ignore_ascii_case("IdentityFile") && value.starts_with(PKCS11_URI_SCHEME)
+    }
 }
 
 /// A value ssh resolves top to bottom: the first setter wins. Once an
@@ -310,6 +388,9 @@ pub struct SectionIndex<'a> {
     shared: Vec<IndexedSection<'a>>,
     /// Concrete host blocks by alias, each list in reading order.
     concrete: std::collections::HashMap<&'a str, Vec<IndexedSection<'a>>>,
+    /// True when a line above the first section loads a PKCS#11 token.
+    /// Those lines apply to every host.
+    leading_pkcs11: bool,
 }
 
 /// First value of `key` in a block, empty when it is not set.
@@ -331,8 +412,9 @@ fn block_proxy_command(block: &HostBlock) -> Option<bool> {
 }
 
 /// The alias a concrete `Host` line names, quotes removed as OpenSSH does.
+/// Only spaces and tabs are trimmed; other whitespace is part of the alias.
 fn unquoted_alias(host_pattern: &str) -> &str {
-    let t = host_pattern.trim();
+    let t = host_pattern.trim_matches([' ', '\t']);
     if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
         &t[1..t.len() - 1]
     } else {
@@ -342,9 +424,15 @@ fn unquoted_alias(host_pattern: &str) -> &str {
 
 impl<'a> SectionIndex<'a> {
     fn build(elements: &'a [ConfigElement]) -> Self {
+        let mut leading = Vec::new();
+        super::match_block::push_leading_lines(elements, &mut leading);
         let mut index = SectionIndex {
             shared: Vec::new(),
             concrete: std::collections::HashMap::new(),
+            leading_pkcs11: leading
+                .iter()
+                .filter_map(|line| SshConfigFile::parse_directive(line.trim()))
+                .any(|(key, value)| loads_pkcs11(&key, &value)),
         };
         let mut order = 0;
         walk_sections(elements, None, &mut order, &mut |s| match s {
@@ -411,9 +499,19 @@ impl<'a> SectionIndex<'a> {
         self.walk_alias(alias, false).1
     }
 
+    /// Whether ssh may load a PKCS#11 token for `alias`. A Match block that
+    /// may apply counts and the order of a `PKCS11Provider none` is not
+    /// weighed, so an unsure answer is yes.
+    pub fn uses_pkcs11(&self, alias: &str) -> bool {
+        self.walk_alias(alias, false).0.uses_pkcs11
+    }
+
     fn walk_alias(&self, alias: &str, keep: bool) -> (AliasResolution, Vec<(usize, BlockStatus)>) {
         let own: &[IndexedSection<'a>] = self.concrete.get(alias).map_or(&[], Vec::as_slice);
-        let mut res = AliasResolution::default();
+        let mut res = AliasResolution {
+            uses_pkcs11: self.leading_pkcs11,
+            ..AliasResolution::default()
+        };
         let mut statuses = Vec::new();
         let mut hostname = Tracked::default();
         let mut user = Tracked::default();
@@ -441,6 +539,14 @@ impl<'a> SectionIndex<'a> {
                     seen_host = true;
                     hostname.offer(first_value(block, "HostName"));
                     user.offer(first_value(block, "User"));
+                    let port = first_value(block, "Port");
+                    if res.own_port.is_none() && !port.is_empty() {
+                        res.own_port = Some(port.to_string());
+                    }
+                    res.uses_pkcs11 |= block
+                        .directives
+                        .iter()
+                        .any(|d| !d.is_non_directive && loads_pkcs11(&d.key, &d.value));
                     true
                 }
                 IndexedKind::Pattern(p) => {
@@ -449,6 +555,7 @@ impl<'a> SectionIndex<'a> {
                     }
                     hostname.offer(&p.hostname);
                     user.offer(&p.user);
+                    res.uses_pkcs11 |= p.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
                     if keep {
                         res.sources.push(InheritSource::Pattern(p.clone()));
                     }
@@ -499,6 +606,7 @@ impl<'a> SectionIndex<'a> {
                         }
                         BlockStatus::Skipped => continue,
                     }
+                    res.uses_pkcs11 |= entry.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
                     statuses.push((entry.order, status));
                     if !keep {
                         continue;
@@ -554,7 +662,7 @@ pub(super) use super::repair::provider_group_display_name;
 
 impl SshConfigFile {
     /// Get all host entries as convenience views (including from Include files).
-    /// Pattern-inherited directives (ProxyJump, User, IdentityFile) are merged
+    /// Pattern-inherited directives (ProxyJump, User, IdentityFile, Port) are merged
     /// using SSH-faithful alias-only matching so indicators like ↗ reflect what
     /// SSH will actually apply when connecting via `ssh <alias>`.
     pub fn host_entries(&self) -> Vec<HostEntry> {
@@ -608,11 +716,21 @@ impl SshConfigFile {
     /// blocks that certainly apply. Patterns match the alias only, as ssh does.
     /// The first `ProxyCommand` in reading order decides `has_proxy_command`,
     /// the host's own block included, because ssh gives it no precedence.
+    /// `Port` follows the same rule as User: the host's own value wins.
     fn apply_pattern_inheritance(&self, entries: &mut [HostEntry]) {
         let index = self.section_index();
         for entry in entries.iter_mut() {
             let resolution = index.resolve(&entry.alias);
             entry.has_proxy_command = resolution.has_proxy_command;
+            // The first own Port of the alias wins in every block of that
+            // alias. A value that is not a port number leaves the entry as is.
+            let port = match &resolution.own_port {
+                Some(own) => parse_port(own),
+                None => resolution.inherited_port().map(|(port, _)| port),
+            };
+            if let Some(port) = port {
+                entry.port = port;
+            }
             for source in &resolution.sources {
                 let (_, pj, u, idf) = source.inherited_fields();
                 apply_first_match_values(
@@ -633,12 +751,20 @@ impl SshConfigFile {
         }
     }
 
-    /// First-match hints for ProxyJump, User and IdentityFile with the source
-    /// label the form shows: the pattern text or `Match <criteria>`. Returned
-    /// whether or not the host sets the field itself; the form decides.
+    /// First-match hints for ProxyJump, User, IdentityFile and Port with the
+    /// source label the form shows: the pattern text or `Match <criteria>`.
+    /// The first three come whether or not the host sets the field itself;
+    /// the form decides.
     pub fn inherited_hints(&self, alias: &str) -> InheritedHints {
-        let mut hints = InheritedHints::default();
-        for source in &self.resolve_alias(alias).sources {
+        let resolution = self.resolve_alias(alias);
+        let mut hints = InheritedHints {
+            // Left out when the value is not a port, as the host list shows 22.
+            port: resolution
+                .inherited_port()
+                .map(|(port, source)| (port.to_string(), source.label())),
+            ..InheritedHints::default()
+        };
+        for source in &resolution.sources {
             let (label, pj, u, idf) = source.inherited_fields();
             if hints.proxy_jump.is_none() && !pj.is_empty() {
                 hints.proxy_jump = Some((pj.to_string(), label.clone()));
@@ -696,6 +822,12 @@ impl SshConfigFile {
     /// Match blocks that apply or may apply to `alias`, in reading order.
     pub fn matching_match_blocks(&self, alias: &str) -> Vec<MatchBlockMatch> {
         self.resolve_alias(alias).match_blocks
+    }
+
+    /// Whether ssh may load a PKCS#11 token for `alias`. See
+    /// `SectionIndex::uses_pkcs11`, which answers many aliases from one index.
+    pub fn uses_pkcs11(&self, alias: &str) -> bool {
+        self.section_index().uses_pkcs11(alias)
     }
 
     fn collect_pattern_entries(elements: &[ConfigElement], entries: &mut Vec<PatternEntry>) {
@@ -919,9 +1051,7 @@ impl SshConfigFile {
                     if b.host_pattern == alias {
                         return Some(Vec::new());
                     }
-                    let tokens: Vec<String> = b
-                        .host_pattern
-                        .split_whitespace()
+                    let tokens: Vec<String> = host_pattern_tokens(&b.host_pattern)
                         .map(String::from)
                         .collect();
                     if tokens.iter().any(|t| t == alias) {
@@ -936,7 +1066,7 @@ impl SshConfigFile {
     }
 
     /// Find a mutable top-level `HostBlock` whose `host_pattern` contains
-    /// `alias` as one of its whitespace-separated tokens.
+    /// `alias` as one of its patterns (see `host_pattern_tokens`).
     ///
     /// Mirrors the matching used by read-path helpers like `has_host` and
     /// `find_tunnel_directives`, so that any host visible in the TUI is also
@@ -952,7 +1082,7 @@ impl SshConfigFile {
     /// A block matches when either (a) its full `host_pattern` equals
     /// `alias` (used by the pattern browser for blocks like `web-* db-*`
     /// or `web-01 web-01.prod` whose full pattern is the caller's key) or
-    /// (b) `alias` appears as one of the whitespace-separated tokens (used
+    /// (b) `alias` appears as one of the space- or tab-separated tokens (used
     /// by the host list for multi-alias blocks). The full-pattern match is
     /// tried first so callers that pass a pattern string do not
     /// accidentally trigger the token-strip path.
@@ -960,14 +1090,21 @@ impl SshConfigFile {
         if alias.is_empty() {
             return None;
         }
-        self.elements.iter_mut().find_map(|el| match el {
-            ConfigElement::HostBlock(b)
-                if b.host_pattern == alias || pattern_contains_token(&b.host_pattern, alias) =>
-            {
-                Some(b)
-            }
+        // An exact block anywhere wins over a shared line above it, because
+        // that is the block the edit form reads.
+        let exact = self
+            .elements
+            .iter()
+            .position(|el| matches!(el, ConfigElement::HostBlock(b) if b.host_pattern == alias));
+        let pos = exact.or_else(|| {
+            self.elements.iter().position(|el| {
+                matches!(el, ConfigElement::HostBlock(b) if pattern_contains_token(&b.host_pattern, alias))
+            })
+        })?;
+        match &mut self.elements[pos] {
+            ConfigElement::HostBlock(b) => Some(b),
             _ => None,
-        })
+        }
     }
 
     /// Check if a host block with exactly this host_pattern exists (top-level only).
@@ -981,7 +1118,7 @@ impl SshConfigFile {
     }
 
     /// Check if a host alias is from an included file (read-only).
-    /// Handles multi-pattern Host lines by splitting on whitespace.
+    /// Handles multi-pattern Host lines by splitting on spaces and tabs.
     pub fn is_included_host(&self, alias: &str) -> bool {
         // Not in top-level elements → must be in an Include
         for e in &self.elements {
@@ -1162,9 +1299,7 @@ impl SshConfigFile {
             let new_pattern: String = if is_full_pattern_match {
                 safe_alias.to_string()
             } else {
-                block
-                    .host_pattern
-                    .split_whitespace()
+                host_pattern_tokens(&block.host_pattern)
                     .map(|t| {
                         if t == old_alias {
                             safe_alias.as_ref()
@@ -1182,11 +1317,11 @@ impl SshConfigFile {
         // Merge known directives (update existing, add missing, remove empty)
         Self::upsert_directive(block, "HostName", &entry.hostname);
         Self::upsert_directive(block, "User", &entry.user);
-        if entry.port != 22 {
+        if entry.port != 22 || entry.explicit_port {
             Self::upsert_directive(block, "Port", &entry.port.to_string());
         } else {
-            // Port 22 is the SSH default: drop the explicit directive so
-            // the rendered block stays minimal. Route through
+            // Port 22 is the SSH default: without `explicit_port` the
+            // directive goes so the rendered block stays minimal. Route through
             // `upsert_directive` with an empty value so the first-only
             // semantics match every other key here; a separate `retain`
             // would diverge from the cumulative-directive invariant.
@@ -1496,7 +1631,7 @@ impl SshConfigFile {
 
     /// Add a forwarding directive to a host block.
     /// Inserts at `content_end()` (before trailing blanks), using detected indentation.
-    /// Uses split_whitespace matching for multi-pattern Host lines.
+    /// Finds the block that lists `alias` as one of its Host patterns.
     pub fn add_forward(&mut self, alias: &str, directive_key: &str, value: &str) {
         for element in &mut self.elements {
             if let ConfigElement::HostBlock(block) = element
@@ -1520,7 +1655,7 @@ impl SshConfigFile {
 
     /// Remove a specific forwarding directive from a host block.
     /// Matches key (case-insensitive) and value (whitespace-normalized).
-    /// Uses split_whitespace matching for multi-pattern Host lines.
+    /// Finds the block that lists `alias` as one of its Host patterns.
     /// Returns true if a directive was actually removed.
     pub fn remove_forward(&mut self, alias: &str, directive_key: &str, value: &str) -> bool {
         for element in &mut self.elements {
@@ -1542,7 +1677,7 @@ impl SshConfigFile {
     }
 
     /// Check if a host block has a specific forwarding directive.
-    /// Uses whitespace-normalized value comparison and split_whitespace host matching.
+    /// Compares values whitespace-normalized; finds the block by Host pattern.
     pub fn has_forward(&self, alias: &str, directive_key: &str, value: &str) -> bool {
         for element in &self.elements {
             if let ConfigElement::HostBlock(block) = element
@@ -1559,8 +1694,7 @@ impl SshConfigFile {
     }
 
     /// Find tunnel directives for a host alias, searching all elements including
-    /// Include files. Uses split_whitespace matching like has_host() for multi-pattern
-    /// Host lines.
+    /// Include files. Matches Host patterns like has_host() does.
     pub fn find_tunnel_directives(&self, alias: &str) -> Vec<crate::tunnel::TunnelRule> {
         Self::find_tunnel_directives_in(&self.elements, alias)
     }
@@ -1694,6 +1828,23 @@ impl SshConfigFile {
         true
     }
 
+    /// Record the last-synced provider SSH port on a host block by alias.
+    /// Same safety invariants as `set_host_provider_user`.
+    #[must_use = "check the return value to detect silently-skipped mutations (renamed, deleted or shared-block hosts)"]
+    pub fn set_host_provider_port(&mut self, alias: &str, port: u16) -> bool {
+        if alias.is_empty() || is_host_pattern(alias) {
+            return false;
+        }
+        let Some(block) = self.find_host_block_mut(alias) else {
+            return false;
+        };
+        if is_host_pattern(&block.host_pattern) {
+            return false;
+        }
+        block.set_provider_port(port);
+        true
+    }
+
     /// Set askpass source on a host block by alias.
     ///
     /// Askpass is an authentication credential source; applying it to a
@@ -1760,7 +1911,7 @@ impl SshConfigFile {
     pub fn set_host_vault_addr(&mut self, alias: &str, url: &str) -> bool {
         // Same guard as `set_host_certificate_file`: refuse empty aliases
         // and any SSH pattern shape. `is_host_pattern` already covers
-        // wildcards, negation and whitespace-separated multi-host forms.
+        // wildcards, negation and space- or tab-separated multi-host forms.
         if alias.is_empty() || is_host_pattern(alias) {
             return false;
         }
@@ -1800,9 +1951,30 @@ impl SshConfigFile {
     /// surfaced to the user instead of pretending the cert was wired up.
     #[must_use = "check the return value to detect silently-skipped mutations (renamed or deleted hosts)"]
     pub fn set_host_certificate_file(&mut self, alias: &str, path: &str) -> bool {
+        self.set_host_certificate_file_with(alias, path, &is_purple_managed_cert_value)
+    }
+
+    /// `set_host_certificate_file` with `is_purple` deciding which values
+    /// are purple's cert paths, so a resolved certs directory such as an
+    /// XDG data dir counts too.
+    #[must_use = "check the return value to detect silently-skipped mutations (renamed or deleted hosts)"]
+    pub fn set_host_certificate_file_with(
+        &mut self,
+        alias: &str,
+        path: &str,
+        is_purple: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        let is_purple = |value: &str| {
+            let trimmed = value.trim();
+            let unquoted = trimmed
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(trimmed);
+            is_purple(unquoted)
+        };
         // Defense in depth: refuse to mutate a host block when the requested
         // alias is empty or matches any SSH pattern shape (`*`, `?`, `[`,
-        // leading `!`, or whitespace-separated multi-host form like
+        // leading `!`, or space- or tab-separated multi-host form like
         // `Host web-* db-*`). Writing `CertificateFile` onto a pattern
         // block is almost never what a user intends and would affect every
         // host that resolves through that pattern. Reusing `is_host_pattern`
@@ -1826,7 +1998,7 @@ impl SshConfigFile {
         let purple_pos = block.directives.iter().position(|d| {
             !d.is_non_directive
                 && d.key.eq_ignore_ascii_case("CertificateFile")
-                && is_purple_managed_cert_value(&d.value)
+                && is_purple(&d.value)
         });
 
         if path.is_empty() {
@@ -1858,7 +2030,7 @@ impl SshConfigFile {
                 let rendered = HostBlock::render_value(&sanitized);
                 d.raw_line = format!("{}{}{}{}{}", indent, d.key, sep, rendered, comment_suffix);
             }
-        } else if is_purple_managed_cert_value(sanitized.as_ref()) {
+        } else if is_purple(sanitized.as_ref()) {
             // Defensive gate: only insert a NEW CertificateFile line when
             // the caller's path is itself purple-managed. The rollback flow
             // in `app/hosts.rs` may pass `old_entry.certificate_file` which
@@ -2014,7 +2186,7 @@ impl SshConfigFile {
         //     entire block (plus duplicates). Used by the pattern browser,
         //     where `alias` is a full pattern string like `web-* db-*` or
         //     `web-01 web-01.prod`.
-        //   - Token match: alias appears as one of the whitespace-separated
+        //   - Token match: alias appears as one of the space- or tab-separated
         //     tokens. Strips just that token from a multi-alias block and
         //     removes single-alias blocks outright. Used by the host list.
         // Full-pattern is checked first so pattern-browser deletes never
@@ -2098,7 +2270,7 @@ impl SshConfigFile {
         // when no token-only sibling exists.
         for el in &mut self.elements {
             if let ConfigElement::HostBlock(block) = el {
-                let tokens: Vec<&str> = block.host_pattern.split_whitespace().collect();
+                let tokens: Vec<&str> = host_pattern_tokens(&block.host_pattern).collect();
                 if tokens.len() > 1 && tokens.contains(&alias) {
                     let new_pattern = tokens
                         .iter()
@@ -2113,7 +2285,7 @@ impl SshConfigFile {
         }
         self.elements.retain(|e| match e {
             ConfigElement::HostBlock(block) => {
-                let mut tokens = block.host_pattern.split_whitespace();
+                let mut tokens = host_pattern_tokens(&block.host_pattern);
                 !matches!(
                     (tokens.next(), tokens.next()),
                     (Some(first), None) if first == alias
@@ -2165,7 +2337,7 @@ impl SshConfigFile {
                 _ => false,
             })?;
             if let ConfigElement::HostBlock(b) = &self.elements[token_pos]
-                && b.host_pattern.split_whitespace().count() > 1
+                && host_pattern_tokens(&b.host_pattern).count() > 1
             {
                 return None;
             }
@@ -2278,7 +2450,7 @@ impl SshConfigFile {
                 is_non_directive: false,
             });
         }
-        if entry.port != 22 {
+        if entry.port != 22 || entry.explicit_port {
             directives.push(Directive {
                 key: "Port".to_string(),
                 value: entry.port.to_string(),
@@ -2311,13 +2483,13 @@ impl SshConfigFile {
     }
 }
 
-/// Check whether `host_pattern` contains `alias` as one of its
-/// whitespace-separated tokens, with quote-stripping. OpenSSH accepts
+/// Check whether `host_pattern` contains `alias` as one of its patterns
+/// (see `host_pattern_tokens`), with quote-stripping. OpenSSH accepts
 /// `Host "alpha"` as `Host alpha`; without quote-stripping the stored pattern
 /// `"alpha"` (with literal quote characters) would never match the typed
 /// alias `alpha`, leaving the block unreachable to the mutation API.
 pub(super) fn pattern_contains_token(host_pattern: &str, alias: &str) -> bool {
-    host_pattern.split_whitespace().any(|t| {
+    host_pattern_tokens(host_pattern).any(|t| {
         let unquoted = if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
             &t[1..t.len() - 1]
         } else {
@@ -2328,8 +2500,8 @@ pub(super) fn pattern_contains_token(host_pattern: &str, alias: &str) -> bool {
 }
 
 /// Rebuild a `Host` line with a new pattern, preserving the original line's
-/// keyword form (`Host` vs `HOST`, with or without `=`), separator (space vs
-/// tab) and trailing inline comment. Used by delete-token and rename paths
+/// indent, keyword form (`Host` vs `HOST`, with or without `=`), separator
+/// (space vs tab) and trailing inline comment. Used by delete-token and rename paths
 /// so that an unrelated edit on a multi-alias block never silently drops the
 /// inline comment or tab style the user typed.
 ///
@@ -2364,32 +2536,18 @@ pub(super) fn rebuild_host_line(original: &str, new_pattern: &str) -> String {
         }
     };
 
-    // Split body into keyword + separator + (existing pattern, which we drop).
-    // Accept tab or space and optional `=`, matching parse_host_line.
-    let bytes = body.as_bytes();
-    if bytes.len() < 5 || !bytes[..4].eq_ignore_ascii_case(b"host") {
-        return format!("Host {}", new_pattern);
+    // Keep the indent, the keyword casing (`Host` vs `HOST`) and the
+    // separator span the parser skipped, so `Host\tweb-01` stays
+    // tab-separated and `Host=foo` stays equals-separated. The existing
+    // pattern is dropped.
+    let keyword_start = body.trim_start_matches(super::parser::HOST_KEYWORD_SEPARATORS);
+    let indent = &body[..body.len() - keyword_start.len()];
+    match super::parser::split_host_keyword(keyword_start) {
+        Some((keyword_and_separator, _)) => {
+            format!("{indent}{keyword_and_separator}{new_pattern}{suffix}")
+        }
+        None => format!("Host {}", new_pattern),
     }
-    let sep = bytes[4];
-    if !sep.is_ascii_whitespace() && sep != b'=' {
-        return format!("Host {}", new_pattern);
-    }
-
-    // Preserve the original keyword casing (`Host` vs `HOST` vs `host`).
-    let keyword = &body[..4];
-
-    // Capture the original separator span between keyword and pattern so a
-    // tab-separated `Host\tweb-01` stays tab-separated and `Host=foo` stays
-    // equals-separated.
-    let after_keyword = &body[4..];
-    let pattern_start = after_keyword
-        .char_indices()
-        .find(|(_, c)| !c.is_whitespace() && *c != '=')
-        .map(|(i, _)| i)
-        .unwrap_or(after_keyword.len());
-    let separator = &after_keyword[..pattern_start];
-
-    format!("{}{}{}{}", keyword, separator, new_pattern, suffix)
 }
 
 #[cfg(test)]

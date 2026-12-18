@@ -385,6 +385,9 @@ pub(super) fn submit_form(app: &mut App) {
         }
     }
     app.close_host_form_after_save(&target_alias);
+    // The main loop checks the saved host when it has no current result,
+    // such as a new host or one whose address changed.
+    app.ping.queue_refresh(target_alias.clone());
     // Form save may have introduced a new host (Add) or renamed an
     // existing one (Edit). Queue exactly the saved alias for the
     // initial container-cache fetch. Drained next tick by the main

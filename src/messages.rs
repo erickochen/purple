@@ -168,6 +168,25 @@ pub fn ssh_exited_with_code(alias: &str, code: i32) -> String {
     format!("SSH to {} exited with code {}.", alias, code)
 }
 
+/// Toast shown when the server closed an open session, for example on a reboot.
+pub fn ssh_session_closed_by_server(alias: &str) -> String {
+    format!("Connection to {} closed by the server.", alias)
+}
+
+/// Toast shown when the server stopped answering during an open session.
+pub fn ssh_session_server_silent(alias: &str) -> String {
+    format!(
+        "Connection to {} lost. The server stopped responding.",
+        alias
+    )
+}
+
+/// Toast shown when an open session closed without an exit status and ssh
+/// does not say why, as after `~.` or a dropped shared connection.
+pub fn ssh_session_closed(alias: &str) -> String {
+    format!("Connection to {} closed.", alias)
+}
+
 // ── Transfer ────────────────────────────────────────────────────────
 
 pub const TRANSFER_COMPLETE: &str = "Transfer complete.";
@@ -598,6 +617,11 @@ pub mod askpass {
     /// Toast once the PIN went out with the operation that asked for it.
     pub const PIN_TOUCH_KEY: &str = "Touch your security key when it blinks.";
 
+    /// Shown on the terminal when ssh asks for a PKCS#11 token PIN, which
+    /// purple never answers.
+    pub const PKCS11_PIN_REFUSED: &str =
+        "purple does not answer a PKCS#11 token PIN. Add the token to ssh-agent with ssh-add -s.";
+
     /// Shown in the TUI and on the terminal when the typed PIN is too short
     /// to ever be right.
     pub fn pin_too_short() -> String {
@@ -784,6 +808,8 @@ pub mod hints {
     pub const PROVIDER_REGIONS_AZURE: &str = "comma-separated subscription IDs";
     pub const PROVIDER_REGIONS_OVH: &str = "Space to select endpoint (default: EU)";
     pub const PROVIDER_FILTER_NETBOX: &str = "status=active&tag=ssh (NetBox query params)";
+    pub const PROVIDER_INTERFACE_NETBOX: &str = "e.g. mgmt0 (empty = primary IP)";
+    pub const PROVIDER_SSH_PORT_NETBOX: &str = "1-65535 (empty = 22 for new hosts)";
 
     /// The Session Manager mode as the form shows it. Each reads as the
     /// outcome rather than the setting name, the way the other toggles do.

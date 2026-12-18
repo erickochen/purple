@@ -336,7 +336,9 @@ pub fn handle_sync(
             log::warn!("[config] cli sync: skipping ssh config write due to hard failures");
             eprintln!("{}", crate::messages::cli::SYNC_SKIP_WRITE);
         } else {
-            log::debug!("[config] cli sync: writing ssh config");
+            let certs_followed =
+                crate::vault_ssh::follow_cert_renames(env.paths(), &mut config, &all_renames);
+            log::debug!("[config] cli sync: writing ssh config (certs_followed={certs_followed})");
             config.write()?;
             log::info!("[purple] cli sync: ssh config written");
             // Migrate per-host state keyed by alias for every host the
@@ -348,7 +350,7 @@ pub fn handle_sync(
                     "[purple] cli sync: migrating per-host state for {} rename(s)",
                     all_renames.len()
                 );
-                crate::app::migrate_renames_persistent_state(env.paths(), &all_renames);
+                crate::app::migrate_renames_persistent_state(env.paths(), &config, &all_renames);
             }
         }
     }
@@ -387,6 +389,8 @@ fn apply_stored_provider_defaults(
     project: &mut Option<String>,
     compartment: &mut Option<String>,
     filter: &mut Option<String>,
+    interface: &mut Option<String>,
+    ssh_port: &mut Option<String>,
 ) {
     // URL fallback only applies to providers that use the url field
     if kind.is_some_and(ProviderKind::requires_url) && url.is_none() && !existing.url.is_empty() {
@@ -439,6 +443,15 @@ fn apply_stored_provider_defaults(
     if kind == Some(ProviderKind::NetBox) && filter.is_none() && !existing.filter.is_empty() {
         *filter = Some(existing.filter.clone());
     }
+    if kind == Some(ProviderKind::NetBox) && interface.is_none() && !existing.interface.is_empty() {
+        *interface = Some(existing.interface.clone());
+    }
+    if kind == Some(ProviderKind::NetBox)
+        && ssh_port.is_none()
+        && let Some(port) = existing.ssh_port
+    {
+        *ssh_port = Some(port.to_string());
+    }
 }
 
 /// The `--ssm` value as a mode. An unknown value is refused rather than
@@ -455,6 +468,53 @@ fn resolve_ssm_mode(raw: Option<&str>) -> providers::aws_ssm::SsmMode {
         Some(mode) => *mode,
         None => {
             eprintln!("{}", crate::messages::cli::ssm_mode_invalid(raw));
+            std::process::exit(1);
+        }
+    }
+}
+
+/// The NetBox-only flags `--filter`, `--interface` and `--ssh-port`: kept
+/// for NetBox with the interface name trimmed, warned about and dropped for
+/// every other provider.
+fn netbox_only_flags(
+    kind: Option<ProviderKind>,
+    filter: Option<String>,
+    interface: Option<String>,
+    ssh_port: Option<String>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    if kind == Some(ProviderKind::NetBox) {
+        let interface = interface.map(|name| name.trim().to_string());
+        return (filter, interface, ssh_port);
+    }
+    for (given, warning) in [
+        (filter.is_some(), crate::messages::cli::WARN_FILTER_NOT_USED),
+        (
+            interface.is_some(),
+            crate::messages::cli::WARN_INTERFACE_NOT_USED,
+        ),
+        (
+            ssh_port.is_some(),
+            crate::messages::cli::WARN_SSH_PORT_NOT_USED,
+        ),
+    ] {
+        if given {
+            eprintln!("{warning}");
+        }
+    }
+    (None, None, None)
+}
+
+/// The `--ssh-port` value as a port. Empty clears it; anything that is not a
+/// port from 1 to 65535 is refused.
+fn parse_cli_ssh_port(raw: Option<&str>) -> Option<u16> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    match providers::config::parse_ssh_port(raw) {
+        Some(port) => Some(port),
+        None => {
+            eprintln!("{}", crate::messages::cli::SSH_PORT_INVALID);
             std::process::exit(1);
         }
     }
@@ -479,7 +539,9 @@ pub fn handle_provider_command(
             mut regions,
             mut project,
             mut compartment,
-            mut filter,
+            filter,
+            interface,
+            ssh_port,
             no_verify_tls,
             verify_tls,
             auto_sync,
@@ -495,6 +557,8 @@ pub fn handle_provider_command(
             };
             // provider is validated above, so from_str always returns Some here.
             let kind = provider.parse::<ProviderKind>().ok();
+            let (mut filter, mut interface, mut ssh_port) =
+                netbox_only_flags(kind, filter, interface, ssh_port);
 
             // --url, --no-verify-tls and --verify-tls only apply to providers
             // with a self-hosted endpoint; clear them for the rest
@@ -539,11 +603,6 @@ pub fn handle_provider_command(
                 eprintln!("{}", crate::messages::cli::WARN_COMPARTMENT_NOT_USED);
                 compartment = None;
             }
-            if kind != Some(ProviderKind::NetBox) && filter.is_some() {
-                eprintln!("{}", crate::messages::cli::WARN_FILTER_NOT_USED);
-                filter = None;
-            }
-
             // When updating an existing section, fall back to stored values for
             // fields not supplied. Matched on the exact id being written: a
             // lookup by provider name alone returns the first section, which
@@ -577,8 +636,11 @@ pub fn handle_provider_command(
                     &mut project,
                     &mut compartment,
                     &mut filter,
+                    &mut interface,
+                    &mut ssh_port,
                 );
             }
+            let ssh_port = parse_cli_ssh_port(ssh_port.as_deref());
 
             // Providers with a self-hosted endpoint require --url
             if kind.is_some_and(ProviderKind::requires_url) {
@@ -680,6 +742,7 @@ pub fn handle_provider_command(
             let project_value = project.clone().unwrap_or_default();
             let compartment_value = compartment.clone().unwrap_or_default();
             let filter_value = filter.clone().unwrap_or_default();
+            let interface_value = interface.clone().unwrap_or_default();
             for (value, name) in [
                 (&url_value, "URL"),
                 (&token, "Token"),
@@ -691,6 +754,7 @@ pub fn handle_provider_command(
                 (&regions_value, "Regions"),
                 (&compartment_value, "Compartment"),
                 (&filter_value, "Filter"),
+                (&interface_value, "Interface"),
             ] {
                 if value.chars().any(|c| c.is_control()) {
                     eprintln!("{}", crate::messages::cli::control_chars(name));
@@ -822,6 +886,8 @@ pub fn handle_provider_command(
                 project: resolved_project,
                 compartment: resolved_compartment,
                 filter: filter.unwrap_or_default(),
+                interface: interface.unwrap_or_default(),
+                ssh_port,
                 vault_role: String::new(),
                 vault_addr: String::new(),
                 ssm: ssm_mode,
@@ -1265,6 +1331,10 @@ pub fn handle_snippet_command(
                 std::process::exit(1);
             };
 
+            let ssh_forces_askpass = std::cell::OnceCell::new();
+            let skip_batch = crate::askpass_env::BatchModeGate::new(&config, &ssh_forces_askpass)
+                .skipping(targets.iter().map(|h| h.alias.as_str()));
+
             if targets.len() == 1 {
                 // Single host: run directly
                 let host = targets[0];
@@ -1284,6 +1354,7 @@ pub fn handle_snippet_command(
                     bw_session.as_deref(),
                     false,
                     false,
+                    skip_batch.contains(&host.alias),
                 );
                 // Drop the retry marker this run may have armed, before any
                 // exit path. Left behind, it reads as a rejected password on
@@ -1350,13 +1421,13 @@ pub fn handle_snippet_command(
                             .clone()
                             .or_else(|| preferences::load_askpass_default(env.paths()));
                         super::ensure_keychain_password(env, &h.alias, askpass.as_deref());
-                        (h.alias.clone(), askpass)
+                        (h.alias.clone(), askpass, skip_batch.contains(&h.alias))
                     })
                     .collect();
                 let command = snip.remote_command();
                 let env = std::sync::Arc::new(env.clone());
                 thread::spawn(move || {
-                    for (alias, askpass) in targets_info {
+                    for (alias, askpass, skip_batch_mode) in targets_info {
                         let _ = slot_rx.recv();
                         let slot_tx = slot_tx.clone();
                         let tx = tx.clone();
@@ -1374,6 +1445,7 @@ pub fn handle_snippet_command(
                                 bw_session.as_deref(),
                                 true,
                                 false,
+                                skip_batch_mode,
                             );
                             let _ = tx.send((alias, result));
                             let _ = slot_tx.send(());
@@ -1434,6 +1506,7 @@ pub fn handle_snippet_command(
                         bw_session.as_deref(),
                         false,
                         false,
+                        skip_batch.contains(&host.alias),
                     );
                     crate::askpass::cleanup_marker(env.paths(), &host.alias);
                     match result {
@@ -1556,6 +1629,7 @@ pub fn handle_vault_sign_command(
         let mut signed = 0u32;
         let mut failed = 0u32;
         let mut skipped = 0u32;
+        let mut repointed = 0u32;
 
         for entry in &entries {
             let role = match vault_ssh::resolve_vault_role(
@@ -1580,10 +1654,31 @@ pub fn handle_vault_sign_command(
                 }
             };
             let cert_path =
-                vault_ssh::resolve_cert_path(env.paths(), &entry.alias, &entry.certificate_file)?;
+                vault_ssh::signing_cert_path(env, &entry.alias, &entry.certificate_file)?;
             let status = vault_ssh::check_cert_validity(env, &cert_path);
 
             if !vault_ssh::needs_renewal(&status) {
+                if should_write_certificate_file(env, &entry.alias, &entry.certificate_file)
+                    && vault_ssh::set_purple_certificate_file(
+                        env.paths(),
+                        &mut config,
+                        &entry.alias,
+                        &cert_path.to_string_lossy(),
+                    )
+                    && vault_ssh::certificate_file_points_at(
+                        env.paths(),
+                        &config,
+                        &entry.alias,
+                        &cert_path,
+                    )
+                {
+                    repointed += 1;
+                    log::debug!(
+                        "[purple] cli vault sign: CertificateFile set on valid cert: alias={} path={}",
+                        entry.alias,
+                        cert_path.display()
+                    );
+                }
                 skipped += 1;
                 continue;
             }
@@ -1609,8 +1704,10 @@ pub fn handle_vault_sign_command(
                     println!("\u{2713}");
                     // Honor the same invariant as the TUI paths: never
                     // overwrite a user-set CertificateFile.
-                    if should_write_certificate_file(&entry.certificate_file) {
-                        let updated = config.set_host_certificate_file(
+                    if should_write_certificate_file(env, &entry.alias, &entry.certificate_file) {
+                        let updated = vault_ssh::set_purple_certificate_file(
+                            env.paths(),
+                            &mut config,
                             &entry.alias,
                             &result.cert_path.to_string_lossy(),
                         );
@@ -1629,10 +1726,16 @@ pub fn handle_vault_sign_command(
                 }
             }
         }
-        if signed > 0
-            && let Err(e) = config.write()
-        {
-            eprintln!("{}", crate::messages::cli::vault_config_update_warning(&e));
+        if signed > 0 || repointed > 0 {
+            match config.write() {
+                Ok(()) => log::debug!(
+                    "[purple] cli vault sign: config written (signed={signed} repointed={repointed})"
+                ),
+                Err(e) => {
+                    log::warn!("[config] cli vault sign: config write failed: {e}");
+                    eprintln!("{}", crate::messages::cli::vault_config_update_warning(&e));
+                }
+            }
         }
         println!(
             "\nSigned: {}, failed: {}, skipped (valid): {}",
@@ -1668,11 +1771,15 @@ pub fn handle_vault_sign_command(
             vault_ssh::sign_certificate(env, &role, &pubkey, &alias, resolved_addr.as_deref())?;
         // Honor the same invariant as the TUI paths: never overwrite a
         // user-set CertificateFile. Only write the directive (and the
-        // SSH config) when the host has none yet.
-        if should_write_certificate_file(&entry.certificate_file) {
-            let updated =
-                config.set_host_certificate_file(&alias, &result.cert_path.to_string_lossy());
-            if !updated {
+        // SSH config) when it is empty or names another alias's cert.
+        if should_write_certificate_file(env, &alias, &entry.certificate_file) {
+            let updated = vault_ssh::set_purple_certificate_file(
+                env.paths(),
+                &mut config,
+                &alias,
+                &result.cert_path.to_string_lossy(),
+            );
+            if !updated && entry.certificate_file.trim().is_empty() {
                 // Host disappeared between the `entries` snapshot and
                 // the config mutation. In the single-host CLI path
                 // both reads happen back-to-back in the same process,
@@ -1685,9 +1792,31 @@ pub fn handle_vault_sign_command(
                     result.cert_path.display()
                 );
             }
-            config
-                .write()
-                .with_context(|| "Failed to update SSH config with CertificateFile")?;
+            if !updated {
+                // A stale line in a shared or included block stays as is.
+                log::warn!("[config] cli vault sign: stale CertificateFile left on '{alias}'");
+                eprintln!(
+                    "{}",
+                    crate::messages::vault_cert_directive_left(&alias, &result.cert_path)
+                );
+            } else if vault_ssh::certificate_file_points_at(
+                env.paths(),
+                &config,
+                &alias,
+                &result.cert_path,
+            ) {
+                config
+                    .write()
+                    .with_context(|| "Failed to update SSH config with CertificateFile")?;
+                log::debug!(
+                    "[purple] cli vault sign: CertificateFile set: alias={alias} path={}",
+                    result.cert_path.display()
+                );
+            } else {
+                log::debug!(
+                    "[purple] cli vault sign: CertificateFile of '{alias}' unchanged: purple does not manage this cert path"
+                );
+            }
         }
         println!(
             "{}",

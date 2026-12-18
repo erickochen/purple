@@ -210,11 +210,7 @@ fn render_remote_pane(frame: &mut Frame, fb: &mut FileBrowserSession, area: Rect
     }
 
     if let Some(ref err) = fb.remote_error {
-        let lines = vec![
-            Line::from(Span::styled(format!(" {}", err), theme::error())),
-            Line::from(""),
-            Line::from(Span::styled(" R to retry", theme::muted())),
-        ];
+        let lines = remote_error_lines(err, area.width as usize, area.height as usize);
         frame.render_widget(Paragraph::new(lines), area);
         return;
     }
@@ -235,6 +231,26 @@ fn render_remote_pane(frame: &mut Frame, fb: &mut FileBrowserSession, area: Rect
     });
 
     StatefulWidget::render(list, area, frame.buffer_mut(), &mut fb.remote_list_state);
+}
+
+/// Rows below the error text: a blank line and the retry hint.
+const REMOTE_ERROR_FOOTER_ROWS: usize = 2;
+
+/// Each stderr line on its own rows, wrapped to the pane. When the pane is too
+/// short the first rows go, so the cause ssh prints last stays on screen.
+fn remote_error_lines(err: &str, width: usize, height: usize) -> Vec<Line<'static>> {
+    let rows: Vec<String> = err
+        .lines()
+        .flat_map(|line| design::wrap_indented(line, " ", width))
+        .collect();
+    let room = height.saturating_sub(REMOTE_ERROR_FOOTER_ROWS);
+    let mut lines: Vec<Line<'static>> = rows[rows.len().saturating_sub(room)..]
+        .iter()
+        .map(|row| Line::from(Span::styled(row.clone(), theme::error())))
+        .collect();
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(" R to retry", theme::muted())));
+    lines
 }
 
 fn build_file_list_items<'a>(
@@ -497,6 +513,49 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::design;
+
+    fn row_text(line: &ratatui::text::Line<'_>) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn remote_error_lines_keep_every_stderr_line_on_its_own_row() {
+        // ssh prints the cause last, after any provider noise.
+        let err =
+            "pin required\nC_FindObjectsInit failed: 179\nroot@db: Permission denied (publickey).";
+        let rows: Vec<String> = super::remote_error_lines(err, 30, 20)
+            .iter()
+            .map(row_text)
+            .collect();
+        assert_eq!(rows[0], " pin required");
+        assert_eq!(rows[1], " C_FindObjectsInit failed: 179");
+        assert!(
+            rows.iter().any(|r| r.contains("Permission denied")),
+            "got: {rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .all(|r| unicode_width::UnicodeWidthStr::width(r.as_str()) <= 30),
+            "got: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn remote_error_lines_keep_the_last_rows_when_the_pane_is_short() {
+        let noise = "C_FindObjectsInit failed: 179\n".repeat(10);
+        let err = format!("{noise}root@db: Permission denied (publickey).");
+        let height = 5;
+        let rows: Vec<String> = super::remote_error_lines(&err, 60, height)
+            .iter()
+            .map(row_text)
+            .collect();
+        assert!(rows.len() <= height, "got: {rows:?}");
+        assert!(
+            rows.iter().any(|r| r.contains("Permission denied")),
+            "got: {rows:?}"
+        );
+        assert_eq!(rows.last().map(String::as_str), Some(" R to retry"));
+    }
 
     #[test]
     fn footer_sits_directly_below_block() {

@@ -113,6 +113,8 @@ pub fn run_tui(mut app: App) -> Result<()> {
         if app.container_state.has_pending_fetches() {
             handler::containers_overview::auto_fetch_new_hosts(&mut app, &events_tx);
         }
+        // A host just saved in the form gets checked at once (auto-ping only).
+        handler::drain_queued_ping_refresh(&mut app, &events_tx);
         handle_pending_snippet(&mut app, &mut terminal, &events, &mut last_config_check)?;
     }
 
@@ -156,9 +158,11 @@ fn spawn_startup_tasks(app: &mut App, events_tx: &std::sync::mpsc::Sender<AppEve
             }
         }
         if !hosts_to_ping.is_empty() {
-            for (alias, _, _) in &hosts_to_ping {
-                app.ping
-                    .insert_status(alias.clone(), app::PingStatus::Checking);
+            for (alias, hostname, port) in &hosts_to_ping {
+                app.ping.start_check(
+                    alias.clone(),
+                    app::ProbeTarget::new(hostname.as_str(), *port),
+                );
             }
             ping::ping_all(&hosts_to_ping, events_tx.clone(), app.ping.generation());
         }
@@ -223,10 +227,11 @@ fn dispatch_event(
         }
         Some(AppEvent::PingResult {
             alias,
+            target,
             rtt_ms,
             generation,
         }) => {
-            handler::event_loop::handle_ping_result(app, alias, rtt_ms, generation);
+            handler::event_loop::handle_ping_result(app, alias, target, rtt_ms, generation);
         }
         Some(AppEvent::SyncProgress { provider, message }) => {
             handler::event_loop::handle_sync_progress(app, provider, message);
@@ -369,7 +374,7 @@ fn dispatch_event(
             );
         }
         Some(AppEvent::VaultSignAllDone {
-            signed,
+            signed_aliases,
             failed,
             skipped,
             cancelled,
@@ -378,7 +383,7 @@ fn dispatch_event(
         }) => {
             if handler::event_loop::handle_vault_sign_all_done(
                 app,
-                signed,
+                &signed_aliases,
                 failed,
                 skipped,
                 cancelled,
@@ -604,14 +609,14 @@ fn handle_pending_connect(
     match &result {
         Ok(cr) => {
             let code = cr.status.code().unwrap_or(1);
-            if code != 255 {
-                app.history.record(&alias);
-                app.record_key_use(&alias, key_activity::now_secs());
-                app.hosts_state.invalidate_render_cache();
-            }
+            app.record_session(&alias, code, &cr.stderr_output);
             // Interactive shells return the last command status; SSH itself uses 255.
             if connection::is_ssh_transport_failure(code) {
-                if let Some((hostname, known_hosts_path)) =
+                // A session the server ended, such as on a reboot, is no failure.
+                if let Some(end) = connection::session_end(&cr.stderr_output) {
+                    log::debug!("[purple] connect: {alias} session ended by the server ({end:?})");
+                    app.notify_warning(connection::session_end_notice(&alias, end));
+                } else if let Some((hostname, known_hosts_path)) =
                     connection::parse_host_key_error(&cr.stderr_output)
                 {
                     app.screen = app::Screen::ConfirmHostKeyReset {
@@ -760,18 +765,20 @@ fn handle_pending_container_exec(
     match result {
         Ok(cr) => {
             let code = cr.status.code().unwrap_or(1);
-            // SSH exit 255 = ssh itself failed (auth, network, host-key
-            // mismatch); anything else means ssh connected and the
-            // remote command exited with that code. Recording history
-            // for non-255 mirrors the host-list connect flow so a
-            // mid-shell crash still counts as a successful login.
-            if code != 255 {
-                app.history.record(&req.alias);
-                app.record_key_use(&req.alias, key_activity::now_secs());
-                app.hosts_state.invalidate_render_cache();
-            }
+            // Same rule as the host-list connect flow: a remote exit code
+            // or a session the server closed counts as a login.
+            app.record_session(&req.alias, code, &cr.stderr_output);
+            let session_end = connection::is_ssh_transport_failure(code)
+                .then(|| connection::session_end(&cr.stderr_output))
+                .flatten();
             if code == 0 {
                 app.notify(crate::messages::container_exec_ended(&req.container_name));
+            } else if let Some(end) = session_end {
+                log::debug!(
+                    "[purple] container exec: {} session ended by the server ({end:?})",
+                    req.alias
+                );
+                app.notify_warning(connection::session_end_notice(&req.alias, end));
             } else if let Some((hostname, known_hosts_path)) =
                 connection::parse_host_key_error(&cr.stderr_output)
             {
@@ -938,6 +945,7 @@ fn handle_pending_snippet(
             app.bw_session.as_deref(),
             false,
             has_tunnel,
+            app.batch_mode_gate().skips(alias),
         ) {
             Ok(r) => {
                 if snippet::not_found_hint_applies(snip.interactive, r.status.code()) {

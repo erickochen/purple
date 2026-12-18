@@ -203,6 +203,187 @@ pub fn resolve_cert_path(
     }
 }
 
+/// File name ending of every cert purple signs: `<alias>-cert.pub`.
+const PURPLE_CERT_SUFFIX: &str = "-cert.pub";
+
+/// True when `certificate_file` names a `*-cert.pub` in this machine's
+/// purple certs directory that is not the host's own and is missing or
+/// due for renewal, as a rename leaves behind. Paths elsewhere, `%` tokens
+/// and `$` variables stay the user's.
+pub fn is_stale_purple_cert(
+    env: &crate::runtime::env::Env,
+    alias: &str,
+    certificate_file: &str,
+) -> bool {
+    let value = certificate_file.trim();
+    let Some(paths) = env.paths() else {
+        return false;
+    };
+    if value.is_empty() || value.contains(['%', '$']) {
+        return false;
+    }
+    let (Ok(own), Ok(current)) = (
+        cert_path_for(Some(paths), alias),
+        resolve_cert_path(Some(paths), alias, value),
+    ) else {
+        return false;
+    };
+    let dir = current.parent();
+    let in_purple_dir = dir == Some(paths.certs_dir().as_path())
+        || dir == Some(paths.legacy_dir().join("certs").as_path());
+    let purple_name = current
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(PURPLE_CERT_SUFFIX));
+    current != own
+        && in_purple_dir
+        && purple_name
+        && needs_renewal(&check_cert_validity(env, &current))
+}
+
+/// The cert a host with a Vault SSH role signs into and is checked against.
+/// A stale purple cert path gives way to the host's own `<alias>-cert.pub`.
+pub fn signing_cert_path(
+    env: &crate::runtime::env::Env,
+    alias: &str,
+    certificate_file: &str,
+) -> Result<PathBuf> {
+    if is_stale_purple_cert(env, alias, certificate_file) {
+        cert_path_for(env.paths(), alias)
+    } else {
+        resolve_cert_path(env.paths(), alias, certificate_file)
+    }
+}
+
+/// Set, update or (with an empty `path`) clear purple's `CertificateFile`
+/// line of `alias`. purple's certs directory counts in every layout; a path
+/// the user set elsewhere is never touched.
+#[must_use = "false means no single host block took the change"]
+pub fn set_purple_certificate_file(
+    paths: Option<&crate::runtime::env::Paths>,
+    config: &mut crate::ssh_config::model::SshConfigFile,
+    alias: &str,
+    path: &str,
+) -> bool {
+    config
+        .set_host_certificate_file_with(alias, path, &|value| cert_file_in_purple_dir(value, paths))
+}
+
+/// True when the first `CertificateFile` of `alias` resolves to `cert_path`.
+pub fn certificate_file_points_at(
+    paths: Option<&crate::runtime::env::Paths>,
+    config: &crate::ssh_config::model::SshConfigFile,
+    alias: &str,
+    cert_path: &Path,
+) -> bool {
+    config.raw_host_entry(alias).is_some_and(|entry| {
+        !entry.certificate_file.trim().is_empty()
+            && resolve_cert_path(paths, alias, &entry.certificate_file)
+                .is_ok_and(|current| current == cert_path)
+    })
+}
+
+/// True when any host or pattern block's `CertificateFile` resolves to
+/// `cert_path`. Blocks with several aliases count as patterns here.
+pub fn cert_in_use(
+    paths: Option<&crate::runtime::env::Paths>,
+    config: &crate::ssh_config::model::SshConfigFile,
+    cert_path: &Path,
+) -> bool {
+    let names = |value: &str, alias: &str| {
+        !value.trim().is_empty()
+            && resolve_cert_path(paths, alias, value).is_ok_and(|current| current == cert_path)
+    };
+    config
+        .host_entries()
+        .iter()
+        .any(|entry| names(&entry.certificate_file, &entry.alias))
+        || config.pattern_entries().iter().any(|pattern| {
+            pattern.directives.iter().any(|(key, value)| {
+                key.eq_ignore_ascii_case("CertificateFile") && names(value, &pattern.pattern)
+            })
+        })
+}
+
+/// Point each renamed host's `CertificateFile` at its new purple cert path
+/// when it named the cert of the old alias. Returns how many lines changed.
+pub fn follow_cert_renames(
+    paths: Option<&crate::runtime::env::Paths>,
+    config: &mut crate::ssh_config::model::SshConfigFile,
+    renames: &[(String, String)],
+) -> usize {
+    let mut changed = 0;
+    for (old_alias, new_alias) in renames {
+        if old_alias == new_alias {
+            continue;
+        }
+        let Some(entry) = config.raw_host_entry(new_alias) else {
+            continue;
+        };
+        if entry.certificate_file.trim().is_empty() {
+            continue;
+        }
+        let (Ok(old_cert), Ok(new_cert), Ok(current)) = (
+            cert_path_for(paths, old_alias),
+            cert_path_for(paths, new_alias),
+            resolve_cert_path(paths, new_alias, &entry.certificate_file),
+        ) else {
+            continue;
+        };
+        if current != old_cert {
+            continue;
+        }
+        let new_value = new_cert.to_string_lossy();
+        if set_purple_certificate_file(paths, config, new_alias, &new_value)
+            && certificate_file_points_at(paths, config, new_alias, &new_cert)
+        {
+            changed += 1;
+            debug!(
+                "[purple] CertificateFile follows rename: {old_alias} -> {new_alias} path={new_value}"
+            );
+        } else {
+            debug!(
+                "[purple] CertificateFile left as is after rename: {old_alias} -> {new_alias} (shared, included or unmanaged line)"
+            );
+        }
+    }
+    changed
+}
+
+/// Move the cert purple signed for `old_alias` to the path of `new_alias`,
+/// replacing a leftover there. The cert stays put while any host in
+/// `config` still names it, and a missing old cert is fine: nothing was
+/// signed yet.
+pub fn move_cert_for_rename(
+    paths: Option<&crate::runtime::env::Paths>,
+    config: &crate::ssh_config::model::SshConfigFile,
+    old_alias: &str,
+    new_alias: &str,
+) -> Result<()> {
+    if old_alias == new_alias {
+        return Ok(());
+    }
+    let old_cert = cert_path_for(paths, old_alias)?;
+    let new_cert = cert_path_for(paths, new_alias)?;
+    if !old_cert.exists() {
+        return Ok(());
+    }
+    if cert_in_use(paths, config, &old_cert) {
+        debug!(
+            "[purple] Vault SSH cert of {old_alias} stays: a host still names {}",
+            old_cert.display()
+        );
+        return Ok(());
+    }
+    std::fs::rename(&old_cert, &new_cert)
+        .with_context(|| crate::messages::vault_cert_move_failed(&old_cert.display()))?;
+    debug!(
+        "[purple] Vault SSH cert moved: {old_alias} -> {new_alias} path={}",
+        new_cert.display()
+    );
+    Ok(())
+}
+
 /// Sign an SSH public key via Vault SSH secrets engine.
 /// Runs: `vault write -field=signed_key <role> public_key=@<pubkey_path>`
 /// Writes the signed certificate to `~/.purple/certs/<alias>-cert.pub`.
@@ -604,7 +785,7 @@ pub fn needs_renewal(status: &CertStatus) -> bool {
 }
 
 /// Ensure a valid certificate exists for a host. Signs a new one if needed.
-/// Checks at the CertificateFile path (or purple's default) before signing.
+/// Checks at `signing_cert_path` before signing.
 pub fn ensure_cert(
     env: &crate::runtime::env::Env,
     role: &str,
@@ -613,7 +794,7 @@ pub fn ensure_cert(
     certificate_file: &str,
     vault_addr: Option<&str>,
 ) -> Result<PathBuf> {
-    let check_path = resolve_cert_path(env.paths(), alias, certificate_file)?;
+    let check_path = signing_cert_path(env, alias, certificate_file)?;
     let status = check_cert_validity(env, &check_path);
 
     if !needs_renewal(&status) {

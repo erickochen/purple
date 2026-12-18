@@ -8,6 +8,21 @@ use super::*;
 static MARKER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
+fn a_pkcs11_token_pin_prompt_is_recognized() {
+    assert!(is_pkcs11_pin_prompt(
+        "Enter PIN for 'YubiKey PIV #12345678': "
+    ));
+    assert!(is_pkcs11_pin_prompt("Enter PIN for 'piv': "));
+    // A security key PIN prompt names a key type and a file instead.
+    assert!(!is_pkcs11_pin_prompt(
+        "Enter PIN for ECDSA-SK key /home/u/.ssh/id_ecdsa_sk: "
+    ));
+    // OpenSSH 8.5+ prefixes a server's own prompt with the user and host.
+    assert!(!is_pkcs11_pin_prompt("(root@db) Enter PIN for 'piv': "));
+    assert!(!is_pkcs11_pin_prompt("root@db's password: "));
+}
+
+#[test]
 fn describe_source_keychain() {
     assert_eq!(describe_source("keychain"), "OS Keychain");
 }

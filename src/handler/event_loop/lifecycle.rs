@@ -150,36 +150,82 @@ fn report_refused_but_connected(app: &mut App, alias: &str, outcome: &crate::app
     }
 }
 
-/// Handle `AppEvent::PingResult`.
+/// Handle `AppEvent::PingResult`. A result counts only for the address the
+/// host's current check is for, so a late answer cannot overwrite a newer one.
+/// Hosts behind it that wait for this very probe still take it.
 pub(crate) fn handle_ping_result(
     app: &mut App,
     alias: String,
+    target: app::ProbeTarget,
     rtt_ms: Option<u32>,
     generation: u64,
 ) {
     if generation == app.ping.generation() {
         let status = app::classify_ping(rtt_ms, app.ping.slow_threshold_ms());
         let now = Instant::now();
-        log::debug!(
-            "[external] ping-result: {} → {:?} (rtt={:?}ms, gen={})",
-            alias,
-            status,
-            rtt_ms,
-            generation
-        );
-        app.ping.insert_status(alias.clone(), status.clone());
-        app.ping.record_check(alias.clone(), now);
+        let current = app.ping.expects(&alias, &target);
+        if current {
+            log::debug!(
+                "[external] ping-result: {} → {:?} (rtt={:?}ms, gen={})",
+                alias,
+                status,
+                rtt_ms,
+                generation
+            );
+            app.ping.insert_status(alias.clone(), status.clone());
+            app.ping.record_check(alias.clone(), now);
+        } else {
+            log::debug!(
+                "[purple] ping-result: dropped {} for {}:{}, its check is for another address",
+                alias,
+                target.hostname,
+                target.port
+            );
+        }
+        // A dependent still checking against another address waits for that
+        // answer, such as a bastion behind this one. Once the host's own check
+        // has moved on, only dependents waiting for this very probe take it.
+        let waiting: std::collections::HashSet<String> = app
+            .hosts_state
+            .list()
+            .iter()
+            .filter(|h| {
+                if h.proxy_jump != alias {
+                    return false;
+                }
+                let checking = app.ping.status_of(&h.alias) == Some(&app::PingStatus::Checking);
+                let same = app.ping.target_of(&h.alias) == Some(&target);
+                if current {
+                    checking && app.ping.target_of(&h.alias).is_some() && !same
+                } else {
+                    !(checking && same)
+                }
+            })
+            .map(|h| h.alias.clone())
+            .collect();
+        if !waiting.is_empty() {
+            log::debug!(
+                "[purple] ping-result: {} dependent(s) of {} wait for another check",
+                waiting.len(),
+                alias
+            );
+        }
         // Propagate bastion status to all ProxyJump dependents.
         app::propagate_ping_to_dependents(
             app.hosts_state.list(),
             app.ping.status_map_mut(),
             &alias,
             &status,
+            &waiting,
         );
         let mut propagated = 0usize;
         for h in app.hosts_state.list() {
-            if h.proxy_jump == alias {
+            if h.proxy_jump == alias && !waiting.contains(&h.alias) {
                 app.ping.record_check(h.alias.clone(), now);
+                // A ProxyCommand host is never checked through its ProxyJump.
+                if !h.has_proxy_command {
+                    app.ping.record_target(h.alias.clone(), target.clone());
+                }
                 propagated += 1;
             }
         }
@@ -189,6 +235,8 @@ pub(crate) fn handle_ping_result(
                 alias,
                 propagated
             );
+        } else if !current {
+            return;
         }
         // Update live filter/sort as results arrive
         if app.ping.filter_down_only() {

@@ -470,6 +470,8 @@ fn open_provider_form_initializes_state_for_all_modes() {
         .config
         .set_section(crate::providers::config::ProviderSection {
             filter: String::new(),
+            interface: String::new(),
+            ssh_port: None,
             id: ProviderConfigId::bare("digitalocean"),
             token: "secret-token".to_string(),
             alias_prefix: "do".to_string(),
@@ -2145,6 +2147,8 @@ fn make_provider_app() -> App {
         .config
         .set_section(crate::providers::config::ProviderSection {
             filter: String::new(),
+            interface: String::new(),
+            ssh_port: None,
             id: crate::providers::config::ProviderConfigId::bare("digitalocean"),
             token: "test-token".to_string(),
             alias_prefix: "do".to_string(),
@@ -2243,6 +2247,8 @@ fn test_apply_sync_result_unknown_provider() {
         .config
         .set_section(crate::providers::config::ProviderSection {
             filter: String::new(),
+            interface: String::new(),
+            ssh_port: None,
             id: crate::providers::config::ProviderConfigId::bare("nonexistent"),
             token: "tok".to_string(),
             alias_prefix: "nope".to_string(),
@@ -2278,6 +2284,8 @@ fn test_apply_sync_result_labeled_provider_resolves() {
         .config
         .set_section(crate::providers::config::ProviderSection {
             filter: String::new(),
+            interface: String::new(),
+            ssh_port: None,
             id: crate::providers::config::ProviderConfigId::labeled("digitalocean", "work"),
             token: "tok".to_string(),
             alias_prefix: "do-work".to_string(),
@@ -2494,6 +2502,8 @@ fn test_sync_record_load_malformed_lines() {
 fn make_section(provider: &str, auto_sync: bool) -> crate::providers::config::ProviderSection {
     crate::providers::config::ProviderSection {
         filter: String::new(),
+        interface: String::new(),
+        ssh_port: None,
         id: crate::providers::config::ProviderConfigId::bare(provider),
         token: "tok".to_string(),
         alias_prefix: provider[..2].to_string(),
@@ -2687,6 +2697,7 @@ fn test_form_from_entry_with_inherited_hints() {
         proxy_jump: Some(("bastion".to_string(), "web-*".to_string())),
         user: Some(("admin".to_string(), "*".to_string())),
         identity_file: None,
+        port: None,
     };
     let form = HostForm::from_entry(&entry, hints);
     // Form fields are empty (raw entry has no own values).
@@ -2712,12 +2723,14 @@ fn test_form_clone_carries_enriched_values() {
         hostname: "10.0.0.1".to_string(),
         proxy_jump: "bastion".to_string(), // enriched: includes inherited
         user: "team".to_string(),
+        port: 2222,
         ..Default::default()
     };
     let form = HostForm::from_entry(&entry, Default::default());
     // Values are in the form fields (editable, not dimmed).
     assert_eq!(form.proxy_jump, "bastion");
     assert_eq!(form.user, "team");
+    assert_eq!(form.port, "2222");
     // No inherited hints (clone is self-contained).
     assert!(form.inherited.proxy_jump.is_none());
     assert!(form.inherited.user.is_none());
@@ -4263,6 +4276,8 @@ Host do-db
         .config
         .set_section(crate::providers::config::ProviderSection {
             filter: String::new(),
+            interface: String::new(),
+            ssh_port: None,
             id: crate::providers::config::ProviderConfigId::bare("digitalocean"),
             token: "test-token".to_string(),
             alias_prefix: "do".to_string(),
@@ -6789,7 +6804,13 @@ fn propagate_ping_bastion_reachable() {
     ping_status.insert("web2".to_string(), PingStatus::Checking);
 
     let status = PingStatus::Reachable { rtt_ms: 15 };
-    propagate_ping_to_dependents(&hosts, &mut ping_status, "bastion", &status);
+    propagate_ping_to_dependents(
+        &hosts,
+        &mut ping_status,
+        "bastion",
+        &status,
+        &Default::default(),
+    );
 
     assert_eq!(
         ping_status.get("web1"),
@@ -6815,8 +6836,30 @@ fn propagate_ping_bastion_unreachable() {
         &mut ping_status,
         "bastion",
         &PingStatus::Unreachable,
+        &Default::default(),
     );
 
+    assert_eq!(ping_status.get("web1"), Some(&PingStatus::Unreachable));
+}
+
+#[test]
+fn propagate_ping_leaves_a_waiting_dependent_alone() {
+    let hosts = vec![
+        make_host_entry("bastion", "1.1.1.1", ""),
+        make_host_entry("inner", "10.0.0.1", "bastion"),
+        make_host_entry("web1", "10.0.0.2", "bastion"),
+    ];
+    let mut ping_status = HashMap::new();
+    ping_status.insert("inner".to_string(), PingStatus::Checking);
+    let waiting = std::collections::HashSet::from(["inner".to_string()]);
+    propagate_ping_to_dependents(
+        &hosts,
+        &mut ping_status,
+        "bastion",
+        &PingStatus::Unreachable,
+        &waiting,
+    );
+    assert_eq!(ping_status.get("inner"), Some(&PingStatus::Checking));
     assert_eq!(ping_status.get("web1"), Some(&PingStatus::Unreachable));
 }
 
@@ -6831,6 +6874,7 @@ fn propagate_ping_no_dependents() {
         &mut ping_status,
         "standalone",
         &PingStatus::Reachable { rtt_ms: 10 },
+        &Default::default(),
     );
 
     assert!(!ping_status.contains_key("standalone"));
@@ -9278,6 +9322,45 @@ fn rename_aliases_full_protocol_migrates_caches_history_and_resorts() {
     );
 }
 
+/// The two lines OpenSSH prints when the server ends an open session.
+const SESSION_CLOSED_BY_SERVER: &str =
+    "Connection to 1.1.1.1 closed by remote host.\r\nConnection to 1.1.1.1 closed.\r\n";
+
+#[test]
+fn a_session_the_server_closed_puts_the_host_on_top_of_most_recent() {
+    let mut app = make_app(
+        "Host web1\n  HostName 1.1.1.1\n\
+         Host web2\n  HostName 2.2.2.2\n",
+    );
+    app.history.upsert_entry(crate::history::HistoryEntry {
+        alias: "web2".to_string(),
+        last_connected: 1_700_000_000,
+        count: 1,
+        timestamps: vec![1_700_000_000],
+    });
+    app.hosts_state.sort_mode = crate::app::SortMode::MostRecent;
+    assert!(app.record_session("web1", 255, SESSION_CLOSED_BY_SERVER));
+    // The connect flow reloads the hosts once ssh returns.
+    app.reload_hosts();
+    let alias_at_0 = match app.hosts_state.display_list.first() {
+        Some(crate::app::HostListItem::Host { index }) => {
+            app.hosts_state.list.get(*index).map(|h| h.alias.as_str())
+        }
+        _ => None,
+    };
+    assert_eq!(alias_at_0, Some("web1"));
+}
+
+#[test]
+fn a_failed_login_stays_out_of_the_history() {
+    let mut app = make_app("Host web1\n  HostName 1.1.1.1\n");
+    let denied = "ekochen@1.1.1.1: Permission denied (publickey).\r\n";
+    assert!(!app.record_session("web1", 255, denied));
+    assert!(app.history.entry("web1").is_none());
+    assert!(app.record_session("web1", 0, ""));
+    assert_eq!(app.history.entry("web1").map(|e| e.count), Some(1));
+}
+
 #[test]
 fn apply_alias_renames_empty_input_is_no_op() {
     let mut app = make_app("Host a\n  HostName 1.2.3.4\n");
@@ -9326,6 +9409,7 @@ fn migrate_renames_persistent_state_moves_history_recents_and_collapsed_on_disk(
 
     crate::app::migrate_renames_persistent_state(
         Some(&paths),
+        &no_hosts(),
         &[("web-old".to_string(), "web-new".to_string())],
     );
 
@@ -9357,6 +9441,35 @@ fn migrate_renames_persistent_state_moves_history_recents_and_collapsed_on_disk(
     assert!(!collapsed_after.contains("web-old"));
 }
 
+fn no_hosts() -> SshConfigFile {
+    SshConfigFile {
+        elements: Vec::new(),
+        path: PathBuf::from("/nonexistent/purple-test-config"),
+        crlf: false,
+        bom: false,
+    }
+}
+
+#[test]
+fn migrate_renames_persistent_state_moves_the_vault_cert() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = crate::runtime::env::Paths::new(dir.path());
+    std::fs::create_dir_all(paths.certs_dir()).unwrap();
+    std::fs::write(paths.cert_for("web-old"), "signed").unwrap();
+
+    crate::app::migrate_renames_persistent_state(
+        Some(&paths),
+        &no_hosts(),
+        &[("web-old".to_string(), "web-new".to_string())],
+    );
+
+    assert!(!paths.cert_for("web-old").exists());
+    assert_eq!(
+        std::fs::read_to_string(paths.cert_for("web-new")).unwrap(),
+        "signed"
+    );
+}
+
 #[test]
 fn migrate_renames_persistent_state_skips_identity_pairs() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -9371,6 +9484,7 @@ fn migrate_renames_persistent_state_skips_identity_pairs() {
 
     crate::app::migrate_renames_persistent_state(
         Some(&paths),
+        &no_hosts(),
         &[("web".to_string(), "web".to_string())],
     );
 
@@ -9383,7 +9497,7 @@ fn migrate_renames_persistent_state_empty_input_is_no_op() {
     let dir = tempfile::tempdir().expect("tempdir");
     let paths = crate::runtime::env::Paths::new(dir.path());
     // History file deliberately absent. The helper must not panic.
-    crate::app::migrate_renames_persistent_state(Some(&paths), &[]);
+    crate::app::migrate_renames_persistent_state(Some(&paths), &no_hosts(), &[]);
 }
 
 #[test]
@@ -10305,4 +10419,137 @@ fn reload_hosts_restores_selected_match_block_in_search_mode() {
     let text = app.selected_match_block().map(|m| m.criteria_text.as_str());
     assert_eq!(text, Some("all"));
     assert_eq!(app.hosts_state.match_blocks().len(), 2);
+}
+
+fn do_section(vault_role: &str) -> crate::providers::config::ProviderSection {
+    crate::providers::config::ProviderSection {
+        filter: String::new(),
+        interface: String::new(),
+        ssh_port: None,
+        id: crate::providers::config::ProviderConfigId::bare("digitalocean"),
+        token: "secret-token".to_string(),
+        alias_prefix: "do".to_string(),
+        user: String::new(),
+        identity_file: String::new(),
+        url: String::new(),
+        verify_tls: true,
+        auto_sync: true,
+        profile: String::new(),
+        regions: String::new(),
+        project: String::new(),
+        compartment: String::new(),
+        vault_role: vault_role.to_string(),
+        vault_addr: String::new(),
+        ssm: crate::providers::aws_ssm::SsmMode::default(),
+    }
+}
+
+/// Writes `body` as the signed cert of `alias` in the app's sandbox.
+fn seed_cert(app: &App, alias: &str, body: &str) -> PathBuf {
+    let cert = crate::vault_ssh::cert_path_for(app.env().paths(), alias).unwrap();
+    std::fs::create_dir_all(cert.parent().unwrap()).unwrap();
+    std::fs::write(&cert, body).unwrap();
+    cert
+}
+
+#[test]
+fn editing_a_host_with_a_provider_role_keeps_its_certificate_file() {
+    let content = "Host do-web\n  HostName 1.2.3.4\n  # purple:provider digitalocean:1\n  CertificateFile ~/.purple/certs/do-web-cert.pub\n";
+    let mut app = make_app(content);
+    app.providers.config.set_section(do_section("ssh/sign/do"));
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.user = "admin".to_string();
+
+    app.edit_host_from_form("do-web").unwrap();
+    let serialized = app.hosts_state.ssh_config.serialize();
+    assert!(
+        serialized.contains("CertificateFile ~/.purple/certs/do-web-cert.pub"),
+        "{serialized}"
+    );
+}
+
+#[test]
+fn renaming_a_host_in_the_form_moves_its_cert_and_certificate_file() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let content = "Host old\n  HostName 1.2.3.4\n  CertificateFile ~/.purple/certs/old-cert.pub\n  # purple:vault-ssh ssh/sign/web\n";
+    let mut app = make_app(content);
+    let old_cert = seed_cert(&app, "old", "signed");
+    let new_cert = crate::vault_ssh::cert_path_for(app.env().paths(), "new").unwrap();
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.alias = "new".to_string();
+
+    app.edit_host_from_form("old").unwrap();
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        content.replace("Host old", "Host new").replace(
+            "~/.purple/certs/old-cert.pub",
+            &new_cert.display().to_string()
+        )
+    );
+    assert!(!old_cert.exists());
+    assert_eq!(std::fs::read_to_string(&new_cert).unwrap(), "signed");
+}
+
+#[test]
+fn renaming_a_host_without_a_role_moves_its_cert_and_certificate_file() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let content = "Host web\n  HostName 1.2.3.4\n  CertificateFile ~/.purple/certs/web-cert.pub\n  User root\n";
+    let mut app = make_app(content);
+    let old_cert = seed_cert(&app, "web", "signed by hand");
+    let new_cert = crate::vault_ssh::cert_path_for(app.env().paths(), "web2").unwrap();
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.alias = "web2".to_string();
+
+    app.edit_host_from_form("web").unwrap();
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        content.replace("Host web", "Host web2").replace(
+            "~/.purple/certs/web-cert.pub",
+            &new_cert.display().to_string()
+        )
+    );
+    assert!(!old_cert.exists());
+    assert_eq!(
+        std::fs::read_to_string(&new_cert).unwrap(),
+        "signed by hand"
+    );
+}
+
+#[test]
+fn a_sync_rename_moves_the_cert_and_keeps_the_block_order() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let content = "Host do-web-1\n  HostName 1.2.3.4\n  # purple:provider digitalocean:123\n  CertificateFile ~/.purple/certs/do-web-1-cert.pub\n";
+    let mut app = make_app(content);
+    app.providers.config.set_section(do_section(""));
+    let old_cert = seed_cert(&app, "do-web-1", "signed");
+    let new_cert = crate::vault_ssh::cert_path_for(app.env().paths(), "do-web-2").unwrap();
+    let remote = crate::providers::ProviderHost::new(
+        "123".to_string(),
+        "web-2".to_string(),
+        "1.2.3.4".to_string(),
+        Vec::new(),
+    );
+
+    let (msg, is_error, ..) = app.apply_sync_result("digitalocean", vec![remote], false);
+    assert!(!is_error, "{msg}");
+    let serialized = app.hosts_state.ssh_config.serialize();
+    let marker = serialized
+        .find("# purple:provider digitalocean:123")
+        .unwrap();
+    let cert_line = serialized
+        .find(&format!("CertificateFile {}", new_cert.display()))
+        .unwrap_or_else(|| panic!("{serialized}"));
+    assert!(serialized.starts_with("Host do-web-2\n"), "{serialized}");
+    assert!(marker < cert_line, "{serialized}");
+    assert!(!old_cert.exists());
+    assert_eq!(std::fs::read_to_string(&new_cert).unwrap(), "signed");
 }

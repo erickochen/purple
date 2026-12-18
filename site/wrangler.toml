@@ -1,0 +1,14 @@
+# Cloudflare Worker for getpurple.sh. Deploys the generated worker, never the
+# worker.ts template. The other hostnames redirect to getpurple.sh in code.
+name = "getpurple"
+main = "worker.generated.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+
+routes = [
+  { pattern = "getpurple.sh", custom_domain = true },
+  { pattern = "www.getpurple.sh", custom_domain = true },
+  { pattern = "purple-ssh.com", custom_domain = true },
+  { pattern = "www.purple-ssh.com", custom_domain = true },
+]

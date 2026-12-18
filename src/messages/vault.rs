@@ -154,6 +154,17 @@ pub fn vault_cert_host_block_missing(alias: &str, cert_path: &std::path::Path) -
     )
 }
 
+/// Stderr warning when a stale CertificateFile sits in a block purple
+/// cannot write, such as a shared or included one.
+pub fn vault_cert_directive_left(alias: &str, cert_path: &std::path::Path) -> String {
+    format!(
+        "Warning: the CertificateFile of {} names an old cert in a block purple cannot edit. \
+         Point it at {} by hand.",
+        alias,
+        cert_path.display()
+    )
+}
+
 /// Stderr warning emitted when the cert was signed but writing the
 /// updated SSH config back to disk failed.
 pub fn vault_cert_config_write_failed(alias: &str, e: &impl std::fmt::Display) -> String {
@@ -175,6 +186,15 @@ pub fn vault_create_dir_failed(path: &impl std::fmt::Display) -> String {
 
 pub fn vault_write_cert_failed(path: &impl std::fmt::Display) -> String {
     format!("Failed to write certificate to {}", path)
+}
+
+pub fn vault_cert_move_failed(path: &impl std::fmt::Display) -> String {
+    format!("Failed to move Vault SSH cert {} to the new alias", path)
+}
+
+/// Status bar warning when a renamed host's cert could not follow it.
+pub fn vault_cert_rename_warning(e: &impl std::fmt::Display) -> String {
+    format!("Warning: {e:#}")
 }
 
 pub fn vault_ssh_keygen_run_failed(e: &impl std::fmt::Display) -> String {

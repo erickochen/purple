@@ -372,6 +372,25 @@ fn the_startup_version_decides_the_gate_without_asking_ssh_again() {
 }
 
 #[test]
+fn the_startup_version_decides_the_askpass_gate_without_asking_ssh_again() {
+    let mut old = app_with("");
+    old.ssh_forces_askpass = std::cell::OnceCell::new();
+    old.seed_ssh_version("OpenSSH_8.3p1");
+    assert_eq!(old.ssh_forces_askpass.get(), Some(&false));
+
+    let mut new = app_with("");
+    new.ssh_forces_askpass = std::cell::OnceCell::new();
+    new.seed_ssh_version("OpenSSH_8.4p1 Debian-5+deb11u3");
+    assert_eq!(new.ssh_forces_askpass.get(), Some(&true));
+    new.seed_ssh_version("OpenSSH_8.3p1");
+    assert_eq!(
+        new.ssh_forces_askpass.get(),
+        Some(&true),
+        "the first answer stands"
+    );
+}
+
+#[test]
 fn the_debug_output_never_shows_a_pin() {
     let mut app = app_with("Host h\n  HostName 1.1.1.1\n");
     confirm(&mut app, "h", "/k");

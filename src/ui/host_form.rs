@@ -519,6 +519,7 @@ fn render_field_content(
         FormField::ProxyJump => form.inherited.proxy_jump.as_ref(),
         FormField::User => form.inherited.user.as_ref(),
         FormField::IdentityFile => form.inherited.identity_file.as_ref(),
+        FormField::Port => form.inherited.port.as_ref(),
         _ => None,
     };
 
@@ -975,6 +976,31 @@ mod tests {
                     gap >= 2,
                     "at least two spaces must separate alias and hostname columns (gap={gap})"
                 );
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn edit_form_shows_an_inherited_port_dimmed() {
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = proxyjump_picker_fixture(
+            "Host *.prod\n  Port 2222\n\nHost web1.prod\n  HostName 10.0.0.5\n",
+            "web1.prod",
+        );
+        app.ui.proxyjump_picker_mut().open = false;
+        let host = app.hosts_state.list()[0].clone();
+        assert!(app.open_host_edit_form(host, None));
+        terminal
+            .draw(|frame| {
+                render(frame, &mut app);
+                let buf = frame.buffer_mut();
+                let (y, start, _) = find_needle_in_buffer(buf, "2222  \u{2190} *.prod")
+                    .expect("the port field must show the inherited port and its source");
+                let cell = &buf[(start, y)];
+                let muted = theme::muted();
+                assert_eq!(cell.modifier, muted.add_modifier);
+                assert_eq!(cell.fg, muted.fg.unwrap_or(ratatui::style::Color::Reset));
             })
             .unwrap();
     }

@@ -142,6 +142,11 @@ fn schema_netbox_virtual_machines() {
     validate_schema("netbox_virtual_machines.json");
 }
 
+#[test]
+fn schema_netbox_ip_addresses() {
+    validate_schema("netbox_ip_addresses.json");
+}
+
 // ── Oracle Cloud ─────────────────────────────────────────────────────
 
 #[test]
@@ -237,6 +242,7 @@ fn schema_all_fragments_present() {
         // NetBox
         "netbox_devices.json",
         "netbox_virtual_machines.json",
+        "netbox_ip_addresses.json",
         // Oracle
         "oracle_compartments.json",
         "oracle_instances.json",

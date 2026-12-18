@@ -1672,6 +1672,63 @@ fn test_set_host_provider_user_refuses_pattern_alias() {
     let mut config = parse_str("Host *.prod\n  User root\n");
     assert!(!config.set_host_provider_user("*.prod", "admin"));
     assert!(!config.set_host_provider_key("*.prod", "~/.ssh/id"));
+    assert!(!config.set_host_provider_port("*.prod", 2222));
+}
+
+#[test]
+fn test_provider_port_parsing() {
+    let config = parse_str("Host s\n  HostName 10.0.0.1\n  # purple:provider_port 2222\n");
+    assert_eq!(
+        first_block(&config).to_host_entry().provider_port,
+        Some(2222)
+    );
+}
+
+#[test]
+fn test_invalid_provider_port_marker_parses_as_none() {
+    for value in ["", "0", "65536", "ssh", "22 23"] {
+        let config = parse_str(&format!(
+            "Host s\n  HostName 10.0.0.1\n  # purple:provider_port {value}\n"
+        ));
+        assert_eq!(
+            first_block(&config).to_host_entry().provider_port,
+            None,
+            "value {value:?}"
+        );
+    }
+}
+
+#[test]
+fn test_set_host_provider_port_round_trip() {
+    let mut config = parse_str("Host s\n  HostName 10.0.0.1\n  Port 2222\n");
+    assert!(config.set_host_provider_port("s", 2222));
+    let serialized = config.serialize();
+    assert!(
+        serialized.contains("  # purple:provider_port 2222\n"),
+        "{serialized}"
+    );
+    let reparsed = parse_str(&serialized);
+    assert_eq!(reparsed.host_entries()[0].provider_port, Some(2222));
+    assert_eq!(reparsed.host_entries()[0].port, 2222);
+    assert_eq!(reparsed.serialize(), serialized);
+}
+
+#[test]
+fn test_set_provider_port_replaces_the_marker_and_keeps_the_provider_marker() {
+    let mut config = parse_str(
+        "Host s\n  HostName 10.0.0.1\n  # purple:provider netbox:device-1\n  # purple:provider_port 2222\n",
+    );
+    assert!(config.set_host_provider_port("s", 2200));
+    let block = first_block(&config);
+    assert_eq!(
+        block.provider(),
+        Some(("netbox".to_string(), "device-1".to_string()))
+    );
+    assert_eq!(block.to_host_entry().provider_port, Some(2200));
+    assert_eq!(
+        config.serialize().matches("purple:provider_port").count(),
+        1
+    );
 }
 
 #[test]
@@ -2846,6 +2903,232 @@ fn inherited_hints_returned_even_when_host_has_own_values() {
     assert_eq!(val, "gateway");
     let (val, _) = hints.user.unwrap();
     assert_eq!(val, "admin");
+}
+
+// =========================================================================
+// Port inheritance
+// =========================================================================
+
+#[test]
+fn host_entries_inherit_the_port_of_a_pattern() {
+    let config = parse_str("Host *.prod\n  Port 2222\n\nHost web1.prod\n  HostName 10.0.0.5\n");
+    assert_eq!(config.host_entries()[0].port, 2222);
+    let raw = config.raw_host_entry("web1.prod").unwrap();
+    assert_eq!(raw.port, 22, "the own block sets no Port");
+}
+
+#[test]
+fn the_own_port_wins_over_an_inherited_one() {
+    let config = parse_str(
+        "Host *\n  Port 2222\n\n\
+         Host default\n  HostName 1\n  Port 22\n\n\
+         Host custom\n  HostName 2\n  Port 2200\n",
+    );
+    let hosts = config.host_entries();
+    assert_eq!(hosts[0].port, 22, "an explicit Port 22 counts");
+    assert_eq!(hosts[1].port, 2200);
+}
+
+#[test]
+fn the_first_block_that_sets_a_port_wins() {
+    let config = parse_str(
+        "Host web-*\n  User team\n\n\
+         Host web-*\n  Port 2201\n\n\
+         Host *\n  Port 2202\n\n\
+         Host web-prod\n  HostName 1\n",
+    );
+    assert_eq!(config.host_entries()[0].port, 2201);
+}
+
+#[test]
+fn a_port_that_is_not_a_number_keeps_the_default() {
+    let config = parse_str(
+        "Host web-*\n  Port ssh-alt\n\n\
+         Host *\n  Port 2202\n\n\
+         Host web-prod\n  HostName 1\n",
+    );
+    assert_eq!(
+        config.host_entries()[0].port,
+        22,
+        "the first Port decides, even when it is not a number"
+    );
+}
+
+#[test]
+fn a_match_block_that_applies_gives_its_port() {
+    let config = parse_str(
+        "Host web\n  HostName 1\n\n\
+         Match originalhost web\n  Port 2203\n",
+    );
+    assert_eq!(config.host_entries()[0].port, 2203);
+}
+
+#[test]
+fn an_undecided_match_block_gives_no_port() {
+    let config = parse_str(
+        "Host web\n  HostName 1\n\n\
+         Match localnetwork 10.0.0.0/8\n  Port 2203\n\n\
+         Host *\n  Port 2204\n",
+    );
+    assert_eq!(
+        config.host_entries()[0].port,
+        2204,
+        "the block below is what ssh uses when the condition fails"
+    );
+}
+
+#[test]
+fn inherited_hints_name_the_source_of_the_port() {
+    let config = parse_str(
+        "Host web\n  HostName 1\n\n\
+         Host db\n  HostName 2\n\n\
+         Match originalhost db\n  Port 2203\n\n\
+         Host *.prod web\n  Port 2222\n",
+    );
+    let web = config.inherited_hints("web");
+    assert_eq!(
+        web.port,
+        Some(("2222".to_string(), "*.prod web".to_string()))
+    );
+    let db = config.inherited_hints("db");
+    let expected = Some(("2203".to_string(), "Match originalhost db".to_string()));
+    assert_eq!(db.port, expected);
+}
+
+#[test]
+fn every_block_of_an_alias_takes_the_first_own_port() {
+    let config = parse_str(
+        "Host web\n  HostName a\n\n\
+         Host web\n  Port 2200\n\n\
+         Host *\n  Port 3000\n",
+    );
+    let ports: Vec<u16> = config.host_entries().iter().map(|h| h.port).collect();
+    assert_eq!(ports, vec![2200, 2200]);
+    let config = parse_str("Host web\n  Port 2200\n\nHost web\n  Port 3300\n");
+    let ports: Vec<u16> = config.host_entries().iter().map(|h| h.port).collect();
+    assert_eq!(ports, vec![2200, 2200], "ssh uses the first Port");
+}
+
+#[test]
+fn a_match_block_above_the_host_gives_its_port() {
+    let config = parse_str(
+        "Match originalhost web\n  Port 2205\n\n\
+         Host web\n  HostName 1\n",
+    );
+    assert_eq!(config.host_entries()[0].port, 2205);
+}
+
+#[test]
+fn an_inherited_port_out_of_range_keeps_22_and_gives_no_hint() {
+    for value in ["0", "70000"] {
+        let config = parse_str(&format!(
+            "Host *\n  Port {value}\n\nHost web\n  HostName 1\n"
+        ));
+        assert_eq!(config.host_entries()[0].port, 22, "Port {value}");
+        assert!(config.inherited_hints("web").port.is_none(), "Port {value}");
+    }
+}
+
+#[test]
+fn a_port_line_marks_the_entry_explicit() {
+    let config = parse_str("Host a\n  HostName 1\n  Port 22\n\nHost b\n  HostName 2\n");
+    let hosts = config.own_host_entries();
+    assert!(hosts[0].explicit_port);
+    assert!(!hosts[1].explicit_port);
+}
+
+#[test]
+fn update_host_keeps_an_explicit_port_22() {
+    let mut config = parse_str(
+        "Host web\n  HostName 1\n  Port 22\n\n\
+         Host *\n  Port 2222\n",
+    );
+    let mut raw = config.raw_host_entry("web").unwrap();
+    raw.user = "deploy".to_string();
+    config.update_host("web", &raw);
+    let out = config.serialize();
+    assert!(out.contains("  Port 22\n"), "{out}");
+    assert_eq!(config.host_entries()[0].port, 22);
+}
+
+#[test]
+fn update_host_drops_a_port_22_that_is_not_explicit() {
+    let mut config = parse_str("Host web\n  HostName 1\n  Port 2200\n");
+    let entry = HostEntry {
+        alias: "web".to_string(),
+        hostname: "1".to_string(),
+        ..Default::default()
+    };
+    config.update_host("web", &entry);
+    assert!(!config.serialize().contains("Port"));
+}
+
+#[test]
+fn update_host_writes_to_the_exact_block_below_a_shared_line() {
+    let mut config = parse_str(
+        "Host web db\n  Port 2200\n\n\
+         Host web\n  HostName a\n",
+    );
+    let mut raw = config.raw_host_entry("web").unwrap();
+    raw.user = "deploy".to_string();
+    config.update_host("web", &raw);
+    let out = config.serialize();
+    assert!(
+        out.starts_with("Host web db\n  Port 2200\n\n"),
+        "the shared line stays as it was:\n{out}"
+    );
+    assert!(
+        out.contains("Host web\n  HostName a\n  User deploy\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn update_host_still_reaches_an_alias_on_a_shared_line() {
+    let mut config = parse_str("Host web db\n  HostName a\n");
+    let entry = HostEntry {
+        alias: "db".to_string(),
+        hostname: "b".to_string(),
+        ..Default::default()
+    };
+    config.update_host("db", &entry);
+    assert!(config.serialize().contains("HostName b"));
+}
+
+#[test]
+fn add_host_writes_an_explicit_port_22() {
+    let mut config = parse_str("Host *\n  Port 2222\n");
+    config.add_host(&HostEntry {
+        alias: "web".to_string(),
+        hostname: "1".to_string(),
+        explicit_port: true,
+        ..Default::default()
+    });
+    let out = config.serialize();
+    assert!(out.contains("  Port 22\n"), "{out}");
+    assert_eq!(config.host_entries()[0].port, 22);
+}
+
+#[test]
+fn inherited_hints_leave_out_the_port_when_the_host_sets_one() {
+    let config = parse_str("Host *\n  Port 2222\n\nHost web\n  HostName 1\n  Port 22\n");
+    assert!(config.inherited_hints("web").port.is_none());
+}
+
+#[test]
+fn a_port_inherited_from_an_included_pattern() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("defaults");
+    std::fs::write(&inc, "Host *.prod\n  Port 2222\n").expect("write include");
+    let main = dir.path().join("config");
+    let content = format!(
+        "Host web1.prod\n  HostName 1\n\nInclude {}\n",
+        inc.display()
+    );
+    std::fs::write(&main, content).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let config = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    assert_eq!(config.host_entries()[0].port, 2222);
 }
 
 #[test]
@@ -5892,4 +6175,519 @@ fn matching_match_blocks_overrides_own_needs_an_applying_block() {
     let m = cfg.matching_match_blocks("db");
     assert_eq!(m[0].status, BlockStatus::Undecided);
     assert!(m[0].overrides_own.is_empty());
+}
+
+#[test]
+fn uses_pkcs11_reads_the_provider_from_the_host_block() {
+    let cfg = parse_str(
+        "Host yk\n  HostName 1\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+         Host plain\n  HostName 2\n",
+    );
+    assert!(cfg.uses_pkcs11("yk"));
+    assert!(!cfg.uses_pkcs11("plain"));
+}
+
+#[test]
+fn uses_pkcs11_treats_none_as_no_provider() {
+    let cfg = parse_str("Host yk\n  PKCS11Provider NONE\n");
+    assert!(!cfg.uses_pkcs11("yk"));
+}
+
+#[test]
+fn uses_pkcs11_reads_the_smartcard_device_keyword() {
+    let cfg = parse_str("Host yk\n  SmartcardDevice /usr/lib64/opensc-pkcs11.so\n");
+    assert!(cfg.uses_pkcs11("yk"));
+}
+
+#[test]
+fn uses_pkcs11_reads_a_pkcs11_identity_uri() {
+    let cfg = parse_str(
+        "Host yk\n  IdentityFile \"pkcs11:token=piv?module-path=/usr/lib64/libykcs11.so.2\"\n\n\
+         Host key\n  IdentityFile ~/.ssh/id_ed25519\n",
+    );
+    assert!(cfg.uses_pkcs11("yk"));
+    assert!(!cfg.uses_pkcs11("key"));
+}
+
+#[test]
+fn uses_pkcs11_inherits_from_a_matching_pattern() {
+    let cfg = parse_str(
+        "Host *.prod\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+         Host web.prod\n  HostName 1\n\n\
+         Host web.dev\n  HostName 2\n",
+    );
+    assert!(cfg.uses_pkcs11("web.prod"));
+    assert!(!cfg.uses_pkcs11("web.dev"));
+}
+
+#[test]
+fn uses_pkcs11_counts_a_match_block_that_may_apply() {
+    let cfg = parse_str(
+        "Host db\n  HostName 1\n\n\
+         Host api\n  HostName 2\n\n\
+         Match originalhost db exec \"test -e /run/yk\"\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n\n\
+         Match originalhost web\n  PKCS11Provider /usr/lib64/libykcs11.so.2\n",
+    );
+    assert!(
+        cfg.uses_pkcs11("db"),
+        "an undecided block may load the token"
+    );
+    assert!(!cfg.uses_pkcs11("api"), "a skipped block never does");
+}
+
+#[test]
+fn uses_pkcs11_counts_a_match_block_that_applies() {
+    let cfg = parse_str("Host db\n  HostName 1\n\nMatch all\n  SmartcardDevice /usr/lib64/x.so\n");
+    assert!(cfg.uses_pkcs11("db"));
+}
+
+#[test]
+fn uses_pkcs11_reads_quoted_and_equals_forms() {
+    let cfg = parse_str(
+        "Host off\n  PKCS11Provider=\"none\"\n\n\
+         Host on\n  PKCS11Provider = \"/usr/lib64/libykcs11.so.2\"\n",
+    );
+    assert!(!cfg.uses_pkcs11("off"));
+    assert!(cfg.uses_pkcs11("on"));
+}
+
+#[test]
+fn uses_pkcs11_reads_an_include_above_the_first_host() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("tokens");
+    std::fs::write(&inc, "PKCS11Provider /usr/lib64/libykcs11.so.2\n").expect("write include");
+    let main = dir.path().join("config");
+    let content = format!("Include {}\nHost a\n  HostName 1\n", inc.display());
+    std::fs::write(&main, content).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    assert!(cfg.uses_pkcs11("a"));
+}
+
+#[test]
+fn resolve_alias_reports_a_provider_above_the_first_host() {
+    let cfg = parse_str("PKCS11Provider /usr/lib64/libykcs11.so.2\n\nHost db\n  HostName 1\n");
+    assert!(cfg.resolve_alias("db").uses_pkcs11);
+}
+
+#[test]
+fn uses_pkcs11_reads_lines_above_the_first_host() {
+    let cfg = parse_str("PKCS11Provider /usr/lib64/libykcs11.so.2\n\nHost db\n  HostName 1\n");
+    assert!(cfg.uses_pkcs11("db"));
+}
+
+// OpenSSH splits a Host line on spaces and tabs only (`ssh -G` on OpenSSH
+// 10.6p1): a carriage return, vertical tab or no-break space stays inside one
+// alias, so `Host beta<CR>n` never matches `beta`.
+const NON_SEPARATOR_WHITESPACE: [char; 3] = ['\r', '\u{0B}', '\u{A0}'];
+
+fn odd_whitespace_config(ws: char) -> SshConfigFile {
+    parse_str(&format!(
+        "Host beta{ws}n\n  HostName 10.9.9.1\n\nHost beta\n  HostName 10.9.9.2\n"
+    ))
+}
+
+#[test]
+fn host_pattern_tokens_split_on_space_and_tab_only() {
+    let tokens: Vec<&str> = host_pattern_tokens(" web-01\t\tweb-01.prod  10.0.1.5 ").collect();
+    assert_eq!(tokens, vec!["web-01", "web-01.prod", "10.0.1.5"]);
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let pattern = format!("beta{ws}n");
+        let tokens: Vec<&str> = host_pattern_tokens(&pattern).collect();
+        assert_eq!(tokens, vec![pattern.as_str()], "{ws:?}");
+    }
+}
+
+#[test]
+fn host_pattern_matches_keeps_odd_whitespace_inside_a_pattern() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let pattern = format!("*.lab{ws}beta");
+        assert!(!host_pattern_matches(&pattern, "beta"), "{ws:?}");
+        assert!(!host_pattern_matches(&pattern, "db.lab"), "{ws:?}");
+    }
+    assert!(host_pattern_matches("*.lab\tbeta", "beta"));
+}
+
+#[test]
+fn host_lines_split_on_space_and_tab_only() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let config = odd_whitespace_config(ws);
+        let aliases: Vec<String> = config.host_entries().into_iter().map(|e| e.alias).collect();
+        assert_eq!(
+            aliases,
+            vec![format!("beta{ws}n"), "beta".to_string()],
+            "{ws:?}"
+        );
+        assert!(config.has_host("beta"), "{ws:?}");
+        assert!(!config.has_host("n"), "{ws:?}");
+        assert!(
+            config.siblings_of(&format!("beta{ws}n")).is_empty(),
+            "{ws:?}"
+        );
+    }
+}
+
+#[test]
+fn edits_by_alias_land_on_the_block_openssh_would_use() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let mut config = odd_whitespace_config(ws);
+        assert!(
+            config.set_host_tags("beta", &["edited".to_string()]),
+            "{ws:?}"
+        );
+        config.add_forward("beta", "LocalForward", "8080 localhost:80");
+        let mut entry = config.host_entries()[1].clone();
+        entry.hostname = "10.9.9.3".to_string();
+        config.update_host("beta", &entry);
+
+        let entries = config.host_entries();
+        assert_eq!(entries[0].hostname, "10.9.9.1", "{ws:?}");
+        assert!(entries[0].tags.is_empty(), "{ws:?}");
+        assert_eq!(entries[0].tunnel_count, 0, "{ws:?}");
+        assert_eq!(entries[1].hostname, "10.9.9.3", "{ws:?}");
+        assert_eq!(entries[1].tags, vec!["edited".to_string()], "{ws:?}");
+        assert_eq!(entries[1].tunnel_count, 1, "{ws:?}");
+    }
+}
+
+#[test]
+fn delete_by_alias_removes_the_block_openssh_would_use() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let mut config = odd_whitespace_config(ws);
+        config.delete_host("beta");
+        let aliases: Vec<String> = config.host_entries().into_iter().map(|e| e.alias).collect();
+        assert_eq!(aliases, vec![format!("beta{ws}n")], "{ws:?}");
+
+        let mut undoable = odd_whitespace_config(ws);
+        let (_, position) = undoable.delete_host_undoable("beta").unwrap();
+        assert_eq!(position, 1, "{ws:?}");
+    }
+}
+
+#[test]
+fn multi_alias_lines_with_tabs_still_rename_and_delete_by_token() {
+    let mut config = parse_str("Host web-01\tweb-01.prod\n  HostName 10.0.1.5\n");
+    assert!(config.has_host("web-01.prod"));
+    assert_eq!(
+        config.siblings_of("web-01"),
+        vec!["web-01.prod".to_string()]
+    );
+
+    let mut renamed = config.clone();
+    let entry = HostEntry {
+        alias: "web-02.prod".to_string(),
+        hostname: "10.0.1.5".to_string(),
+        ..Default::default()
+    };
+    renamed.update_host("web-01.prod", &entry);
+    let renamed_text = renamed.serialize();
+    assert!(
+        renamed_text.starts_with("Host web-01 web-02.prod\n"),
+        "{renamed_text}"
+    );
+
+    config.delete_host("web-01");
+    let serialized = config.serialize();
+    assert!(serialized.starts_with("Host web-01.prod\n"), "{serialized}");
+}
+
+fn odd_whitespace_multi_alias(ws: char) -> SshConfigFile {
+    parse_str(&format!(
+        "Host beta{ws}n other\n  HostName 10.9.9.1\n\nHost beta\n  HostName 10.9.9.2\n"
+    ))
+}
+
+#[test]
+fn siblings_keep_odd_whitespace_inside_one_alias() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let config = odd_whitespace_multi_alias(ws);
+        assert_eq!(
+            config.siblings_of("other"),
+            vec![format!("beta{ws}n")],
+            "{ws:?}"
+        );
+        assert!(config.siblings_of("beta").is_empty(), "{ws:?}");
+        assert!(config.siblings_of("n").is_empty(), "{ws:?}");
+    }
+}
+
+#[test]
+fn renaming_one_alias_keeps_odd_whitespace_in_its_sibling() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let mut config = odd_whitespace_multi_alias(ws);
+        let entry = HostEntry {
+            alias: "renamed".to_string(),
+            hostname: "10.9.9.1".to_string(),
+            ..Default::default()
+        };
+        config.update_host("other", &entry);
+        let serialized = config.serialize();
+        assert!(
+            serialized.starts_with(&format!("Host beta{ws}n renamed\n")),
+            "{ws:?}: {serialized:?}"
+        );
+    }
+}
+
+#[test]
+fn deleting_one_alias_keeps_odd_whitespace_in_its_sibling() {
+    for ws in NON_SEPARATOR_WHITESPACE {
+        let mut config = odd_whitespace_multi_alias(ws);
+        config.delete_host("other");
+        let serialized = config.serialize();
+        assert!(
+            serialized.starts_with(&format!("Host beta{ws}n\n")),
+            "{ws:?}: {serialized:?}"
+        );
+        assert!(
+            serialized.contains("\nHost beta\n"),
+            "{ws:?}: {serialized:?}"
+        );
+    }
+}
+
+#[test]
+fn section_index_keeps_edge_whitespace_inside_the_alias() {
+    for ws in ['\u{0B}', '\u{A0}'] {
+        for host_line in [format!("Host beta{ws}"), format!("Host {ws}beta")] {
+            let config = parse_str(&format!(
+                "{host_line}\n  PKCS11Provider /usr/lib/x.so\n  HostName 1.1.1.1\n\nHost beta\n  HostName 2.2.2.2\n"
+            ));
+            assert!(!config.uses_pkcs11("beta"), "{host_line:?}");
+            let alias = &config.host_entries()[0].alias;
+            assert!(config.uses_pkcs11(alias), "{host_line:?}");
+        }
+    }
+}
+
+#[test]
+fn renaming_next_to_a_leading_odd_whitespace_alias_is_stable() {
+    for ws in ['\u{0B}', '\u{A0}'] {
+        let mut config = parse_str(&format!("Host {ws}beta other\n  HostName 1.1.1.1\n"));
+        for name in ["renamed", "again"] {
+            let old = config.siblings_of(&format!("{ws}beta"))[0].clone();
+            let entry = HostEntry {
+                alias: name.to_string(),
+                hostname: "1.1.1.1".to_string(),
+                ..Default::default()
+            };
+            config.update_host(&old, &entry);
+            let serialized = config.serialize();
+            assert!(
+                serialized.starts_with(&format!("Host {ws}beta {name}\n")),
+                "{ws:?}: {serialized:?}"
+            );
+        }
+    }
+}
+
+fn rename_b_to_c(host_line: &str) -> String {
+    let mut config = parse_str(&format!("{host_line}\n  HostName 1.1.1.1\n"));
+    let entry = HostEntry {
+        alias: "c".to_string(),
+        hostname: "1.1.1.1".to_string(),
+        ..Default::default()
+    };
+    config.update_host("b", &entry);
+    config.serialize().lines().next().unwrap().to_string()
+}
+
+#[test]
+fn renaming_one_alias_keeps_the_host_line_style() {
+    for (before, after) in [
+        ("Host a b", "Host a c"),
+        ("Host=a b", "Host=a c"),
+        ("Host = a b", "Host = a c"),
+        ("HOST\ta b", "HOST\ta c"),
+        ("host a\tb", "host a c"),
+        ("Host a b # note", "Host a c # note"),
+        ("Host ==a b", "Host ==a c"),
+        ("  Host a b", "  Host a c"),
+        ("\tHost = a b # note", "\tHost = a c # note"),
+    ] {
+        assert_eq!(rename_b_to_c(before), after, "{before:?}");
+    }
+}
+
+#[test]
+fn deleting_one_alias_keeps_the_host_line_style() {
+    for (before, after) in [
+        ("  Host a b", "  Host a"),
+        ("HOST=a b # note", "HOST=a # note"),
+        ("\tHost\ta b", "\tHost\ta"),
+    ] {
+        let mut config = parse_str(&format!("{before}\n  HostName 1.1.1.1\n"));
+        config.delete_host("b");
+        let first = config.serialize().lines().next().unwrap().to_string();
+        assert_eq!(first, after, "{before:?}");
+    }
+}
+
+const EVERY_PURPLE_MARKER: &str = "\
+Host web
+  HostName 1.2.3.4
+  # purple:provider digitalocean:1
+  # purple:provider_tags a
+  # purple:meta region=ams3
+  # purple:provider_user root
+  # purple:provider_key ~/.ssh/id_a
+  # purple:provider_port 2222
+  # purple:tags t1
+  # purple:askpass keychain
+  # purple:vault-ssh ssh/sign/a
+  # purple:vault-addr https://a.example
+  # purple:stale 100
+  CertificateFile ~/.purple/certs/web-cert.pub
+
+Host next
+  HostName 5.6.7.8
+";
+
+#[test]
+fn every_purple_marker_update_keeps_its_line_in_place() {
+    type Setter = fn(&mut HostBlock);
+    let cases: [(Setter, &str, &str); 11] = [
+        (
+            |b| {
+                b.set_provider_id(
+                    &crate::providers::config::ProviderConfigId::bare("digitalocean"),
+                    "2",
+                )
+            },
+            "# purple:provider digitalocean:1",
+            "# purple:provider digitalocean:2",
+        ),
+        (
+            |b| b.set_provider_tags(&["b".to_string()]),
+            "# purple:provider_tags a",
+            "# purple:provider_tags b",
+        ),
+        (
+            |b| b.set_meta(&[("region".to_string(), "fra1".to_string())]),
+            "# purple:meta region=ams3",
+            "# purple:meta region=fra1",
+        ),
+        (
+            |b| b.set_provider_user("admin"),
+            "# purple:provider_user root",
+            "# purple:provider_user admin",
+        ),
+        (
+            |b| b.set_provider_key("~/.ssh/id_b"),
+            "# purple:provider_key ~/.ssh/id_a",
+            "# purple:provider_key ~/.ssh/id_b",
+        ),
+        (
+            |b| b.set_provider_port(2200),
+            "# purple:provider_port 2222",
+            "# purple:provider_port 2200",
+        ),
+        (
+            |b| b.set_tags(&["t2".to_string()]),
+            "# purple:tags t1",
+            "# purple:tags t2",
+        ),
+        (
+            |b| b.set_askpass("op://vault/item/pw"),
+            "# purple:askpass keychain",
+            "# purple:askpass op://vault/item/pw",
+        ),
+        (
+            |b| b.set_vault_ssh("ssh/sign/b"),
+            "# purple:vault-ssh ssh/sign/a",
+            "# purple:vault-ssh ssh/sign/b",
+        ),
+        (
+            |b| b.set_vault_addr("https://b.example"),
+            "# purple:vault-addr https://a.example",
+            "# purple:vault-addr https://b.example",
+        ),
+        (
+            |b| b.set_stale(200),
+            "# purple:stale 100",
+            "# purple:stale 200",
+        ),
+    ];
+    for (set, old, new) in cases {
+        let mut config = parse_str(EVERY_PURPLE_MARKER);
+        set(first_block_mut(&mut config));
+        assert_eq!(
+            config.serialize(),
+            EVERY_PURPLE_MARKER.replace(old, new),
+            "{old:?}"
+        );
+    }
+}
+
+#[test]
+fn a_new_purple_marker_lands_before_the_trailing_blank_line() {
+    let mut config = parse_str("Host web\n  HostName 1.2.3.4\n\nHost next\n  HostName 5.6.7.8\n");
+    first_block_mut(&mut config).set_meta(&[("region".to_string(), "ams3".to_string())]);
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  HostName 1.2.3.4\n  # purple:meta region=ams3\n\nHost next\n  HostName 5.6.7.8\n"
+    );
+}
+
+#[test]
+fn a_purple_marker_update_keeps_the_indent_of_its_own_line() {
+    let mut config =
+        parse_str("Host web\n  HostName 1.2.3.4\n    # purple:meta region=ams3\n  User root\n");
+    first_block_mut(&mut config).set_meta(&[("region".to_string(), "fra1".to_string())]);
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  HostName 1.2.3.4\n    # purple:meta region=fra1\n  User root\n"
+    );
+}
+
+#[test]
+fn a_purple_marker_update_drops_later_duplicates_and_keeps_the_first_spot() {
+    let mut config = parse_str(
+        "Host web\n  # purple:meta region=a\n  HostName 1.2.3.4\n  # purple:meta region=b\n  User root\n",
+    );
+    first_block_mut(&mut config).set_meta(&[("region".to_string(), "c".to_string())]);
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  # purple:meta region=c\n  HostName 1.2.3.4\n  User root\n"
+    );
+}
+
+#[test]
+fn set_host_certificate_file_with_recognizes_a_resolved_certs_dir() {
+    let certs = "/home/u/.local/share/purple/certs/";
+    let is_purple = |value: &str| value.starts_with(certs);
+    let content = format!(
+        "Host web\n  HostName 1.2.3.4\n  CertificateFile {certs}old-cert.pub\n  User root\n"
+    );
+    let mut config = parse_str(&content);
+    let own = format!("{certs}web-cert.pub");
+    assert!(config.set_host_certificate_file_with("web", &own, &is_purple));
+    assert_eq!(
+        config.serialize(),
+        content.replace("old-cert.pub", "web-cert.pub")
+    );
+    assert!(config.set_host_certificate_file_with("web", "", &is_purple));
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  HostName 1.2.3.4\n  User root\n"
+    );
+    // A user path stays, and is never inserted as purple's line.
+    let mut user = parse_str("Host web\n  CertificateFile ~/.ssh/corp-cert.pub\n");
+    assert!(user.set_host_certificate_file_with("web", "~/.ssh/other-cert.pub", &is_purple));
+    assert_eq!(
+        user.serialize(),
+        "Host web\n  CertificateFile ~/.ssh/corp-cert.pub\n"
+    );
+}
+
+#[test]
+fn removing_a_purple_marker_drops_every_copy_and_nothing_else() {
+    let mut config = parse_str(
+        "Host web\n  # purple:stale 1\n  HostName 1.2.3.4\n  # purple:stale 2\n  User root\n",
+    );
+    first_block_mut(&mut config).clear_stale();
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  HostName 1.2.3.4\n  User root\n"
+    );
 }

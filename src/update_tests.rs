@@ -735,3 +735,102 @@ fn test_update_agent_creates_without_panic() {
         .build()
         .new_agent();
 }
+
+// --- startup version check switch (sandboxed Env, no network) ---
+
+use crate::runtime::env::Env;
+
+fn write_prefs(env: &Env, content: &str) {
+    let path = env.paths().expect("sandbox paths").preferences();
+    std::fs::create_dir_all(path.parent().expect("prefs parent")).unwrap();
+    std::fs::write(path, content).unwrap();
+}
+
+/// A fresh cache entry with a newer version, so a running check answers
+/// from disk and sends no request.
+fn seed_newer_cache(env: &Env) {
+    let paths = env.paths().expect("sandbox paths");
+    std::fs::create_dir_all(paths.cache_dir()).unwrap();
+    let content = format!("{}\n999.0.0\nheadline\n", now_secs());
+    std::fs::write(paths.last_version_check(), content).unwrap();
+}
+
+#[test]
+fn check_runs_without_variable_or_preference() {
+    let env = Env::sandboxed();
+    assert_eq!(version_check_disabled_by(&env), None);
+}
+
+#[test]
+fn variable_turns_the_check_off() {
+    let env = Env::sandboxed().with_var(NO_UPDATE_CHECK_VAR, "1");
+    assert_eq!(
+        version_check_disabled_by(&env),
+        Some(CheckDisabledBy::EnvVar)
+    );
+}
+
+#[test]
+fn blank_variable_reads_as_absent() {
+    for blank in ["", "  "] {
+        let env = Env::sandboxed().with_var(NO_UPDATE_CHECK_VAR, blank);
+        assert_eq!(version_check_disabled_by(&env), None);
+    }
+}
+
+#[test]
+fn preference_turns_the_check_off() {
+    let env = Env::sandboxed();
+    write_prefs(&env, "update_check=false\n");
+    assert_eq!(
+        version_check_disabled_by(&env),
+        Some(CheckDisabledBy::Preference)
+    );
+}
+
+#[test]
+fn variable_wins_over_the_preference() {
+    for prefs in ["update_check=true\n", "update_check=false\n"] {
+        let env = Env::sandboxed().with_var(NO_UPDATE_CHECK_VAR, "1");
+        write_prefs(&env, prefs);
+        assert_eq!(
+            version_check_disabled_by(&env),
+            Some(CheckDisabledBy::EnvVar)
+        );
+    }
+}
+
+#[test]
+fn spawn_reports_a_cached_newer_version_when_the_check_is_on() {
+    let env = Env::sandboxed();
+    seed_newer_cache(&env);
+    let (tx, rx) = mpsc::channel();
+    spawn_version_check(tx, std::sync::Arc::new(env));
+    let event = rx
+        .recv_timeout(TEST_HTTP_TIMEOUT)
+        .expect("an update event from the fresh cache");
+    assert!(matches!(
+        event,
+        AppEvent::UpdateAvailable { ref version, .. } if version == "999.0.0"
+    ));
+}
+
+#[test]
+fn spawn_sends_nothing_when_the_variable_turns_the_check_off() {
+    let env = Env::sandboxed().with_var(NO_UPDATE_CHECK_VAR, "1");
+    seed_newer_cache(&env);
+    let (tx, rx) = mpsc::channel();
+    spawn_version_check(tx, std::sync::Arc::new(env));
+    // The sender is dropped without a thread, so recv ends at once.
+    assert!(rx.recv().is_err());
+}
+
+#[test]
+fn spawn_sends_nothing_when_the_preference_turns_the_check_off() {
+    let env = Env::sandboxed();
+    write_prefs(&env, "update_check=false\n");
+    seed_newer_cache(&env);
+    let (tx, rx) = mpsc::channel();
+    spawn_version_check(tx, std::sync::Arc::new(env));
+    assert!(rx.recv().is_err());
+}

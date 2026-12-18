@@ -60,6 +60,29 @@ pub const PASSWORD_SOURCES: &[PasswordSourceOption] = &[
     },
 ];
 
+/// Start of the PIN prompt OpenSSH shows for a PKCS#11 token:
+/// `Enter PIN for '<token label>': `.
+const PKCS11_PIN_PROMPT_PREFIX: &str = "Enter PIN for '";
+
+/// True for ssh's PKCS#11 token PIN prompt. A security key PIN prompt names a
+/// key type instead. A server on OpenSSH before 8.5 can send the same text.
+/// It is refused too.
+fn is_pkcs11_pin_prompt(prompt: &str) -> bool {
+    prompt.starts_with(PKCS11_PIN_PROMPT_PREFIX)
+}
+
+/// Refuse ssh's PKCS#11 token PIN prompt. No password source knows the PIN
+/// and a wrong one costs the token an attempt. A terminal run says why.
+fn refuse_pkcs11_pin_prompt(env: &crate::runtime::env::Env, alias: &str) -> ! {
+    if crate::askpass_env::runs_in_background(env) {
+        debug!("[purple] Askpass refused a PKCS#11 PIN prompt for {alias} in the background");
+    } else {
+        crate::security_key::show_on_tty(crate::messages::askpass::PKCS11_PIN_REFUSED);
+        debug!("[purple] Askpass refused a PKCS#11 PIN prompt for {alias} on the terminal");
+    }
+    std::process::exit(1);
+}
+
 /// OpenSSH ends its trust questions with `(yes/no)?`, `(yes/no):` or
 /// `(yes/no/[fingerprint])?` and retries with `Please type 'yes' ...`.
 fn is_host_key_prompt(prompt: &str) -> bool {
@@ -150,6 +173,9 @@ pub fn handle(env: &crate::runtime::env::Env) -> Result<()> {
     // password may answer it.
     if let Some(pin_prompt) = crate::security_key::parse_pin_prompt(&prompt) {
         return handle_pin_prompt(env, &alias, &prompt, pin_prompt);
+    }
+    if is_pkcs11_pin_prompt(&prompt) {
+        refuse_pkcs11_pin_prompt(env, &alias);
     }
 
     // A permission question such as ControlMaster=ask or AddKeysToAgent=ask

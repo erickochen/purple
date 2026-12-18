@@ -45,6 +45,7 @@ app/key_push_state.rs:pin_outcomes
 app/key_push_state.rs:selected
 app/ping.rs:last_checked
 app/ping.rs:status
+app/ping.rs:targets
 app/provider_state.rs:expanded_providers
 app/provider_state.rs:sync_history
 app/provider_state.rs:syncing
@@ -60,6 +61,7 @@ app/vault.rs:sign_in_flight"
 # Classification notes (kept out of EXPECTED_LIST so the diff stays clean):
 #   alias, pruned in reload_hosts:
 #     container_state::cache, ping::status, ping::last_checked,
+#     ping::targets,
 #     file_browser_state::host_paths, tunnel_state::summaries_cache,
 #     tunnel_state::demo_live_snapshots, vault::cert_cache,
 #     vault::cert_checks_in_flight, vault::cert_stat_throttle,
