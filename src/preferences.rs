@@ -377,6 +377,15 @@ pub fn save_auto_ping(paths: Option<&Paths>, enabled: bool) -> io::Result<()> {
     })
 }
 
+const UPDATE_CHECK_KEY: &str = "update_check";
+
+/// Load the update_check preference. Returns true if missing (default: enabled).
+pub fn load_update_check(paths: Option<&Paths>) -> bool {
+    load_value(paths, UPDATE_CHECK_KEY)
+        .map(|v| v != "false")
+        .unwrap_or(true)
+}
+
 /// Load the interactive ssh command (`ssh_command`, e.g. `kitten ssh`).
 /// Returns None when missing or empty; the caller falls back to plain `ssh`.
 pub fn load_ssh_command(paths: Option<&Paths>) -> Option<String> {
@@ -1128,6 +1137,36 @@ mod tests {
             let loaded = load_last_seen_version(Some(paths)).unwrap();
             assert_eq!(loaded.as_deref(), Some("2.41.0"));
         });
+    }
+
+    #[test]
+    fn load_update_check_defaults_to_true_when_missing() {
+        with_temp_prefs(|paths| {
+            assert!(load_update_check(Some(paths)));
+        });
+    }
+
+    #[test]
+    fn load_update_check_false_turns_it_off() {
+        with_temp_prefs(|paths| {
+            std::fs::write(paths.preferences(), "update_check=false\n").unwrap();
+            assert!(!load_update_check(Some(paths)));
+        });
+    }
+
+    #[test]
+    fn load_update_check_true_and_other_values_keep_it_on() {
+        with_temp_prefs(|paths| {
+            std::fs::write(paths.preferences(), "update_check=true\n").unwrap();
+            assert!(load_update_check(Some(paths)));
+            std::fs::write(paths.preferences(), "update_check=off\n").unwrap();
+            assert!(load_update_check(Some(paths)));
+        });
+    }
+
+    #[test]
+    fn load_update_check_without_paths_is_on() {
+        assert!(load_update_check(None));
     }
 
     #[test]

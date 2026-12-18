@@ -1,3 +1,10 @@
+## 3.36.0 - 2026-12-18
+
+- feat: Choose whether purple checks GitHub for new versions.
+- feat: Set update_check=false or PURPLE_NO_UPDATE_CHECK to opt out.
+- change: The privacy policy lists every startup connection.
+- How it works: see the Privacy page on the wiki.
+
 ## 3.35.2 - 2026-12-17
 
 - feat: Health status updates the moment you save a host.

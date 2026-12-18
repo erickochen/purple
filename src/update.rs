@@ -293,13 +293,55 @@ fn write_version_cache(
     }
 }
 
+/// Environment variable that turns the startup version check off.
+const NO_UPDATE_CHECK_VAR: &str = "PURPLE_NO_UPDATE_CHECK";
+
+/// What turned the startup version check off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckDisabledBy {
+    EnvVar,
+    Preference,
+}
+
+impl CheckDisabledBy {
+    fn label(self) -> &'static str {
+        match self {
+            CheckDisabledBy::EnvVar => NO_UPDATE_CHECK_VAR,
+            CheckDisabledBy::Preference => "update_check=false in preferences",
+        }
+    }
+}
+
+/// What turned the startup version check off. `None` means the check runs.
+/// The variable wins over the preference. A blank variable reads as absent.
+pub fn version_check_disabled_by(env: &crate::runtime::env::Env) -> Option<CheckDisabledBy> {
+    if env
+        .var(NO_UPDATE_CHECK_VAR)
+        .is_some_and(|value| !value.trim().is_empty())
+    {
+        return Some(CheckDisabledBy::EnvVar);
+    }
+    if !crate::preferences::load_update_check(env.paths()) {
+        return Some(CheckDisabledBy::Preference);
+    }
+    None
+}
+
 /// Spawn a background thread to check for updates. Sends an event if a newer version exists.
 /// Uses a local cache (~/.purple/last_version_check) with a 1h TTL to avoid unnecessary
 /// GitHub API calls on frequent startup. Silently does nothing on any error.
+/// Does nothing when the check is turned off.
 pub fn spawn_version_check(
     tx: mpsc::Sender<AppEvent>,
     env: std::sync::Arc<crate::runtime::env::Env>,
 ) {
+    if let Some(source) = version_check_disabled_by(&env) {
+        debug!(
+            "[purple] Version check skipped: turned off by {}",
+            source.label()
+        );
+        return;
+    }
     let _ = std::thread::Builder::new()
         .name("version-check".to_string())
         .spawn(move || {
