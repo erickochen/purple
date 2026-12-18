@@ -447,15 +447,16 @@ fn is_cargo_path(exe_path: &Path, cargo_home: &Path) -> bool {
 /// Check if exe_path is a Nix store binary, e.g.
 /// `/nix/store/<hash>-purple-ssh-3.34.2/bin/purple`. Profiles, NixOS and
 /// home-manager installs all symlink into the store, so a canonicalized
-/// binary path ends up here.
+/// binary path ends up here. The store may sit below another root, such as
+/// a `/nix` symlink that resolves into a data volume on macOS.
 fn is_nix_store_path(exe_path: &Path) -> bool {
-    const NIX_STORE: &str = "/nix/store";
-    let Ok(rest) = exe_path.strip_prefix(NIX_STORE) else {
-        return false;
-    };
-    // Exactly <package>/bin/<binary>
-    let comps: Vec<_> = rest.components().collect();
-    comps.len() == 3 && comps[1].as_os_str() == "bin"
+    // The path ends in nix/store/<package>/bin/<binary>
+    let mut tail = exe_path.components().rev().map(|c| c.as_os_str());
+    let _binary = tail.next();
+    tail.next().is_some_and(|c| c == "bin")
+        && tail.next().is_some()
+        && tail.next().is_some_and(|c| c == "store")
+        && tail.next().is_some_and(|c| c == "nix")
 }
 
 /// Detect how purple was installed by checking the binary path against
@@ -513,21 +514,27 @@ fn detect_install_method(exe_path: &Path, env: &crate::runtime::env::Env) -> Ins
     InstallMethod::CurlOrManual
 }
 
-/// Detect the update command appropriate for how purple was installed.
+/// The update badge phrase for an install method.
+fn hint_for(method: InstallMethod) -> &'static str {
+    use crate::messages::update as msg;
+    match method {
+        InstallMethod::Homebrew => msg::HINT_HOMEBREW,
+        InstallMethod::Cargo => msg::HINT_CARGO,
+        InstallMethod::Nix => msg::HINT_NIX,
+        InstallMethod::CurlOrManual => msg::HINT_SELF_UPDATE,
+    }
+}
+
+/// Detect the update phrase appropriate for how purple was installed.
 pub fn update_hint(env: &crate::runtime::env::Env) -> &'static str {
     if !matches!(std::env::consts::OS, "macos" | "linux") {
-        return "cargo install purple-ssh";
+        return hint_for(InstallMethod::Cargo);
     }
     if let Ok(exe) = std::env::current_exe() {
         let path = std::fs::canonicalize(&exe).unwrap_or(exe);
-        return match detect_install_method(&path, env) {
-            InstallMethod::Homebrew => "brew upgrade erickochen/purple/purple",
-            InstallMethod::Cargo => "cargo install purple-ssh",
-            InstallMethod::Nix => "automatic update not supported",
-            InstallMethod::CurlOrManual => "purple update",
-        };
+        return hint_for(detect_install_method(&path, env));
     }
-    "purple update"
+    hint_for(InstallMethod::CurlOrManual)
 }
 
 /// Self-update the purple binary to the latest release.
@@ -566,11 +573,7 @@ pub fn self_update(env: &crate::runtime::env::Env) -> Result<()> {
             );
         }
         InstallMethod::Nix => {
-            anyhow::bail!(
-                "purple appears to be installed via Nix.\n  \
-                 Updating automatically is not supported.\n  \
-                 Update the flake input or channel that provides purple, then rebuild."
-            );
+            anyhow::bail!(crate::messages::update::NIX_INSTALL);
         }
         InstallMethod::CurlOrManual => {}
     }

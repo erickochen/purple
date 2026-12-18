@@ -101,14 +101,14 @@ fn very_long_config_row_name_is_cut_with_one_gap_before_tags() {
 
 #[test]
 fn label_fits_fully() {
-    let label = build_update_label("2.7.0", Some("New feature"), "purple update", 80);
-    assert_eq!(label, " v2.7.0: New feature (purple update) ");
+    let label = build_update_label("2.7.0", Some("New feature"), "run purple update", 80);
+    assert_eq!(label, " v2.7.0: New feature (run purple update) ");
 }
 
 #[test]
 fn label_no_headline() {
-    let label = build_update_label("2.7.0", None, "purple update", 80);
-    assert_eq!(label, " v2.7.0 available (purple update) ");
+    let label = build_update_label("2.7.0", None, "run purple update", 80);
+    assert_eq!(label, " v2.7.0 available, run purple update ");
 }
 
 #[test]
@@ -116,13 +116,13 @@ fn label_truncates_at_various_widths() {
     use unicode_width::UnicodeWidthStr;
 
     let hl = "Provider metadata uses provider-specific terminology (instance, vm_size, zone, location, image, specs)";
-    let hint = "purple update";
-    let full = " v2.7.0: Provider metadata uses provider-specific terminology (instance, vm_size, zone, location, image, specs) (purple update) ";
+    let hint = "run purple update";
+    let full = " v2.7.0: Provider metadata uses provider-specific terminology (instance, vm_size, zone, location, image, specs) (run purple update) ";
 
-    // Full label is 128 display columns; budget = width - 4
-    assert_eq!(full.width(), 128);
+    // Full label is 132 display columns; budget = width - 4
+    assert_eq!(full.width(), 132);
 
-    // 132+ cols: fits fully (budget >= 128)
+    // 136+ cols: fits fully (budget >= 132)
     assert_eq!(build_update_label("2.7.0", Some(hl), hint, 136), full);
 
     // 80 cols: budget 76, headline truncated with ellipsis
@@ -132,7 +132,7 @@ fn label_truncates_at_various_widths() {
         "Should contain ellipsis: {}",
         label_80
     );
-    assert!(label_80.contains("(purple update)"));
+    assert!(label_80.contains("(run purple update)"));
     assert!(
         label_80.width() <= 76,
         "Should fit in budget: width={}",
@@ -142,7 +142,7 @@ fn label_truncates_at_various_widths() {
     // 60 cols: budget 56, headline truncated further
     let label_60 = build_update_label("2.7.0", Some(hl), hint, 60);
     assert!(label_60.contains('\u{2026}'));
-    assert!(label_60.contains("(purple update)"));
+    assert!(label_60.contains("(run purple update)"));
     assert!(
         label_60.width() <= 56,
         "Should fit in budget: width={}",
@@ -155,14 +155,14 @@ fn label_truncates_at_various_widths() {
     // 30 cols: not enough room for headline, falls back to version-only
     assert_eq!(
         build_update_label("2.7.0", Some(hl), hint, 30),
-        " v2.7.0 available (purple update) "
+        " v2.7.0 available, run purple update "
     );
 }
 
 #[test]
 fn label_falls_back_when_very_narrow() {
-    let label = build_update_label("2.7.0", Some("Headline"), "purple update", 30);
-    assert_eq!(label, " v2.7.0 available (purple update) ");
+    let label = build_update_label("2.7.0", Some("Headline"), "run purple update", 30);
+    assert_eq!(label, " v2.7.0 available, run purple update ");
 }
 
 #[test]
@@ -170,25 +170,32 @@ fn label_brew_hint() {
     let label = build_update_label(
         "2.7.0",
         Some("Fix"),
-        "brew upgrade erickochen/purple/purple",
+        crate::messages::update::HINT_HOMEBREW,
         80,
     );
     assert_eq!(
         label,
-        " v2.7.0: Fix (brew upgrade erickochen/purple/purple) "
+        " v2.7.0: Fix (run brew upgrade erickochen/purple/purple) "
     );
 }
 
 #[test]
 fn label_nix_hint() {
-    let label = build_update_label("2.7.0", Some("Fix"), "automatic update not supported", 80);
-    assert_eq!(label, " v2.7.0: Fix (automatic update not supported) ");
+    let hint = crate::messages::update::HINT_NIX;
+    assert_eq!(
+        build_update_label("2.7.0", Some("Fix"), hint, 80),
+        " v2.7.0: Fix (update with Nix) "
+    );
+    assert_eq!(
+        build_update_label("2.7.0", None, hint, 80),
+        " v2.7.0 available, update with Nix "
+    );
 }
 
 #[test]
 fn label_zero_width() {
-    let label = build_update_label("2.7.0", Some("Headline"), "purple update", 0);
-    assert_eq!(label, " v2.7.0 available (purple update) ");
+    let label = build_update_label("2.7.0", Some("Headline"), "run purple update", 0);
+    assert_eq!(label, " v2.7.0 available, run purple update ");
 }
 
 // =========================================================================

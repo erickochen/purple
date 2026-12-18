@@ -1,3 +1,11 @@
+## 3.37.0 - 2026-12-18
+
+- feat: A Nix install gets the right update hint.
+- feat: purple update on a Nix install tells you how to update with Nix.
+- feat: Sync and updates use post-quantum TLS where servers offer it.
+- How it works: see the Installation page on the wiki.
+- Thanks to @lukasgierth for adding this in #187
+
 ## 3.36.0 - 2026-12-18
 
 - feat: Choose whether purple checks GitHub for new versions.

@@ -24,6 +24,7 @@ pub(crate) fn format_rtt(ms: u32) -> String {
 }
 
 /// Build the update badge label, truncating the headline with ellipsis if needed.
+/// `hint` is a full phrase and is shown as given.
 /// `max_width` is the border area width (including border chars).
 pub(super) fn build_update_label(
     ver: &str,
@@ -50,10 +51,10 @@ pub(super) fn build_update_label(
                 format!("{}{}{}", prefix, hl_trunc, suffix)
             } else {
                 // Not enough room for headline: fall back to version-only
-                format!(" v{} available ({}) ", ver, hint)
+                format!(" v{} available, {} ", ver, hint)
             }
         }
-        None => format!(" v{} available ({}) ", ver, hint),
+        None => format!(" v{} available, {} ", ver, hint),
     }
 }
 
