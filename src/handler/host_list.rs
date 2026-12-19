@@ -572,6 +572,11 @@ pub(super) fn handle_search_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::
                 app.open_host_edit_form(host, hint);
             }
         }
+        // The search stays active, so closing the file browser lands back
+        // on the same results and selection.
+        KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            actions::open_file_browser(app, events_tx);
+        }
         KeyCode::Char('!') if app.ping.filter_down_only() => {
             app.ping.set_filter_down_only(false);
             if app.search.query().is_some_and(|q| q.is_empty()) {

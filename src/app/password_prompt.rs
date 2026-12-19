@@ -211,10 +211,13 @@ impl App {
     /// Opening over one of them would send the rest of what they type into
     /// the password field, and the Enter that ends a search would submit
     /// the fragment as a password. Anywhere else the question waits until
-    /// they come back.
+    /// they come back. A search left open under the file browser takes no
+    /// keys, so it holds nothing back there.
     pub(crate) fn can_open_dialog(&self) -> bool {
+        let search_takes_keys = self.search.query().is_some()
+            && !matches!(self.screen, super::Screen::FileBrowser { .. });
         !self.dialog_open()
-            && self.search.query().is_none()
+            && !search_takes_keys
             && self.tags.input().is_none()
             && self.jump.is_none()
             && self.tunnels.pending_delete().is_none()
@@ -627,6 +630,20 @@ mod tests {
             "a half typed search must keep the screen"
         );
         app.search.set_query(None);
+        assert!(app.can_open_dialog());
+    }
+
+    #[test]
+    fn a_dialog_opens_over_a_file_browser_started_from_search() {
+        // The file browser takes the keys while it is open, so the search
+        // under it cannot collect what the user types at a dialog.
+        let mut app = app_with("Host h\n  HostName 1.1.1.1\n");
+        app.screen = Screen::HostList;
+        app.search.set_query(Some("web".to_string()));
+        assert!(!app.can_open_dialog());
+        app.screen = Screen::FileBrowser {
+            alias: "h".to_string(),
+        };
         assert!(app.can_open_dialog());
     }
 

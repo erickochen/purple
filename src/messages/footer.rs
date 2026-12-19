@@ -79,6 +79,7 @@ pub const ENTER_CONTINUE: &str = " continue ";
 pub const ACTION_ADD: &str = " add ";
 pub const ACTION_DEL: &str = " del ";
 pub const ACTION_EDIT: &str = " edit ";
+pub const ACTION_FILES: &str = " files ";
 pub const ACTION_SYNC: &str = " sync ";
 pub const ACTION_SORT: &str = " sort ";
 pub const ACTION_SEARCH: &str = " search ";

@@ -2020,6 +2020,70 @@ fn test_search_ctrl_e_blocks_included_host() {
 }
 
 // =========================================================================
+// Ctrl+F opens the file browser for the selected host during search
+// =========================================================================
+
+#[test]
+fn test_search_ctrl_f_routes_to_file_browser() {
+    // Demo mode answers with its own notice, which shows the key reached
+    // the file browser action without starting ssh.
+    let mut app = make_app("Host myserver\n  HostName 10.0.0.1\n");
+    app.demo_mode = true;
+    app.screen = Screen::HostList;
+    app.start_search();
+    app.ui.list_state_mut().select(Some(0));
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, ctrl_key('f'), &tx);
+    assert!(app.status_center.status().is_some() || app.status_center.toast().is_some());
+    assert!(matches!(app.screen, Screen::HostList));
+    assert_eq!(app.search.query(), Some(""));
+}
+
+#[test]
+fn test_search_ctrl_f_is_not_query_text() {
+    let mut app = make_app("Host myserver\n  HostName 10.0.0.1\n");
+    app.demo_mode = true;
+    app.screen = Screen::HostList;
+    app.start_search_with("my");
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, ctrl_key('f'), &tx);
+    assert_eq!(app.search.query(), Some("my"));
+}
+
+#[test]
+fn test_search_ctrl_f_ignores_pattern_row() {
+    let mut app = make_app("Host myserver\n  HostName 10.0.0.1\n\nHost my-*\n  User admin\n");
+    app.demo_mode = true;
+    app.screen = Screen::HostList;
+    app.start_search_with("my");
+    let pattern_row = app.search.filtered_indices().len();
+    app.ui.list_state_mut().select(Some(pattern_row));
+    assert!(app.is_pattern_selected());
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, ctrl_key('f'), &tx);
+    assert!(matches!(app.screen, Screen::HostList));
+    assert!(app.status_center.status().is_none() && app.status_center.toast().is_none());
+    assert!(app.file_browser_session.is_none());
+}
+
+#[test]
+fn test_file_browser_close_returns_to_search_results() {
+    let mut app = make_app("Host alpha\n  HostName 10.0.0.1\n\nHost web\n  HostName 10.0.0.2\n");
+    app.screen = Screen::HostList;
+    app.start_search_with("web");
+    app.ui.list_state_mut().select(Some(0));
+    let filtered = app.search.filtered_indices().to_vec();
+    app.open_file_browser(make_file_browser_session_with_entries());
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Esc), &tx);
+    assert!(matches!(app.screen, Screen::HostList));
+    assert_eq!(app.search.query(), Some("web"));
+    assert_eq!(app.search.filtered_indices(), filtered.as_slice());
+    assert_eq!(app.ui.list_state().selected(), Some(0));
+    assert_eq!(app.selected_host().map(|h| h.alias.as_str()), Some("web"));
+}
+
+// =========================================================================
 // Tunnel start reads askpass from host
 // =========================================================================
 

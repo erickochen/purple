@@ -562,7 +562,7 @@ mod tests {
     fn a_pin_request_waits_in_the_pane_while_no_dialog_may_open() {
         let mut app = app_with("Host h\n  HostName 1.1.1.1\n");
         open_browser(&mut app, "h", "/var/log");
-        app.search.set_query(Some("x".to_string()));
+        app.open_jump(crate::app::JumpMode::Hosts);
         crate::security_key::arm_pin_request(
             app.env.paths(),
             crate::security_key::PinFlow::FileBrowser,

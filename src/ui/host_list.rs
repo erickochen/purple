@@ -370,7 +370,8 @@ pub fn render(frame: &mut Frame, app: &mut App, spinner_tick: u64, detail_progre
     if is_searching {
         render_search_list(frame, app, list_area, spinner_tick);
         render_search_bar(frame, app, chunks[2]);
-        super::render_footer_with_status(frame, chunks[3], search_footer_spans(), app);
+        let spans = search_footer_spans(chunks[3].width);
+        super::render_footer_with_status(frame, chunks[3], spans, app);
     } else if is_tagging {
         render_display_list(frame, app, list_area, spinner_tick);
         render_tag_bar(frame, app, chunks[2]);
@@ -1567,19 +1568,28 @@ fn match_block_footer_spans(detail_active: bool) -> Vec<Span<'static>> {
         .into_spans()
 }
 
-fn search_footer_spans() -> Vec<Span<'static>> {
+fn search_footer_spans(width: u16) -> Vec<Span<'static>> {
     use crate::messages::footer as fl;
     let mut spans = design::Footer::new()
         .primary("Enter", fl::ENTER_CONNECT)
         .action("Ctrl+E", fl::ACTION_EDIT)
+        .action("Ctrl+F", fl::ACTION_FILES)
         .action("Esc", fl::ESC_CANCEL)
         .into_spans();
     // Trailing mode hints share the footer row; rendered with the same gap.
-    spans.push(Span::raw(design::FOOTER_GAP));
-    spans.push(Span::styled(" tag: ", theme::footer_key()));
-    spans.push(Span::styled("fuzzy ", theme::muted()));
-    spans.push(Span::styled(" tag= ", theme::footer_key()));
-    spans.push(Span::styled("exact", theme::muted()));
+    let hints = vec![
+        Span::raw(design::FOOTER_GAP),
+        Span::styled(" tag: ", theme::footer_key()),
+        Span::styled("fuzzy ", theme::muted()),
+        Span::styled(" tag= ", theme::footer_key()),
+        Span::styled("exact", theme::muted()),
+    ];
+    // The hints go as a whole when the row is too narrow, so no hint is cut
+    // off halfway.
+    let needed: usize = spans.iter().chain(&hints).map(Span::width).sum();
+    if needed <= width as usize {
+        spans.extend(hints);
+    }
     spans
 }
 

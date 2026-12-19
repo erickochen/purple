@@ -1,3 +1,11 @@
+## 3.38.0 - 2026-12-19
+
+- feat: Open the file explorer straight from a search result.
+- feat: Press Ctrl+F on a result. Enter still connects.
+- feat: Closing it returns you to the same results and selection.
+- How it works: see the File Explorer page on the wiki.
+- Thanks to @iliesh for the idea in #184
+
 ## 3.37.0 - 2026-12-18
 
 - feat: A Nix install gets the right update hint.

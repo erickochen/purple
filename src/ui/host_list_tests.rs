@@ -433,6 +433,36 @@ fn footer_selection_active_replaces_view_hints_with_bulk_actions() {
     );
 }
 
+fn search_footer_text(width: u16) -> String {
+    super::search_footer_spans(width)
+        .iter()
+        .map(|s| s.content.to_string())
+        .collect()
+}
+
+#[test]
+fn search_footer_shows_file_browser_key() {
+    let text = search_footer_text(u16::MAX);
+    assert!(text.contains("Ctrl+E"));
+    assert!(text.contains("Ctrl+F"));
+    assert!(text.contains(crate::messages::footer::ACTION_FILES));
+    assert!(text.contains("tag:"));
+    assert!(text.contains("exact"));
+}
+
+#[test]
+fn search_footer_drops_tag_hints_when_they_do_not_fit() {
+    let full = super::search_footer_spans(u16::MAX);
+    let full_width: usize = full.iter().map(|s| s.width()).sum();
+    let fits = search_footer_text(full_width as u16);
+    assert!(fits.contains("tag="), "hints stay at the exact width");
+    let narrow = search_footer_text(full_width as u16 - 1);
+    assert!(narrow.contains("Ctrl+F"));
+    assert!(narrow.contains("Esc"));
+    assert!(!narrow.contains("tag:"));
+    assert!(!narrow.contains("tag="));
+}
+
 #[test]
 fn pattern_footer_shows_core_actions() {
     let spans = pattern_footer_spans(false);
