@@ -1216,6 +1216,20 @@ pub(crate) fn print_not_found_hint(snip: &snippet::Snippet, exit_code: Option<i3
     }
 }
 
+/// Hosts a `--tag` filter selects: the tag is one of the host's own tags or
+/// one it inherits, compared without regard to case.
+fn hosts_with_tag<'a>(entries: &'a [HostEntry], tag: &str) -> Vec<&'a HostEntry> {
+    entries
+        .iter()
+        .filter(|h| {
+            h.tags
+                .iter()
+                .chain(h.inherited_tags.iter())
+                .any(|t| t.eq_ignore_ascii_case(tag))
+        })
+        .collect()
+}
+
 pub fn handle_snippet_command(
     env: &crate::runtime::env::Env,
     config: SshConfigFile,
@@ -1315,10 +1329,7 @@ pub fn handle_snippet_command(
                     }
                 }
             } else if let Some(ref tag_filter) = tag {
-                let matched: Vec<_> = entries
-                    .iter()
-                    .filter(|h| h.tags.iter().any(|t| t.eq_ignore_ascii_case(tag_filter)))
-                    .collect();
+                let matched = hosts_with_tag(&entries, tag_filter);
                 if matched.is_empty() {
                     eprintln!("{}", crate::messages::cli::no_hosts_with_tag(tag_filter));
                     std::process::exit(1);
@@ -1887,6 +1898,36 @@ pub fn run_whats_new(since: Option<&str>) -> Result<String> {
         out.push('\n');
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod hosts_with_tag_tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_filter_selects_own_and_inherited_tags_but_not_provider_tags() {
+        let elements = SshConfigFile::parse_content(
+            "Host web.prod\n  HostName 1\n  # purple:tags own\n  # purple:provider_tags cloud\n\n\
+             Host solo\n  HostName 2\n\nHost *.prod\n  # purple:tags Fleet\n",
+        );
+        let config = SshConfigFile {
+            elements,
+            path: std::path::PathBuf::from("/tmp/purple-test-config"),
+            crlf: false,
+            bom: false,
+        };
+        let entries = config.host_entries();
+        let aliases = |tag: &str| -> Vec<&str> {
+            hosts_with_tag(&entries, tag)
+                .into_iter()
+                .map(|h| h.alias.as_str())
+                .collect()
+        };
+        assert_eq!(aliases("own"), vec!["web.prod"]);
+        assert_eq!(aliases("fleet"), vec!["web.prod"]);
+        assert!(aliases("cloud").is_empty());
+        assert!(aliases("missing").is_empty());
+    }
 }
 
 #[cfg(test)]

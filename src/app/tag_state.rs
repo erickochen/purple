@@ -3,7 +3,7 @@
 use crate::app::host_state::GroupBy;
 use crate::ssh_config::model::HostEntry;
 
-/// A display tag with its source (user-defined or provider-synced).
+/// A display tag with its source: the host's own, or inherited or provider-synced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplayTag {
     pub name: String,
@@ -11,7 +11,8 @@ pub struct DisplayTag {
 }
 
 /// Select up to 3 tags for display based on view mode and grouping.
-/// Returns a Vec of up to 3 DisplayTags (user tags first, then provider tags).
+/// Returns a Vec of up to 3 DisplayTags: user tags first, then provider
+/// tags, then inherited tags.
 ///
 /// In grouped views the tag matching the group criterion is suppressed
 /// (it lives in the group header). Non-matching provider tags and the
@@ -47,6 +48,7 @@ pub fn select_display_tags(
         .iter()
         .filter(|t| not_group(t))
         .chain(host.provider.iter().filter(|p| not_group(p)))
+        .chain(host.inherited_tags.iter().filter(|t| not_group(t)))
         .map(|t| DisplayTag {
             name: t.to_string(),
             is_user: false,

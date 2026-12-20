@@ -20,7 +20,12 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let tag_counts: std::collections::HashMap<&str, usize> = {
         let mut counts = std::collections::HashMap::new();
         for host in app.hosts_state.list() {
-            for tag in host.provider_tags.iter().chain(host.tags.iter()) {
+            for tag in host
+                .provider_tags
+                .iter()
+                .chain(host.tags.iter())
+                .chain(host.inherited_tags.iter())
+            {
                 *counts.entry(tag.as_str()).or_insert(0) += 1;
             }
             if let Some(ref provider) = host.provider {
@@ -31,6 +36,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
                     .tags
                     .iter()
                     .chain(host.provider_tags.iter())
+                    .chain(host.inherited_tags.iter())
                     .any(|t| t.eq_ignore_ascii_case("stale"))
             {
                 *counts.entry("stale").or_insert(0) += 1;
@@ -46,6 +52,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
                     .tags
                     .iter()
                     .chain(host.provider_tags.iter())
+                    .chain(host.inherited_tags.iter())
                     .any(|t| t.eq_ignore_ascii_case("vault-ssh"))
             {
                 *counts.entry("vault-ssh").or_insert(0) += 1;
@@ -59,6 +66,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
                     .tags
                     .iter()
                     .chain(host.provider_tags.iter())
+                    .chain(host.inherited_tags.iter())
                     .any(|t| t.eq_ignore_ascii_case("vault-kv"))
             {
                 *counts.entry("vault-kv").or_insert(0) += 1;

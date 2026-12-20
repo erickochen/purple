@@ -887,6 +887,31 @@ fn tag_bar_with_input_shows_input_then_cursor() {
 }
 
 #[test]
+fn tag_bar_lists_inherited_tags_as_fixed_and_edits_only_own_tags() {
+    let config = crate::ssh_config::model::SshConfigFile {
+        elements: crate::ssh_config::model::SshConfigFile::parse_content(
+            "Host web\n  HostName 1\n  # purple:tags own\n  # purple:provider_tags cloud\n\n\
+             Host *\n  # purple:tags fleet\n",
+        ),
+        path: std::path::PathBuf::from("/tmp/purple-test-config"),
+        crlf: false,
+        bom: false,
+    };
+    let host = &config.host_entries()[0];
+    let fixed: Vec<String> = host
+        .provider_tags
+        .iter()
+        .chain(host.inherited_tags.iter())
+        .cloned()
+        .collect();
+    let input = host.tags.join(", ");
+    let spans = super::tag_bar_spans(&input, &fixed);
+    let texts: Vec<&str> = spans.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(texts[1], "[cloud, fleet] ");
+    assert_eq!(texts[2], "own");
+}
+
+#[test]
 fn tag_bar_with_provider_tags_shows_prefix() {
     let ptags = vec!["cloud".to_string(), "eu".to_string()];
     let spans = super::tag_bar_spans("web", &ptags);

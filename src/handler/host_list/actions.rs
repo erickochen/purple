@@ -300,7 +300,7 @@ pub(super) fn cycle_group_by(app: &mut App) {
                 let mut seen = std::collections::HashSet::new();
                 let mut tags = Vec::new();
                 for host in app.hosts_state.list() {
-                    for tag in &host.tags {
+                    for tag in host.tags.iter().chain(host.inherited_tags.iter()) {
                         if seen.insert(tag.clone()) {
                             tags.push(tag.clone());
                         }

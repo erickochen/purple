@@ -85,6 +85,9 @@ pub struct HostEntry {
     pub provider_tags: Vec<String>,
     /// Whether a purple:provider_tags comment exists (distinguishes "never migrated" from "empty").
     pub has_provider_tags: bool,
+    /// Tags from pattern and Match blocks that apply to this host. Read-only:
+    /// they live in those blocks, never in the host's own block.
+    pub inherited_tags: Vec<String>,
     /// Cloud provider label from purple:provider comment (e.g. "do", "vultr").
     pub provider: Option<String>,
     /// Provider config label from a 3-segment purple:provider marker
@@ -135,6 +138,7 @@ impl Default for HostEntry {
             tags: Vec::new(),
             provider_tags: Vec::new(),
             has_provider_tags: false,
+            inherited_tags: Vec::new(),
             provider: None,
             provider_label: None,
             tunnel_count: 0,
@@ -283,6 +287,13 @@ impl InheritSource {
             InheritSource::Match(m) => m.display_label(),
         }
     }
+
+    fn tags(&self) -> &[String] {
+        match self {
+            InheritSource::Pattern(p) => &p.tags,
+            InheritSource::Match(m) => &m.tags,
+        }
+    }
 }
 
 /// Everything the file says about one alias, in reading order.
@@ -298,9 +309,26 @@ pub struct AliasResolution {
     pub uses_pkcs11: bool,
     /// The first `Port` value in the host's own blocks, as written.
     pub own_port: Option<String>,
+    /// The `Tag` ssh ends up with, empty when none is set. None when a block
+    /// that may apply sets it first.
+    pub tag: Option<String>,
 }
 
 impl AliasResolution {
+    /// `(tag, source label)` for every purple tag the sources give, in
+    /// reading order. Each tag is listed once, under its first source.
+    pub fn inherited_tags(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for source in &self.sources {
+            for tag in source.tags() {
+                if !out.iter().any(|(seen, _)| seen == tag) {
+                    out.push((tag.clone(), source.label()));
+                }
+            }
+        }
+        out
+    }
+
     /// The first `Port` a pattern or Match block gives, with its source, when
     /// the host's own blocks set none. None when that value is not a port.
     fn inherited_port(&self) -> Option<(u16, &InheritSource)> {
@@ -363,6 +391,23 @@ impl Tracked {
             self.value.as_deref()
         }
     }
+
+    /// Like `known`, with an unset value as the empty string.
+    fn known_or_empty(&self) -> Option<&str> {
+        if self.uncertain {
+            None
+        } else {
+            Some(self.value.as_deref().unwrap_or(""))
+        }
+    }
+}
+
+/// First value of `key` among `(key, value)` pairs, empty when it is not set.
+fn first_pair<'b>(directives: &'b [(String, String)], key: &str) -> &'b str {
+    directives
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map_or("", |(_, v)| v.as_str())
 }
 
 /// What one section contributes when an alias is resolved.
@@ -391,6 +436,8 @@ pub struct SectionIndex<'a> {
     /// True when a line above the first section loads a PKCS#11 token.
     /// Those lines apply to every host.
     leading_pkcs11: bool,
+    /// The first `Tag` above the first section, empty when there is none.
+    leading_tag: String,
 }
 
 /// First value of `key` in a block, empty when it is not set.
@@ -426,13 +473,15 @@ impl<'a> SectionIndex<'a> {
     fn build(elements: &'a [ConfigElement]) -> Self {
         let mut leading = Vec::new();
         super::match_block::push_leading_lines(elements, &mut leading);
+        let leading: Vec<(String, String)> = leading
+            .iter()
+            .filter_map(|line| SshConfigFile::parse_directive(line.trim()))
+            .collect();
         let mut index = SectionIndex {
             shared: Vec::new(),
             concrete: std::collections::HashMap::new(),
-            leading_pkcs11: leading
-                .iter()
-                .filter_map(|line| SshConfigFile::parse_directive(line.trim()))
-                .any(|(key, value)| loads_pkcs11(&key, &value)),
+            leading_pkcs11: leading.iter().any(|(key, value)| loads_pkcs11(key, value)),
+            leading_tag: first_pair(&leading, "Tag").to_string(),
         };
         let mut order = 0;
         walk_sections(elements, None, &mut order, &mut |s| match s {
@@ -515,6 +564,8 @@ impl<'a> SectionIndex<'a> {
         let mut statuses = Vec::new();
         let mut hostname = Tracked::default();
         let mut user = Tracked::default();
+        let mut tag = Tracked::default();
+        tag.offer(&self.leading_tag);
         let mut proxy_command: Option<bool> = None;
         let mut seen_host = false;
         let (mut si, mut oi) = (0, 0);
@@ -539,6 +590,7 @@ impl<'a> SectionIndex<'a> {
                     seen_host = true;
                     hostname.offer(first_value(block, "HostName"));
                     user.offer(first_value(block, "User"));
+                    tag.offer(first_value(block, "Tag"));
                     let port = first_value(block, "Port");
                     if res.own_port.is_none() && !port.is_empty() {
                         res.own_port = Some(port.to_string());
@@ -555,6 +607,7 @@ impl<'a> SectionIndex<'a> {
                     }
                     hostname.offer(&p.hostname);
                     user.offer(&p.user);
+                    tag.offer(first_pair(&p.directives, "Tag"));
                     res.uses_pkcs11 |= p.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
                     if keep {
                         res.sources.push(InheritSource::Pattern(p.clone()));
@@ -572,7 +625,9 @@ impl<'a> SectionIndex<'a> {
                         alias,
                         hostname: host_now.as_deref(),
                         user: user.known(),
+                        tag: tag.known_or_empty(),
                     };
+                    let block_tag = first_pair(&entry.directives, "Tag");
                     let (verdicts, own_status) = evaluate(&entry.criteria, &ctx);
                     // A block brought in by an Include inside another Match
                     // block is read only while that block applies.
@@ -593,6 +648,7 @@ impl<'a> SectionIndex<'a> {
                         BlockStatus::Applies => {
                             hostname.offer(&entry.hostname);
                             user.offer(&entry.user);
+                            tag.offer(block_tag);
                             if keep {
                                 res.sources.push(InheritSource::Match(entry.clone()));
                             }
@@ -603,6 +659,7 @@ impl<'a> SectionIndex<'a> {
                         BlockStatus::Undecided => {
                             hostname.mark_uncertain(&entry.hostname);
                             user.mark_uncertain(&entry.user);
+                            tag.mark_uncertain(block_tag);
                         }
                         BlockStatus::Skipped => continue,
                     }
@@ -636,6 +693,7 @@ impl<'a> SectionIndex<'a> {
             }
         }
         res.has_proxy_command = proxy_command.unwrap_or(false);
+        res.tag = tag.known_or_empty().map(str::to_string);
         (res, statuses)
     }
 }
@@ -731,6 +789,12 @@ impl SshConfigFile {
             if let Some(port) = port {
                 entry.port = port;
             }
+            entry.inherited_tags = resolution
+                .inherited_tags()
+                .into_iter()
+                .map(|(tag, _)| tag)
+                .filter(|tag| !entry.tags.contains(tag) && !entry.provider_tags.contains(tag))
+                .collect();
             for source in &resolution.sources {
                 let (_, pj, u, idf) = source.inherited_fields();
                 apply_first_match_values(

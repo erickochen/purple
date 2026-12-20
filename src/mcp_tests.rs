@@ -495,6 +495,48 @@ fn tool_list_hosts_filter_by_provider_tags() {
 }
 
 #[test]
+fn tool_list_hosts_filters_on_and_reports_inherited_tags() {
+    let config_path = std::path::PathBuf::from("tests/fixtures/mcp_inherited_tags_config");
+    for tag in ["fleet", "gated"] {
+        let args = serde_json::json!({"tag": tag});
+        let resp = mcp_dispatch(
+            "tools/call",
+            Some(serde_json::json!({"name": "list_hosts", "arguments": args})),
+            &config_path,
+        );
+        let result = resp.result.unwrap();
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+        assert_eq!(hosts.len(), 1, "{tag}");
+        assert_eq!(hosts[0]["alias"], "web.example");
+        assert_eq!(hosts[0]["tags"], serde_json::json!(["own"]));
+        assert_eq!(
+            hosts[0]["inherited_tags"],
+            serde_json::json!(["fleet", "gated"])
+        );
+    }
+}
+
+#[test]
+fn tool_get_host_reports_inherited_tags() {
+    let config_path = std::path::PathBuf::from("tests/fixtures/mcp_inherited_tags_config");
+    let args = serde_json::json!({"alias": "web.example"});
+    let resp = mcp_dispatch(
+        "tools/call",
+        Some(serde_json::json!({"name": "get_host", "arguments": args})),
+        &config_path,
+    );
+    let result = resp.result.unwrap();
+    let text = result["content"][0]["text"].as_str().unwrap();
+    let host: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(host["tags"], serde_json::json!(["own"]));
+    assert_eq!(
+        host["inherited_tags"],
+        serde_json::json!(["fleet", "gated"])
+    );
+}
+
+#[test]
 fn tool_list_hosts_stale_field_is_boolean() {
     let config_path = std::path::PathBuf::from("tests/fixtures/mcp_stale_config");
     let resp = mcp_dispatch(

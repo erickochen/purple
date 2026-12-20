@@ -33,6 +33,10 @@ Covered features:
 - `17_inherited_port.conf`: a Port from a pattern and from a Match block, an
   explicit `Port 22` under a pattern with another port, two blocks for one
   alias and a pattern Port that is out of range
+- `18_tag_and_match_tagged.conf`: `Tag` above the first section, quoted, with
+  `=` and repeated, next to `Match tagged` with a pattern list, a negation,
+  the empty string and a tag from a block that may apply, each with
+  `# purple:tags`
 
 ## Running the fuzzer
 

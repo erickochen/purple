@@ -1593,11 +1593,12 @@ fn search_footer_spans(width: u16) -> Vec<Span<'static>> {
     spans
 }
 
-/// Build the spans for the tag input bar. Extracted for testability.
-fn tag_bar_spans<'a>(input: &'a str, provider_tags: &[String]) -> Vec<Span<'a>> {
+/// Build the spans for the tag input bar. `fixed_tags` are the tags the
+/// input cannot change: provider tags and inherited tags.
+fn tag_bar_spans<'a>(input: &'a str, fixed_tags: &[String]) -> Vec<Span<'a>> {
     let mut spans = vec![Span::styled(" tags: ", theme::accent_bold())];
-    if !provider_tags.is_empty() {
-        let ptags = provider_tags.join(", ");
+    if !fixed_tags.is_empty() {
+        let ptags = fixed_tags.join(", ");
         spans.push(Span::styled(format!("[{}] ", ptags), theme::muted()));
     }
     if input.is_empty() {
@@ -1615,11 +1616,17 @@ fn tag_bar_spans<'a>(input: &'a str, provider_tags: &[String]) -> Vec<Span<'a>> 
 
 fn render_tag_bar(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let input = app.tags.input().unwrap_or("");
-    let provider_tags = app
+    let fixed_tags: Vec<String> = app
         .selected_host()
-        .map(|h| h.provider_tags.clone())
+        .map(|h| {
+            h.provider_tags
+                .iter()
+                .chain(h.inherited_tags.iter())
+                .cloned()
+                .collect()
+        })
         .unwrap_or_default();
-    let spans = tag_bar_spans(input, &provider_tags);
+    let spans = tag_bar_spans(input, &fixed_tags);
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 

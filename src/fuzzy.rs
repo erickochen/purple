@@ -68,6 +68,7 @@ pub fn rank_host_indices(
             }
             haystacks.extend(h.tags.iter().cloned());
             haystacks.extend(h.provider_tags.iter().cloned());
+            haystacks.extend(h.inherited_tags.iter().cloned());
             (i, haystacks)
         })
         .collect();

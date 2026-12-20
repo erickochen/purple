@@ -2244,7 +2244,7 @@ fn visual_match_block_detail_may_match() {
 #[test]
 fn visual_host_detail_pattern_and_match_block() {
     // Rows to scroll so the PATTERN MATCH and MATCH BLOCK cards are in view.
-    const SCROLL_TO_INHERITED_CARDS: u16 = 36;
+    const SCROLL_TO_INHERITED_CARDS: u16 = 37;
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.select_host_by_alias("pve-db-01");
@@ -2255,6 +2255,84 @@ fn visual_host_detail_pattern_and_match_block() {
         "both inherited cards must be on screen with keys kept apart:\n{actual}"
     );
     assert_golden("host_detail_pattern_and_match_block", &actual);
+}
+
+#[test]
+fn visual_host_detail_match_tagged_gives_a_tag() {
+    // Rows to scroll so the last MATCH BLOCK cards are in view.
+    const SCROLL_TO_MATCH_BLOCKS: u16 = 49;
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.select_host_by_alias("pve-db-01");
+    let host = app.selected_host().expect("pve-db-01 is selected");
+    assert_eq!(host.inherited_tags, vec!["hypervisor"]);
+    app.ui.set_detail_scroll(SCROLL_TO_MATCH_BLOCKS);
+    let actual = render_screen(&mut app);
+    assert!(
+        actual.contains("tagged hypervisor") && actual.contains("Tags          hypervisor"),
+        "the Match tagged card and its Tags row must be on screen:\n{actual}"
+    );
+    assert_golden("host_detail_match_tagged_gives_a_tag", &actual);
+}
+
+/// A host with own and provider tags that inherits long tag lists from two
+/// patterns and from Match blocks keyed on its `Tag`.
+const MANY_INHERITED_TAGS_CONFIG: &str = "\
+Host web-01.prod
+  HostName 10.0.1.11
+  User deploy
+  Tag web
+  # purple:tags frontend, eu-west
+  # purple:provider_tags k8s,autoscale
+  # purple:provider aws:i-0a1
+
+Host db-01.prod
+  HostName 10.0.2.21
+  Tag db
+  # purple:tags postgres
+
+Host *.prod
+  User ops
+  ProxyJump bastion
+  # purple:tags production, pci, monitored, backup-nightly, on-call
+
+Host web-*
+  # purple:tags http
+
+Match tagged web,api
+  Compression yes
+  # purple:tags public, cdn, waf, rate-limited, tls13
+
+Match tagged db
+  IdentityFile ~/.ssh/id_db
+  # purple:tags data, encrypted
+";
+
+#[test]
+fn visual_host_detail_many_inherited_tags() {
+    // Rows to scroll so the TAGS card is the first card in view.
+    const SCROLL_TO_TAGS_CARD: u16 = 14;
+    let _g = setup();
+    let config = crate::ssh_config::model::SshConfigFile {
+        elements: crate::ssh_config::model::SshConfigFile::parse_content(
+            MANY_INHERITED_TAGS_CONFIG,
+        ),
+        path: PathBuf::from("/tmp/purple-visual-inherited-tags"),
+        crlf: false,
+        bom: false,
+    };
+    let mut app = App::new(config);
+    app.apply_sort();
+    app.select_host_by_alias("web-01.prod");
+    app.hosts_state
+        .set_view_mode(crate::app::ViewMode::Detailed);
+    app.ui.set_detail_scroll(SCROLL_TO_TAGS_CARD);
+    let actual = render_screen(&mut app);
+    assert!(
+        actual.contains("backup-nightly, on-call") && actual.contains("tagged web,api"),
+        "wrapped block tags and the Match tagged card must be on screen:\n{actual}"
+    );
+    assert_golden("host_detail_many_inherited_tags", &actual);
 }
 
 #[test]

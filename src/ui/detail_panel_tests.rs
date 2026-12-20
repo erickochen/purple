@@ -1179,3 +1179,129 @@ fn wrapped_muted_text_never_overflows_the_card() {
     let joined: Vec<String> = lines.iter().map(line_plain).collect();
     assert!(joined.join(" ").contains("(earlier in file)."));
 }
+
+#[test]
+fn block_tags_wrap_under_the_value_column_instead_of_being_cut() {
+    let tags: Vec<String> = [
+        "production",
+        "pci",
+        "monitored",
+        "backup-nightly",
+        "on-call",
+        "a-tag-that-is-wider-than-the-whole-value-column",
+    ]
+    .iter()
+    .map(|t| t.to_string())
+    .collect();
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    push_block_tags_row(&mut lines, &tags, theme::tag_user(), 40);
+    let rows: Vec<String> = lines.iter().map(line_plain).collect();
+    assert!(rows.len() > 1, "{rows:#?}");
+    assert!(rows[0].contains("Tags") && rows[0].contains("production, pci"));
+    assert!(!rows[1].contains("Tags"), "the label shows once: {rows:#?}");
+    let column = rows[0].find("production").expect("first tag");
+    for (row, first) in rows.iter().zip(["production", "monitored"]) {
+        assert_eq!(row.find(first), Some(column), "{rows:#?}");
+    }
+    let joined = rows.join(" ");
+    for tag in &tags[..5] {
+        assert!(joined.contains(tag.as_str()), "{tag} in {rows:#?}");
+    }
+    for r in &rows {
+        assert_eq!(r.width(), 40, "every row stays inside the card: {r:?}");
+    }
+    let mut none: Vec<Line<'static>> = Vec::new();
+    push_block_tags_row(&mut none, &[], theme::tag_user(), 40);
+    assert!(none.is_empty());
+}
+
+/// A host with one own tag that inherits `fleet` from a pattern and `gated`
+/// from a Match block.
+fn inherited_tags_app() -> crate::app::App {
+    crate::app::App::new(parse_config(
+        "Host web.example\n  Hostname 1\n  Tag edge\n  # purple:tags own\n\n\
+         Host *.example\n  # purple:tags fleet\n\n\
+         Match tagged edge\n  # purple:tags gated\n",
+    ))
+}
+
+#[test]
+fn tags_card_lists_inherited_tags_below_own_tags_in_muted() {
+    let app = inherited_tags_app();
+    let host = app.hosts_state.list()[0].clone();
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    render_tags(&mut lines, &host, 40);
+    let rows: Vec<String> = lines.iter().map(line_plain).collect();
+    let own = rows.iter().position(|r| r.contains("own")).expect("own");
+    let inherited = rows
+        .iter()
+        .position(|r| r.contains("fleet, gated"))
+        .expect("inherited row");
+    assert!(own < inherited, "{rows:#?}");
+    let span = lines[inherited]
+        .spans
+        .iter()
+        .find(|s| s.content == "fleet")
+        .expect("fleet span");
+    assert_eq!(span.style, theme::muted());
+    for r in &rows {
+        assert_eq!(r.width(), 40, "every row stays inside the card: {r:?}");
+    }
+}
+
+#[test]
+fn tags_card_shows_for_a_host_with_only_inherited_tags() {
+    let config = parse_config("Host a\n  Hostname 1\n\nHost *\n  # purple:tags all\n");
+    let hosts = config.host_entries();
+    assert!(compute_detail_info(&hosts[0], &hosts, &config).has_tags);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    render_tags(&mut lines, &hosts[0], 40);
+    let rows: Vec<String> = lines.iter().map(line_plain).collect();
+    assert!(rows.iter().any(|r| r.contains("all")), "{rows:#?}");
+}
+
+#[test]
+fn pattern_and_match_cards_name_the_tags_they_give() {
+    let app = inherited_tags_app();
+    let host = app.hosts_state.list()[0].clone();
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    render_pattern_matches(&mut lines, &app, &host, 40);
+    render_match_blocks(&mut lines, &app, &host, 40);
+    let rows: Vec<String> = lines.iter().map(line_plain).collect();
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("Tags") && r.contains("fleet")),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("Tags") && r.contains("gated")),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("tagged edge") && r.contains("yes")),
+        "{rows:#?}"
+    );
+    for r in &rows {
+        assert_eq!(r.width(), 40, "every row stays inside the card: {r:?}");
+    }
+    // The Tags value starts in the same column as a directive value.
+    let mut directive: Vec<Line<'static>> = Vec::new();
+    push_directive_row(&mut directive, "User", "ops", 40);
+    let value_column = |row: &str, value: &str| row.find(value).expect("value on the row");
+    let tags_row = rows
+        .iter()
+        .find(|r| r.contains("Tags") && r.contains("fleet"))
+        .expect("tags row");
+    assert_eq!(
+        value_column(tags_row, "fleet"),
+        value_column(&line_plain(&directive[0]), "ops")
+    );
+    let span = lines
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .find(|s| s.content == "fleet")
+        .expect("fleet span");
+    assert_eq!(span.style, theme::tag_user());
+}

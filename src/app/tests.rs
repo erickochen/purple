@@ -4054,6 +4054,117 @@ fn test_collect_unique_tags_includes_provider_tags() {
     assert!(tags.contains(&"cloud2".to_string()));
 }
 
+/// A host that inherits `fleet` from a pattern and `gated` from a Match
+/// block, next to one that inherits nothing.
+const INHERITED_TAGS_CONFIG: &str = "\
+Host web.example
+  HostName 10.0.0.1
+  Tag edge
+  # purple:tags own
+
+Host solo
+  HostName 10.0.0.2
+
+Host *.example
+  # purple:tags fleet
+
+Match tagged edge
+  # purple:tags gated
+";
+
+#[test]
+fn search_matches_inherited_tags_in_every_mode() {
+    for query in ["tag=fleet", "tag:gat", "fleet"] {
+        let mut app = make_app(INHERITED_TAGS_CONFIG);
+        app.start_search();
+        app.search.query = Some(query.to_string());
+        app.apply_filter();
+        assert_eq!(app.search.filtered_indices, vec![0], "{query}");
+    }
+}
+
+#[test]
+fn collect_unique_tags_includes_inherited_tags() {
+    let app = make_app(INHERITED_TAGS_CONFIG);
+    let tags = app.collect_unique_tags();
+    for tag in ["own", "fleet", "gated"] {
+        assert!(tags.contains(&tag.to_string()), "{tag} in {tags:?}");
+    }
+}
+
+#[test]
+fn group_by_tag_groups_a_host_under_an_inherited_tag() {
+    let mut app = make_app(INHERITED_TAGS_CONFIG);
+    app.hosts_state.group_by = GroupBy::Tag("gated".to_string());
+    app.apply_sort();
+    let grouped: Vec<&str> = app
+        .hosts_state
+        .display_list
+        .iter()
+        .skip_while(|item| !matches!(item, HostListItem::GroupHeader(s) if s == "gated"))
+        .filter_map(|item| match item {
+            HostListItem::Host { index } => Some(app.hosts_state.list[*index].alias.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(grouped, vec!["web.example"]);
+}
+
+#[test]
+fn select_display_tags_puts_inherited_tags_last() {
+    let mut host = HostEntry {
+        tags: vec!["own".into()],
+        inherited_tags: vec!["fleet".into()],
+        provider_tags: vec!["cloud".into()],
+        ..Default::default()
+    };
+    let tags = select_display_tags(&host, &GroupBy::None, false);
+    assert_eq!(tag_names(&tags), vec!["own", "cloud", "fleet"]);
+    assert_eq!(tag_sources(&tags), vec![true, false, false]);
+    // The provider name keeps its place ahead of an inherited tag.
+    host.provider = Some("aws".into());
+    let tags = select_display_tags(&host, &GroupBy::None, false);
+    assert_eq!(tag_names(&tags), vec!["own", "cloud", "aws"]);
+    let grouped = select_display_tags(&host, &GroupBy::Tag("fleet".into()), false);
+    assert_eq!(tag_names(&grouped), vec!["own", "cloud", "aws"]);
+}
+
+#[test]
+fn a_saved_group_tag_that_is_only_inherited_stays() {
+    for tag in ["fleet", "gated"] {
+        let mut app = make_app(INHERITED_TAGS_CONFIG);
+        app.hosts_state.set_group_by(GroupBy::Tag(tag.to_string()));
+        assert!(!app.clear_stale_group_tag(), "{tag}");
+        assert_eq!(app.hosts_state.group_by(), &GroupBy::Tag(tag.to_string()));
+    }
+    let mut app = make_app(INHERITED_TAGS_CONFIG);
+    app.hosts_state
+        .set_group_by(GroupBy::Tag("gone".to_string()));
+    assert!(app.clear_stale_group_tag());
+}
+
+#[test]
+fn jump_hits_carry_inherited_tags() {
+    let app = make_app(INHERITED_TAGS_CONFIG);
+    let host = &app.hosts_state.list[0];
+    assert_eq!(super::jump_tags(host), vec!["own", "fleet", "gated"]);
+}
+
+#[test]
+fn saving_tags_on_a_host_leaves_inherited_tags_in_their_blocks() {
+    let mut app = make_app(INHERITED_TAGS_CONFIG);
+    let own = vec!["own".to_string(), "new".to_string()];
+    assert!(
+        app.hosts_state
+            .ssh_config_mut()
+            .set_host_tags("web.example", &own)
+    );
+    let text = app.hosts_state.ssh_config().serialize();
+    assert!(text.contains("  # purple:tags own,new\n"), "{text}");
+    assert_eq!(text.matches("fleet").count(), 1, "{text}");
+    assert_eq!(text.matches("gated").count(), 1, "{text}");
+}
+
 #[test]
 fn test_sort_alpha_alias_stale_to_bottom() {
     let config_str = "\

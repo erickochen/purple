@@ -318,11 +318,12 @@ pub(crate) fn build_host_detail_lines(
             };
             design::section_field(&mut lines, "Provider", &value, max_value_width, box_width);
         }
-        if !h.tags.is_empty() || !h.provider_tags.is_empty() {
+        if !h.tags.is_empty() || !h.provider_tags.is_empty() || !h.inherited_tags.is_empty() {
             let combined: Vec<String> = h
                 .provider_tags
                 .iter()
                 .chain(h.tags.iter())
+                .chain(h.inherited_tags.iter())
                 .cloned()
                 .collect();
             let joined = combined.join(", ");

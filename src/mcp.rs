@@ -494,7 +494,7 @@ fn build_all_tools_descriptor() -> Value {
                 "properties": {
                     "tag": {
                         "type": "string",
-                        "description": "Filter hosts by tag (fuzzy match against tags, provider_tags and provider name)"
+                        "description": "Filter hosts by tag (fuzzy match against tags, provider_tags, inherited_tags and provider name)"
                     }
                 }
             }
@@ -684,12 +684,14 @@ fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::
                 return false;
             }
 
-            // Apply tag filter (fuzzy: substring match on tags, provider_tags, provider name)
+            // Apply tag filter (fuzzy: substring match on own, inherited and
+            // provider tags, plus the provider name)
             if let Some(tag) = tag_filter {
                 let tag_lower = tag.to_lowercase();
                 let matches_tags = entry
                     .tags
                     .iter()
+                    .chain(entry.inherited_tags.iter())
                     .any(|t| t.to_lowercase().contains(&tag_lower));
                 let matches_provider_tags = entry
                     .provider_tags
@@ -713,6 +715,7 @@ fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::
                 "user": entry.user,
                 "port": entry.port,
                 "tags": entry.tags,
+                "inherited_tags": entry.inherited_tags,
                 "provider": entry.provider,
                 "stale": entry.stale.is_some(),
             })
@@ -758,6 +761,7 @@ fn tool_get_host(args: &Value, config_path: &Path, env: &crate::runtime::env::En
                 "proxy_jump": entry.proxy_jump,
                 "tags": entry.tags,
                 "provider_tags": entry.provider_tags,
+                "inherited_tags": entry.inherited_tags,
                 "provider": entry.provider,
                 "provider_meta": meta,
                 "askpass": entry.askpass,

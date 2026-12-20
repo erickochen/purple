@@ -489,7 +489,12 @@ impl App {
         let mut has_vault_ssh = false;
         let mut has_vault_kv = false;
         for host in &self.hosts_state.list {
-            for tag in host.provider_tags.iter().chain(host.tags.iter()) {
+            for tag in host
+                .provider_tags
+                .iter()
+                .chain(host.tags.iter())
+                .chain(host.inherited_tags.iter())
+            {
                 if seen.insert(tag.clone()) {
                     tags.push(tag.clone());
                 }

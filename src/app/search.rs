@@ -210,6 +210,7 @@ impl App {
                             .provider_tags
                             .iter()
                             .chain(host.tags.iter())
+                            .chain(host.inherited_tags.iter())
                             .any(|t| super::eq_ci(t, tag_exact))
                         || host
                             .provider
@@ -265,6 +266,7 @@ impl App {
                                 .provider_tags
                                 .iter()
                                 .chain(host.tags.iter())
+                                .chain(host.inherited_tags.iter())
                                 .any(|t| super::contains_ci(t, term))
                             || host
                                 .provider
@@ -318,6 +320,7 @@ impl App {
                                 .provider_tags
                                 .iter()
                                 .chain(host.tags.iter())
+                                .chain(host.inherited_tags.iter())
                                 .any(|t| super::contains_ci(t, term))
                             || host
                                 .provider

@@ -1,3 +1,12 @@
+## 3.39.0 - 2026-12-20
+
+- feat: Tag many hosts at once from a pattern or Match block.
+- feat: A purple:tags line under Host *.example tags every match.
+- feat: purple reads Match tagged and the ssh Tag directive.
+- feat: Inherited tags work in search, filters, groups and MCP.
+- How it works: see the Tags and Search page on the wiki.
+- Thanks to @ReubenM for the idea in #173
+
 ## 3.38.0 - 2026-12-19
 
 - feat: Open the file explorer straight from a search result.

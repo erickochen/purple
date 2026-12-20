@@ -298,6 +298,7 @@ Host nb-app-01
 
 Host pve-*
   User ops
+  Tag hypervisor
   AddKeysToAgent yes
   IdentitiesOnly yes
   PubkeyAcceptedAlgorithms ssh-ed25519,rsa-sha2-512
@@ -316,6 +317,9 @@ Host pve-*
 Match originalhost pve-*
   IdentityFile ~/.ssh/id_pve
   Compression yes
+
+Match tagged hypervisor
+  # purple:tags hypervisor
 
 Match host *.example.com localuser dba
   User dba

@@ -49,6 +49,8 @@ pub struct EvalContext<'a> {
     pub alias: &'a str,
     pub hostname: Option<&'a str>,
     pub user: Option<&'a str>,
+    /// The `Tag` in effect at this line, empty when none is set.
+    pub tag: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +127,21 @@ pub enum Section<'a> {
     },
 }
 
+/// Criteria ssh accepts with an empty argument.
+fn takes_empty_argument(keyword: &str) -> bool {
+    matches!(keyword, "tagged" | "command")
+}
+
+/// `Match tagged`: a pattern list compared with case, where only an empty
+/// argument matches a host without a tag.
+fn tag_matches(list: &str, tag: &str) -> bool {
+    if tag.is_empty() {
+        list.is_empty()
+    } else {
+        pattern_list_matches(list, tag, false)
+    }
+}
+
 /// Criteria that never take an argument.
 fn is_argumentless(keyword: &str) -> bool {
     matches!(keyword, "all" | "canonical" | "final")
@@ -150,10 +167,12 @@ pub fn parse_match_line(line: &str) -> (String, Vec<MatchCriterion>) {
             Some(w) => (true, w),
             None => (false, tokens[i].as_str()),
         };
-        let glued = word
-            .split_once('=')
-            .filter(|(k, v)| !k.is_empty() && !v.is_empty())
-            .filter(|(k, _)| !is_argumentless(&k.to_ascii_lowercase()));
+        let glued = word.split_once('=').filter(|(k, v)| {
+            let keyword = k.to_ascii_lowercase();
+            !k.is_empty()
+                && !is_argumentless(&keyword)
+                && (!v.is_empty() || takes_empty_argument(&keyword))
+        });
         let (keyword, argument) = match glued {
             Some((k, v)) => (k.to_ascii_lowercase(), Some(v.to_string())),
             None => {
@@ -178,22 +197,28 @@ pub fn parse_match_line(line: &str) -> (String, Vec<MatchCriterion>) {
 }
 
 /// Whitespace split that keeps a double-quoted run whole, quotes removed.
+/// An empty pair of quotes is a token of its own, the empty string.
 fn split_tokens(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
+    let mut quoted = false;
     for c in text.chars() {
         match c {
-            '"' => in_quotes = !in_quotes,
+            '"' => {
+                in_quotes = !in_quotes;
+                quoted = true;
+            }
             c if c.is_whitespace() && !in_quotes => {
-                if !current.is_empty() {
+                if !current.is_empty() || quoted {
                     tokens.push(std::mem::take(&mut current));
                 }
+                quoted = false;
             }
             c => current.push(c),
         }
     }
-    if !current.is_empty() {
+    if !current.is_empty() || quoted {
         tokens.push(current);
     }
     tokens
@@ -245,6 +270,12 @@ pub fn evaluate(
     for c in criteria {
         let raw = match (c.keyword.as_str(), c.argument.as_deref()) {
             ("all", _) => Verdict::Yes,
+            ("tagged", Some(list)) => match ctx.tag {
+                Some(tag) => yes_no(tag_matches(list, tag)),
+                None => Verdict::Unknown,
+            },
+            // ssh rejects an empty argument for every other criterion.
+            (_, Some("")) => Verdict::Unknown,
             // ssh lowercases host names before comparing; user names keep their case.
             ("originalhost", Some(list)) => yes_no(pattern_list_matches(list, ctx.alias, true)),
             ("host", Some(list)) => match ctx.hostname {
@@ -350,7 +381,7 @@ impl MatchBlockEntry {
     pub fn criterion_label(c: &MatchCriterion) -> String {
         let bang = if c.negated { "!" } else { "" };
         match &c.argument {
-            Some(arg) if arg.contains(char::is_whitespace) => {
+            Some(arg) if arg.is_empty() || arg.contains(char::is_whitespace) => {
                 format!("{bang}{} \"{arg}\"", c.keyword)
             }
             Some(arg) => format!("{bang}{} {arg}", c.keyword),
@@ -476,6 +507,14 @@ mod tests {
             alias,
             hostname,
             user,
+            tag: Some(""),
+        }
+    }
+
+    fn tagged(tag: Option<&'static str>) -> EvalContext<'static> {
+        EvalContext {
+            tag,
+            ..ctx("a", Some("a"), None)
         }
     }
 
@@ -636,7 +675,6 @@ mod tests {
             "localnetwork",
             "canonical",
             "final",
-            "tagged",
             "command",
             "version",
             "sessiontype",
@@ -650,6 +688,71 @@ mod tests {
         }
         let none = ctx("a", Some("a"), None);
         assert_eq!(status(&[], &none), BlockStatus::Undecided);
+    }
+
+    #[test]
+    fn evaluate_tagged_compares_the_tag_as_a_pattern_list_with_case() {
+        let db = tagged(Some("db"));
+        for (list, expected) in [
+            ("db", BlockStatus::Applies),
+            ("web,d?", BlockStatus::Applies),
+            ("d*", BlockStatus::Applies),
+            ("web", BlockStatus::Skipped),
+            ("DB", BlockStatus::Skipped),
+            ("!db,*", BlockStatus::Skipped),
+            ("", BlockStatus::Skipped),
+        ] {
+            let c = [crit("tagged", Some(list), false)];
+            assert_eq!(status(&c, &db), expected, "{list}");
+        }
+        let negated = [crit("tagged", Some("web"), true)];
+        assert_eq!(status(&negated, &db), BlockStatus::Applies);
+    }
+
+    #[test]
+    fn evaluate_tagged_without_a_tag_matches_only_the_empty_argument() {
+        let untagged = tagged(Some(""));
+        let empty = [crit("tagged", Some(""), false)];
+        let star = [crit("tagged", Some("*"), false)];
+        assert_eq!(status(&empty, &untagged), BlockStatus::Applies);
+        assert_eq!(status(&star, &untagged), BlockStatus::Skipped);
+    }
+
+    #[test]
+    fn evaluate_tagged_is_unknown_when_the_tag_is_uncertain_or_has_no_argument() {
+        let c = [crit("tagged", Some("db"), false)];
+        assert_eq!(status(&c, &tagged(None)), BlockStatus::Undecided);
+        let bare = [crit("tagged", None, false)];
+        assert_eq!(status(&bare, &tagged(Some("db"))), BlockStatus::Undecided);
+    }
+
+    #[test]
+    fn evaluate_empty_argument_is_unknown_for_other_criteria() {
+        for kw in ["host", "originalhost", "user"] {
+            let c = [crit(kw, Some(""), false)];
+            let here = ctx("a", Some("a"), Some("u"));
+            assert_eq!(status(&c, &here), BlockStatus::Undecided, "{kw}");
+        }
+    }
+
+    #[test]
+    fn parse_match_line_keeps_an_empty_quoted_argument() {
+        let (_, c) = parse_match_line("Match tagged \"\" user root");
+        assert_eq!(
+            c,
+            vec![
+                crit("tagged", Some(""), false),
+                crit("user", Some("root"), false)
+            ]
+        );
+        let (_, c) = parse_match_line("Match tagged=\"\"");
+        assert_eq!(c, vec![crit("tagged", Some(""), false)]);
+        let (_, c) = parse_match_line("Match tagged=prod");
+        assert_eq!(c, vec![crit("tagged", Some("prod"), false)]);
+        assert_eq!(
+            MatchBlockEntry::criterion_label(&crit("tagged", Some(""), false)),
+            "tagged \"\""
+        );
     }
 
     #[test]

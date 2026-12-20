@@ -99,6 +99,7 @@ pub fn compute_detail_info(
             .collect(),
         has_tags: !host.tags.is_empty()
             || !host.provider_tags.is_empty()
+            || !host.inherited_tags.is_empty()
             || host.provider.is_some(),
         has_provider_meta: !host.provider_meta.is_empty(),
         has_tunnels: host.tunnel_count > 0,
@@ -692,38 +693,87 @@ fn render_route(
     }
 }
 
-/// Renders the TAGS section with provider tags, user tags and provider label.
+/// Renders the TAGS section with provider tags, user tags and provider
+/// label, then the inherited tags in muted. The card of the pattern or Match
+/// block they come from lists them too.
 fn render_tags(
     lines: &mut Vec<Line<'static>>,
     host: &crate::ssh_config::model::HostEntry,
     box_width: usize,
 ) {
-    if !host.tags.is_empty() || !host.provider_tags.is_empty() || host.provider.is_some() {
-        section_open(lines, "TAGS", box_width);
+    let has_own =
+        !host.tags.is_empty() || !host.provider_tags.is_empty() || host.provider.is_some();
+    if !has_own && host.inherited_tags.is_empty() {
+        return;
+    }
+    section_open(lines, "TAGS", box_width);
 
-        let mut all_tags: Vec<String> = host
-            .provider_tags
-            .iter()
-            .chain(host.tags.iter())
-            .cloned()
-            .collect();
-        if let Some(ref provider) = host.provider {
-            all_tags.push(provider.clone());
-        }
-        // Tag rows fit within box content width: box_width - 4 ("│ " + " │")
-        let tag_content_width = box_width.saturating_sub(4);
-        for row in wrap_tags(&all_tags, tag_content_width) {
+    let mut all_tags: Vec<String> = host
+        .provider_tags
+        .iter()
+        .chain(host.tags.iter())
+        .cloned()
+        .collect();
+    if let Some(ref provider) = host.provider {
+        all_tags.push(provider.clone());
+    }
+    // Tag rows fit within box content width: box_width - 4 ("│ " + " │")
+    let tag_content_width = box_width.saturating_sub(4);
+    let groups = [
+        (all_tags.as_slice(), theme::tag_user()),
+        (host.inherited_tags.as_slice(), theme::muted()),
+    ];
+    for (tags, style) in groups {
+        for row in wrap_tags(tags, tag_content_width) {
             let mut spans: Vec<Span<'static>> = Vec::new();
             for (i, tag) in row.iter().enumerate() {
                 if i > 0 {
                     spans.push(Span::styled(", ".to_string(), theme::muted()));
                 }
-                spans.push(Span::styled(tag.to_string(), theme::tag_user()));
+                spans.push(Span::styled(tag.to_string(), style));
             }
             section_line(lines, spans, box_width);
         }
+    }
 
-        section_close(lines, box_width);
+    section_close(lines, box_width);
+}
+
+/// Label of the row that lists a block's purple tags on a host's card for it.
+const BLOCK_TAGS_LABEL: &str = "Tags";
+
+/// The tags a pattern or Match block gives, under a `Tags` label in the
+/// value column. A long list wraps onto rows below. Nothing when the block
+/// has none.
+fn push_block_tags_row(
+    lines: &mut Vec<Line<'static>>,
+    tags: &[String],
+    value_style: ratatui::style::Style,
+    box_width: usize,
+) {
+    let value_width = box_width
+        .saturating_sub(CARD_CHROME)
+        .saturating_sub(LABEL_WIDTH);
+    if tags.is_empty() || value_width == 0 {
+        return;
+    }
+    let fitted: Vec<String> = tags
+        .iter()
+        .map(|tag| super::truncate(tag, value_width))
+        .collect();
+    for (row_index, row) in wrap_tags(&fitted, value_width).iter().enumerate() {
+        let label = if row_index == 0 { BLOCK_TAGS_LABEL } else { "" };
+        let mut spans = vec![Span::styled(
+            format!("{label:<LABEL_WIDTH$}"),
+            theme::muted(),
+        )];
+        for (i, tag) in row.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::styled(", ".to_string(), theme::muted()));
+            }
+            spans.push(Span::styled(tag.to_string(), value_style));
+        }
+        section_line(lines, spans, box_width);
     }
 }
 
@@ -1013,6 +1063,7 @@ fn render_pattern_matches(
         for (key, value) in &pattern_entry.directives {
             push_directive_row(lines, key, value, box_width);
         }
+        push_block_tags_row(lines, &pattern_entry.tags, theme::tag_user(), box_width);
         section_close(lines, box_width);
     }
 }
@@ -1054,6 +1105,12 @@ fn render_match_blocks(
                 push_wrapped_muted(lines, &note, box_width);
             }
         }
+        let tags_style = if undecided {
+            theme::muted()
+        } else {
+            theme::tag_user()
+        };
+        push_block_tags_row(lines, &m.entry.tags, tags_style, box_width);
         if undecided {
             push_wrapped_muted(
                 lines,

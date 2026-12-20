@@ -1,0 +1,13 @@
+Host web.example
+    HostName 10.0.6.1
+    Tag edge
+    # purple:tags own
+
+Host solo
+    HostName 10.0.6.2
+
+Host *.example
+    # purple:tags fleet
+
+Match tagged edge
+    # purple:tags gated

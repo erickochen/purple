@@ -385,7 +385,7 @@ impl App {
             GroupBy::Tag(_) => {
                 let mut tag_counts: HashMap<String, usize> = HashMap::new();
                 for host in &self.hosts_state.list {
-                    for tag in host.tags.iter() {
+                    for tag in host.tags.iter().chain(host.inherited_tags.iter()) {
                         *tag_counts.entry(tag.clone()).or_insert(0) += 1;
                     }
                 }
@@ -437,6 +437,7 @@ impl App {
                                     .tags
                                     .iter()
                                     .chain(host.provider_tags.iter())
+                                    .chain(host.inherited_tags.iter())
                                     .any(|t| t == filter)
                             {
                                 filtered.push(item);
@@ -589,7 +590,13 @@ impl App {
         let mut with_tag: Vec<usize> = Vec::new();
 
         for &idx in sorted_indices {
-            if hosts[idx].tags.iter().any(|t| t == tag) {
+            let host = &hosts[idx];
+            if host
+                .tags
+                .iter()
+                .chain(host.inherited_tags.iter())
+                .any(|t| t == tag)
+            {
                 with_tag.push(idx);
             } else {
                 without_tag.push(idx);

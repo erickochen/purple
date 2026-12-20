@@ -166,6 +166,7 @@ pub enum JumpActionTarget {
 pub struct HostHit {
     pub alias: String,
     pub hostname: String,
+    /// The host's own tags, then the ones it inherits.
     pub tags: Vec<String>,
     pub provider: Option<String>,
     pub user: String,

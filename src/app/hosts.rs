@@ -718,16 +718,21 @@ impl App {
             if tag.is_empty() {
                 return false;
             }
-            let tag_exists = self
+            let tag_exists = self.hosts_state.list.iter().any(|h| {
+                h.tags
+                    .iter()
+                    .chain(h.inherited_tags.iter())
+                    .any(|t| t == tag)
+            }) || self
                 .hosts_state
-                .list
+                .patterns
                 .iter()
-                .any(|h| h.tags.iter().any(|t| t == tag))
+                .any(|p| p.tags.iter().any(|t| t == tag))
                 || self
                     .hosts_state
-                    .patterns
+                    .match_blocks
                     .iter()
-                    .any(|p| p.tags.iter().any(|t| t == tag));
+                    .any(|m| m.tags.iter().any(|t| t == tag));
             if !tag_exists {
                 self.hosts_state.set_group_by(GroupBy::None);
                 return true;

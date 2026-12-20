@@ -744,7 +744,7 @@ impl App {
                 Some(JumpHit::Host(HostHit {
                     alias: host.alias.clone(),
                     hostname: host.hostname.clone(),
-                    tags: host.tags.clone(),
+                    tags: jump_tags(host),
                     provider: host.provider.clone(),
                     user: host.user.clone(),
                     identity_file: host.identity_file.clone(),
@@ -943,7 +943,7 @@ impl App {
             out.push(JumpHit::Host(HostHit {
                 alias: h.alias.clone(),
                 hostname: h.hostname.clone(),
-                tags: h.tags.clone(),
+                tags: jump_tags(h),
                 provider: h.provider.clone(),
                 user: h.user.clone(),
                 identity_file: h.identity_file.clone(),
@@ -2036,6 +2036,15 @@ pub enum QueryScope {
     ProxyJump,
     VaultSsh,
     Tag,
+}
+
+/// Tags the jump bar searches for a host: its own, then the inherited ones.
+fn jump_tags(host: &crate::ssh_config::model::HostEntry) -> Vec<String> {
+    host.tags
+        .iter()
+        .chain(host.inherited_tags.iter())
+        .cloned()
+        .collect()
 }
 
 /// Truncate a string to `max` characters, appending "..." if cut.

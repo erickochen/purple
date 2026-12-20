@@ -6680,6 +6680,193 @@ fn set_host_certificate_file_with_recognizes_a_resolved_certs_dir() {
     );
 }
 
+/// Labels of the Match blocks that certainly apply to `alias`.
+fn applying_match_blocks(content: &str, alias: &str) -> Vec<String> {
+    parse_str(content)
+        .matching_match_blocks(alias)
+        .into_iter()
+        .filter(|m| m.status == BlockStatus::Applies)
+        .map(|m| m.entry.display_label())
+        .collect()
+}
+
+fn inherited_tags_of(content: &str, alias: &str) -> Vec<String> {
+    parse_str(content)
+        .host_entries()
+        .into_iter()
+        .find(|h| h.alias == alias)
+        .expect("host present")
+        .inherited_tags
+}
+
+// The Tag and Match tagged cases below mirror `ssh -G` on OpenSSH 10.6.
+
+#[test]
+fn match_tagged_applies_for_a_tag_set_above_it() {
+    let cfg = "Host foo.example\n  Tag foo:bar\nMatch tagged foo:*\n  User hit\n";
+    assert_eq!(
+        applying_match_blocks(cfg, "foo.example"),
+        vec!["Match tagged foo:*"]
+    );
+    assert_eq!(
+        parse_str(cfg).resolve_alias("foo.example").tag.as_deref(),
+        Some("foo:bar")
+    );
+}
+
+#[test]
+fn the_first_tag_wins_over_a_later_one() {
+    let cfg = "Host foo.example\n  Tag one\nHost *\n  Tag two\n\
+               Match tagged two\n  User two\nMatch tagged one\n  User one\n";
+    assert_eq!(
+        applying_match_blocks(cfg, "foo.example"),
+        vec!["Match tagged one"]
+    );
+    assert_eq!(
+        applying_match_blocks(cfg, "other"),
+        vec!["Match tagged two"]
+    );
+}
+
+#[test]
+fn match_tagged_above_the_tag_line_does_not_apply() {
+    let cfg = "Match tagged late\n  User hit\nHost foo.example\n  Tag late\n";
+    assert!(applying_match_blocks(cfg, "foo.example").is_empty());
+}
+
+#[test]
+fn match_tagged_empty_applies_only_to_a_host_without_a_tag() {
+    let cfg = "Host tagged.example\n  Tag x\nHost plain.example\n  HostName p\n\
+               Match tagged \"\"\n  User untagged\n";
+    assert_eq!(
+        applying_match_blocks(cfg, "plain.example"),
+        vec!["Match tagged \"\""]
+    );
+    assert!(applying_match_blocks(cfg, "tagged.example").is_empty());
+}
+
+#[test]
+fn a_tag_from_a_match_block_that_applies_counts() {
+    let cfg = "Host foo.example\n  HostName f\n\
+               Match originalhost foo.example\n  Tag viam\n\
+               Match tagged viam\n  User hit\n";
+    assert_eq!(
+        applying_match_blocks(cfg, "foo.example"),
+        vec!["Match originalhost foo.example", "Match tagged viam"]
+    );
+}
+
+#[test]
+fn a_second_tag_inside_a_tagged_block_is_ignored() {
+    let cfg = "Host foo.example\n  Tag a\nMatch tagged a\n  Tag b\n  User first\n\
+               Match tagged b\n  User second\n";
+    assert_eq!(
+        applying_match_blocks(cfg, "foo.example"),
+        vec!["Match tagged a"]
+    );
+}
+
+#[test]
+fn a_tag_above_the_first_section_applies_to_every_host() {
+    let cfg = "Tag all\nHost foo.example\n  Tag own\nMatch tagged all\n  User hit\n";
+    assert_eq!(
+        applying_match_blocks(cfg, "foo.example"),
+        vec!["Match tagged all"]
+    );
+}
+
+#[test]
+fn a_quoted_or_commented_tag_reads_as_ssh_reads_it() {
+    let cfg = "Host foo.example\n  Tag \"a b\" # note\nMatch tagged \"a b\"\n  User hit\n";
+    assert_eq!(
+        parse_str(cfg).resolve_alias("foo.example").tag.as_deref(),
+        Some("a b")
+    );
+    assert_eq!(applying_match_blocks(cfg, "foo.example").len(), 1);
+    let eq = "Host foo.example\n  Tag=x\nMatch tagged=x\n  User hit\n";
+    assert_eq!(applying_match_blocks(eq, "foo.example").len(), 1);
+    // Escaped quotes inside the quoted value are part of the tag.
+    let escaped = "Host foo.example\n  Tag \"\\\"x\\\"\"\nMatch tagged x\n  User plain\n";
+    assert_eq!(
+        parse_str(escaped)
+            .resolve_alias("foo.example")
+            .tag
+            .as_deref(),
+        Some("\"x\"")
+    );
+    assert!(applying_match_blocks(escaped, "foo.example").is_empty());
+}
+
+#[test]
+fn a_tag_from_an_undecided_block_leaves_tagged_undecided() {
+    let cfg = "Host foo.example\n  HostName f\nMatch exec \"true\"\n  Tag maybe\n\
+               Match tagged maybe\n  # purple:tags nope\n  User hit\n";
+    let blocks = parse_str(cfg).matching_match_blocks("foo.example");
+    assert_eq!(blocks.len(), 2);
+    assert!(blocks.iter().all(|m| m.status == BlockStatus::Undecided));
+    assert_eq!(parse_str(cfg).resolve_alias("foo.example").tag, None);
+    assert!(inherited_tags_of(cfg, "foo.example").is_empty());
+}
+
+#[test]
+fn a_host_inherits_tags_from_every_matching_pattern() {
+    let cfg = "Host bar.example\n  HostName bar.example\n\n\
+               Host foo.example\n  HostName foo.example\n  # purple:tags foo\n\n\
+               Host *.example\n  # purple:tags bar\n";
+    assert_eq!(inherited_tags_of(cfg, "bar.example"), vec!["bar"]);
+    assert_eq!(inherited_tags_of(cfg, "foo.example"), vec!["bar"]);
+    let own = parse_str(cfg).own_host_entries();
+    assert!(own.iter().all(|h| h.inherited_tags.is_empty()));
+    let foo = parse_str(cfg)
+        .host_entries()
+        .into_iter()
+        .find(|h| h.alias == "foo.example")
+        .expect("foo");
+    assert_eq!(foo.tags, vec!["foo"]);
+}
+
+#[test]
+fn a_host_inherits_tags_from_a_match_tagged_block() {
+    let cfg = "Host foo.example\n  Tag foo:bar\n\nHost other.example\n  HostName o\n\n\
+               Match tagged foo:*\n  # purple:tags bar\n";
+    assert_eq!(inherited_tags_of(cfg, "foo.example"), vec!["bar"]);
+    assert!(inherited_tags_of(cfg, "other.example").is_empty());
+}
+
+#[test]
+fn inherited_tags_keep_reading_order_and_skip_tags_the_host_has() {
+    let cfg = "Host *\n  # purple:tags all,own,cloud\n\
+               Host web\n  HostName w\n  # purple:tags own\n  # purple:provider_tags cloud\n\
+               Host w*\n  # purple:tags wide,all\n\
+               Host !web *\n  # purple:tags never\n";
+    assert_eq!(inherited_tags_of(cfg, "web"), vec!["all", "wide"]);
+    let res = parse_str(cfg).resolve_alias("web");
+    assert_eq!(
+        res.inherited_tags(),
+        vec![
+            ("all".to_string(), "*".to_string()),
+            ("own".to_string(), "*".to_string()),
+            ("cloud".to_string(), "*".to_string()),
+            ("wide".to_string(), "w*".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn inherited_tags_never_reach_the_file() {
+    let content = "Host web\n  HostName w\n  # purple:tags own\n\nHost *\n  # purple:tags all\n";
+    let mut config = parse_str(content);
+    let entry = config
+        .host_entries()
+        .into_iter()
+        .find(|h| h.alias == "web")
+        .expect("web");
+    assert_eq!(entry.inherited_tags, vec!["all"]);
+    config.update_host("web", &entry);
+    assert!(config.set_host_tags("web", &entry.tags));
+    assert_eq!(config.serialize(), content);
+}
+
 #[test]
 fn removing_a_purple_marker_drops_every_copy_and_nothing_else() {
     let mut config = parse_str(
