@@ -276,6 +276,55 @@ pub fn aws_ssm_profile_unsafe(profile: &str) -> String {
         profile
     )
 }
+
+/// Row suffixes in the OCI profile picker for a profile purple will refuse
+/// at sync time.
+pub const PROFILE_NOTE_OCI_SESSION_TOKEN: &str = "session token, not read";
+pub const PROFILE_NOTE_OCI_INCOMPLETE: &str = "missing keys";
+pub const PROFILE_NOTE_OCI_MULTILINE: &str = "uneven indentation";
+
+/// `path` is the config file purple read and `known` the profiles in it.
+pub fn oci_profile_not_found(profile: &str, path: &str, known: &str) -> String {
+    if known.is_empty() {
+        format!(
+            "Profile '{}' is not in {}. The file has no profiles.",
+            profile, path
+        )
+    } else {
+        format!(
+            "Profile '{}' is not in {}. Found: {}.",
+            profile, path, known
+        )
+    }
+}
+
+/// A key the profile does not set and `[DEFAULT]` does not set either.
+pub fn oci_config_missing_key(key: &str, profile: &str) -> String {
+    format!("OCI config missing '{}' in [{}]", key, profile)
+}
+
+/// A line indented deeper than the key above it joins that key's value.
+pub fn oci_config_multiline_value(key: &str, profile: &str) -> String {
+    format!(
+        "OCI config value '{}' in [{}] runs over several lines. Give every line in the profile the same indentation.",
+        key, profile
+    )
+}
+
+pub fn oci_profile_session_token(profile: &str) -> String {
+    format!(
+        "Profile '{}' signs in with security_token_file, which purple does not read. Use a profile with an API signing key.",
+        profile
+    )
+}
+
+pub fn oci_no_region(profile: &str) -> String {
+    format!(
+        "No regions configured and OCI profile [{}] has no region",
+        profile
+    )
+}
+
 pub const URL_REQUIRED_PROXMOX: &str = "URL is required for Proxmox VE.";
 pub const URL_REQUIRED_NETBOX: &str = "URL is required for NetBox.";
 pub const SSH_PORT_INVALID: &str = "SSH port must be a number from 1 to 65535.";

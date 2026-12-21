@@ -543,23 +543,24 @@ pub fn render_provider_form(frame: &mut Frame, app: &mut App, provider_name: &st
         render_region_picker_overlay(frame, app);
     }
 
-    // AWS profile picker popup overlay
+    // Profile picker popup overlay
     if app.ui.profile_picker().open {
         render_profile_picker_overlay(frame, app);
     }
 }
 
-/// The profiles found in `~/.aws`, so the name is picked rather than typed.
-/// A profile that assumes a role is labeled, because that is the one fact that
-/// decides whether purple will reach a second account with it. A profile whose
-/// shape purple refuses says so in the warning color, so the row is not a
-/// choice that only fails on the next sync.
+/// The profiles found in `~/.aws` or in the OCI config file, so the name is
+/// picked rather than typed. An AWS profile that assumes a role is labeled,
+/// because that is the one fact that decides whether purple will reach a
+/// second account with it. A profile whose shape purple refuses says so in
+/// the warning color, so the row is not a choice that only fails on the next
+/// sync.
 fn render_profile_picker_overlay(frame: &mut Frame, app: &mut App) {
     let width = super::picker_overlay_width(frame);
     let max_name = (width as usize).saturating_sub(6);
     let items: Vec<ListItem> = app
         .ui
-        .aws_profile_rows()
+        .profile_rows()
         .iter()
         .map(|row| {
             let mut spans = vec![Span::styled(
@@ -578,9 +579,13 @@ fn render_profile_picker_overlay(frame: &mut Frame, app: &mut App) {
         })
         .collect();
 
+    let title = match app.provider_form_kind() {
+        Some(ProviderKind::Oracle) => "OCI Profile",
+        _ => "AWS Profile",
+    };
     super::render_picker_overlay(
         frame,
-        "AWS Profile",
+        title,
         None,
         items,
         &mut app.ui.profile_picker_mut().list,
@@ -619,7 +624,10 @@ fn placeholder_for(field: ProviderFormField, provider_name: &str) -> &'static st
                 | ProviderKind::Vultr,
             ) => hints::PROVIDER_TOKEN_DEFAULT,
         },
-        ProviderFormField::Profile => hints::PROVIDER_PROFILE,
+        ProviderFormField::Profile => match kind {
+            Some(ProviderKind::Oracle) => hints::PROVIDER_PROFILE_ORACLE,
+            _ => hints::PROVIDER_PROFILE,
+        },
         ProviderFormField::Project => match kind {
             None => hints::PROVIDER_PROJECT_DEFAULT,
             Some(ProviderKind::Ovh) => hints::PROVIDER_PROJECT_OVH,

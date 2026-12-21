@@ -687,6 +687,7 @@ impl ProviderFormField {
 
     const ORACLE_FIELDS: &[ProviderFormField] = &[
         ProviderFormField::Token,
+        ProviderFormField::Profile,
         ProviderFormField::Compartment,
         ProviderFormField::Regions,
         ProviderFormField::AliasPrefix,
@@ -772,8 +773,9 @@ impl ProviderFormField {
     ///
     /// Token: asterisked unless the provider can resolve credentials elsewhere
     /// (`ProviderKind::token_is_optional`).
-    /// Profile: never asterisked. Only AWS shows it. AWS also takes a token or
-    /// environment credentials, so no single one of those fields is mandatory.
+    /// Profile: never asterisked. AWS also takes a token or environment
+    /// credentials, so no single one of those fields is mandatory. Oracle
+    /// reads `[DEFAULT]` when it is empty.
     /// OVH: Regions (= Endpoint) is mandatory (unlike GCP/Oracle where it has
     /// a meaningful default).
     /// Label: only rendered when the form is in label-entry mode, and always
@@ -803,7 +805,7 @@ impl ProviderFormField {
             ProviderFormField::Label => true,
             ProviderFormField::Token => true,
             ProviderFormField::Url => kind.is_some_and(ProviderKind::requires_url),
-            ProviderFormField::Profile => kind == Some(ProviderKind::Aws),
+            ProviderFormField::Profile => kind.is_some_and(ProviderKind::has_profile_field),
             ProviderFormField::Project => kind.is_some_and(ProviderKind::has_project_field),
             ProviderFormField::Compartment => kind == Some(ProviderKind::Oracle),
             ProviderFormField::Regions => kind.is_some_and(ProviderKind::has_regions_field),
@@ -873,12 +875,15 @@ impl ProviderFormField {
     /// region picker only for providers with structured region lists
     /// (aws/scaleway/gcp/oracle/ovh). Other providers (azure, proxmox, ...)
     /// take Regions as free-form text input, so Space inserts a literal space.
-    /// `Profile` lists the profiles found in `~/.aws`, so the name never has
-    /// to be typed from memory.
+    /// `Profile` lists the profiles found in `~/.aws` or in the OCI config
+    /// file, so the name never has to be typed from memory.
     pub fn is_picker(self, provider: &str) -> bool {
         match self {
             ProviderFormField::IdentityFile => true,
-            ProviderFormField::Profile => provider.parse::<ProviderKind>() == Ok(ProviderKind::Aws),
+            ProviderFormField::Profile => provider
+                .parse::<ProviderKind>()
+                .ok()
+                .is_some_and(ProviderKind::has_profile_field),
             ProviderFormField::Regions => provider
                 .parse::<ProviderKind>()
                 .ok()

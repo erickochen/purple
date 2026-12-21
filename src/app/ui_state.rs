@@ -45,26 +45,27 @@ pub struct RegionPickerState {
     pub cursor: usize,
 }
 
-/// What the AWS profile picker says about one profile beyond its name.
+/// What the profile picker says about one profile beyond its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AwsProfileNote {
+pub struct ProfileNote {
     pub text: &'static str,
-    /// False when the chain does not resolve, so the row reads as a warning
-    /// rather than as an ordinary annotation.
+    /// False when purple cannot sync with the profile, so the row reads as a
+    /// warning rather than as an ordinary annotation.
     pub usable: bool,
 }
 
-/// One row of the AWS profile picker, built once when the overlay opens.
+/// One row of the AWS or OCI profile picker, built once when the overlay
+/// opens.
 ///
-/// Cached rather than derived per frame: building a row reads both AWS files
-/// and resolves the profile's chain, and the overlay redraws on every tick.
-/// Every sibling picker scans on open for the same reason.
+/// Cached rather than derived per frame: building a row reads the provider's
+/// credential files, and the overlay redraws on every tick. Every sibling
+/// picker scans on open for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AwsProfileRow {
+pub struct ProfileRow {
     pub name: String,
-    pub note: Option<AwsProfileNote>,
-    /// The profile's own `region`, so picking it can fill the Regions field
-    /// without reading `~/.aws` a second time.
+    pub note: Option<ProfileNote>,
+    /// The profile's `region`, so picking it can fill the Regions field
+    /// without reading the files a second time.
     pub region: String,
 }
 
@@ -78,7 +79,7 @@ pub struct UiSelection {
     pub(in crate::app) profile_picker: PickerState,
     /// The profile picker's rows, read when it opens. The list cursor above
     /// indexes into this.
-    pub(in crate::app) aws_profile_rows: Vec<AwsProfileRow>,
+    pub(in crate::app) profile_rows: Vec<ProfileRow>,
     pub(in crate::app) tag_picker_state: ListState,
     pub(in crate::app) bulk_tag_editor_state: ListState,
     pub(in crate::app) theme_picker: ThemePickerState,
@@ -170,8 +171,8 @@ impl UiSelection {
         &mut self.profile_picker
     }
 
-    pub fn aws_profile_rows(&self) -> &[AwsProfileRow] {
-        &self.aws_profile_rows
+    pub fn profile_rows(&self) -> &[ProfileRow] {
+        &self.profile_rows
     }
 
     pub fn password_picker(&self) -> &PickerState {

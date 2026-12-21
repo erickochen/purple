@@ -258,6 +258,31 @@ impl ProviderKind {
         }
     }
 
+    /// Whether the provider reads a named profile from its own credential
+    /// files: `~/.aws` for AWS, the OCI config file for Oracle. Covers the
+    /// form field and the CLI's `--profile` flag.
+    pub fn has_profile_field(self) -> bool {
+        match self {
+            ProviderKind::Aws | ProviderKind::Oracle => true,
+            ProviderKind::Azure
+            | ProviderKind::DigitalOcean
+            | ProviderKind::Gcp
+            | ProviderKind::Hetzner
+            | ProviderKind::I3d
+            | ProviderKind::Leaseweb
+            | ProviderKind::Linode
+            | ProviderKind::NetBox
+            | ProviderKind::Ovh
+            | ProviderKind::Proxmox
+            | ProviderKind::Scaleway
+            | ProviderKind::Tailscale
+            | ProviderKind::Teleport
+            | ProviderKind::Transip
+            | ProviderKind::UpCloud
+            | ProviderKind::Vultr => false,
+        }
+    }
+
     /// Whether the provider form exposes a `project` field.
     pub fn has_project_field(self) -> bool {
         match self {
@@ -469,6 +494,14 @@ mod tests {
                 want,
                 "token optionality for {kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn profile_field_set() {
+        for (_, kind) in ALL {
+            let want = matches!(kind, ProviderKind::Aws | ProviderKind::Oracle);
+            assert_eq!(kind.has_profile_field(), want, "profile field for {kind:?}");
         }
     }
 

@@ -1,12 +1,14 @@
 //! Overlay picker lifecycle. Implements `impl App` continuation with
 //! open/close domain actions for every `.open`-flag-based picker overlay
-//! (password, key, proxyjump, vault_role, region). Screen-based pickers
+//! (password, key, proxyjump, vault_role, region, profile). Screen-based pickers
 //! (TagPicker, ThemePicker, SnippetPicker, etc.) live in `selection.rs`.
 
 use ratatui::widgets::ListState;
 
 use crate::app::App;
-use crate::app::ui_state::{AwsProfileNote, AwsProfileRow};
+use crate::app::Screen;
+use crate::app::ui_state::{ProfileNote, ProfileRow};
+use crate::providers::ProviderKind;
 
 impl App {
     /// Close the password picker overlay.
@@ -55,7 +57,7 @@ impl App {
     /// shape that decides whether purple can use a profile lives in the file
     /// rather than in the name, so otherwise it only surfaces on the next
     /// sync.
-    fn aws_profile_rows(&self) -> Vec<AwsProfileRow> {
+    fn aws_profile_rows(&self) -> Vec<ProfileRow> {
         let env = self.env();
         let profiles = crate::providers::aws_profile::AwsProfiles::load(
             env.aws_config_file().as_deref(),
@@ -66,17 +68,17 @@ impl App {
             .iter()
             .map(|name| {
                 let note = match profiles.resolve_chain(name) {
-                    Ok(chain) if !chain.roles.is_empty() => Some(AwsProfileNote {
+                    Ok(chain) if !chain.roles.is_empty() => Some(ProfileNote {
                         text: crate::messages::PROFILE_ASSUMES_ROLE,
                         usable: true,
                     }),
                     Ok(_) => None,
-                    Err(e) => Some(AwsProfileNote {
+                    Err(e) => Some(ProfileNote {
                         text: crate::providers::aws::chain_error_note(&e),
                         usable: false,
                     }),
                 };
-                AwsProfileRow {
+                ProfileRow {
                     name: (*name).to_string(),
                     note,
                     region: profiles
@@ -88,16 +90,65 @@ impl App {
             .collect()
     }
 
-    /// Open the AWS profile picker overlay, reading `~/.aws` once. Returns
-    /// false without opening when there is nothing to pick, so the caller can
-    /// say why instead of showing an empty list.
+    /// The OCI profile picker's rows: every profile in the config file the
+    /// Token field names, in file order. A profile purple cannot sign with
+    /// says so. An unreadable file gives no rows.
+    fn oci_profile_rows(&self) -> Vec<ProfileRow> {
+        use crate::providers::oracle::{self, OciProfileProblem, OciProfiles};
+        let path = oracle::expand_home(self.providers.form().token.trim(), self.env());
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            return Vec::new();
+        };
+        let profiles = OciProfiles::parse(&content);
+        profiles
+            .names()
+            .iter()
+            // The Profile field is saved trimmed, so a name with spaces
+            // around it could be picked but never found again.
+            .filter(|name| name.trim() == **name)
+            .map(|name| ProfileRow {
+                name: (*name).to_string(),
+                note: profiles.problem(name).map(|problem| ProfileNote {
+                    text: match problem {
+                        OciProfileProblem::SessionToken => {
+                            crate::messages::PROFILE_NOTE_OCI_SESSION_TOKEN
+                        }
+                        OciProfileProblem::MissingKey(_) => {
+                            crate::messages::PROFILE_NOTE_OCI_INCOMPLETE
+                        }
+                        OciProfileProblem::MultilineValue(_) => {
+                            crate::messages::PROFILE_NOTE_OCI_MULTILINE
+                        }
+                    },
+                    usable: false,
+                }),
+                region: profiles.get(name, "region").unwrap_or_default().to_string(),
+            })
+            .collect()
+    }
+
+    /// The provider whose form is on screen, if a provider form is.
+    pub fn provider_form_kind(&self) -> Option<ProviderKind> {
+        match &self.screen {
+            Screen::ProviderForm { id } => id.provider.parse().ok(),
+            _ => None,
+        }
+    }
+
+    /// Open the profile picker overlay for the provider form on screen,
+    /// reading that provider's credential files once. Returns false without
+    /// opening when there is nothing to pick, so the caller can say why
+    /// instead of showing an empty list.
     pub fn open_profile_picker(&mut self) -> bool {
-        let rows = self.aws_profile_rows();
+        let rows = match self.provider_form_kind() {
+            Some(ProviderKind::Oracle) => self.oci_profile_rows(),
+            _ => self.aws_profile_rows(),
+        };
         if rows.is_empty() {
             return false;
         }
         log::debug!("[purple] open_profile_picker: {} profiles", rows.len());
-        self.ui.aws_profile_rows = rows;
+        self.ui.profile_rows = rows;
         self.ui.profile_picker.open = true;
         self.ui.profile_picker.list = ListState::default();
         self.ui.profile_picker.list.select(Some(0));

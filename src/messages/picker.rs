@@ -159,6 +159,11 @@ pub const PICKER_NO_MATCHES: &str = "No matching hosts.";
 pub const PICKER_NO_AWS_PROFILES: &str =
     "No profiles in ~/.aws/config or ~/.aws/credentials. Fill in Token instead.";
 
+/// Guard for the OCI profile picker: the profiles come from the file the
+/// Token field names, so point there.
+pub const PICKER_NO_OCI_PROFILES: &str =
+    "No profiles to pick. Set Token to your OCI config file first.";
+
 /// Title for the snippet host picker (snippet -> hosts run flow).
 pub fn snippet_host_picker_title(snippet_name: &str, selected: usize, total: usize) -> String {
     format!(

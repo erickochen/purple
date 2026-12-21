@@ -843,3 +843,86 @@ fn e2e_provider_add_allows_the_same_name_with_session_manager_off() {
     );
     assert!(out.status.success(), "off must not validate the name");
 }
+
+const OCI_COMPARTMENT: &str = "ocid1.compartment.oc1..aaa";
+
+#[test]
+fn e2e_provider_add_oracle_saves_the_profile() {
+    let fixture = setup();
+    let output = provider_add(
+        &fixture,
+        &[
+            "oracle",
+            "--token",
+            "~/.oci/config",
+            "--compartment",
+            OCI_COMPARTMENT,
+            "--profile",
+            "ADMIN_USER",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "provider add oracle --profile should succeed. stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("--profile is only used"),
+        "oracle takes --profile, so no warning: {stderr}"
+    );
+    let saved = saved_config(&fixture);
+    assert!(
+        saved.contains("profile=ADMIN_USER"),
+        "profile not saved: {saved:?}"
+    );
+}
+
+#[test]
+fn e2e_provider_add_oracle_profile_survives_an_update_that_omits_it() {
+    let fixture = setup();
+    let first = provider_add(
+        &fixture,
+        &[
+            "oracle",
+            "--token",
+            "~/.oci/config",
+            "--compartment",
+            OCI_COMPARTMENT,
+            "--profile",
+            "ADMIN_USER",
+        ],
+    );
+    assert!(first.status.success());
+    let second = provider_add(&fixture, &["oracle", "--regions", "eu-frankfurt-1"]);
+    assert!(
+        second.status.success(),
+        "update should succeed. stderr: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let saved = saved_config(&fixture);
+    assert!(
+        saved.contains("profile=ADMIN_USER"),
+        "stored profile lost on update: {saved:?}"
+    );
+    assert!(saved.contains("regions=eu-frankfurt-1"), "{saved:?}");
+}
+
+#[test]
+fn e2e_provider_add_warns_that_profile_is_not_used_elsewhere() {
+    let fixture = setup();
+    let output = provider_add(
+        &fixture,
+        &["hetzner", "--token", "abc", "--profile", "ADMIN_USER"],
+    );
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--profile is only used by the AWS and Oracle providers"),
+        "expected the profile warning: {stderr}"
+    );
+    assert!(
+        !saved_config(&fixture).contains("profile="),
+        "an ignored profile must not be saved"
+    );
+}

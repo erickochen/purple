@@ -653,7 +653,7 @@ pub(super) fn handle_provider_form_key(
         return;
     }
 
-    // Dispatch to the AWS profile picker if open
+    // Dispatch to the profile picker if open
     if app.ui.profile_picker().open {
         handle_profile_picker(app, key);
         return;
@@ -677,7 +677,7 @@ pub(super) fn handle_provider_form_key(
     effects.apply(app);
 }
 
-/// Keys for the AWS profile picker. Same shape as the sibling pickers: Esc
+/// Keys for the AWS and OCI profile picker. Same shape as the sibling pickers: Esc
 /// closes, j/k and the arrows move, Enter takes the row.
 ///
 /// Takes the whole `App` because picking a profile also fills the Regions
@@ -686,10 +686,10 @@ pub(super) fn handle_provider_form_key(
 /// twice.
 fn handle_profile_picker(app: &mut App, key: KeyEvent) {
     // The rows the overlay was opened with, so walking and picking agree with
-    // what is on screen even if `~/.aws` changes underneath.
+    // what is on screen even if the files change underneath.
     let candidates: Vec<(String, String)> = app
         .ui
-        .aws_profile_rows()
+        .profile_rows()
         .iter()
         .map(|row| (row.name.clone(), row.region.clone()))
         .collect();
@@ -740,10 +740,11 @@ fn prefill_region_from_profile(app: &mut App, profile: &str, region: &str) {
     if region.is_empty() {
         return;
     }
-    if !crate::providers::aws::AWS_REGIONS
-        .iter()
-        .any(|(code, _)| *code == region)
-    {
+    let known: &[(&str, &str)] = match app.provider_form_kind() {
+        Some(ProviderKind::Oracle) => crate::providers::oracle::OCI_REGIONS,
+        _ => crate::providers::aws::AWS_REGIONS,
+    };
+    if !known.iter().any(|(code, _)| *code == region) {
         return;
     }
     log::debug!(
@@ -942,7 +943,11 @@ fn provider_form_key(
                 {
                     // An empty picker reads as a bug, so say why it did not
                     // open and name the field that works instead.
-                    app.notify_warning(crate::messages::PICKER_NO_AWS_PROFILES);
+                    let message = match app.provider_form_kind() {
+                        Some(ProviderKind::Oracle) => crate::messages::PICKER_NO_OCI_PROFILES,
+                        _ => crate::messages::PICKER_NO_AWS_PROFILES,
+                    };
+                    app.notify_warning(message);
                 }
             });
         }

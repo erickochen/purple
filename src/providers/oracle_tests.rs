@@ -4,6 +4,16 @@ use super::*;
 // Config parsing and compartment validation
 // -----------------------------------------------------------------------
 
+/// Credentials of the `[DEFAULT]` profile.
+fn parse_oci_config(content: &str, key_content: &str) -> Result<OciCredentials, ProviderError> {
+    profile_credentials(&OciProfiles::parse(content), DEFAULT_PROFILE, key_content)
+}
+
+/// The `key_file` of the `[DEFAULT]` profile.
+fn extract_key_file(content: &str) -> Result<String, ProviderError> {
+    profile_key_file(&OciProfiles::parse(content), DEFAULT_PROFILE)
+}
+
 fn minimal_config() -> &'static str {
     "[DEFAULT]\ntenancy=ocid1.tenancy.oc1..aaa\nuser=ocid1.user.oc1..bbb\nfingerprint=aa:bb:cc\nregion=us-ashburn-1\nkey_file=~/.oci/key.pem\n"
 }
@@ -531,6 +541,7 @@ fn test_oracle_provider_name() {
     let oracle = Oracle {
         regions: Vec::new(),
         compartment: String::new(),
+        profile: String::new(),
     };
     assert_eq!(oracle.name(), "oracle");
     assert_eq!(oracle.short_label(), "oci");
@@ -541,6 +552,7 @@ fn test_oracle_empty_compartment_error() {
     let oracle = Oracle {
         regions: Vec::new(),
         compartment: String::new(),
+        profile: String::new(),
     };
     let cancel = AtomicBool::new(false);
     let err = oracle
@@ -1168,6 +1180,7 @@ fn fetch_region_drives_full_pipeline_against_mock() {
     let oracle = Oracle {
         regions: vec!["us-ashburn-1".to_string()],
         compartment: "ocid1.compartment.oc1..aaa".to_string(),
+        profile: String::new(),
     };
     let creds = make_creds(load_test_key());
     let rsa_key = parse_private_key(&creds.key_pem).unwrap();
@@ -1210,6 +1223,7 @@ fn fetch_region_maps_auth_failure_to_provider_error() {
     let oracle = Oracle {
         regions: vec!["us-ashburn-1".to_string()],
         compartment: "ocid1.compartment.oc1..aaa".to_string(),
+        profile: String::new(),
     };
     let creds = make_creds(load_test_key());
     let rsa_key = parse_private_key(&creds.key_pem).unwrap();
@@ -1230,4 +1244,514 @@ fn fetch_region_maps_auth_failure_to_provider_error() {
         matches!(result, Err(ProviderError::AuthFailed)),
         "401 must map to AuthFailed, got {result:?}"
     );
+}
+
+// -----------------------------------------------------------------------
+// Profiles
+// -----------------------------------------------------------------------
+
+fn two_profile_config() -> &'static str {
+    "[DEFAULT]\n\
+     tenancy=ocid1.tenancy.oc1..default\n\
+     user=ocid1.user.oc1..default\n\
+     fingerprint=aa:aa:aa\n\
+     region=us-ashburn-1\n\
+     key_file=~/.oci/default.pem\n\
+     \n\
+     [ADMIN_USER]\n\
+     user=ocid1.user.oc1..admin\n\
+     fingerprint=bb:bb:bb\n\
+     key_file=~/.oci/admin.pem\n"
+}
+
+#[test]
+fn profile_names_keep_file_order() {
+    let profiles = OciProfiles::parse("[ZETA]\na=1\n[DEFAULT]\na=2\n[ALPHA]\na=3\n");
+    assert_eq!(profiles.names(), vec!["ZETA", "DEFAULT", "ALPHA"]);
+}
+
+#[test]
+fn named_profile_uses_its_own_values() {
+    let profiles = OciProfiles::parse(two_profile_config());
+    let creds = profile_credentials(&profiles, "ADMIN_USER", "PEM").unwrap();
+    assert_eq!(creds.user, "ocid1.user.oc1..admin");
+    assert_eq!(creds.fingerprint, "bb:bb:bb");
+    assert_eq!(
+        profile_key_file(&profiles, "ADMIN_USER").unwrap(),
+        "~/.oci/admin.pem"
+    );
+}
+
+#[test]
+fn named_profile_inherits_missing_keys_from_default() {
+    let profiles = OciProfiles::parse(two_profile_config());
+    let creds = profile_credentials(&profiles, "ADMIN_USER", "PEM").unwrap();
+    assert_eq!(creds.tenancy, "ocid1.tenancy.oc1..default");
+    assert_eq!(creds.region, "us-ashburn-1");
+}
+
+#[test]
+fn named_profile_inherits_key_file_from_default() {
+    let cfg = "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=/keys/shared.pem\n[OTHER]\nuser=u2\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(
+        profile_key_file(&profiles, "OTHER").unwrap(),
+        "/keys/shared.pem"
+    );
+    assert!(check_profile(&profiles, "OTHER", "cfg").is_ok());
+}
+
+#[test]
+fn default_profile_does_not_read_other_profiles() {
+    let profiles = OciProfiles::parse(two_profile_config());
+    let creds = profile_credentials(&profiles, DEFAULT_PROFILE, "PEM").unwrap();
+    assert_eq!(creds.user, "ocid1.user.oc1..default");
+    assert_eq!(creds.fingerprint, "aa:aa:aa");
+}
+
+#[test]
+fn profile_names_are_case_sensitive() {
+    let profiles = OciProfiles::parse(two_profile_config());
+    assert!(profiles.contains("ADMIN_USER"));
+    assert!(!profiles.contains("admin_user"));
+}
+
+#[test]
+fn profile_written_twice_reads_as_one_and_last_value_wins() {
+    let profiles = OciProfiles::parse("[A]\nuser=first\n[B]\nuser=b\n[A]\nuser=second\nregion=r\n");
+    assert_eq!(profiles.names(), vec!["A", "B"]);
+    assert_eq!(profiles.get("A", "user"), Some("second"));
+    assert_eq!(profiles.get("A", "region"), Some("r"));
+}
+
+#[test]
+fn profile_parse_handles_crlf_comments_and_spaces() {
+    let profiles = OciProfiles::parse(
+        "# top\r\n[P]\r\n# note\r\n  user = u1  \r\n\r\nregion=eu-frankfurt-1\r\n",
+    );
+    assert_eq!(profiles.get("P", "user"), Some("u1"));
+    assert_eq!(profiles.get("P", "region"), Some("eu-frankfurt-1"));
+}
+
+#[test]
+fn effective_profile_defaults_when_empty() {
+    assert_eq!(effective_profile(""), "DEFAULT");
+    assert_eq!(effective_profile("   "), "DEFAULT");
+    assert_eq!(effective_profile(" ADMIN_USER "), "ADMIN_USER");
+}
+
+#[test]
+fn check_profile_names_the_known_profiles_when_missing() {
+    let profiles = OciProfiles::parse(two_profile_config());
+    let err = check_profile(&profiles, "NOPE", "/home/u/.oci/config").unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("'NOPE'"), "{text}");
+    assert!(text.contains("/home/u/.oci/config"), "{text}");
+    assert!(text.contains("DEFAULT, ADMIN_USER"), "{text}");
+}
+
+#[test]
+fn check_profile_on_a_file_without_profiles() {
+    let profiles = OciProfiles::parse("user=u\n");
+    let err = check_profile(&profiles, "DEFAULT", "cfg").unwrap_err();
+    assert!(err.to_string().contains("no profiles"), "{err}");
+}
+
+#[test]
+fn check_profile_refuses_a_session_token_profile() {
+    let cfg = "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=k\n[SESSION]\nfingerprint=f2\nkey_file=k2\nsecurity_token_file=/tmp/token\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(
+        profiles.problem("SESSION"),
+        Some(OciProfileProblem::SessionToken)
+    );
+    let err = check_profile(&profiles, "SESSION", "cfg").unwrap_err();
+    assert!(err.to_string().contains("security_token_file"), "{err}");
+    // The other profiles are not affected.
+    assert_eq!(profiles.problem("DEFAULT"), None);
+}
+
+#[test]
+fn check_profile_names_the_missing_key_and_the_profile() {
+    let profiles = OciProfiles::parse("[DEFAULT]\ntenancy=t\n[PART]\nuser=u\nkey_file=k\n");
+    assert_eq!(
+        profiles.problem("PART"),
+        Some(OciProfileProblem::MissingKey("fingerprint"))
+    );
+    let err = check_profile(&profiles, "PART", "cfg").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        ProviderError::Http("OCI config missing 'fingerprint' in [PART]".into()).to_string()
+    );
+}
+
+#[test]
+fn expand_home_resolves_a_leading_tilde() {
+    let env = crate::runtime::env::Env::for_test("/home/tester");
+    assert_eq!(
+        expand_home("~/.oci/config", &env),
+        "/home/tester/.oci/config"
+    );
+    assert_eq!(expand_home("/abs/config", &env), "/abs/config");
+    assert_eq!(expand_home("rel/config", &env), "rel/config");
+    let no_home = crate::runtime::env::Env::empty();
+    assert_eq!(expand_home("~/.oci/config", &no_home), "~/.oci/config");
+}
+
+fn oracle_with_profile(profile: &str) -> Oracle {
+    Oracle {
+        regions: vec!["us-ashburn-1".to_string()],
+        compartment: "ocid1.compartment.oc1..aaa".to_string(),
+        profile: profile.to_string(),
+    }
+}
+
+#[test]
+fn fetch_reports_a_profile_the_config_file_lacks() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".oci")).unwrap();
+    std::fs::write(home.path().join(".oci/config"), two_profile_config()).unwrap();
+    let env = crate::runtime::env::Env::for_test(home.path());
+    // The token carries a tilde, so this also proves the path is expanded.
+    let err = oracle_with_profile("NOPE")
+        .fetch_hosts_with_progress("~/.oci/config", &AtomicBool::new(false), &env, &|_| {})
+        .unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("Profile 'NOPE' is not in"), "{text}");
+    assert!(text.contains("Found: DEFAULT, ADMIN_USER"), "{text}");
+}
+
+#[test]
+fn fetch_reads_the_key_file_of_the_named_profile() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".oci")).unwrap();
+    std::fs::write(home.path().join(".oci/config"), two_profile_config()).unwrap();
+    let env = crate::runtime::env::Env::for_test(home.path());
+    // Neither key file exists, so the error names the one that was opened.
+    let named = oracle_with_profile("ADMIN_USER")
+        .fetch_hosts_with_progress("~/.oci/config", &AtomicBool::new(false), &env, &|_| {})
+        .unwrap_err()
+        .to_string();
+    // The whole path, so the `~/` of key_file is known to be expanded.
+    let admin_key = home.path().join(".oci/admin.pem");
+    assert!(named.contains(admin_key.to_str().unwrap()), "{named}");
+    let default = oracle_with_profile("")
+        .fetch_hosts_with_progress("~/.oci/config", &AtomicBool::new(false), &env, &|_| {})
+        .unwrap_err()
+        .to_string();
+    let default_key = home.path().join(".oci/default.pem");
+    assert!(default.contains(default_key.to_str().unwrap()), "{default}");
+}
+
+#[test]
+fn fetch_does_not_read_the_oci_cli_profile_variable() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".oci")).unwrap();
+    std::fs::write(home.path().join(".oci/config"), two_profile_config()).unwrap();
+    let env =
+        crate::runtime::env::Env::for_test(home.path()).with_var("OCI_CLI_PROFILE", "ADMIN_USER");
+    let err = oracle_with_profile("")
+        .fetch_hosts_with_progress("~/.oci/config", &AtomicBool::new(false), &env, &|_| {})
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("default.pem"), "{err}");
+}
+
+#[test]
+fn fetch_reports_an_empty_key_file_as_missing() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config");
+    std::fs::write(
+        &path,
+        "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=/k.pem\n[P]\nkey_file=\n",
+    )
+    .unwrap();
+    let err = oracle_with_profile("P")
+        .fetch_hosts_with_progress(
+            path.to_str().unwrap(),
+            &AtomicBool::new(false),
+            &crate::runtime::env::Env::for_test(home.path()),
+            &|_| {},
+        )
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        ProviderError::Http("OCI config missing 'key_file' in [P]".into()).to_string()
+    );
+}
+
+#[test]
+fn header_with_trailing_text_still_starts_a_profile() {
+    let cfg =
+        "[DEFAULT]\nuser=d\nkey_file=~/d.pem\n[PROD] # production\nuser=p\nkey_file=~/p.pem\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(profiles.names(), vec!["DEFAULT", "PROD"]);
+    // The keys under the header stay out of [DEFAULT].
+    assert_eq!(profiles.get("DEFAULT", "user"), Some("d"));
+    assert_eq!(profiles.get("DEFAULT", "key_file"), Some("~/d.pem"));
+    assert_eq!(profiles.get("PROD", "user"), Some("p"));
+}
+
+#[test]
+fn header_name_is_kept_as_written() {
+    // `[ A ]` and `[A]` are two profiles, so neither reads the other's keys.
+    let profiles = OciProfiles::parse("[A]\nuser=exact\n[ A ]\nuser=spaced\n[B]x]\nuser=b\n");
+    assert_eq!(profiles.names(), vec!["A", " A ", "B]x"]);
+    assert_eq!(profiles.get("A", "user"), Some("exact"));
+}
+
+#[test]
+fn padded_default_header_is_not_the_default_profile() {
+    let cfg = "[ DEFAULT ]\ntenancy=t\nfingerprint=f\nkey_file=k\n[PROD]\nuser=p\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(profiles.get("PROD", "tenancy"), None);
+    assert_eq!(
+        profiles.problem("PROD"),
+        Some(OciProfileProblem::MissingKey("tenancy"))
+    );
+}
+
+#[test]
+fn empty_brackets_are_not_a_header() {
+    // `[]=x` is a key, so the lines after it stay in the profile above.
+    let profiles = OciProfiles::parse("[DEFAULT]\nuser=d\n[PROD]\ntenancy=tp\n[]=x\nuser=after\n");
+    assert_eq!(profiles.names(), vec!["DEFAULT", "PROD"]);
+    assert_eq!(profiles.get("PROD", "user"), Some("after"));
+    assert_eq!(profiles.get("PROD", "[]"), Some("x"));
+}
+
+#[test]
+fn deeper_indented_line_continues_the_value_above() {
+    let cfg = "[DEFAULT]\ntenancy=td\nuser=ud\nfingerprint=fd\nkey_file=kd\n\
+               [PROD]\ntenancy=tp\n    user=up\n    key_file=kp\n";
+    let profiles = OciProfiles::parse(cfg);
+    // The indented lines are part of tenancy, so user is still inherited.
+    assert_eq!(profiles.get("PROD", "user"), Some("ud"));
+    assert_eq!(
+        profiles.get("PROD", "tenancy"),
+        Some("tp\nuser=up\nkey_file=kp")
+    );
+    assert_eq!(
+        profiles.problem("PROD"),
+        Some(OciProfileProblem::MultilineValue("tenancy"))
+    );
+    let err = check_profile(&profiles, "PROD", "cfg").unwrap_err();
+    assert!(err.to_string().contains("same indentation"), "{err}");
+    assert_eq!(profiles.problem("DEFAULT"), None);
+}
+
+#[test]
+fn indented_header_below_a_key_is_not_a_profile() {
+    let cfg = "[DEFAULT]\ntenancy=td\nuser=ud\nfingerprint=fd\nkey_file=kd\n\
+               [PROD]\ntenancy=tp\n  [OTHER]\nuser=uo\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(profiles.names(), vec!["DEFAULT", "PROD"]);
+    assert_eq!(profiles.get("PROD", "user"), Some("uo"));
+    assert!(check_profile(&profiles, "OTHER", "cfg").is_err());
+    assert_eq!(
+        profiles.problem("PROD"),
+        Some(OciProfileProblem::MultilineValue("tenancy"))
+    );
+}
+
+#[test]
+fn continuation_survives_blank_and_comment_lines_and_tabs() {
+    let cfg = "[P]\ntenancy=t\n\n  # note\n\tuser=u\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(profiles.get("P", "user"), None);
+    assert_eq!(profiles.get("P", "tenancy"), Some("t\nuser=u"));
+}
+
+#[test]
+fn evenly_indented_profile_reads_as_plain_keys() {
+    let cfg = "[P]\n  tenancy=t\n  user=u\n  fingerprint=f\n  key_file=k\n  region=r\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(profiles.get("P", "user"), Some("u"));
+    assert_eq!(profiles.problem("P"), None);
+}
+
+#[test]
+fn multiline_region_is_refused() {
+    let cfg = "[P]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=k\nregion=r\n  extra\n";
+    assert_eq!(
+        OciProfiles::parse(cfg).problem("P"),
+        Some(OciProfileProblem::MultilineValue("region"))
+    );
+}
+
+#[test]
+fn separator_control_characters_are_stripped_from_values() {
+    let profiles = OciProfiles::parse("[P]\nuser=u\u{1f}\n");
+    assert_eq!(profiles.get("P", "user"), Some("u"));
+}
+
+#[test]
+fn keys_are_case_insensitive_and_take_either_delimiter() {
+    let cfg = "[DEFAULT]\nuser=d\nkey_file=~/d.pem\n[P]\nUser=p\nKEY_FILE: ~/p.pem\nfingerprint=aa:bb\nregion = a = b\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(profiles.get("P", "user"), Some("p"));
+    assert_eq!(profiles.get("P", "key_file"), Some("~/p.pem"));
+    // The first delimiter ends the key, so a later one stays in the value.
+    assert_eq!(profiles.get("P", "fingerprint"), Some("aa:bb"));
+    assert_eq!(profiles.get("P", "region"), Some("a = b"));
+}
+
+#[test]
+fn semicolon_lines_are_comments() {
+    let profiles = OciProfiles::parse("[P]\n; user=hidden\n# user=hidden\nuser=shown\n");
+    assert_eq!(profiles.get("P", "user"), Some("shown"));
+    let only_comments = OciProfiles::parse("[P]\n; user=hidden\n");
+    assert_eq!(only_comments.get("P", "user"), None);
+}
+
+#[test]
+fn fetch_refuses_a_session_token_profile() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config");
+    std::fs::write(
+        &path,
+        "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=k\n[S]\nsecurity_token_file=/tmp/t\n",
+    )
+    .unwrap();
+    let env = crate::runtime::env::Env::for_test(home.path());
+    let err = oracle_with_profile("S")
+        .fetch_hosts_with_progress(
+            path.to_str().unwrap(),
+            &AtomicBool::new(false),
+            &env,
+            &|_| {},
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("security_token_file"), "{err}");
+}
+
+#[test]
+fn factory_passes_the_stored_profile_to_the_provider() {
+    let section = crate::providers::config::ProviderSection {
+        id: crate::providers::config::ProviderConfigId::bare("oracle"),
+        profile: "ADMIN_USER".to_string(),
+        compartment: "ocid1.compartment.oc1..aaa".to_string(),
+        ..Default::default()
+    };
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config");
+    std::fs::write(&path, "[DEFAULT]\ntenancy=t\n").unwrap();
+    let provider =
+        crate::providers::get_provider_with_config(&section).expect("oracle is a known provider");
+    let err = provider
+        .fetch_hosts_cancellable(
+            path.to_str().unwrap(),
+            &AtomicBool::new(false),
+            &crate::runtime::env::Env::for_test(home.path()),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("'ADMIN_USER'"), "{err}");
+}
+
+#[test]
+fn named_profile_works_in_a_file_without_default() {
+    let cfg = "[ONLY]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=/k.pem\nregion=uk-london-1\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert!(check_profile(&profiles, "ONLY", "cfg").is_ok());
+    let creds = profile_credentials(&profiles, "ONLY", "PEM").unwrap();
+    assert_eq!(creds.tenancy, "t");
+    assert_eq!(creds.region, "uk-london-1");
+    // An empty profile setting still means [DEFAULT], which this file lacks.
+    let err = check_profile(&profiles, effective_profile(""), "cfg").unwrap_err();
+    assert!(err.to_string().contains("Found: ONLY"), "{err}");
+}
+
+#[test]
+fn naming_default_reads_the_same_as_leaving_it_empty() {
+    let profiles = OciProfiles::parse(two_profile_config());
+    let typed = profile_credentials(&profiles, effective_profile("DEFAULT"), "PEM").unwrap();
+    let empty = profile_credentials(&profiles, effective_profile(""), "PEM").unwrap();
+    assert_eq!(typed.user, empty.user);
+    assert_eq!(typed.fingerprint, empty.fingerprint);
+}
+
+#[test]
+fn an_empty_required_value_counts_as_missing() {
+    let cfg = "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=/k.pem\n[P]\nkey_file=\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(
+        profiles.problem("P"),
+        Some(OciProfileProblem::MissingKey("key_file"))
+    );
+}
+
+#[test]
+fn an_empty_security_token_file_is_not_a_session_profile() {
+    let cfg =
+        "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=/k.pem\n[P]\nsecurity_token_file=\n";
+    assert_eq!(OciProfiles::parse(cfg).problem("P"), None);
+}
+
+#[test]
+fn fetch_names_the_profile_when_no_region_is_known() {
+    let home = tempfile::tempdir().unwrap();
+    let key = home.path().join("key.pem");
+    std::fs::write(&key, load_test_key()).unwrap();
+    let path = home.path().join("config");
+    std::fs::write(
+        &path,
+        format!(
+            "[DEFAULT]\ntenancy=t\n[NOREGION]\nuser=u\nfingerprint=f\nkey_file={}\n",
+            key.display()
+        ),
+    )
+    .unwrap();
+    let oracle = Oracle {
+        regions: Vec::new(),
+        compartment: "ocid1.compartment.oc1..aaa".to_string(),
+        profile: "NOREGION".to_string(),
+    };
+    let err = oracle
+        .fetch_hosts_with_progress(
+            path.to_str().unwrap(),
+            &AtomicBool::new(false),
+            &crate::runtime::env::Env::for_test(home.path()),
+            &|_| {},
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("[NOREGION] has no region"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_lone_carriage_return_ends_a_line() {
+    let cfg =
+        "[DEFAULT]\rtenancy=t\ruser=d\rfingerprint=f\rkey_file=k\r[PROD]\ruser=p\rfingerprint=cc\r";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(profiles.names(), vec!["DEFAULT", "PROD"]);
+    assert_eq!(profiles.get("PROD", "user"), Some("p"));
+    assert_eq!(profiles.get("PROD", "fingerprint"), Some("cc"));
+    assert_eq!(profiles.problem("PROD"), None);
+}
+
+#[test]
+fn a_carriage_return_inside_a_line_does_not_hide_the_next_key() {
+    let cfg = "[DEFAULT]\nuser=d\n[PROD]\nnote=a\r[OTHER]\nuser=o\n";
+    let profiles = OciProfiles::parse(cfg);
+    assert_eq!(profiles.names(), vec!["DEFAULT", "PROD", "OTHER"]);
+    assert_eq!(profiles.get("PROD", "user"), Some("d"));
+    assert_eq!(profiles.get("OTHER", "user"), Some("o"));
+}
+
+#[test]
+fn a_carriage_return_at_line_start_is_not_indentation() {
+    let profiles = OciProfiles::parse("[P]\n  note=a\n \r  region=eu-x\n");
+    assert_eq!(profiles.get("P", "region"), Some("eu-x"));
+}
+
+#[test]
+fn indentation_counts_characters_not_bytes() {
+    // Two no-break spaces are shallower than three spaces.
+    let deeper = OciProfiles::parse("[P]\n\u{a0}\u{a0}note=a\n   user=hidden\n");
+    assert_eq!(deeper.get("P", "user"), None);
+    // One ideographic space is shallower than two spaces.
+    let shallower = OciProfiles::parse("[P]\n  note=a\n\u{3000}region=eu-x\n");
+    assert_eq!(shallower.get("P", "region"), Some("eu-x"));
 }

@@ -360,6 +360,7 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
             Box::new(oracle::Oracle {
                 regions: parse_csv(&s.regions),
                 compartment: s.compartment,
+                profile: s.profile,
             })
         },
     },

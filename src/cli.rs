@@ -413,8 +413,11 @@ fn apply_stored_provider_defaults(
     if !*no_verify_tls && !verify_tls && !existing.verify_tls {
         *no_verify_tls = true;
     }
-    // AWS: fall back to stored profile/regions
-    if kind == Some(ProviderKind::Aws) && profile.is_none() && !existing.profile.is_empty() {
+    // AWS and Oracle: fall back to the stored profile
+    if kind.is_some_and(ProviderKind::has_profile_field)
+        && profile.is_none()
+        && !existing.profile.is_empty()
+    {
         *profile = Some(existing.profile.clone());
     }
     // AWS: fall back to the stored Session Manager mode
@@ -580,10 +583,10 @@ pub fn handle_provider_command(
                     verify_tls = false;
                 }
             }
-            // --profile and --ssm are AWS-only, --regions is AWS/Scaleway/GCP/Azure,
-            // --project is GCP-only
+            // --profile is AWS/Oracle, --ssm is AWS-only, --regions is
+            // AWS/Scaleway/GCP/Azure, --project is GCP-only
             let mut ssm = ssm;
-            if kind != Some(ProviderKind::Aws) && profile.is_some() {
+            if !kind.is_some_and(ProviderKind::has_profile_field) && profile.is_some() {
                 eprintln!("{}", crate::messages::cli::WARN_PROFILE_NOT_USED);
                 profile = None;
             }

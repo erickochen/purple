@@ -264,7 +264,8 @@ pub enum ProviderCommands {
 
         /// AWS credential profile from ~/.aws/config or ~/.aws/credentials.
         /// A profile with role_arn and source_profile is assumed via STS, so
-        /// one key pair reaches several accounts.
+        /// one key pair reaches several accounts. For Oracle: the profile to
+        /// read from the OCI config file (default: DEFAULT).
         #[arg(long)]
         profile: Option<String>,
 

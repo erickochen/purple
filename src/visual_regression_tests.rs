@@ -1912,6 +1912,44 @@ fn visual_aws_profile_picker() {
 }
 
 #[test]
+fn visual_provider_form_oracle() {
+    // Profile sits between Token and Compartment and shows its picker hint.
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.open_provider_form(crate::providers::config::ProviderConfigId::bare("oracle"));
+    app.providers.form_mut().focused_field = crate::app::ProviderFormField::Profile;
+    app.providers.form_mut().cursor_pos = 0;
+    let actual = render_screen(&mut app);
+    assert_golden("provider_form_oracle", &actual);
+}
+
+#[test]
+fn visual_oci_profile_picker() {
+    // Three rows: plain, inheriting from DEFAULT and one purple will refuse
+    // at sync time.
+    let _g = setup();
+    let home = tempfile::tempdir().expect("tempdir");
+    let oci = home.path().join(".oci");
+    std::fs::create_dir_all(&oci).expect("create .oci");
+    std::fs::write(
+        oci.join("config"),
+        "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=k\nregion=us-ashburn-1\n\
+         [ADMIN_USER]\nuser=admin\n\
+         [SESSION]\nsecurity_token_file=/tmp/token\n",
+    )
+    .expect("write config");
+
+    let mut app = demo::build_demo_app();
+    app.env = std::sync::Arc::new(crate::runtime::env::Env::for_test(home.path()));
+    app.open_provider_form(crate::providers::config::ProviderConfigId::bare("oracle"));
+    app.providers.form_mut().token = "~/.oci/config".to_string();
+    app.providers.form_mut().focused_field = crate::app::ProviderFormField::Profile;
+    app.open_profile_picker();
+    let actual = render_screen(&mut app);
+    assert_golden("oci_profile_picker", &actual);
+}
+
+#[test]
 fn visual_provider_label_migration() {
     let _g = setup();
     let mut app = demo::build_demo_app();

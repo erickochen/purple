@@ -15,6 +15,185 @@ use super::{Provider, ProviderError, ProviderHost};
 pub struct Oracle {
     pub regions: Vec<String>,
     pub compartment: String,
+    /// Profile to read from the OCI config file. Empty means `[DEFAULT]`.
+    pub profile: String,
+}
+
+/// The profile OCI tooling reads when none is named.
+pub const DEFAULT_PROFILE: &str = "DEFAULT";
+
+/// The profile a stored setting names: `[DEFAULT]` when it is empty.
+pub fn effective_profile(profile: &str) -> &str {
+    let trimmed = profile.trim();
+    if trimmed.is_empty() {
+        DEFAULT_PROFILE
+    } else {
+        trimmed
+    }
+}
+
+/// Expand a leading `~/` against the home directory purple runs with.
+pub fn expand_home(path: &str, env: &crate::runtime::env::Env) -> String {
+    match (path.strip_prefix("~/"), env.paths()) {
+        (Some(rest), Some(paths)) => paths.home().join(rest).to_string_lossy().into_owned(),
+        _ => path.to_string(),
+    }
+}
+
+/// Characters that start a comment line in an OCI config file.
+const COMMENT_PREFIXES: [char; 2] = ['#', ';'];
+
+/// Characters that end a line.
+const LINE_BREAKS: [char; 2] = ['\n', '\r'];
+
+/// Characters that separate a key from its value.
+const KEY_DELIMITERS: [char; 2] = ['=', ':'];
+
+/// Whitespace as the OCI SDKs strip it, which includes the four ASCII
+/// separator controls.
+fn is_ini_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// The profile name of a `[NAME]` header line, kept as written. Text after
+/// the last `]` is ignored, the way the OCI SDKs read it.
+fn section_name(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix('[')?;
+    let end = rest.rfind(']')?;
+    let name = &rest[..end];
+    (!name.is_empty()).then_some(name)
+}
+
+/// The profiles of an OCI config file, in file order.
+///
+/// Profile names are case-sensitive. A key a profile does not set is read
+/// from `[DEFAULT]`, which is how the OCI SDKs resolve it.
+#[derive(Debug, Default)]
+pub struct OciProfiles {
+    sections: Vec<(String, Vec<(String, String)>)>,
+}
+
+impl OciProfiles {
+    pub fn parse(content: &str) -> Self {
+        let mut sections: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        let mut current: Option<usize> = None;
+        // Indent of the last key line in the current profile.
+        let mut key_indent: Option<usize> = None;
+
+        // `\n`, `\r` and `\r\n` each end a line. The empty piece inside a
+        // `\r\n` reads as a blank line.
+        for line in content.split(LINE_BREAKS) {
+            let trimmed = line.trim_matches(is_ini_space);
+            if trimmed.is_empty() || trimmed.starts_with(COMMENT_PREFIXES) {
+                continue;
+            }
+
+            // A line indented deeper than the key above it continues that
+            // key's value, whatever it looks like. Indent counts characters.
+            let indent = line.chars().take_while(|c| is_ini_space(*c)).count();
+            if let (Some(index), Some(above)) = (current, key_indent)
+                && indent > above
+                && let Some((_, value)) = sections[index].1.last_mut()
+            {
+                value.push('\n');
+                value.push_str(trimmed);
+                continue;
+            }
+
+            if let Some(name) = section_name(trimmed) {
+                key_indent = None;
+                // A profile written twice reads as one.
+                let index = sections
+                    .iter()
+                    .position(|(n, _)| n == name)
+                    .unwrap_or_else(|| {
+                        sections.push((name.to_string(), Vec::new()));
+                        sections.len() - 1
+                    });
+                current = Some(index);
+                continue;
+            }
+
+            let Some(index) = current else {
+                continue;
+            };
+            // Keys are case-insensitive and end at the first delimiter.
+            if let Some((key, value)) = trimmed.split_once(KEY_DELIMITERS) {
+                sections[index].1.push((
+                    key.trim_matches(is_ini_space).to_lowercase(),
+                    value.trim_matches(is_ini_space).to_string(),
+                ));
+                key_indent = Some(indent);
+            }
+        }
+
+        Self { sections }
+    }
+
+    /// Profile names in file order.
+    pub fn names(&self) -> Vec<&str> {
+        self.sections.iter().map(|(n, _)| n.as_str()).collect()
+    }
+
+    pub fn contains(&self, profile: &str) -> bool {
+        self.sections.iter().any(|(n, _)| n == profile)
+    }
+
+    /// The value a profile sets itself. The last assignment wins.
+    fn own(&self, profile: &str, key: &str) -> Option<&str> {
+        self.sections
+            .iter()
+            .find(|(n, _)| n == profile)
+            .and_then(|(_, pairs)| pairs.iter().rev().find(|(k, _)| k == key))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The value a profile resolves to: its own, else the one in `[DEFAULT]`.
+    pub fn get(&self, profile: &str, key: &str) -> Option<&str> {
+        self.own(profile, key)
+            .or_else(|| self.own(DEFAULT_PROFILE, key))
+    }
+
+    /// Why purple cannot sign requests with this profile, if it cannot.
+    pub fn problem(&self, profile: &str) -> Option<OciProfileProblem> {
+        // A session token profile carries no `user`, so inheriting one from
+        // `[DEFAULT]` would sign as the wrong principal.
+        if profile != DEFAULT_PROFILE
+            && self
+                .own(profile, "security_token_file")
+                .is_some_and(|path| !path.is_empty())
+        {
+            return Some(OciProfileProblem::SessionToken);
+        }
+        // An empty value signs nothing, so it counts as missing.
+        if let Some(key) = REQUIRED_KEYS
+            .into_iter()
+            .find(|key| self.get(profile, key).is_none_or(str::is_empty))
+        {
+            return Some(OciProfileProblem::MissingKey(key));
+        }
+        // A value that swallowed the lines below it is not what was meant.
+        SIGNING_KEYS
+            .into_iter()
+            .find(|key| self.get(profile, key).is_some_and(|v| v.contains('\n')))
+            .map(OciProfileProblem::MultilineValue)
+    }
+}
+
+/// Keys every profile needs, after inheritance, to sign a request.
+const REQUIRED_KEYS: [&str; 4] = ["tenancy", "user", "fingerprint", "key_file"];
+
+/// Every key purple reads to build and address a signed request.
+const SIGNING_KEYS: [&str; 5] = ["tenancy", "user", "fingerprint", "key_file", "region"];
+
+/// What stops a profile from being used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OciProfileProblem {
+    /// Signs with a session token, which purple does not read.
+    SessionToken,
+    MissingKey(&'static str),
+    /// The value runs over several lines because of indentation.
+    MultilineValue(&'static str),
 }
 
 /// Parsed OCI API credentials.
@@ -27,98 +206,64 @@ struct OciCredentials {
     region: String,
 }
 
-/// Parse an OCI config file and return credentials.
-///
-/// Only the `[DEFAULT]` profile is read (case-sensitive). The `key_pem`
-/// field comes from the already-read key file content passed as
-/// `key_content`.
-fn parse_oci_config(content: &str, key_content: &str) -> Result<OciCredentials, ProviderError> {
-    let mut in_default = false;
-    let mut tenancy: Option<String> = None;
-    let mut user: Option<String> = None;
-    let mut fingerprint: Option<String> = None;
-    let mut region: Option<String> = None;
-
-    for raw_line in content.lines() {
-        // Strip CRLF by stripping trailing \r after lines() removes \n
-        let line = raw_line.trim_end_matches('\r');
-        let trimmed = line.trim();
-
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            let profile = &trimmed[1..trimmed.len() - 1];
-            in_default = profile == "DEFAULT";
-            continue;
-        }
-
-        if !in_default {
-            continue;
-        }
-
-        if trimmed.starts_with('#') || trimmed.is_empty() {
-            continue;
-        }
-
-        if let Some(eq) = trimmed.find('=') {
-            let key = trimmed[..eq].trim();
-            let val = trimmed[eq + 1..].trim().to_string();
-            match key {
-                "tenancy" => tenancy = Some(val),
-                "user" => user = Some(val),
-                "fingerprint" => fingerprint = Some(val),
-                "region" => region = Some(val),
-                _ => {}
-            }
-        }
+/// Check that `profile` exists in the file at `path` and can sign requests.
+fn check_profile(profiles: &OciProfiles, profile: &str, path: &str) -> Result<(), ProviderError> {
+    if !profiles.contains(profile) {
+        return Err(ProviderError::Http(crate::messages::oci_profile_not_found(
+            profile,
+            path,
+            &profiles.names().join(", "),
+        )));
     }
+    match profiles.problem(profile) {
+        Some(OciProfileProblem::SessionToken) => Err(ProviderError::Http(
+            crate::messages::oci_profile_session_token(profile),
+        )),
+        Some(OciProfileProblem::MissingKey(key)) => Err(ProviderError::Http(
+            crate::messages::oci_config_missing_key(key, profile),
+        )),
+        Some(OciProfileProblem::MultilineValue(key)) => Err(ProviderError::Http(
+            crate::messages::oci_config_multiline_value(key, profile),
+        )),
+        None => Ok(()),
+    }
+}
 
-    let tenancy = tenancy
-        .ok_or_else(|| ProviderError::Http("OCI config missing 'tenancy' in [DEFAULT]".into()))?;
-    let user =
-        user.ok_or_else(|| ProviderError::Http("OCI config missing 'user' in [DEFAULT]".into()))?;
-    let fingerprint = fingerprint.ok_or_else(|| {
-        ProviderError::Http("OCI config missing 'fingerprint' in [DEFAULT]".into())
-    })?;
-    let region = region.unwrap_or_default();
-
+/// Build the credentials of one profile. `key_content` is the content of the
+/// profile's key file, already read.
+fn profile_credentials(
+    profiles: &OciProfiles,
+    profile: &str,
+    key_content: &str,
+) -> Result<OciCredentials, ProviderError> {
+    let required = |key: &'static str| {
+        profiles
+            .get(profile, key)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                ProviderError::Http(crate::messages::oci_config_missing_key(key, profile))
+            })
+    };
     Ok(OciCredentials {
-        tenancy,
-        user,
-        fingerprint,
+        tenancy: required("tenancy")?,
+        user: required("user")?,
+        fingerprint: required("fingerprint")?,
         key_pem: key_content.to_string(),
-        region,
+        region: profiles
+            .get(profile, "region")
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
-/// Extract the `key_file` path from the `[DEFAULT]` profile of an OCI
-/// config file.
-fn extract_key_file(config_content: &str) -> Result<String, ProviderError> {
-    let mut in_default = false;
-
-    for raw_line in config_content.lines() {
-        let line = raw_line.trim_end_matches('\r');
-        let trimmed = line.trim();
-
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            let profile = &trimmed[1..trimmed.len() - 1];
-            in_default = profile == "DEFAULT";
-            continue;
-        }
-
-        if !in_default || trimmed.starts_with('#') || trimmed.is_empty() {
-            continue;
-        }
-
-        if let Some(eq) = trimmed.find('=') {
-            let key = trimmed[..eq].trim();
-            if key == "key_file" {
-                return Ok(trimmed[eq + 1..].trim().to_string());
-            }
-        }
-    }
-
-    Err(ProviderError::Http(
-        "OCI config missing 'key_file' in [DEFAULT]".into(),
-    ))
+/// The `key_file` path of one profile.
+fn profile_key_file(profiles: &OciProfiles, profile: &str) -> Result<String, ProviderError> {
+    profiles
+        .get(profile, "key_file")
+        .map(str::to_string)
+        .ok_or_else(|| {
+            ProviderError::Http(crate::messages::oci_config_missing_key("key_file", profile))
+        })
 }
 
 /// Validate that an OCID string has a compartment or tenancy prefix.
@@ -418,29 +563,32 @@ impl Provider for Oracle {
         }
         validate_compartment(&self.compartment)?;
 
-        let config_content = std::fs::read_to_string(token).map_err(|e| {
-            ProviderError::Http(format!("Cannot read OCI config file '{}': {}", token, e))
+        let config_path = expand_home(token, env);
+        let config_content = std::fs::read_to_string(&config_path).map_err(|e| {
+            ProviderError::Http(format!(
+                "Cannot read OCI config file '{}': {}",
+                config_path, e
+            ))
         })?;
-        let key_file = extract_key_file(&config_content)?;
-        let expanded = if let Some(rest) = key_file.strip_prefix("~/") {
-            match env.paths() {
-                Some(p) => p.home().join(rest).to_string_lossy().into_owned(),
-                None => key_file.clone(),
-            }
-        } else {
-            key_file.clone()
-        };
+        let profiles = OciProfiles::parse(&config_content);
+        let profile = effective_profile(&self.profile);
+        check_profile(&profiles, profile, &config_path)?;
+        log::debug!(
+            "[purple] oracle: signing with profile [{}] from {}",
+            profile,
+            config_path
+        );
+        let key_file = profile_key_file(&profiles, profile)?;
+        let expanded = expand_home(&key_file, env);
         let key_content = std::fs::read_to_string(&expanded).map_err(|e| {
             ProviderError::Http(format!("Cannot read OCI private key '{}': {}", expanded, e))
         })?;
-        let creds = parse_oci_config(&config_content, &key_content)?;
+        let creds = profile_credentials(&profiles, profile, &key_content)?;
         let rsa_key = parse_private_key(&creds.key_pem)?;
 
         let regions: Vec<String> = if self.regions.is_empty() {
             if creds.region.is_empty() {
-                return Err(ProviderError::Http(
-                    "No regions configured and OCI config has no default region".to_string(),
-                ));
+                return Err(ProviderError::Http(crate::messages::oci_no_region(profile)));
             }
             vec![creds.region.clone()]
         } else {

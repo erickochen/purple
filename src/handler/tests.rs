@@ -14930,7 +14930,7 @@ fn test_aws_profile_picker_marks_roles_and_refusals() {
         ALPHA_KEYS,
     );
     assert!(app.open_profile_picker(), "three profiles must open it");
-    let rows = app.ui.aws_profile_rows();
+    let rows = app.ui.profile_rows();
     let note = |name: &str| {
         rows.iter()
             .find(|r| r.name == name)
@@ -14956,7 +14956,7 @@ fn test_aws_profile_picker_rows_are_read_once_when_it_opens() {
     let (mut app, home) = make_aws_form_app(TWO_PROFILES, ALPHA_KEYS);
     let (tx, _rx) = mpsc::channel();
     let _ = handle_key_event(&mut app, key(KeyCode::Char(' ')), &tx);
-    assert_eq!(app.ui.aws_profile_rows().len(), 2);
+    assert_eq!(app.ui.profile_rows().len(), 2);
 
     std::fs::write(
         home.path().join(".aws").join("config"),
@@ -14965,7 +14965,7 @@ fn test_aws_profile_picker_rows_are_read_once_when_it_opens() {
     .expect("rewrite config");
     assert_eq!(
         app.ui
-            .aws_profile_rows()
+            .profile_rows()
             .iter()
             .map(|r| r.name.as_str())
             .collect::<Vec<_>>(),
@@ -14976,9 +14976,270 @@ fn test_aws_profile_picker_rows_are_read_once_when_it_opens() {
     let _ = handle_key_event(&mut app, key(KeyCode::Esc), &tx);
     let _ = handle_key_event(&mut app, key(KeyCode::Char(' ')), &tx);
     assert!(
-        app.ui.aws_profile_rows().iter().any(|r| r.name == "gamma"),
+        app.ui.profile_rows().iter().any(|r| r.name == "gamma"),
         "reopening picks up a profile added since"
     );
+}
+
+// ── OCI profile picker ──────────────────────────────────────────
+
+/// App on the Oracle provider form with Token set to `~/.oci/config`. The
+/// file holds `config` when one is given and is absent otherwise.
+fn make_oci_form_app(config: Option<&str>) -> (App, tempfile::TempDir) {
+    let (mut app, home) = make_aws_form_app("", "");
+    if let Some(content) = config {
+        let oci = home.path().join(".oci");
+        std::fs::create_dir_all(&oci).expect("create .oci");
+        std::fs::write(oci.join("config"), content).expect("write config");
+    }
+    app.screen = Screen::ProviderForm {
+        id: crate::providers::config::ProviderConfigId::bare("oracle"),
+    };
+    app.providers.form_mut().token = "~/.oci/config".to_string();
+    (app, home)
+}
+
+const OCI_THREE_PROFILES: &str = "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=k\nregion=us-ashburn-1\n\
+     [ADMIN_USER]\nuser=admin\nregion=eu-frankfurt-1\n\
+     [SESSION]\nsecurity_token_file=/tmp/token\nregion=not-a-region\n";
+
+#[test]
+fn test_oci_space_on_profile_lists_the_profiles_of_the_token_file() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char(' ')), &tx);
+    assert!(app.ui.profile_picker().open, "Space must open the picker");
+    assert_eq!(
+        app.ui
+            .profile_rows()
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        ["DEFAULT", "ADMIN_USER", "SESSION"],
+        "rows follow the file order"
+    );
+}
+
+#[test]
+fn test_oci_profile_picker_takes_the_row_and_fills_regions() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char(' ')), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('j')), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    assert!(!app.ui.profile_picker().open, "Enter must close the picker");
+    assert_eq!(app.providers.form().profile, "ADMIN_USER");
+    assert_eq!(app.providers.form().regions, "eu-frankfurt-1");
+}
+
+#[test]
+fn test_oci_profile_picker_fills_an_inherited_region() {
+    // A profile without a region of its own reads the one in [DEFAULT].
+    let (mut app, _home) = make_oci_form_app(Some(
+        "[DEFAULT]\ntenancy=t\nuser=u\nfingerprint=f\nkey_file=k\nregion=uk-london-1\n[OTHER]\nuser=o\n",
+    ));
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char(' ')), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('j')), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    assert_eq!(app.providers.form().profile, "OTHER");
+    assert_eq!(app.providers.form().regions, "uk-london-1");
+}
+
+#[test]
+fn test_oci_profile_picker_skips_a_region_purple_cannot_sync() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char(' ')), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('k')), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    assert_eq!(app.providers.form().profile, "SESSION");
+    assert_eq!(app.providers.form().regions, "");
+}
+
+#[test]
+fn test_oci_profile_picker_marks_a_profile_purple_refuses() {
+    let (mut app, _home) = make_oci_form_app(Some(
+        "[DEFAULT]\ntenancy=t\n[OK]\nuser=u\nfingerprint=f\nkey_file=k\n[PART]\nuser=u\n[SESSION]\nsecurity_token_file=/tmp/t\n",
+    ));
+    assert!(app.open_profile_picker());
+    let note = |name: &str| {
+        app.ui
+            .profile_rows()
+            .iter()
+            .find(|r| r.name == name)
+            .and_then(|r| r.note.clone())
+    };
+    assert_eq!(note("OK"), None);
+    let part = note("PART").expect("an incomplete profile carries a note");
+    assert_eq!(part.text, crate::messages::PROFILE_NOTE_OCI_INCOMPLETE);
+    assert!(!part.usable);
+    let session = note("SESSION").expect("a session profile carries a note");
+    assert_eq!(
+        session.text,
+        crate::messages::PROFILE_NOTE_OCI_SESSION_TOKEN
+    );
+    assert!(!session.usable);
+}
+
+#[test]
+fn test_oci_space_on_profile_says_why_it_did_not_open() {
+    // No file at the Token path: an empty picker would read as a bug.
+    let (mut app, _home) = make_oci_form_app(None);
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char(' ')), &tx);
+    assert!(!app.ui.profile_picker().open);
+    assert_eq!(
+        app.status_center.toast().map(|t| t.text.as_str()),
+        Some(crate::messages::PICKER_NO_OCI_PROFILES)
+    );
+}
+
+#[test]
+fn test_oci_space_on_profile_with_an_empty_token_does_not_open() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    app.providers.form_mut().token = String::new();
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char(' ')), &tx);
+    assert!(!app.ui.profile_picker().open);
+    assert_eq!(
+        app.status_center.toast().map(|t| t.text.as_str()),
+        Some(crate::messages::PICKER_NO_OCI_PROFILES)
+    );
+}
+
+#[test]
+fn test_oci_profile_field_takes_typed_text() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    let (tx, _rx) = mpsc::channel();
+    for c in "ADMIN".chars() {
+        let _ = handle_key_event(&mut app, key(KeyCode::Char(c)), &tx);
+    }
+    assert_eq!(app.providers.form().profile, "ADMIN");
+    assert!(!app.ui.profile_picker().open);
+}
+
+#[test]
+fn test_oci_profile_picker_leaves_out_names_the_field_cannot_hold() {
+    let (mut app, _home) = make_oci_form_app(Some("[DEFAULT]\nuser=u\n[ PADDED ]\nuser=p\n"));
+    assert!(app.open_profile_picker());
+    assert_eq!(
+        app.ui
+            .profile_rows()
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        ["DEFAULT"]
+    );
+}
+
+#[test]
+fn test_oci_profile_picker_marks_uneven_indentation() {
+    let (mut app, _home) = make_oci_form_app(Some(
+        "[P]\ntenancy=t\n  user=u\nfingerprint=f\nkey_file=k\nuser=u2\n",
+    ));
+    assert!(app.open_profile_picker());
+    let note = app.ui.profile_rows()[0]
+        .note
+        .clone()
+        .expect("a multi-line value carries a note");
+    assert_eq!(note.text, crate::messages::PROFILE_NOTE_OCI_MULTILINE);
+    assert!(!note.usable);
+}
+
+#[test]
+fn test_profile_picker_rows_follow_the_form_on_screen() {
+    // One picker serves both providers, so its rows must not carry over.
+    let (mut app, home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    assert!(app.open_profile_picker());
+    assert_eq!(app.ui.profile_rows().len(), 3);
+    app.ui.profile_picker_mut().close();
+
+    let aws = home.path().join(".aws");
+    std::fs::write(aws.join("config"), TWO_PROFILES).expect("write config");
+    std::fs::write(aws.join("credentials"), ALPHA_KEYS).expect("write credentials");
+    app.screen = Screen::ProviderForm {
+        id: crate::providers::config::ProviderConfigId::labeled("aws", "work"),
+    };
+    assert!(app.open_profile_picker());
+    assert_eq!(
+        app.ui
+            .profile_rows()
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "beta"]
+    );
+
+    // A labeled Oracle form reads the OCI file as well.
+    app.ui.profile_picker_mut().close();
+    app.screen = Screen::ProviderForm {
+        id: crate::providers::config::ProviderConfigId::labeled("oracle", "prod"),
+    };
+    assert!(app.open_profile_picker());
+    assert_eq!(app.ui.profile_rows()[0].name, "DEFAULT");
+}
+
+#[test]
+fn test_oracle_form_saves_the_profile() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    app.providers.form_mut().profile = " ADMIN_USER ".to_string();
+    app.providers.form_mut().compartment = "ocid1.compartment.oc1..aaa".to_string();
+    app.providers.form_mut().alias_prefix = "oci".to_string();
+    // No sync, so the save is the only thing under test.
+    app.providers.form_mut().auto_sync = false;
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+
+    let id = crate::providers::config::ProviderConfigId::bare("oracle");
+    let section = app
+        .providers
+        .config()
+        .section_by_id(&id)
+        .expect("the oracle section must be saved");
+    assert_eq!(section.profile, "ADMIN_USER", "saved trimmed");
+}
+
+#[test]
+fn test_aws_form_still_lists_aws_profiles() {
+    // The picker reads the provider off the form on screen.
+    let (mut app, _home) = make_aws_form_app(TWO_PROFILES, ALPHA_KEYS);
+    assert_eq!(
+        app.provider_form_kind(),
+        Some(crate::providers::ProviderKind::Aws)
+    );
+    assert!(app.open_profile_picker());
+    assert_eq!(
+        app.ui
+            .profile_rows()
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "beta"]
+    );
+}
+
+#[test]
+fn test_oracle_form_shows_profile_between_token_and_compartment() {
+    let fields = ProviderFormField::fields_for("oracle");
+    assert_eq!(
+        &fields[..3],
+        &[
+            ProviderFormField::Token,
+            ProviderFormField::Profile,
+            ProviderFormField::Compartment,
+        ]
+    );
+    assert!(ProviderFormField::Profile.is_picker("oracle"));
+    assert!(ProviderFormField::is_required_field(
+        ProviderFormField::Profile,
+        "oracle"
+    ));
+    assert!(!ProviderFormField::is_mandatory_field(
+        ProviderFormField::Profile,
+        "oracle"
+    ));
+    assert!(!ProviderFormField::Profile.is_picker("gcp"));
 }
 
 #[test]

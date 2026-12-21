@@ -388,7 +388,7 @@ pub fn provider_replaced_hint(provider: &str) -> String {
 pub const WARN_URL_NOT_USED: &str =
     "Warning: --url is only used by self-hosted providers (Proxmox, NetBox). Ignoring.";
 pub const WARN_PROFILE_NOT_USED: &str =
-    "Warning: --profile is only used by the AWS provider. Ignoring.";
+    "Warning: --profile is only used by the AWS and Oracle providers. Ignoring.";
 pub const WARN_SSM_NOT_USED: &str = "Warning: --ssm is only used by the AWS provider. Ignoring.";
 pub const WARN_PROJECT_NOT_USED: &str =
     "Warning: --project is only used by the GCP provider. Ignoring.";

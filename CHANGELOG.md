@@ -1,3 +1,12 @@
+## 3.40.0 - 2026-12-21
+
+- feat: Sync Oracle Cloud with any profile from your OCI config.
+- feat: Pick the profile in the provider form or pass --profile NAME.
+- feat: A profile reads the keys it leaves out from DEFAULT.
+- feat: A ~/ path in the Token field finds your OCI config file.
+- How it works: see the Cloud Providers page on the wiki.
+- Thanks to @ReubenM for the idea in #164
+
 ## 3.39.0 - 2026-12-20
 
 - feat: Tag many hosts at once from a pattern or Match block.

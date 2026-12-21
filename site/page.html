@@ -221,7 +221,7 @@
       "name": "How do I sync Oracle Cloud Infrastructure (OCI) instances with purple?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "In the TUI, press S to open the provider list, then add Oracle. Fill in your OCI config file path, compartment OCID and regions. The CLI alternative is purple provider add oracle --token ~/.oci/config --compartment OCID --regions eu-amsterdam-1. Requires IAM policies: read instance-family and read virtual-network-family."
+        "text": "In the TUI, press S to open the provider list, then add Oracle. Fill in your OCI config file path, compartment OCID and regions. The CLI alternative is purple provider add oracle --token ~/.oci/config --compartment OCID --regions eu-amsterdam-1. Add --profile NAME to use a profile other than DEFAULT. Requires IAM policies: read instance-family and read virtual-network-family."
       }
     },
     {
@@ -1295,7 +1295,7 @@ footer .sep { margin: 0 0.3em; }
       </details>
       <details>
         <summary>How do I sync Oracle Cloud Infrastructure (OCI) instances with purple?</summary>
-        <div class="answer">In the TUI, press <code>S</code> to open the provider list, then add Oracle. Fill in your OCI config file path, compartment OCID and regions. The CLI alternative is <code>purple provider add oracle --token ~/.oci/config --compartment OCID --regions eu-amsterdam-1</code>. Requires IAM policies: read instance-family and read virtual-network-family.</div>
+        <div class="answer">In the TUI, press <code>S</code> to open the provider list, then add Oracle. Fill in your OCI config file path, compartment OCID and regions. The CLI alternative is <code>purple provider add oracle --token ~/.oci/config --compartment OCID --regions eu-amsterdam-1</code>. Add <code>--profile NAME</code> to use a profile other than DEFAULT. Requires IAM policies: read instance-family and read virtual-network-family.</div>
       </details>
       <details>
         <summary>How do I monitor SSH tunnels in the terminal?</summary>
