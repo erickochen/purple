@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::ssh_config::model::{ConfigElement, HostEntry, SshConfigFile};
+use crate::ssh_config::model::{ConfigElement, HostBlock, HostEntry, SshConfigFile};
 
 use super::config::ProviderSection;
 use super::{Provider, ProviderHost};
@@ -190,8 +190,10 @@ pub fn sync_provider(
                         .map(|(k, v)| (k.as_str(), v.as_str()))
                         .collect();
                     local.sort();
-                    let mut remote_m: Vec<(&str, &str)> = remote
-                        .metadata
+                    // Compared in stored form, so a value the config cannot
+                    // hold as sent does not count as a change on every sync.
+                    let stored_remote = HostBlock::stored_meta(&remote.metadata);
+                    let mut remote_m: Vec<(&str, &str)> = stored_remote
                         .iter()
                         .filter(|(k, _)| !is_volatile_meta(k))
                         .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -199,8 +201,8 @@ pub fn sync_provider(
                     remote_m.sort();
                     local != remote_m
                 };
-                let trimmed_remote: Vec<String> =
-                    remote.tags.iter().map(|t| t.trim().to_string()).collect();
+                // Stored form, for the same reason as the metadata above.
+                let remote_tags = HostBlock::stored_provider_tags(&remote.tags);
                 let tags_changed = {
                     // Compare provider_tags with remote (case-insensitive, sorted)
                     let mut sorted_local: Vec<String> = entry
@@ -210,7 +212,7 @@ pub fn sync_provider(
                         .collect();
                     sorted_local.sort();
                     let mut sorted_remote: Vec<String> =
-                        trimmed_remote.iter().map(|t| t.to_lowercase()).collect();
+                        remote_tags.iter().map(|t| t.to_lowercase()).collect();
                     sorted_remote.sort();
                     sorted_local != sorted_remote
                 };
@@ -220,9 +222,9 @@ pub fn sync_provider(
 
                 // After first migration: check if user tags overlap with provider tags
                 let user_tags_overlap = !first_migration
-                    && !trimmed_remote.is_empty()
+                    && !remote_tags.is_empty()
                     && entry.tags.iter().any(|t| {
-                        trimmed_remote
+                        remote_tags
                             .iter()
                             .any(|rt| rt.eq_ignore_ascii_case(t.trim()))
                     });
@@ -397,7 +399,7 @@ pub fn sync_provider(
                                 }
                             }
                             if tags_changed || first_migration {
-                                let _ = config.set_host_provider_tags(tags_alias, &trimmed_remote);
+                                let _ = config.set_host_provider_tags(tags_alias, &remote_tags);
                             }
                             // Migration cleanup
                             if first_migration {
@@ -409,7 +411,7 @@ pub fn sync_provider(
                                     .tags
                                     .iter()
                                     .filter(|t| {
-                                        !trimmed_remote
+                                        !remote_tags
                                             .iter()
                                             .any(|rt| rt.eq_ignore_ascii_case(t.trim()))
                                     })
@@ -422,7 +424,7 @@ pub fn sync_provider(
                                     .tags
                                     .iter()
                                     .filter(|t| {
-                                        !trimmed_remote
+                                        !remote_tags
                                             .iter()
                                             .any(|rt| rt.eq_ignore_ascii_case(t.trim()))
                                     })

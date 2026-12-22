@@ -1151,6 +1151,24 @@ impl SshConfigFile {
     /// tried first so callers that pass a pattern string do not
     /// accidentally trigger the token-strip path.
     fn find_host_block_mut(&mut self, alias: &str) -> Option<&mut HostBlock> {
+        let pos = self.host_block_position(alias)?;
+        match &mut self.elements[pos] {
+            ConfigElement::HostBlock(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Read-only twin of `find_host_block_mut`, picking the same block.
+    fn find_host_block(&self, alias: &str) -> Option<&HostBlock> {
+        let pos = self.host_block_position(alias)?;
+        match &self.elements[pos] {
+            ConfigElement::HostBlock(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Index of the top-level block that reads and writes for `alias` land on.
+    fn host_block_position(&self, alias: &str) -> Option<usize> {
         if alias.is_empty() {
             return None;
         }
@@ -1160,15 +1178,11 @@ impl SshConfigFile {
             .elements
             .iter()
             .position(|el| matches!(el, ConfigElement::HostBlock(b) if b.host_pattern == alias));
-        let pos = exact.or_else(|| {
+        exact.or_else(|| {
             self.elements.iter().position(|el| {
                 matches!(el, ConfigElement::HostBlock(b) if pattern_contains_token(&b.host_pattern, alias))
             })
-        })?;
-        match &mut self.elements[pos] {
-            ConfigElement::HostBlock(b) => Some(b),
-            _ => None,
-        }
+        })
     }
 
     /// Check if a host block with exactly this host_pattern exists (top-level only).
@@ -1695,97 +1709,146 @@ impl SshConfigFile {
 
     /// Add a forwarding directive to a host block.
     /// Inserts at `content_end()` (before trailing blanks), using detected indentation.
-    /// Finds the block that lists `alias` as one of its Host patterns.
+    /// Lands on the host's own block when it has one, else on the line that
+    /// lists `alias`.
     pub fn add_forward(&mut self, alias: &str, directive_key: &str, value: &str) {
-        for element in &mut self.elements {
-            if let ConfigElement::HostBlock(block) = element
-                && pattern_contains_token(&block.host_pattern, alias)
-            {
-                let indent = block.detect_indent();
-                let pos = block.content_end();
-                block.directives.insert(
-                    pos,
-                    Directive {
-                        key: directive_key.to_string(),
-                        value: value.to_string(),
-                        raw_line: format!("{}{} {}", indent, directive_key, value),
-                        is_non_directive: false,
-                    },
-                );
-                return;
-            }
-        }
+        let Some(block) = self.find_host_block_mut(alias) else {
+            return;
+        };
+        let indent = block.detect_indent();
+        let pos = block.content_end();
+        block.directives.insert(
+            pos,
+            Directive {
+                key: directive_key.to_string(),
+                value: value.to_string(),
+                raw_line: format!("{}{} {}", indent, directive_key, value),
+                is_non_directive: false,
+            },
+        );
     }
 
-    /// Remove a specific forwarding directive from a host block.
+    /// Remove a specific forwarding directive of a host.
     /// Matches key (case-insensitive) and value (whitespace-normalized).
-    /// Finds the block that lists `alias` as one of its Host patterns.
-    /// Returns true if a directive was actually removed.
+    /// Looks in the host's own block first, then in the shared lines that
+    /// list it. Returns true if a directive was actually removed.
     pub fn remove_forward(&mut self, alias: &str, directive_key: &str, value: &str) -> bool {
-        for element in &mut self.elements {
-            if let ConfigElement::HostBlock(block) = element
-                && pattern_contains_token(&block.host_pattern, alias)
-            {
-                if let Some(pos) = block.directives.iter().position(|d| {
-                    !d.is_non_directive
-                        && d.key.eq_ignore_ascii_case(directive_key)
-                        && Self::values_match(&d.value, value)
-                }) {
-                    block.directives.remove(pos);
-                    return true;
-                }
-                return false;
+        for index in self.host_block_positions(alias) {
+            let ConfigElement::HostBlock(block) = &mut self.elements[index] else {
+                continue;
+            };
+            if let Some(pos) = block.directives.iter().position(|d| {
+                !d.is_non_directive
+                    && d.key.eq_ignore_ascii_case(directive_key)
+                    && Self::values_match(&d.value, value)
+            }) {
+                block.directives.remove(pos);
+                return true;
             }
         }
         false
     }
 
-    /// Check if a host block has a specific forwarding directive.
-    /// Compares values whitespace-normalized; finds the block by Host pattern.
+    /// Replace one forwarding directive of a host with another, on the line
+    /// where the old one stands, so a forward on a shared line stays there.
+    /// Returns false when the old directive is not found.
+    pub fn replace_forward(&mut self, alias: &str, old: (&str, &str), new: (&str, &str)) -> bool {
+        for index in self.host_block_positions(alias) {
+            let ConfigElement::HostBlock(block) = &mut self.elements[index] else {
+                continue;
+            };
+            let found = block.directives.iter_mut().find(|d| {
+                !d.is_non_directive
+                    && d.key.eq_ignore_ascii_case(old.0)
+                    && Self::values_match(&d.value, old.1)
+            });
+            if let Some(directive) = found {
+                let indent_len = directive.raw_line.len() - directive.raw_line.trim_start().len();
+                let indent = directive.raw_line[..indent_len].to_string();
+                directive.key = new.0.to_string();
+                directive.value = new.1.to_string();
+                directive.raw_line = format!("{indent}{} {}", new.0, new.1);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Check if a host has a specific forwarding directive, on its own block
+    /// or on a shared line that lists it. Compares values whitespace-normalized.
     pub fn has_forward(&self, alias: &str, directive_key: &str, value: &str) -> bool {
+        self.host_block_positions(alias).into_iter().any(|index| {
+            matches!(&self.elements[index], ConfigElement::HostBlock(block)
+            if block.directives.iter().any(|d| {
+                !d.is_non_directive
+                    && d.key.eq_ignore_ascii_case(directive_key)
+                    && Self::values_match(&d.value, value)
+            }))
+        })
+    }
+
+    /// Indexes of the top-level blocks that list `alias`: its own block
+    /// first, then the shared lines, each group in file order.
+    fn host_block_positions(&self, alias: &str) -> Vec<usize> {
+        let listed = |own: bool| {
+            self.elements
+                .iter()
+                .enumerate()
+                .filter(move |(_, el)| {
+                    matches!(el, ConfigElement::HostBlock(b)
+                        if block_lists_alias(&b.host_pattern, alias, own))
+                })
+                .map(|(index, _)| index)
+        };
+        listed(true).chain(listed(false)).collect()
+    }
+
+    /// Every forward ssh applies to a host alias: those of its own block
+    /// first, then those of the shared lines that list it. Searches Include
+    /// files too.
+    pub fn find_tunnel_directives(&self, alias: &str) -> Vec<crate::tunnel::TunnelRule> {
+        let mut rules = Vec::new();
+        Self::collect_tunnel_directives(&self.elements, alias, true, &mut rules);
+        Self::collect_tunnel_directives(&self.elements, alias, false, &mut rules);
+        rules
+    }
+
+    /// The forwards of a host alias that sit in Include files, which are
+    /// read-only.
+    pub fn find_included_tunnel_directives(&self, alias: &str) -> Vec<crate::tunnel::TunnelRule> {
+        let mut rules = Vec::new();
         for element in &self.elements {
-            if let ConfigElement::HostBlock(block) = element
-                && pattern_contains_token(&block.host_pattern, alias)
-            {
-                return block.directives.iter().any(|d| {
-                    !d.is_non_directive
-                        && d.key.eq_ignore_ascii_case(directive_key)
-                        && Self::values_match(&d.value, value)
-                });
+            if let ConfigElement::Include(include) = element {
+                for file in &include.resolved_files {
+                    Self::collect_tunnel_directives(&file.elements, alias, true, &mut rules);
+                    Self::collect_tunnel_directives(&file.elements, alias, false, &mut rules);
+                }
             }
         }
-        false
+        rules
     }
 
-    /// Find tunnel directives for a host alias, searching all elements including
-    /// Include files. Matches Host patterns like has_host() does.
-    pub fn find_tunnel_directives(&self, alias: &str) -> Vec<crate::tunnel::TunnelRule> {
-        Self::find_tunnel_directives_in(&self.elements, alias)
-    }
-
-    fn find_tunnel_directives_in(
+    fn collect_tunnel_directives(
         elements: &[ConfigElement],
         alias: &str,
-    ) -> Vec<crate::tunnel::TunnelRule> {
+        own: bool,
+        rules: &mut Vec<crate::tunnel::TunnelRule>,
+    ) {
         for element in elements {
             match element {
                 ConfigElement::HostBlock(block) => {
-                    if pattern_contains_token(&block.host_pattern, alias) {
-                        return block.tunnel_directives();
+                    if block_lists_alias(&block.host_pattern, alias, own) {
+                        rules.extend(block.tunnel_directives());
                     }
                 }
                 ConfigElement::Include(include) => {
                     for file in &include.resolved_files {
-                        let rules = Self::find_tunnel_directives_in(&file.elements, alias);
-                        if !rules.is_empty() {
-                            return rules;
-                        }
+                        Self::collect_tunnel_directives(&file.elements, alias, own, rules);
                     }
                 }
                 ConfigElement::GlobalLine(_) => {}
             }
         }
-        Vec::new()
     }
 
     /// Generate a unique alias by appending -2, -3, etc. if the base alias is taken.
@@ -1831,6 +1894,21 @@ impl SshConfigFile {
         if is_host_pattern(&block.host_pattern) {
             return false;
         }
+        block.set_tags(tags);
+        true
+    }
+
+    /// Set the tags of the block whose `Host` line is exactly `pattern`.
+    /// Every host the pattern matches reads them as inherited tags.
+    #[must_use = "false means no top-level block has this Host line"]
+    pub fn set_pattern_tags(&mut self, pattern: &str, tags: &[String]) -> bool {
+        let block = self.elements.iter_mut().find_map(|el| match el {
+            ConfigElement::HostBlock(b) if b.host_pattern == pattern => Some(b),
+            _ => None,
+        });
+        let Some(block) = block else {
+            return false;
+        };
         block.set_tags(tags);
         true
     }
@@ -2141,20 +2219,11 @@ impl SshConfigFile {
     /// First value of `key` on the host block for `alias`. None when the
     /// host or the directive is missing. Top-level blocks only.
     pub fn host_directive(&self, alias: &str, key: &str) -> Option<String> {
-        if alias.is_empty() {
-            return None;
-        }
-        self.elements.iter().find_map(|el| match el {
-            ConfigElement::HostBlock(b)
-                if b.host_pattern == alias || pattern_contains_token(&b.host_pattern, alias) =>
-            {
-                b.directives
-                    .iter()
-                    .find(|d| !d.is_non_directive && d.key.eq_ignore_ascii_case(key))
-                    .map(|d| d.value.clone())
-            }
-            _ => None,
-        })
+        self.find_host_block(alias)?
+            .directives
+            .iter()
+            .find(|d| !d.is_non_directive && d.key.eq_ignore_ascii_case(key))
+            .map(|d| d.value.clone())
     }
 
     /// Set the first `key` directive on the host block for `alias`, adding it
@@ -2561,6 +2630,16 @@ pub(super) fn pattern_contains_token(host_pattern: &str, alias: &str) -> bool {
         };
         unquoted == alias
     })
+}
+
+/// True when a `Host` line lists `alias`: as the whole line for `own`, as
+/// one name on a longer line otherwise.
+fn block_lists_alias(host_pattern: &str, alias: &str, own: bool) -> bool {
+    if own {
+        host_pattern == alias
+    } else {
+        host_pattern != alias && pattern_contains_token(host_pattern, alias)
+    }
 }
 
 /// Rebuild a `Host` line with a new pattern, preserving the original line's

@@ -68,16 +68,17 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     // address is meaningless without a role, and hiding it keeps the form
     // compact for the 99% of hosts that do not use Vault SSH).
     let expanded = app.forms.host().expanded;
-    let role_set = !app.forms.host().vault_ssh.trim().is_empty();
     let base: &[(FormField, bool)] = if expanded {
         ALL_FIELDS
     } else {
         REQUIRED_FIELDS
     };
+    // The form decides which fields exist, so Tab and the screen agree.
+    let shown = app.forms.host().visible_fields();
     let filtered: Vec<(FormField, bool)> = base
         .iter()
         .copied()
-        .filter(|(f, _)| *f != FormField::VaultAddr || role_set)
+        .filter(|(f, _)| shown.contains(f))
         .collect();
     let visible_fields: &[(FormField, bool)] = &filtered;
     // Block: top(1) + fields * 2 (divider + content) + bottom(1)

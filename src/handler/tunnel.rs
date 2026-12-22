@@ -216,7 +216,13 @@ impl TunnelCtx<'_> {
             debug!(
                 "[purple] tunnel forward removal skipped: alias={alias} {key} {value} not found"
             );
-            self.notify_warning(crate::messages::TUNNEL_NOT_FOUND);
+            let message = missing_forward_message(
+                self.hosts.ssh_config(),
+                alias,
+                (key, value),
+                crate::messages::TUNNEL_NOT_FOUND,
+            );
+            self.notify_warning(message);
             return false;
         }
         if let Err(e) = self.hosts.ssh_config().write() {
@@ -414,6 +420,32 @@ fn tunnel_list_key(ctx: &mut TunnelCtx, key: KeyEvent) {
     }
 }
 
+/// What to tell the user when a forward of `alias` could not be changed.
+/// A forward the host still has sits in an Include file, which is read-only.
+fn missing_forward_message(
+    config: &crate::ssh_config::model::SshConfigFile,
+    alias: &str,
+    forward: (&str, &str),
+    not_found: &'static str,
+) -> &'static str {
+    let count = |rules: Vec<crate::tunnel::TunnelRule>| {
+        rules
+            .iter()
+            .filter(|rule| {
+                rule.tunnel_type.directive_key() == forward.0
+                    && rule.to_directive_value() == forward.1
+            })
+            .count()
+    };
+    let included = count(config.find_included_tunnel_directives(alias));
+    // Only when every copy of the forward sits in an Include file.
+    if included > 0 && included == count(config.find_tunnel_directives(alias)) {
+        crate::messages::TUNNEL_IN_INCLUDE_READ_ONLY
+    } else {
+        not_found
+    }
+}
+
 /// True if `alias` resolves to a host defined in an Include'd (read-only) file.
 fn host_is_read_only(ctx: &TunnelCtx, alias: &str) -> bool {
     ctx.hosts
@@ -516,41 +548,61 @@ fn submit_tunnel_form(ctx: &mut TunnelCtx, alias: &str, editing: Option<usize>) 
     let (directive_key, directive_value) = ctx.tunnels.form_mut().to_directive();
     let config_backup = ctx.hosts.ssh_config().clone();
 
-    // If editing, remove the old directive first
-    if let Some(idx) = editing {
-        if let Some(old_rule) = ctx.tunnels.list().get(idx) {
-            let old_key = old_rule.tunnel_type.directive_key().to_string();
-            let old_value = old_rule.to_directive_value();
-            if !ctx
-                .hosts
-                .ssh_config_mut()
-                .remove_forward(alias, &old_key, &old_value)
-            {
-                ctx.hosts.set_ssh_config(config_backup);
-                ctx.notify_warning(crate::messages::TUNNEL_ORIGINAL_NOT_FOUND);
+    // The rule being edited, when there is one.
+    let old = match editing {
+        Some(idx) => match ctx.tunnels.list().get(idx) {
+            Some(rule) => Some((
+                rule.tunnel_type.directive_key().to_string(),
+                rule.to_directive_value(),
+            )),
+            None => {
+                // Index out of bounds (external config change): abort
+                ctx.notify_warning(crate::messages::TUNNEL_LIST_CHANGED);
                 return;
             }
-        } else {
-            // Index out of bounds (external config change) — abort
-            ctx.notify_warning(crate::messages::TUNNEL_LIST_CHANGED);
-            return;
-        }
-    }
+        },
+        None => None,
+    };
 
-    // Duplicate detection (runs after old directive removal for edits)
-    if ctx
-        .hosts
-        .ssh_config()
-        .has_forward(alias, directive_key, &directive_value)
+    // A rule saved without a change is not a duplicate of itself.
+    let unchanged = old
+        .as_ref()
+        .is_some_and(|(key, value)| key == directive_key && *value == directive_value);
+    if !unchanged
+        && ctx
+            .hosts
+            .ssh_config()
+            .has_forward(alias, directive_key, &directive_value)
     {
-        ctx.hosts.set_ssh_config(config_backup);
         ctx.notify_warning(crate::messages::TUNNEL_DUPLICATE);
         return;
     }
 
-    ctx.hosts
-        .ssh_config_mut()
-        .add_forward(alias, directive_key, &directive_value);
+    match &old {
+        // An edit rewrites the line where it stands, so a forward on a
+        // shared Host line stays there for the other hosts on it.
+        Some((old_key, old_value)) => {
+            if !ctx.hosts.ssh_config_mut().replace_forward(
+                alias,
+                (old_key, old_value),
+                (directive_key, &directive_value),
+            ) {
+                let message = missing_forward_message(
+                    ctx.hosts.ssh_config(),
+                    alias,
+                    (old_key, old_value),
+                    crate::messages::TUNNEL_ORIGINAL_NOT_FOUND,
+                );
+                ctx.hosts.set_ssh_config(config_backup);
+                ctx.notify_warning(message);
+                return;
+            }
+        }
+        None => ctx
+            .hosts
+            .ssh_config_mut()
+            .add_forward(alias, directive_key, &directive_value),
+    }
     if let Err(e) = ctx.hosts.ssh_config().write() {
         ctx.hosts.set_ssh_config(config_backup);
         log::warn!(

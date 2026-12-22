@@ -322,8 +322,17 @@ impl PingState {
     /// Called from `App::migrate_alias_keyed_caches` before
     /// `reload_hosts`, whose prune step would otherwise drop entries
     /// still under the old alias. No-op when `old == new`.
+    ///
+    /// A check still running is dropped rather than moved: its answer comes
+    /// back under the old alias, so the new alias would wait for it forever.
     pub fn migrate_alias(&mut self, old: &str, new: &str) {
         if old == new {
+            return;
+        }
+        if self.status.get(old) == Some(&PingStatus::Checking) {
+            self.remove_status(old);
+            self.last_checked.remove(old);
+            log::debug!("[purple] ping: running check of {old} dropped on rename to {new}");
             return;
         }
         if let Some(v) = self.status.remove(old) {

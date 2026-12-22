@@ -10664,3 +10664,202 @@ fn a_sync_rename_moves_the_cert_and_keeps_the_block_order() {
     assert!(!old_cert.exists());
     assert_eq!(std::fs::read_to_string(&new_cert).unwrap(), "signed");
 }
+
+/// A pattern block above a host it matches.
+const PATTERN_ABOVE_HOST: &str =
+    "Host *.prod\n  User deploy\n\nHost web.prod\n  HostName 10.0.0.1\n";
+
+fn inherited_tags_of(app: &App, alias: &str) -> Vec<String> {
+    app.hosts_state
+        .list()
+        .iter()
+        .find(|h| h.alias == alias)
+        .map(|h| h.inherited_tags.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_pattern_form_writes_its_tags_to_the_pattern_block() {
+    let mut app = make_app(PATTERN_ABOVE_HOST);
+    app.forms.host = HostForm::from_pattern_entry(&app.hosts_state.patterns[0]);
+    app.forms.host.tags = "fleet, eu".to_string();
+    assert!(app.edit_host_from_form("*.prod").is_ok());
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        "Host *.prod\n  User deploy\n  # purple:tags fleet,eu\n\nHost web.prod\n  HostName 10.0.0.1\n"
+    );
+    app.reload_hosts();
+    assert_eq!(inherited_tags_of(&app, "web.prod"), ["fleet", "eu"]);
+}
+
+#[test]
+fn the_pattern_form_removes_tags_it_is_saved_without() {
+    let mut app = make_app("Host *.prod\n  User deploy\n  # purple:tags fleet\n");
+    app.forms.host = HostForm::from_pattern_entry(&app.hosts_state.patterns[0]);
+    assert_eq!(app.forms.host.tags, "fleet");
+    app.forms.host.tags.clear();
+    assert!(app.edit_host_from_form("*.prod").is_ok());
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        "Host *.prod\n  User deploy\n"
+    );
+}
+
+#[test]
+fn the_pattern_form_keeps_tags_through_a_rename_of_the_pattern() {
+    let mut app = make_app("Host *.prod\n  User deploy\n  # purple:tags fleet\n");
+    app.forms.host = HostForm::from_pattern_entry(&app.hosts_state.patterns[0]);
+    app.forms.host.alias = "*.live".to_string();
+    app.forms.host.tags = "fleet, eu".to_string();
+    assert!(app.edit_host_from_form("*.prod").is_ok());
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        "Host *.live\n  User deploy\n  # purple:tags fleet,eu\n"
+    );
+}
+
+#[test]
+fn a_new_pattern_is_saved_with_its_tags() {
+    let mut app = make_app("Host web.prod\n  HostName 10.0.0.1\n");
+    app.forms.host = HostForm::new_pattern();
+    app.forms.host.alias = "*.prod".to_string();
+    app.forms.host.user = "deploy".to_string();
+    app.forms.host.tags = "fleet".to_string();
+    assert!(app.add_host_from_form().is_ok());
+    let text = app.hosts_state.ssh_config.serialize();
+    assert!(text.contains("Host *.prod\n"), "{text}");
+    assert!(text.contains("# purple:tags fleet\n"), "{text}");
+    app.reload_hosts();
+    assert_eq!(inherited_tags_of(&app, "web.prod"), ["fleet"]);
+}
+
+#[test]
+fn a_multi_pattern_line_takes_tags_from_the_form() {
+    let mut app = make_app("Host web-* db-*\n  User deploy\n");
+    app.forms.host = HostForm::from_pattern_entry(&app.hosts_state.patterns[0]);
+    app.forms.host.tags = "fleet".to_string();
+    assert!(app.edit_host_from_form("web-* db-*").is_ok());
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        "Host web-* db-*\n  User deploy\n  # purple:tags fleet\n"
+    );
+}
+
+#[test]
+fn a_failed_save_of_the_pattern_form_puts_the_old_tags_back() {
+    let original = "Host *.prod\n  User deploy\n  # purple:tags fleet\n";
+    let mut app = make_app(original);
+    // Point the config below a regular file so the write fails.
+    let not_a_dir = app
+        .hosts_state
+        .ssh_config
+        .path
+        .parent()
+        .unwrap()
+        .join("not_a_dir");
+    std::fs::write(&not_a_dir, "").expect("write blocker file");
+    app.hosts_state.ssh_config.path = not_a_dir.join("config");
+    app.forms.host = HostForm::from_pattern_entry(&app.hosts_state.patterns[0]);
+    app.forms.host.tags = "other".to_string();
+    assert!(app.edit_host_from_form("*.prod").is_err());
+    assert_eq!(app.hosts_state.ssh_config.serialize(), original);
+}
+
+/// Fields that only make sense on a single host.
+const HOST_ONLY_FIELDS: [FormField; 3] = [
+    FormField::AskPass,
+    FormField::VaultSsh,
+    FormField::VaultAddr,
+];
+
+#[test]
+fn the_pattern_form_has_no_password_source_or_vault_fields() {
+    let mut form = HostForm::new_pattern();
+    form.vault_ssh = "ssh/sign/role".to_string();
+    let visible = form.visible_fields();
+    for field in HOST_ONLY_FIELDS {
+        assert!(!visible.contains(&field), "{field:?}");
+    }
+    assert!(visible.contains(&FormField::Tags));
+}
+
+#[test]
+fn the_host_form_keeps_its_password_source_and_vault_fields() {
+    let mut form = HostForm::new();
+    form.vault_ssh = "ssh/sign/role".to_string();
+    let visible = form.visible_fields();
+    for field in HOST_ONLY_FIELDS {
+        assert!(visible.contains(&field), "{field:?}");
+    }
+}
+
+#[test]
+fn tab_in_the_pattern_form_never_lands_on_a_hidden_field() {
+    let mut form = HostForm::new_pattern();
+    let steps = FormField::ALL.len() * 2;
+    for _ in 0..steps {
+        form.focus_next_visible();
+        assert!(!HOST_ONLY_FIELDS.contains(&form.focused_field));
+    }
+    for _ in 0..steps {
+        form.focus_prev_visible();
+        assert!(!HOST_ONLY_FIELDS.contains(&form.focused_field));
+    }
+}
+
+#[test]
+fn a_password_source_line_on_a_pattern_block_survives_a_form_save() {
+    let original = "Host *.prod\n  User deploy\n  # purple:askpass keychain\n";
+    let mut app = make_app(original);
+    app.forms.host = HostForm::from_pattern_entry(&app.hosts_state.patterns[0]);
+    app.forms.host.user = "admin".to_string();
+    assert!(app.edit_host_from_form("*.prod").is_ok());
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        "Host *.prod\n  User admin\n  # purple:askpass keychain\n"
+    );
+}
+
+#[test]
+fn the_pattern_form_saves_past_a_hidden_value_it_would_refuse_on_a_host() {
+    let original = "Host *.prod\n  User deploy\n  # purple:askpass my-cmd\t%h\n";
+    let mut app = make_app(original);
+    app.forms.host = HostForm::from_pattern_entry(&app.hosts_state.patterns[0]);
+    assert!(app.forms.host.validate().is_ok());
+    app.forms.host.user = "admin".to_string();
+    assert!(app.edit_host_from_form("*.prod").is_ok());
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        original.replace("deploy", "admin")
+    );
+}
+
+#[test]
+fn the_host_form_still_refuses_a_control_character_in_the_password_source() {
+    let mut form = HostForm::new();
+    form.alias = "web".to_string();
+    form.hostname = "10.0.0.1".to_string();
+    form.askpass = "my-cmd\t%h".to_string();
+    assert!(form.validate().is_err());
+}
+
+#[test]
+fn a_new_pattern_drops_a_password_source_and_role_its_form_cannot_show() {
+    let mut app = make_app("Host web.prod\n  HostName 10.0.0.1\n");
+    app.forms.host = HostForm::new_pattern();
+    app.forms.host.alias = "*.prod".to_string();
+    app.forms.host.user = "deploy".to_string();
+    app.forms.host.askpass = "keychain".to_string();
+    app.forms.host.vault_ssh = "ssh/sign/role".to_string();
+    app.forms.host.vault_addr = "https://vault.example".to_string();
+    let entry = app.forms.host.to_entry();
+    assert_eq!(
+        (entry.askpass, entry.vault_ssh, entry.vault_addr),
+        (None, None, None)
+    );
+    assert!(app.add_host_from_form().is_ok());
+    let text = app.hosts_state.ssh_config.serialize();
+    assert!(text.contains("Host *.prod\n"), "{text}");
+    assert!(!text.contains("purple:askpass"), "{text}");
+    assert!(!text.contains("purple:vault"), "{text}");
+}

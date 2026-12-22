@@ -137,8 +137,9 @@ pub(crate) fn initiate_bulk_vault_sign(app: &mut App) {
     let mut needs_signing: Vec<crate::vault_ssh::VaultSignTarget> =
         Vec::with_capacity(signable.len());
     for entry in &signable {
-        let check_path = match crate::vault_ssh::resolve_cert_path(
-            app.env().paths(),
+        // The path the signing worker checks, so both skip the same hosts.
+        let check_path = match crate::vault_ssh::signing_cert_path(
+            app.env(),
             &entry.alias,
             &entry.certificate_file,
         ) {

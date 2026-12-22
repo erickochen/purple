@@ -379,10 +379,18 @@ pub fn save_auto_ping(paths: Option<&Paths>, enabled: bool) -> io::Result<()> {
 
 const UPDATE_CHECK_KEY: &str = "update_check";
 
+/// Spellings of `update_check` that turn the check off, compared without case.
+const UPDATE_CHECK_OFF_VALUES: [&str; 4] = ["false", "0", "no", "off"];
+
 /// Load the update_check preference. Returns true if missing (default: enabled).
 pub fn load_update_check(paths: Option<&Paths>) -> bool {
     load_value(paths, UPDATE_CHECK_KEY)
-        .map(|v| v != "false")
+        .map(|v| {
+            let value = v.trim();
+            !UPDATE_CHECK_OFF_VALUES
+                .iter()
+                .any(|off| value.eq_ignore_ascii_case(off))
+        })
         .unwrap_or(true)
 }
 
@@ -1157,10 +1165,22 @@ mod tests {
     #[test]
     fn load_update_check_true_and_other_values_keep_it_on() {
         with_temp_prefs(|paths| {
-            std::fs::write(paths.preferences(), "update_check=true\n").unwrap();
-            assert!(load_update_check(Some(paths)));
-            std::fs::write(paths.preferences(), "update_check=off\n").unwrap();
-            assert!(load_update_check(Some(paths)));
+            for value in ["true", "yes", "1", "", "maybe"] {
+                std::fs::write(paths.preferences(), format!("update_check={value}\n")).unwrap();
+                assert!(load_update_check(Some(paths)), "value {value:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn load_update_check_takes_the_usual_spellings_of_off() {
+        with_temp_prefs(|paths| {
+            for value in [
+                "false", "False", "FALSE", "0", "no", "No", "off", "OFF", " false ",
+            ] {
+                std::fs::write(paths.preferences(), format!("update_check={value}\n")).unwrap();
+                assert!(!load_update_check(Some(paths)), "value {value:?}");
+            }
         });
     }
 

@@ -8046,3 +8046,125 @@ fn sync_rename_keeps_every_line_of_the_block_in_place() {
             .replace("plan=small", "plan=large")
     );
 }
+
+/// Longer than the stored tag length, so the stored copy is cut.
+const OVERLONG_VALUE_LEN: usize = 200;
+
+/// Syncs one host twice with the same remote data and returns the second result.
+fn sync_twice(tags: Vec<String>, metadata: Vec<(String, String)>) -> SyncResult {
+    let mut config = empty_config();
+    let section = make_section();
+    let mut host = ProviderHost::new(
+        "123".to_string(),
+        "web-1".to_string(),
+        "1.2.3.4".to_string(),
+        tags,
+    );
+    host.metadata = metadata;
+    let remote = vec![host];
+    sync_provider(
+        &mut config,
+        &MockProvider,
+        &remote,
+        &section,
+        false,
+        false,
+        false,
+    );
+    sync_provider(
+        &mut config,
+        &MockProvider,
+        &remote,
+        &section,
+        false,
+        false,
+        false,
+    )
+}
+
+fn meta(key: &str, value: &str) -> Vec<(String, String)> {
+    vec![(key.to_string(), value.to_string())]
+}
+
+#[test]
+fn a_tag_with_a_comma_is_unchanged_on_the_next_sync() {
+    let result = sync_twice(vec!["owner:smith,john".to_string()], Vec::new());
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}
+
+#[test]
+fn an_overlong_tag_is_unchanged_on_the_next_sync() {
+    let tag = format!("note:{}", "x".repeat(OVERLONG_VALUE_LEN));
+    let result = sync_twice(vec![tag], Vec::new());
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}
+
+#[test]
+fn a_tag_with_a_zero_width_character_is_unchanged_on_the_next_sync() {
+    let result = sync_twice(vec!["env\u{200B}:prod".to_string()], Vec::new());
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}
+
+#[test]
+fn a_tag_that_stores_as_nothing_is_unchanged_on_the_next_sync() {
+    let result = sync_twice(vec![",".to_string(), "prod".to_string()], Vec::new());
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}
+
+#[test]
+fn a_changed_tag_with_a_comma_still_updates_the_host() {
+    let mut config = empty_config();
+    let section = make_section();
+    for (tag, expected_updates) in [("owner:smith,john", 0), ("owner:smith,jane", 1)] {
+        let remote = vec![ProviderHost::new(
+            "123".to_string(),
+            "web-1".to_string(),
+            "1.2.3.4".to_string(),
+            vec![tag.to_string()],
+        )];
+        let result = sync_provider(
+            &mut config,
+            &MockProvider,
+            &remote,
+            &section,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(result.updated, expected_updates, "tag {tag}");
+    }
+    assert!(config.serialize().contains("owner:smithjane"));
+}
+
+#[test]
+fn a_meta_value_with_a_comma_is_unchanged_on_the_next_sync() {
+    let result = sync_twice(Vec::new(), meta("location", "Ashburn, VA"));
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}
+
+#[test]
+fn an_overlong_meta_value_is_unchanged_on_the_next_sync() {
+    let value = "x".repeat(OVERLONG_VALUE_LEN);
+    let result = sync_twice(Vec::new(), meta("image", &value));
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}
+
+#[test]
+fn a_padded_meta_value_is_unchanged_on_the_next_sync() {
+    let result = sync_twice(Vec::new(), meta("region", " nyc3 "));
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}
+
+#[test]
+fn a_meta_key_with_an_equals_sign_is_unchanged_on_the_next_sync() {
+    let result = sync_twice(Vec::new(), meta("a=b", "c"));
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}
+
+#[test]
+fn a_meta_pair_without_a_key_is_unchanged_on_the_next_sync() {
+    let mut pairs = meta("=", "orphan");
+    pairs.extend(meta("region", "nyc3"));
+    let result = sync_twice(Vec::new(), pairs);
+    assert_eq!((result.updated, result.unchanged), (0, 1));
+}

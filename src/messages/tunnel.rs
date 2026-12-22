@@ -22,6 +22,8 @@ pub const TUNNEL_REMOVED: &str = "Tunnel removed.";
 pub const TUNNEL_SAVED: &str = "Tunnel saved.";
 pub const TUNNEL_NOT_FOUND: &str = "Tunnel not found in config.";
 pub const TUNNEL_INCLUDED_READ_ONLY: &str = "Included host. Tunnels are read-only.";
+pub const TUNNEL_IN_INCLUDE_READ_ONLY: &str =
+    "This tunnel comes from an included file. Edit it there.";
 pub const TUNNEL_ORIGINAL_NOT_FOUND: &str = "Original tunnel not found in config.";
 pub const TUNNEL_LIST_CHANGED: &str = "Tunnel list changed externally. Press Esc and re-open.";
 pub const TUNNEL_DUPLICATE: &str = "Duplicate tunnel already configured.";

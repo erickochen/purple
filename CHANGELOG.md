@@ -1,3 +1,13 @@
+## 3.40.1 - 2026-12-22
+
+- fix: Tunnels and pattern tags land exactly where you expect.
+- fix: A tunnel is saved on the host's own block, not a shared line.
+- fix: Tags set in the pattern form reach every matching host.
+- fix: Provider sync counts a host as updated only when it changed.
+- fix: Picking another cloud profile brings its region along.
+- fix: A host renamed during a health check is checked again.
+- fix: update_check also reads off, no and 0 as off.
+
 ## 3.40.0 - 2026-12-21
 
 - feat: Sync Oracle Cloud with any profile from your OCI config.

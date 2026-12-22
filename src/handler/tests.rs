@@ -15403,3 +15403,374 @@ fn match_row_host_keys_do_nothing() {
         assert!(matches!(app.screen, Screen::HostList), "{code:?}");
     }
 }
+
+/// Pick the profile on `row` of the OCI picker, clearing the field first so
+/// Space opens the picker again.
+fn pick_oci_profile(app: &mut App, row: usize) {
+    let (tx, _rx) = mpsc::channel();
+    app.providers.form_mut().profile.clear();
+    let _ = handle_key_event(app, key(KeyCode::Char(' ')), &tx);
+    for _ in 0..row {
+        let _ = handle_key_event(app, key(KeyCode::Char('j')), &tx);
+    }
+    let _ = handle_key_event(app, key(KeyCode::Enter), &tx);
+}
+
+#[test]
+fn a_prefilled_region_follows_the_next_profile() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    pick_oci_profile(&mut app, 1);
+    assert_eq!(app.providers.form().regions, "eu-frankfurt-1");
+    pick_oci_profile(&mut app, 0);
+    assert_eq!(app.providers.form().profile, "DEFAULT");
+    assert_eq!(app.providers.form().regions, "us-ashburn-1");
+}
+
+#[test]
+fn a_prefilled_region_is_cleared_for_a_profile_without_a_usable_one() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    pick_oci_profile(&mut app, 1);
+    pick_oci_profile(&mut app, 2);
+    assert_eq!(app.providers.form().profile, "SESSION");
+    assert_eq!(app.providers.form().regions, "");
+}
+
+#[test]
+fn a_region_edited_after_the_prefill_stays_through_the_next_profile() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    pick_oci_profile(&mut app, 1);
+    app.providers.form_mut().regions = "uk-london-1".to_string();
+    pick_oci_profile(&mut app, 0);
+    assert_eq!(app.providers.form().profile, "DEFAULT");
+    assert_eq!(app.providers.form().regions, "uk-london-1");
+}
+
+/// App with one Vault SSH host whose `CertificateFile` still names the cert
+/// of an old alias, and a stub `ssh-keygen` that reports every cert valid.
+#[cfg(unix)]
+fn app_with_stale_cert_line(own_cert_exists: bool) -> (App, tempfile::TempDir) {
+    use std::os::unix::fs::PermissionsExt;
+    const EXECUTABLE: u32 = 0o755;
+    let home = tempfile::tempdir().expect("tempdir");
+    let bin = home.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("create bin");
+    let keygen = bin.join("ssh-keygen");
+    std::fs::write(
+        &keygen,
+        "#!/bin/sh\necho '        Valid: from 2026-01-01T00:00:00 to 2099-01-01T00:00:00'\n",
+    )
+    .expect("write stub");
+    std::fs::set_permissions(&keygen, std::fs::Permissions::from_mode(EXECUTABLE))
+        .expect("chmod stub");
+    let env = crate::runtime::env::Env::for_test(home.path())
+        .with_var("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .with_var("VAULT_ADDR", "http://127.0.0.1:8200");
+    let ssh_dir = home.path().join(".ssh");
+    std::fs::create_dir_all(&ssh_dir).expect("create .ssh");
+    std::fs::write(ssh_dir.join("id_ed25519.pub"), "ssh-ed25519 AAAA test").expect("write key");
+    if own_cert_exists {
+        let own = env.paths().expect("paths").cert_for("new");
+        std::fs::create_dir_all(own.parent().expect("certs dir")).expect("create certs");
+        std::fs::write(&own, "cert").expect("write cert");
+    }
+    let content = "Host new\n  HostName 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  CertificateFile ~/.purple/certs/old-cert.pub\n  # purple:vault-ssh ssh/sign/role\n";
+    let ssh = SshConfigFile {
+        elements: SshConfigFile::parse_content(content),
+        path: home.path().join("config"),
+        crlf: false,
+        bom: false,
+    };
+    (App::with_env(ssh, Arc::new(env)), home)
+}
+
+#[cfg(unix)]
+#[test]
+fn bulk_sign_skips_a_host_whose_own_cert_is_valid_behind_a_stale_line() {
+    let (mut app, _home) = app_with_stale_cert_line(true);
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('V')), &tx);
+    assert_eq!(app.screen, Screen::HostList, "nothing to confirm");
+    assert!(app.vault.pending_sign().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn bulk_sign_counts_a_host_without_a_cert_of_its_own() {
+    let (mut app, _home) = app_with_stale_cert_line(false);
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('V')), &tx);
+    assert_eq!(app.screen, Screen::ConfirmVaultSign);
+    let pending = app.vault.pending_sign().expect("one host to sign");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].alias, "new");
+}
+
+/// How long a test waits for the probe of a closed loopback port.
+const LOOPBACK_PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Rename `web1` to `web2` in the form while its check is still running, then
+/// run the saved-host refresh the main loop does next.
+fn rename_during_check(auto_ping: bool) -> (App, mpsc::Receiver<AppEvent>) {
+    let mut app = make_app("Host web1\n  HostName 127.0.0.1\n  Port 59998\n");
+    app.history = crate::history::ConnectionHistory::from_entries(std::collections::HashMap::new());
+    app.ping.set_auto_ping(auto_ping);
+    app.ping.start_check(
+        "web1".to_string(),
+        crate::app::ProbeTarget::new("127.0.0.1", 59998),
+    );
+    save_edit(&mut app, "web1", |f| f.alias = "web2".to_string());
+    let (tx, rx) = mpsc::channel();
+    super::ping::drain_queued_ping_refresh(&mut app, &tx);
+    (app, rx)
+}
+
+#[test]
+fn a_rename_during_a_check_starts_a_check_under_the_new_alias() {
+    let (mut app, rx) = rename_during_check(true);
+    assert_eq!(
+        app.ping.status_of("web2"),
+        Some(&crate::app::PingStatus::Checking)
+    );
+    let event = rx
+        .recv_timeout(LOOPBACK_PROBE_WAIT)
+        .expect("the new check answers");
+    let AppEvent::PingResult {
+        alias,
+        target,
+        rtt_ms,
+        generation,
+    } = event
+    else {
+        panic!("expected a ping result");
+    };
+    assert_eq!(alias, "web2");
+    super::event_loop::handle_ping_result(&mut app, alias, target, rtt_ms, generation);
+    assert_ne!(
+        app.ping.status_of("web2"),
+        Some(&crate::app::PingStatus::Checking),
+        "the answer settles the renamed host"
+    );
+}
+
+#[test]
+fn a_rename_during_a_check_leaves_no_spinner_without_auto_ping() {
+    let (app, _rx) = rename_during_check(false);
+    assert!(app.ping.status_of("web1").is_none());
+    assert!(app.ping.status_of("web2").is_none());
+    assert!(app.ping.is_stale("web2"));
+}
+
+#[test]
+fn a_late_answer_for_the_old_alias_does_not_touch_the_renamed_host() {
+    let (mut app, _rx) = rename_during_check(false);
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(
+        &mut app,
+        "web1".to_string(),
+        crate::app::ProbeTarget::new("127.0.0.1", 59998),
+        None,
+        generation,
+    );
+    assert!(app.ping.status_of("web1").is_none());
+    assert!(app.ping.status_of("web2").is_none());
+}
+
+#[test]
+fn a_region_set_in_another_form_is_not_taken_for_a_prefill() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    pick_oci_profile(&mut app, 1);
+    assert_eq!(app.providers.form().regions, "eu-frankfurt-1");
+    app.open_provider_form(crate::providers::config::ProviderConfigId::bare("oracle"));
+    app.providers.form_mut().token = "~/.oci/config".to_string();
+    app.providers.form_mut().focused_field = crate::app::ProviderFormField::Profile;
+    app.providers.form_mut().regions = "eu-frankfurt-1".to_string();
+    pick_oci_profile(&mut app, 2);
+    assert_eq!(app.providers.form().profile, "SESSION");
+    assert_eq!(app.providers.form().regions, "eu-frankfurt-1");
+}
+
+#[test]
+fn a_region_typed_after_clearing_a_prefill_stays_through_the_next_profile() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    pick_oci_profile(&mut app, 1);
+    app.providers.form_mut().regions.clear();
+    pick_oci_profile(&mut app, 2);
+    assert_eq!(app.providers.form().regions, "");
+    app.providers.form_mut().regions = "eu-frankfurt-1".to_string();
+    pick_oci_profile(&mut app, 0);
+    assert_eq!(app.providers.form().profile, "DEFAULT");
+    assert_eq!(app.providers.form().regions, "eu-frankfurt-1");
+}
+
+#[test]
+fn a_region_typed_again_after_a_prefill_stays_through_the_next_profile() {
+    let (mut app, _home) = make_oci_form_app(Some(OCI_THREE_PROFILES));
+    pick_oci_profile(&mut app, 1);
+    assert_eq!(app.providers.form().regions, "eu-frankfurt-1");
+    // Retype the last character, so the field ends on the prefilled value.
+    let (tx, _rx) = mpsc::channel();
+    app.providers.form_mut().focused_field = crate::app::ProviderFormField::Regions;
+    app.providers.form_mut().cursor_pos = app.providers.form().regions.chars().count();
+    let _ = handle_key_event(&mut app, key(KeyCode::Backspace), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('1')), &tx);
+    assert_eq!(app.providers.form().regions, "eu-frankfurt-1");
+    app.providers.form_mut().focused_field = crate::app::ProviderFormField::Profile;
+    pick_oci_profile(&mut app, 0);
+    assert_eq!(app.providers.form().profile, "DEFAULT");
+    assert_eq!(app.providers.form().regions, "eu-frankfurt-1");
+}
+
+/// A forward on a shared line, above the own blocks of both hosts on it.
+const SHARED_FORWARD_WITH_OWN_BLOCKS: &str = "Host web db\n  LocalForward 8080 localhost:80\n\nHost web\n  HostName 1.1.1.1\n\nHost db\n  HostName 2.2.2.2\n";
+
+/// Open the edit form for the first tunnel of `alias`, let `change` adjust
+/// it and press Enter.
+fn save_tunnel_edit(app: &mut App, alias: &str, change: impl FnOnce(&mut App)) {
+    app.refresh_tunnel_list(alias);
+    let rule = app.tunnels.list()[0].clone();
+    app.open_tunnel_edit_form(alias.to_string(), &rule, 0);
+    change(app);
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(app, key(KeyCode::Enter), &tx);
+}
+
+#[test]
+fn saving_a_shared_forward_unchanged_leaves_the_config_alone() {
+    let mut app = make_app(SHARED_FORWARD_WITH_OWN_BLOCKS);
+    save_tunnel_edit(&mut app, "web", |_| {});
+    assert!(
+        !matches!(app.screen, Screen::TunnelForm { .. }),
+        "the form saved and closed"
+    );
+    assert_eq!(
+        app.hosts_state.ssh_config().serialize(),
+        SHARED_FORWARD_WITH_OWN_BLOCKS
+    );
+    assert_eq!(
+        app.hosts_state
+            .ssh_config()
+            .find_tunnel_directives("db")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn an_edited_shared_forward_stays_on_the_shared_line() {
+    let mut app = make_app(SHARED_FORWARD_WITH_OWN_BLOCKS);
+    save_tunnel_edit(&mut app, "web", |app| {
+        app.tunnels.form_mut().bind_port = "9999".to_string();
+    });
+    assert_eq!(
+        app.hosts_state.ssh_config().serialize(),
+        SHARED_FORWARD_WITH_OWN_BLOCKS.replace("8080", "9999")
+    );
+}
+
+#[test]
+fn an_unchanged_save_passes_when_a_shared_line_holds_the_same_forward() {
+    let config = "Host web\n  HostName 1.1.1.1\n  LocalForward 8080 localhost:80\n\nHost web db\n  LocalForward 8080 localhost:80\n";
+    let mut app = make_app(config);
+    save_tunnel_edit(&mut app, "web", |_| {});
+    assert_eq!(app.hosts_state.ssh_config().serialize(), config);
+    assert!(
+        !matches!(app.screen, Screen::TunnelForm { .. }),
+        "the form saved and closed"
+    );
+}
+
+#[test]
+fn an_edit_into_a_forward_the_host_already_has_is_refused() {
+    let config = "Host web\n  HostName 1.1.1.1\n  LocalForward 8080 localhost:80\n  LocalForward 9999 localhost:80\n";
+    let mut app = make_app(config);
+    save_tunnel_edit(&mut app, "web", |app| {
+        app.tunnels.form_mut().bind_port = "9999".to_string();
+    });
+    assert_eq!(app.hosts_state.ssh_config().serialize(), config);
+    assert!(matches!(app.screen, Screen::TunnelForm { .. }));
+}
+
+/// App whose host `web` has an own top-level block and a forward that only
+/// lives on a shared line in an Include file.
+fn app_with_forward_in_include() -> App {
+    let mut app = make_app("Host web\n  HostName 1.1.1.1\n");
+    let included = crate::ssh_config::model::ConfigElement::Include(
+        crate::ssh_config::model::IncludeDirective {
+            raw_line: "Include conf.d/*".to_string(),
+            pattern: "conf.d/*".to_string(),
+            resolved_files: vec![crate::ssh_config::model::IncludedFile {
+                path: std::path::PathBuf::from("/etc/ssh/conf.d/shared.conf"),
+                elements: SshConfigFile::parse_content(
+                    "Host web db\n  LocalForward 8080 localhost:80\n",
+                ),
+            }],
+        },
+    );
+    let mut config = app.hosts_state.ssh_config().clone();
+    config.elements.push(included);
+    app.hosts_state.set_ssh_config(config);
+    app.reload_hosts();
+    app
+}
+
+#[test]
+fn editing_a_forward_from_an_include_file_says_where_it_lives() {
+    let mut app = app_with_forward_in_include();
+    let before = app.hosts_state.ssh_config().serialize();
+    save_tunnel_edit(&mut app, "web", |app| {
+        app.tunnels.form_mut().bind_port = "9999".to_string();
+    });
+    assert_eq!(
+        app.status_center.toast().map(|t| t.text.as_str()),
+        Some(crate::messages::TUNNEL_IN_INCLUDE_READ_ONLY)
+    );
+    assert_eq!(app.hosts_state.ssh_config().serialize(), before);
+}
+
+#[test]
+fn a_top_level_forward_that_cannot_be_matched_is_not_blamed_on_an_include() {
+    // The bind part `:8080` reads as port 8080 and is written back as `8080`,
+    // so the stored line never equals the rule built from it.
+    let config = "Host web\n  HostName 1.1.1.1\n  LocalForward :8080 localhost:80\n";
+    let mut app = make_app(config);
+    save_tunnel_edit(&mut app, "web", |app| {
+        app.tunnels.form_mut().bind_port = "9999".to_string();
+    });
+    assert_eq!(
+        app.status_center.toast().map(|t| t.text.as_str()),
+        Some(crate::messages::TUNNEL_ORIGINAL_NOT_FOUND)
+    );
+    assert_eq!(app.hosts_state.ssh_config().serialize(), config);
+}
+
+#[test]
+fn a_forward_at_top_level_and_in_an_include_is_not_blamed_on_the_include() {
+    // The top-level line keeps its brackets, so it never equals the rule
+    // built from it; the Include file holds the same forward in plain form.
+    let mut app = make_app("Host web\n  LocalForward [127.0.0.1]:8080 localhost:80\n");
+    let included = crate::ssh_config::model::ConfigElement::Include(
+        crate::ssh_config::model::IncludeDirective {
+            raw_line: "Include conf.d/*".to_string(),
+            pattern: "conf.d/*".to_string(),
+            resolved_files: vec![crate::ssh_config::model::IncludedFile {
+                path: std::path::PathBuf::from("/etc/ssh/conf.d/web.conf"),
+                elements: SshConfigFile::parse_content(
+                    "Host web\n  LocalForward 127.0.0.1:8080 localhost:80\n",
+                ),
+            }],
+        },
+    );
+    let mut config = app.hosts_state.ssh_config().clone();
+    config.elements.push(included);
+    app.hosts_state.set_ssh_config(config);
+    app.reload_hosts();
+    let before = app.hosts_state.ssh_config().serialize();
+    save_tunnel_edit(&mut app, "web", |app| {
+        app.tunnels.form_mut().bind_port = "9999".to_string();
+    });
+    assert_eq!(
+        app.status_center.toast().map(|t| t.text.as_str()),
+        Some(crate::messages::TUNNEL_ORIGINAL_NOT_FOUND)
+    );
+    assert_eq!(app.hosts_state.ssh_config().serialize(), before);
+}

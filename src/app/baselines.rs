@@ -311,6 +311,9 @@ impl App {
     /// or existing data for edits. When `id.label` is `Some("")` the form
     /// opens in label-entry mode so the user types the label first.
     pub fn open_provider_form(&mut self, id: crate::providers::config::ProviderConfigId) {
+        // A region in this form came from disk or from typing, not from a
+        // profile picked in an earlier form.
+        self.ui.profile_region_prefill.clear();
         let provider_impl = crate::providers::get_provider(id.provider.as_str());
         let short_label = provider_impl
             .as_ref()

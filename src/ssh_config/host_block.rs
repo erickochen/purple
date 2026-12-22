@@ -409,18 +409,24 @@ impl HostBlock {
     /// Set provider metadata on a host block. Replaces existing purple:meta comment or adds one.
     /// Pass an empty slice to remove the comment.
     pub fn set_meta(&mut self, meta: &[(String, String)]) {
-        let body = (!meta.is_empty()).then(|| {
-            let encoded: Vec<String> = meta
-                .iter()
-                .map(|(k, v)| {
-                    let clean_k = Self::sanitize_tag(&k.replace([',', '='], ""));
-                    let clean_v = Self::sanitize_tag(&v.replace(',', ""));
-                    format!("{}={}", clean_k, clean_v)
-                })
-                .collect();
+        let stored = Self::stored_meta(meta);
+        let body = (!stored.is_empty()).then(|| {
+            let encoded: Vec<String> = stored.iter().map(|(k, v)| format!("{k}={v}")).collect();
             format!("# purple:meta {}", encoded.join(","))
         });
         self.upsert_purple_comment("# purple:meta", body.as_deref());
+    }
+
+    /// Provider metadata as `set_meta` stores it and `meta` reads it back.
+    pub(crate) fn stored_meta(meta: &[(String, String)]) -> Vec<(String, String)> {
+        meta.iter()
+            .map(|(k, v)| {
+                let key = Self::sanitize_tag(&k.replace('=', ""));
+                let value = Self::sanitize_tag(v);
+                (key.trim().to_string(), value.trim().to_string())
+            })
+            .filter(|(key, _)| !key.is_empty())
+            .collect()
     }
 
     /// Extract stale timestamp from purple:stale comment in directives.
@@ -522,17 +528,22 @@ impl HostBlock {
     /// Set provider-synced tags. Replaces existing purple:provider_tags comment.
     /// Always writes the comment (even when empty) as a migration sentinel.
     pub fn set_provider_tags(&mut self, tags: &[String]) {
-        let sanitized: Vec<String> = tags
-            .iter()
-            .map(|t| Self::sanitize_tag(t))
-            .filter(|t| !t.is_empty())
-            .collect();
+        let sanitized = Self::stored_provider_tags(tags);
         let body = if sanitized.is_empty() {
             "# purple:provider_tags".to_string()
         } else {
             format!("# purple:provider_tags {}", sanitized.join(","))
         };
         self.upsert_purple_comment("# purple:provider_tags", Some(&body));
+    }
+
+    /// Provider tags as `set_provider_tags` stores them and `provider_tags`
+    /// reads them back.
+    pub(crate) fn stored_provider_tags(tags: &[String]) -> Vec<String> {
+        tags.iter()
+            .map(|t| Self::sanitize_tag(t).trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect()
     }
 
     /// Set the last-synced provider username marker. Empty value removes it.

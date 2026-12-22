@@ -80,6 +80,9 @@ pub struct UiSelection {
     /// The profile picker's rows, read when it opens. The list cursor above
     /// indexes into this.
     pub(in crate::app) profile_rows: Vec<ProfileRow>,
+    /// The region the profile picker last put in the Regions field. Empty
+    /// when it put none there.
+    pub(in crate::app) profile_region_prefill: String,
     pub(in crate::app) tag_picker_state: ListState,
     pub(in crate::app) bulk_tag_editor_state: ListState,
     pub(in crate::app) theme_picker: ThemePickerState,
@@ -173,6 +176,14 @@ impl UiSelection {
 
     pub fn profile_rows(&self) -> &[ProfileRow] {
         &self.profile_rows
+    }
+
+    pub fn profile_region_prefill(&self) -> &str {
+        &self.profile_region_prefill
+    }
+
+    pub fn set_profile_region_prefill(&mut self, region: &str) {
+        self.profile_region_prefill = region.to_string();
     }
 
     pub fn password_picker(&self) -> &PickerState {

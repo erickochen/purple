@@ -6878,3 +6878,249 @@ fn removing_a_purple_marker_drops_every_copy_and_nothing_else() {
         "Host web\n  HostName 1.2.3.4\n  User root\n"
     );
 }
+
+/// Longer than the stored tag length, so the stored copy is cut.
+const OVERLONG_VALUE_LEN: usize = 200;
+
+/// Values a provider can send that the comment line cannot hold as sent.
+fn awkward_values() -> Vec<String> {
+    vec![
+        "plain".to_string(),
+        "smith,john".to_string(),
+        " padded ".to_string(),
+        "zero\u{200B}width".to_string(),
+        "x".repeat(OVERLONG_VALUE_LEN),
+        format!("{} tail", "x".repeat(OVERLONG_VALUE_LEN)),
+        ",".to_string(),
+        String::new(),
+    ]
+}
+
+#[test]
+fn provider_tags_read_back_in_their_stored_form() {
+    let tags = awkward_values();
+    let mut config = parse_str("Host web\n  HostName 1.2.3.4\n");
+    let _ = config.set_host_provider_tags("web", &tags);
+    let reparsed = parse_str(&config.serialize());
+    assert_eq!(
+        first_block(&reparsed).provider_tags(),
+        HostBlock::stored_provider_tags(&tags)
+    );
+}
+
+#[test]
+fn meta_reads_back_in_its_stored_form() {
+    let mut meta: Vec<(String, String)> = awkward_values()
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| (format!("key{i}"), value))
+        .collect();
+    meta.push(("a=b".to_string(), "c=d".to_string()));
+    meta.push(("=".to_string(), "orphan".to_string()));
+    meta.push((" padded key ".to_string(), "v".to_string()));
+    let mut config = parse_str("Host web\n  HostName 1.2.3.4\n");
+    let _ = config.set_host_meta("web", &meta);
+    let reparsed = parse_str(&config.serialize());
+    assert_eq!(first_block(&reparsed).meta(), HostBlock::stored_meta(&meta));
+}
+
+#[test]
+fn meta_with_only_keyless_pairs_writes_no_comment() {
+    let mut config = parse_str("Host web\n  HostName 1.2.3.4\n");
+    let _ = config.set_host_meta("web", &[("=".to_string(), "orphan".to_string())]);
+    assert!(!config.serialize().contains("purple:meta"));
+}
+
+/// A shared `Host` line above the host's own block.
+const SHARED_ABOVE_OWN: &str = "Host web db\n  User deploy\n\nHost web\n  HostName 10.0.0.1\n";
+
+#[test]
+fn a_forward_is_added_to_the_own_block_below_a_shared_line() {
+    let mut config = parse_str(SHARED_ABOVE_OWN);
+    config.add_forward("web", "LocalForward", "8080 localhost:80");
+    assert_eq!(
+        config.serialize(),
+        "Host web db\n  User deploy\n\nHost web\n  HostName 10.0.0.1\n  LocalForward 8080 localhost:80\n"
+    );
+}
+
+#[test]
+fn a_forward_on_the_own_block_is_found_and_removed_there() {
+    let mut config = parse_str(SHARED_ABOVE_OWN);
+    config.add_forward("web", "LocalForward", "8080 localhost:80");
+    assert!(config.has_forward("web", "LocalForward", "8080 localhost:80"));
+    assert_eq!(config.find_tunnel_directives("web").len(), 1);
+    assert!(config.find_tunnel_directives("db").is_empty());
+    assert!(config.remove_forward("web", "LocalForward", "8080 localhost:80"));
+    assert_eq!(config.serialize(), SHARED_ABOVE_OWN);
+}
+
+#[test]
+fn a_host_on_a_shared_line_only_keeps_its_forwards_there() {
+    let mut config = parse_str("Host web db\n  User deploy\n");
+    config.add_forward("db", "LocalForward", "8080 localhost:80");
+    assert!(config.has_forward("db", "LocalForward", "8080 localhost:80"));
+    assert_eq!(config.find_tunnel_directives("db").len(), 1);
+    assert!(config.remove_forward("db", "LocalForward", "8080 localhost:80"));
+    assert_eq!(config.serialize(), "Host web db\n  User deploy\n");
+}
+
+#[test]
+fn host_directive_reads_the_own_block_below_a_shared_line() {
+    let config = parse_str(SHARED_ABOVE_OWN);
+    assert_eq!(
+        config.host_directive("web", "HostName").as_deref(),
+        Some("10.0.0.1")
+    );
+    assert_eq!(config.host_directive("web", "User"), None);
+    assert_eq!(
+        config.host_directive("db", "User").as_deref(),
+        Some("deploy")
+    );
+}
+
+/// A config with `included` in an Include file that sits before or after the
+/// top-level `main` content.
+fn config_with_include(included: &str, main: &str, include_first: bool) -> SshConfigFile {
+    let include = ConfigElement::Include(IncludeDirective {
+        raw_line: "Include conf.d/*".to_string(),
+        pattern: "conf.d/*".to_string(),
+        resolved_files: vec![IncludedFile {
+            path: PathBuf::from("/etc/ssh/conf.d/hosts.conf"),
+            elements: SshConfigFile::parse_content(included),
+        }],
+    });
+    let mut elements = SshConfigFile::parse_content(main);
+    if include_first {
+        elements.insert(0, include);
+    } else {
+        elements.push(include);
+    }
+    SshConfigFile {
+        elements,
+        path: test_config_path(),
+        crlf: false,
+        bom: false,
+    }
+}
+
+const INCLUDED_WEB_WITH_FORWARD: &str = "Host web\n  LocalForward 8080 localhost:80\n";
+
+#[test]
+fn tunnels_of_an_included_host_are_found_above_a_top_level_block() {
+    let config = config_with_include(INCLUDED_WEB_WITH_FORWARD, "Host web\n  User me\n", true);
+    assert_eq!(config.find_tunnel_directives("web").len(), 1);
+}
+
+#[test]
+fn tunnels_of_an_included_host_are_found_below_a_top_level_block() {
+    let config = config_with_include(INCLUDED_WEB_WITH_FORWARD, "Host web\n  User me\n", false);
+    assert_eq!(config.find_tunnel_directives("web").len(), 1);
+}
+
+#[test]
+fn tunnels_of_a_host_only_in_an_include_are_found() {
+    let config = config_with_include(INCLUDED_WEB_WITH_FORWARD, "Host other\n  User me\n", false);
+    assert_eq!(config.find_tunnel_directives("web").len(), 1);
+}
+
+fn forward_values(config: &SshConfigFile, alias: &str) -> Vec<String> {
+    config
+        .find_tunnel_directives(alias)
+        .iter()
+        .map(|rule| rule.to_directive_value())
+        .collect()
+}
+
+#[test]
+fn an_included_own_block_and_a_shared_line_both_give_their_tunnels() {
+    let mut config = config_with_include(
+        INCLUDED_WEB_WITH_FORWARD,
+        "Host web db\n  DynamicForward 1080\n",
+        false,
+    );
+    assert_eq!(
+        forward_values(&config, "web"),
+        ["8080 localhost:80", "1080"]
+    );
+    assert_eq!(forward_values(&config, "db"), ["1080"]);
+    // The Include file is read-only, so a new forward lands on the shared line.
+    config.add_forward("web", "LocalForward", "9000 localhost:9000");
+    assert!(forward_values(&config, "web").contains(&"9000 localhost:9000".to_string()));
+    assert!(config.remove_forward("web", "LocalForward", "9000 localhost:9000"));
+    assert!(!config.remove_forward("web", "LocalForward", "8080 localhost:80"));
+}
+
+/// A shared line with a forward above an own block without one.
+const SHARED_FORWARD_ABOVE_OWN: &str =
+    "Host web db\n  LocalForward 5432 localhost:5432\n\nHost web\n  HostName 10.0.0.1\n";
+
+#[test]
+fn a_forward_on_a_shared_line_counts_for_a_host_with_its_own_block() {
+    let config = parse_str(SHARED_FORWARD_ABOVE_OWN);
+    assert_eq!(forward_values(&config, "web"), ["5432 localhost:5432"]);
+    assert!(config.has_forward("web", "LocalForward", "5432 localhost:5432"));
+}
+
+#[test]
+fn own_forwards_are_listed_before_those_of_a_shared_line() {
+    let mut config = parse_str(SHARED_FORWARD_ABOVE_OWN);
+    config.add_forward("web", "LocalForward", "8080 localhost:80");
+    assert_eq!(
+        forward_values(&config, "web"),
+        ["8080 localhost:80", "5432 localhost:5432"]
+    );
+    assert_eq!(forward_values(&config, "db"), ["5432 localhost:5432"]);
+}
+
+#[test]
+fn a_forward_is_removed_from_the_shared_line_when_the_own_block_lacks_it() {
+    let mut config = parse_str(SHARED_FORWARD_ABOVE_OWN);
+    assert!(config.remove_forward("web", "LocalForward", "5432 localhost:5432"));
+    assert_eq!(
+        config.serialize(),
+        "Host web db\n\nHost web\n  HostName 10.0.0.1\n"
+    );
+    assert!(!config.remove_forward("web", "LocalForward", "5432 localhost:5432"));
+}
+
+#[test]
+fn a_wildcard_line_gives_a_host_no_tunnels() {
+    let config = parse_str("Host *\n  DynamicForward 1080\n\nHost web\n  HostName 10.0.0.1\n");
+    assert!(forward_values(&config, "web").is_empty());
+}
+
+#[test]
+fn replace_forward_rewrites_the_line_where_it_stands() {
+    let mut config = parse_str(
+        "Host web\n\tLocalForward 8080 localhost:80\n\tUser deploy\n\tDynamicForward 1080\n",
+    );
+    assert!(config.replace_forward(
+        "web",
+        ("LocalForward", "8080 localhost:80"),
+        ("RemoteForward", "9090 localhost:3000"),
+    ));
+    assert_eq!(
+        config.serialize(),
+        "Host web\n\tRemoteForward 9090 localhost:3000\n\tUser deploy\n\tDynamicForward 1080\n"
+    );
+}
+
+#[test]
+fn replace_forward_reports_a_missing_original() {
+    let mut config = parse_str("Host web\n  LocalForward 8080 localhost:80\n");
+    assert!(!config.replace_forward(
+        "web",
+        ("LocalForward", "1 localhost:1"),
+        ("LocalForward", "2 localhost:2"),
+    ));
+    assert!(!config.replace_forward(
+        "missing",
+        ("LocalForward", "8080 localhost:80"),
+        ("LocalForward", "2 localhost:2"),
+    ));
+    assert_eq!(
+        config.serialize(),
+        "Host web\n  LocalForward 8080 localhost:80\n"
+    );
+}

@@ -639,6 +639,17 @@ pub(super) fn handle_provider_form_key(
     key: KeyEvent,
     events_tx: &mpsc::Sender<AppEvent>,
 ) {
+    let from_profile_picker = app.ui.profile_picker().open;
+    let regions_before = app.providers.form().regions.clone();
+    dispatch_provider_form_key(app, key, events_tx);
+    // A region typed or chosen in the region picker is the user's own, so
+    // it stops counting as the profile picker's prefill.
+    if !from_profile_picker && app.providers.form().regions != regions_before {
+        app.ui.set_profile_region_prefill("");
+    }
+}
+
+fn dispatch_provider_form_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<AppEvent>) {
     // Picker dispatch stays in the wrapper: each picker handler takes the full
     // `&mut App` (the key picker rescans `~/.ssh`, the region picker reads the
     // screen), so we delegate before narrowing to the form slice.
@@ -727,32 +738,35 @@ fn handle_profile_picker(app: &mut App, key: KeyEvent) {
     }
 }
 
-/// Copy the chosen profile's `region` into the still-empty Regions field.
+/// Copy the chosen profile's `region` into the Regions field.
 ///
-/// Only when the field is empty, so a region set by hand or by the region
-/// picker is never overwritten, and only when purple knows the code, so a
-/// region it cannot sync never lands in the form. The value comes off the row
-/// the picker was opened with, so picking reads no file.
+/// Only when the field is empty or still holds the region an earlier pick put
+/// there, so a region set by hand or by the region picker is never
+/// overwritten. Only a code purple knows lands in the form, and a profile
+/// without one clears an earlier prefill. The value comes off the row the
+/// picker was opened with, so picking reads no file.
 fn prefill_region_from_profile(app: &mut App, profile: &str, region: &str) {
-    if !app.providers.form_mut().regions.trim().is_empty() {
-        return;
-    }
-    if region.is_empty() {
+    let current = app.providers.form().regions.trim().to_string();
+    let prefilled = !current.is_empty() && current == app.ui.profile_region_prefill();
+    if !current.is_empty() && !prefilled {
+        app.ui.set_profile_region_prefill("");
         return;
     }
     let known: &[(&str, &str)] = match app.provider_form_kind() {
         Some(ProviderKind::Oracle) => crate::providers::oracle::OCI_REGIONS,
         _ => crate::providers::aws::AWS_REGIONS,
     };
-    if !known.iter().any(|(code, _)| *code == region) {
-        return;
+    let usable = known.iter().any(|(code, _)| *code == region);
+    let next = if usable { region } else { "" };
+    if next != current {
+        log::debug!(
+            "[purple] provider form: regions set to '{}' from profile '{}'",
+            next,
+            profile
+        );
+        app.providers.form_mut().regions = next.to_string();
     }
-    log::debug!(
-        "[purple] provider form: regions prefilled with '{}' from profile '{}'",
-        region,
-        profile
-    );
-    app.providers.form_mut().regions = region.to_string();
+    app.ui.set_profile_region_prefill(next);
 }
 
 fn provider_form_key(

@@ -37,6 +37,10 @@ Covered features:
   `=` and repeated, next to `Match tagged` with a pattern list, a negation,
   the empty string and a tag from a block that may apply, each with
   `# purple:tags`
+- `19_shared_line_forwards_and_pattern_tags.conf`: a shared Host line above
+  and below the own block of one of its aliases, each with forwards, pattern
+  blocks with `# purple:tags` and provider markers with padded values and a
+  pair without a key
 
 ## Running the fuzzer
 

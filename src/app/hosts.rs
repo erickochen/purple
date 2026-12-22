@@ -25,10 +25,15 @@ impl App {
         let len_before = self.hosts_state.ssh_config.elements.len();
         self.hosts_state.ssh_config.add_host(&entry);
         if !entry.tags.is_empty() {
-            let tags_wired = self
-                .hosts_state
-                .ssh_config
-                .set_host_tags(&alias, &entry.tags);
+            let tags_wired = if self.forms.host.is_pattern {
+                self.hosts_state
+                    .ssh_config
+                    .set_pattern_tags(&alias, &entry.tags)
+            } else {
+                self.hosts_state
+                    .ssh_config
+                    .set_host_tags(&alias, &entry.tags)
+            };
             debug_assert!(
                 tags_wired,
                 "add_host_from_form: alias '{}' missing immediately after add_host (set_host_tags)",
@@ -189,12 +194,17 @@ impl App {
                 entry.alias
             );
         } else {
-            // Pattern blocks refuse purple metadata; this is the documented
-            // ExactAliasOnly policy. Drop the result explicitly.
-            let _ = self
+            // Tags on a pattern block reach every host it matches. Every
+            // other purple marker is refused there, so that result is dropped.
+            let tags_wired = self
                 .hosts_state
                 .ssh_config
-                .set_host_tags(&entry.alias, &entry.tags);
+                .set_pattern_tags(&entry.alias, &entry.tags);
+            debug_assert!(
+                tags_wired,
+                "edit_host_from_form: pattern '{}' missing immediately after update_host (set_pattern_tags)",
+                entry.alias
+            );
             let _ = self
                 .hosts_state
                 .ssh_config
@@ -310,10 +320,15 @@ impl App {
             self.hosts_state
                 .ssh_config
                 .update_host(&entry.alias, &old_entry);
-            let _ = self
-                .hosts_state
-                .ssh_config
-                .set_host_tags(&old_entry.alias, &old_entry.tags);
+            let _ = if self.forms.host.is_pattern {
+                self.hosts_state
+                    .ssh_config
+                    .set_pattern_tags(&old_entry.alias, &old_entry.tags)
+            } else {
+                self.hosts_state
+                    .ssh_config
+                    .set_host_tags(&old_entry.alias, &old_entry.tags)
+            };
             let _ = self
                 .hosts_state
                 .ssh_config

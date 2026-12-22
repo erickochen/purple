@@ -993,6 +993,26 @@ pub fn handle_provider_command(
     }
 }
 
+/// Every host alias with at least one tunnel, once each, in config order.
+/// Uses the lookup that prints the tunnels, so a forward on a shared Host
+/// line counts for the hosts on it.
+fn aliases_with_tunnels(config: &SshConfigFile) -> Vec<String> {
+    let entries = config.host_entries();
+    let mut seen = std::collections::HashSet::new();
+    let mut aliases = Vec::new();
+    for entry in &entries {
+        // A forward purple cannot read still counts, so its host is listed.
+        let has_tunnels = entries
+            .iter()
+            .any(|e| e.alias == entry.alias && e.tunnel_count > 0)
+            || !config.find_tunnel_directives(&entry.alias).is_empty();
+        if has_tunnels && seen.insert(entry.alias.as_str()) {
+            aliases.push(entry.alias.clone());
+        }
+    }
+    aliases
+}
+
 pub fn handle_tunnel_command(mut config: SshConfigFile, command: TunnelCommands) -> Result<()> {
     log::info!("[purple] cli tunnel: dispatch");
     match command {
@@ -1014,17 +1034,16 @@ pub fn handle_tunnel_command(mut config: SshConfigFile, command: TunnelCommands)
                 }
             } else {
                 // Show all hosts with tunnels
-                let entries = config.host_entries();
-                let with_tunnels: Vec<_> = entries.iter().filter(|e| e.tunnel_count > 0).collect();
+                let with_tunnels = aliases_with_tunnels(&config);
                 if with_tunnels.is_empty() {
                     println!("{}", crate::messages::cli::NO_TUNNELS);
                 } else {
-                    for (i, host) in with_tunnels.iter().enumerate() {
+                    for (i, alias) in with_tunnels.iter().enumerate() {
                         if i > 0 {
                             println!();
                         }
-                        println!("{}:", host.alias);
-                        for rule in config.find_tunnel_directives(&host.alias) {
+                        println!("{}:", alias);
+                        for rule in config.find_tunnel_directives(alias) {
                             println!("  {}", rule.display());
                         }
                     }
@@ -2040,5 +2059,75 @@ mod select_proton_askpass_tests {
     fn empty_string_askpass_does_not_match_proton() {
         let targets = vec![Some(String::new()), Some("bw:foo".to_string())];
         assert_eq!(select_proton_askpass(&targets, None), None);
+    }
+}
+
+#[cfg(test)]
+mod aliases_with_tunnels_tests {
+    use super::*;
+    use crate::ssh_config::model::{ConfigElement, IncludeDirective, IncludedFile};
+
+    fn config(main: &str, included: Option<&str>) -> SshConfigFile {
+        let mut elements = SshConfigFile::parse_content(main);
+        if let Some(content) = included {
+            elements.push(ConfigElement::Include(IncludeDirective {
+                raw_line: "Include conf.d/*".to_string(),
+                pattern: "conf.d/*".to_string(),
+                resolved_files: vec![IncludedFile {
+                    path: std::path::PathBuf::from("/etc/ssh/conf.d/hosts.conf"),
+                    elements: SshConfigFile::parse_content(content),
+                }],
+            }));
+        }
+        SshConfigFile {
+            elements,
+            path: std::path::PathBuf::from("/tmp/purple-test-config"),
+            crlf: false,
+            bom: false,
+        }
+    }
+
+    #[test]
+    fn a_host_with_two_blocks_is_listed_once() {
+        let config = config(
+            "Host a\n  HostName 1\n\nHost b\n  HostName 2\n",
+            Some("Host a\n  LocalForward 8080 localhost:80\n"),
+        );
+        assert_eq!(aliases_with_tunnels(&config), ["a"]);
+    }
+
+    #[test]
+    fn a_forward_on_a_shared_line_lists_every_host_on_it() {
+        let config = config(
+            "Host web db\n  LocalForward 5432 localhost:5432\n\nHost web\n  HostName 1\n\n\
+             Host db\n  HostName 2\n\nHost solo\n  HostName 3\n",
+            None,
+        );
+        assert_eq!(aliases_with_tunnels(&config), ["web", "db"]);
+    }
+
+    #[test]
+    fn a_config_without_forwards_lists_no_host() {
+        let config = config("Host a\n  HostName 1\n", None);
+        assert!(aliases_with_tunnels(&config).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod aliases_with_unreadable_tunnels_tests {
+    use super::*;
+
+    #[test]
+    fn a_host_whose_only_forward_purple_cannot_read_is_still_listed() {
+        let config = SshConfigFile {
+            elements: SshConfigFile::parse_content(
+                "Host a\n  LocalForward /tmp/a.sock localhost:80\n\nHost b\n  HostName 2\n",
+            ),
+            path: std::path::PathBuf::from("/tmp/purple-test-config"),
+            crlf: false,
+            bom: false,
+        };
+        assert!(config.find_tunnel_directives("a").is_empty());
+        assert_eq!(aliases_with_tunnels(&config), ["a"]);
     }
 }

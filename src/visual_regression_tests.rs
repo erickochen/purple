@@ -272,6 +272,20 @@ fn visual_host_form_edit() {
 }
 
 #[test]
+fn visual_host_form_pattern() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    let mut form = crate::app::HostForm::new_pattern();
+    form.alias = "*.prod".to_string();
+    form.user = "deploy".to_string();
+    form.tags = "fleet".to_string();
+    *app.forms.host_mut() = form;
+    app.screen = Screen::AddHost;
+    let actual = render_screen(&mut app);
+    assert_golden("host_form_pattern", &actual);
+}
+
+#[test]
 fn visual_host_detail() {
     let _g = setup();
     let mut app = demo::build_demo_app();

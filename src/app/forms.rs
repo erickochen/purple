@@ -291,12 +291,22 @@ impl HostForm {
     /// consult this list so Tab/Shift-Tab skip over hidden fields. The stored
     /// `vault_addr` value survives hiding, so toggling the role back on
     /// restores the previous input.
+    ///
+    /// A pattern form shows no password source and no Vault SSH fields: a
+    /// pattern block stores neither, and the hosts it matches inherit neither.
     pub fn visible_fields(&self) -> Vec<FormField> {
         let role_set = !self.vault_ssh.trim().is_empty();
+        let host_only = |f: &FormField| {
+            matches!(
+                f,
+                FormField::AskPass | FormField::VaultSsh | FormField::VaultAddr
+            )
+        };
         FormField::ALL
             .iter()
             .copied()
             .filter(|f| *f != FormField::VaultAddr || role_set)
+            .filter(|f| !self.is_pattern || !host_only(f))
             .collect()
     }
 
@@ -485,7 +495,12 @@ impl HostForm {
             (&self.vault_addr, "Vault SSH Address"),
             (&self.tags, "Tags"),
         ];
+        // A pattern form shows none of these three, so it does not judge them.
+        let hidden = ["Password Source", "Vault SSH Role", "Vault SSH Address"];
         for (value, name) in &fields {
+            if self.is_pattern && hidden.contains(name) {
+                continue;
+            }
             if value.chars().any(|c| c.is_control()) {
                 return Err(crate::messages::field_control_chars(name));
             }
@@ -527,8 +542,17 @@ impl HostForm {
 
     /// Convert to a HostEntry.
     pub fn to_entry(&self) -> HostEntry {
-        let askpass_trimmed = self.askpass.trim().to_string();
-        let vault_ssh_trimmed = self.vault_ssh.trim().to_string();
+        // A pattern form shows no password source or Vault SSH fields, so it
+        // hands none on.
+        let host_only = |value: &str| {
+            if self.is_pattern {
+                String::new()
+            } else {
+                value.trim().to_string()
+            }
+        };
+        let askpass_trimmed = host_only(&self.askpass);
+        let vault_ssh_trimmed = host_only(&self.vault_ssh);
         // Drop vault_addr when the role is empty: without a role the address
         // has no effect, and persisting leftover state would be confusing.
         let vault_addr_trimmed = if vault_ssh_trimmed.is_empty() {
