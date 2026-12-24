@@ -10,7 +10,7 @@ readme = "README.md"
 keywords = ["ssh", "ssh-client", "tui", "ssh-manager", "mcp"]
 categories = ["command-line-utilities", "development-tools"]
 rust-version = "1.88"
-exclude = [".github/", ".gitignore", "demo.gif", "demo.webm", "assets/"]
+exclude = [".github/", ".gitignore", "assets/", "tests/site/"]
 
 [lib]
 name = "purple_ssh"

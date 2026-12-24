@@ -5,9 +5,9 @@ on:
     branches: [master]
     # Cargo.toml is left out on purpose: a version bump reaches the site
     # through the dispatch in release.yml, once its release is published.
-    paths: [site/**, llms.txt, scripts/site/build.mjs, .github/workflows/site.yml]
+    paths: [site/**, llms.txt, assets/demo/demo.json, assets/fonts/**, scripts/site/build.mjs, .github/workflows/site.yml]
   pull_request:
-    paths: [site/**, llms.txt, Cargo.toml, scripts/site/build.mjs, .github/workflows/site.yml]
+    paths: [site/**, llms.txt, Cargo.toml, assets/demo/demo.json, assets/fonts/**, scripts/site/build.mjs, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:
@@ -49,9 +49,25 @@ jobs:
           tag="$(gh release view --repo "$REPO" --json tagName --jq .tagName)"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
+      # Baked into the page at build time, so a visitor's browser never asks
+      # GitHub. A failed lookup leaves the number out: on an error gh prints
+      # the error body, so anything but digits counts as no answer.
+      - name: Read the star count
+        id: stars
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          count="$(gh api "repos/$REPO" --jq .stargazers_count 2>/dev/null || true)"
+          case "$count" in
+            ''|*[!0-9]*) count="" ;;
+          esac
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
       - name: Generate worker.generated.ts from source
         env:
           PURPLE_RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          PURPLE_GITHUB_STARS: ${{ steps.stars.outputs.count }}
         run: node scripts/site/build.mjs
 
       # site/wrangler.toml names the worker and its custom domains.

@@ -20,73 +20,62 @@ use crate::demo;
 use crate::ui;
 use crate::ui::svg_export::{AnimFrame, SvgOpts, buffer_to_svg, frames_to_animated_svg};
 
-/// One named screen state to render, at a chosen terminal size. With `crop`,
-/// only that cell region `(x, y, w, h)` of the rendered buffer ships: the
-/// zoom-* detail shots are cut from the same live render as the full screens.
+/// One named screen state to render, at a chosen terminal size.
 struct Scene {
     name: &'static str,
     width: u16,
     height: u16,
     setup: fn(&mut App),
-    crop: Option<(u16, u16, u16, u16)>,
 }
 
 const SCENES: &[Scene] = &[
     Scene {
         name: "hosts",
         width: 120,
-        height: 34,
+        height: 36,
         setup: setup_hosts,
-        crop: None,
     },
     Scene {
         name: "search",
         width: 100,
         height: 30,
         setup: setup_search,
-        crop: None,
     },
     Scene {
         name: "jump",
         width: 100,
         height: 30,
         setup: setup_jump,
-        crop: None,
     },
     Scene {
         name: "providers",
         width: 100,
         height: 30,
         setup: setup_providers,
-        crop: None,
     },
     Scene {
         name: "tunnels",
         width: 120,
         height: 36,
         setup: setup_tunnels,
-        crop: None,
     },
     Scene {
         name: "containers",
         width: 130,
         height: 40,
         setup: setup_containers,
-        crop: None,
     },
     Scene {
         name: "snippets",
         width: 160,
         height: 40,
         setup: setup_snippets,
-        crop: None,
     },
     Scene {
         name: "keys",
         width: 130,
         height: 40,
         setup: setup_keys,
-        crop: None,
     },
     // OG/social share card: the hosts hero view sized to ~1.91:1 (the og:image
     // aspect) so social platforms show it without cropping.
@@ -95,77 +84,11 @@ const SCENES: &[Scene] = &[
         width: 124,
         height: 30,
         setup: setup_hosts,
-        crop: None,
-    },
-    // Zoomed detail shots, cut from the same renders as the full screens.
-    Scene {
-        name: "zoom-host-detail",
-        width: 120,
-        height: 34,
-        setup: setup_hosts,
-        crop: Some((79, 3, 41, 19)),
-    },
-    Scene {
-        name: "zoom-jump",
-        width: 100,
-        height: 30,
-        setup: setup_jump,
-        crop: Some((13, 7, 74, 16)),
-    },
-    Scene {
-        name: "zoom-providers",
-        width: 100,
-        height: 30,
-        setup: setup_providers,
-        crop: Some((15, 5, 68, 19)),
-    },
-    Scene {
-        name: "zoom-tunnel-live",
-        width: 90,
-        height: 32,
-        setup: setup_tunnels,
-        crop: Some((0, 17, 90, 12)),
-    },
-    Scene {
-        name: "zoom-container-fleet",
-        width: 90,
-        height: 40,
-        setup: setup_containers,
-        crop: Some((0, 6, 90, 14)),
-    },
-    Scene {
-        name: "zoom-snippet-impact",
-        width: 160,
-        height: 40,
-        setup: setup_snippets,
-        crop: Some((87, 10, 73, 18)),
-    },
-    Scene {
-        name: "zoom-key-randomart",
-        width: 100,
-        height: 40,
-        setup: setup_keys,
-        crop: Some((28, 9, 72, 17)),
-    },
-    Scene {
-        name: "zoom-vault-ttl",
-        width: 90,
-        height: 40,
-        setup: setup_keys,
-        crop: Some((0, 3, 90, 6)),
     },
 ];
 
-/// Copy the `(x, y, w, h)` cell region of `src` into a fresh buffer.
-fn crop_buffer(src: &Buffer, (x, y, w, h): (u16, u16, u16, u16)) -> Buffer {
-    let mut out = Buffer::empty(ratatui::layout::Rect::new(0, 0, w, h));
-    for dy in 0..h {
-        for dx in 0..w {
-            out[(dx, dy)] = src[(x + dx, y + dy)].clone();
-        }
-    }
-    out
-}
+/// Margin around every rendered screen, in pixels.
+const SCENE_PAD: u32 = 14;
 
 fn setup_hosts(app: &mut App) {
     app.hosts_state.set_view_mode(ViewMode::Detailed);
@@ -244,23 +167,18 @@ pub fn generate(out_dir: &Path, font_dir: Option<&Path>) -> io::Result<Vec<PathB
         terminal
             .draw(|f| ui::render(f, &mut app, &mut anim))
             .map_err(|e| io::Error::other(e.to_string()))?;
-        let mut buf = terminal.backend().buffer().clone();
-        if let Some(region) = scene.crop {
-            buf = crop_buffer(&buf, region);
-        }
+        let buf = terminal.backend().buffer().clone();
 
         // Berkeley Mono is the brand face; JetBrains Mono (embedded) fills the
         // symbol glyphs Berkeley lacks (✓ ⚠ ▲ ▸ ▾) the way a terminal's font
         // fallback would. Box-drawing, blocks, braille and status icons render
         // as crisp SVG shapes (see ui::svg_export), so they need no font. The
-        // rasterizer resolves Berkeley from the render environment. Full screens
-        // render as a rounded padded panel; zoom crops stay flush cutouts.
-        let rounded = scene.crop.is_none();
+        // rasterizer resolves Berkeley from the render environment.
         let opts = SvgOpts {
             font_family: "'Berkeley Mono','JetBrains Mono',monospace".to_string(),
             font_face_css: font_face_css.clone(),
-            rounded,
-            pad: if rounded { 14 } else { 0 },
+            rounded: true,
+            pad: SCENE_PAD,
             ..SvgOpts::default()
         };
         let svg = buffer_to_svg(&buf, &opts);
@@ -388,24 +306,6 @@ fn font_face(weight: u32, bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn crop_buffer_copies_exactly_the_requested_region() {
-        let mut src = Buffer::empty(ratatui::layout::Rect::new(0, 0, 10, 5));
-        src[(2, 1)].set_symbol("A");
-        src[(5, 3)].set_symbol("B");
-        src[(0, 0)].set_symbol("X"); // outside the crop
-        let out = crop_buffer(&src, (2, 1, 4, 3));
-        assert_eq!(out.area.width, 4);
-        assert_eq!(out.area.height, 3);
-        assert_eq!(out[(0, 0)].symbol(), "A", "top-left maps to crop origin");
-        assert_eq!(out[(3, 2)].symbol(), "B", "bottom-right inside crop");
-        let all: String = (0..4)
-            .flat_map(|x| (0..3).map(move |y| (x, y)))
-            .map(|(x, y)| out[(x, y)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        assert!(!all.contains('X'), "outside cells are not copied");
-    }
 
     #[test]
     fn generate_hero_writes_one_looping_animated_svg() {

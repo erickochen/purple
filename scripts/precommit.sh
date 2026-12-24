@@ -75,9 +75,10 @@ step 'RUSTDOCFLAGS="-D warnings" cargo doc --no-deps'
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 pass
 
-step "smoke tests (TUI, shell exit codes, host key prompt, installer)"
+step "smoke tests (TUI, shell exit codes, host key prompt, installer, site)"
 ./tests/smoke_tui.sh
 ./tests/install_smoke.sh
+node --test tests/site/demo.test.cjs tests/site/build.test.mjs
 python3 tests/ssh_exit_tui_smoke.py target/debug/purple
 # The host key test starts a throwaway sshd. On Linux that also needs the
 # privilege separation directory, which CI creates before its run.
@@ -117,22 +118,19 @@ cargo test --lib visual_regression
 pass
 
 # Asset pipeline: render to a temp dir and validate, so a break in gen-assets,
-# rsvg rasterization, the hero SVG or the demo tape is caught before push (the
+# rsvg rasterization or the demo data is caught before push (the
 # assets.yml workflow runs the same render path). Runs automatically when its
-# tooling is present (rsvg-convert + vhs + Berkeley Mono in fontconfig); prints
+# tooling is present (rsvg-convert + Berkeley Mono in fontconfig); prints
 # a notice otherwise so the default run stays portable. Reuses the debug binary.
 # Count berkeley faces without a `| grep -q` pipe: grep -q exits on first match
 # and SIGPIPEs fc-list, which under `set -o pipefail` would make the condition
 # false and skip this gate silently. Read to EOF (grep -ci) and test the count.
 have_berkeley="$(fc-list 2>/dev/null | grep -ci berkeley || true)"
-if command -v rsvg-convert >/dev/null 2>&1 && command -v vhs >/dev/null 2>&1 \
-    && [[ "${have_berkeley:-0}" -gt 0 ]]; then
+if command -v rsvg-convert >/dev/null 2>&1 && [[ "${have_berkeley:-0}" -gt 0 ]]; then
     step "asset pipeline (render + validate; matches assets.yml)"
     asset_tmp="$(mktemp -d)"
-    PURPLE_BIN="$(pwd)/target/debug/purple" PNG_DIR="$asset_tmp/png" HERO_OUT="$asset_tmp/hero.svg" \
+    PURPLE_BIN="$(pwd)/target/debug/purple" PNG_DIR="$asset_tmp/png" \
         DEMO_OUT="$asset_tmp/demo.json" DEMO_PAGES="keys" ./scripts/render-assets.sh >/dev/null
-    [[ "$(head -c 64 "$asset_tmp/hero.svg")" == *"<svg"* ]] && grep -q '</svg>' "$asset_tmp/hero.svg" \
-        || { echo -e "${RED}    hero.svg is not a complete SVG${RESET}"; exit 1; }
     [[ -s "$asset_tmp/demo.json" && "$(head -c 11 "$asset_tmp/demo.json")" == '{"version":' ]] \
         || { echo -e "${RED}    demo.json is missing or not the demo data${RESET}"; exit 1; }
     png_count=0
@@ -142,12 +140,11 @@ if command -v rsvg-convert >/dev/null 2>&1 && command -v vhs >/dev/null 2>&1 \
         png_count=$((png_count + 1))
     done
     [[ "$png_count" -ge 1 ]] || { echo -e "${RED}    no PNGs rendered${RESET}"; exit 1; }
-    vhs validate assets/tapes/demo.tape
     rm -rf "$asset_tmp"
-    echo "    rendered + validated $png_count PNGs, hero.svg and the demo tape"
+    echo "    rendered + validated $png_count PNGs and the demo data"
     pass
 else
-    echo -e "${RED}    NOTE: asset pipeline gate skipped (needs rsvg-convert + vhs + Berkeley Mono on PATH)${RESET}"
+    echo -e "${RED}    NOTE: asset pipeline gate skipped (needs rsvg-convert + Berkeley Mono on PATH)${RESET}"
 fi
 
 if [[ "$WITH_DOCKER" == "true" ]]; then

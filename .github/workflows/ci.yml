@@ -154,6 +154,9 @@ jobs:
       - name: Installer smoke test
         run: ./tests/install_smoke.sh
 
+      - name: Site tests
+        run: node --test tests/site/demo.test.cjs tests/site/build.test.mjs
+
   design-checks:
     name: Design / messages / keybindings
     runs-on: ubuntu-22.04

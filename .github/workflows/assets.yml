@@ -6,15 +6,15 @@ name: Regenerate marketing assets
 # (box-drawing and blocks as shapes, text as Berkeley Mono with JetBrains Mono
 # as the fallback for the glyphs Berkeley lacks); rsvg-convert rasterizes each
 # to a 2x PNG via fontconfig fallback. The shipped PNGs are pixels, so no font
-# is committed. The animated demo is recorded with VHS in the same fonts.
+# is committed. The same run writes the data behind the landing page demo.
 #
 # Berkeley Mono is fetched at build time from Cloudflare R2 (woff2 not committed, per
 # the foundry's webfont license) and decompressed to TTF for fontconfig.
 #
-# Regenerates whenever anything under src/, the render script, the tapes, the
-# fonts or this workflow changes on master, then commits the refreshed PNGs and
-# demo. The commit only touches assets/png, assets/hero.svg, assets/demo and
-# demo.*, none of which are trigger paths, so it never loops.
+# Regenerates whenever anything under src/, the render script, the fonts or
+# this workflow changes on master, then commits the refreshed PNGs and demo
+# data. The commit only touches assets/png and assets/demo, neither of which
+# is a trigger path, so it never loops.
 
 on:
   workflow_dispatch:
@@ -23,7 +23,6 @@ on:
     paths:
       - "src/**"
       - "scripts/render-assets.sh"
-      - "assets/tapes/**"
       - "assets/fonts/**"
       - ".github/workflows/assets.yml"
 
@@ -41,10 +40,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # ffmpeg is pre-installed so VHS finds it on PATH and skips its own
-      # (flaky) ffmpeg download in the demo-recording step.
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev librsvg2-bin pngquant woff2 gifsicle ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev librsvg2-bin pngquant woff2
 
       - name: Install fonts (JetBrains Mono fallback + Berkeley Mono from R2)
         run: |
@@ -71,27 +68,10 @@ jobs:
       - name: Render screenshots (PNG)
         run: bash scripts/render-assets.sh
 
-      # The vhs-action downloads its own ffmpeg, which fails on the runner and
-      # ignores the system ffmpeg. Install VHS and ttyd from the charm apt repo
-      # and run vhs directly against the system ffmpeg (deps step) and the
-      # runner's preinstalled chromium.
-      - name: Install VHS and ttyd
-        run: |
-          sudo mkdir -p /etc/apt/keyrings
-          curl -fsSL https://repo.charm.sh/apt/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/charm.gpg
-          echo "deb [signed-by=/etc/apt/keyrings/charm.gpg] https://repo.charm.sh/apt/ * *" | sudo tee /etc/apt/sources.list.d/charm.list
-          sudo apt-get update && sudo apt-get install -y vhs ttyd
-
-      - name: Record the animated demo
-        run: vhs assets/tapes/demo.tape
-
-      - name: Optimize the GIF
-        run: gifsicle -O3 -o demo.gif demo.gif
-
       - name: Commit refreshed assets
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "chore: regenerate marketing assets from the live TUI"
-          file_pattern: "assets/png/*.png assets/hero.svg assets/demo/demo.json demo.gif demo.webm"
+          file_pattern: "assets/png/*.png assets/demo/demo.json"
           commit_user_name: "github-actions[bot]"
           commit_user_email: "github-actions[bot]@users.noreply.github.com"

@@ -1,3 +1,15 @@
+//! purple is an open-source terminal SSH manager and SSH config editor for
+//! macOS and Linux. It syncs servers from 18 providers into `~/.ssh/config`
+//! and manages SSH tunnels, Docker and Podman containers, snippets and keys
+//! from one keyboard-driven TUI.
+//!
+//! This crate holds the modules behind the `purple` binary. Install it with
+//! `cargo install purple-ssh` or `curl -fsSL getpurple.sh | sh`.
+//!
+//! - Website and live demo: <https://getpurple.sh>
+//! - Source: <https://github.com/erickochen/purple>
+//! - User guide: <https://github.com/erickochen/purple/wiki>
+
 // Library crate root. Hosts every module so the binary entry (src/main.rs)
 // becomes a thin shim and integration tests can reach the same surface.
 

@@ -1,31 +1,48 @@
 #!/usr/bin/env node
 // Generate site/worker.generated.ts for deploy.
 //
-// The content lives in site/page.html, site/install.sh and llms.txt (which
-// carry `__VERSION__`, `__DATE__` and `__DATE_HUMAN__` placeholders). This
-// script injects the version + build date, then embeds the three documents
-// into the worker template (site/worker.ts, which holds the server logic and
-// empty constants). The committed worker.ts is never deployed;
-// worker.generated.ts is. Run from CI (site.yml) before the Cloudflare deploy, or
-// locally to preview.
+// The content lives in site/page.html, site/demo.js, site/install.sh, llms.txt
+// and assets/demo/demo.json. This script fills the placeholders in the three
+// documents, inlines the demo script, its first frame and the fallback font
+// into the page, then embeds everything into the worker template
+// (site/worker.ts, which holds the server logic and empty constants). The
+// committed worker.ts is never deployed; worker.generated.ts is. CI runs this
+// (site.yml) before the Cloudflare deploy. A local run gives a preview.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const siteDir = join(here, "..", "..", "site");
-const repoRoot = join(here, "..", "..");
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // The deploy passes the latest published release in PURPLE_RELEASE_VERSION,
 // so the installer never points at a release that is still building.
 const RELEASE_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+const STARS_PATTERN = /^\d+$/;
+// The bundle is 7.8 MB today. The limit leaves room to grow and stays far
+// under the 64 MiB a Worker script may hold.
+const MAX_DEMO_BUNDLE_BYTES = 12 * 1024 * 1024;
+const DEMO_BUNDLE_VERSION = 1;
+const DEMO_PAGE_COUNT = 6;
+// The page draws the terminal at this size, in CSS pixels.
+const FRAME_WIDTH = 1108;
+const FRAME_HEIGHT = 712;
+// Enough hex digits to tell two bundles apart in a URL.
+const DEMO_HASH_LENGTH = 12;
+const LEFTOVER_PLACEHOLDER = /__[A-Z][A-Z_]*__/;
+// JetBrains Mono subset: the status glyphs Berkeley Mono lacks.
+const FALLBACK_FONTS = [
+    { weight: 400, file: "ui-mono-regular.woff2" },
+    { weight: 700, file: "ui-mono-bold.woff2" },
+];
 
-function resolveVersion() {
-    const fromRelease = process.env.PURPLE_RELEASE_VERSION;
+function resolveVersion(repoRoot, env) {
+    const fromRelease = env.PURPLE_RELEASE_VERSION;
     if (fromRelease !== undefined) {
         if (!RELEASE_VERSION_PATTERN.test(fromRelease)) {
-            throw new Error(`PURPLE_RELEASE_VERSION must look like 1.2.3, got "${fromRelease}"`);
+            throw new Error(
+                `PURPLE_RELEASE_VERSION must look like 1.2.3, got "${fromRelease}"`,
+            );
         }
         return { version: fromRelease, source: "latest release" };
     }
@@ -39,38 +56,77 @@ function resolveVersion() {
     return { version: versionMatch[1], source: "Cargo.toml" };
 }
 
-const { version, source: versionSource } = resolveVersion();
-
-// Build date in UTC. `dateModified` reflects the last deploy; the human form
-// ("May 2026") feeds the llms.txt status line.
-const now = new Date();
-const isoDate = now.toISOString().slice(0, 10);
-const humanDate = now.toLocaleString("en-US", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-});
-
-// The hero animation is a committed artifact generated from the live TUI
-// (`purple gen-assets --hero-out assets/hero.svg`). Inlining it means no
-// extra request and the SVG text renders in the page's own webfonts.
-const heroPath = join(repoRoot, "assets", "hero.svg");
-if (!existsSync(heroPath)) {
-    throw new Error(
-        `assets/hero.svg is missing. Regenerate it with: purple gen-assets --hero-out assets/hero.svg (looked in ${heroPath})`,
-    );
-}
-const heroSvg = readFileSync(heroPath, "utf8").trim();
-if (!heroSvg.startsWith("<svg") || !heroSvg.endsWith("</svg>")) {
-    throw new Error("assets/hero.svg is not a complete SVG document");
+// A local build has no count and leaves the number out.
+function resolveStars(env) {
+    const stars = env.PURPLE_GITHUB_STARS;
+    if (stars === undefined || stars === "") {
+        return "";
+    }
+    if (!STARS_PATTERN.test(stars)) {
+        throw new Error(`PURPLE_GITHUB_STARS must be a number, got "${stars}"`);
+    }
+    return stars;
 }
 
-function inject(text) {
-    return text
-        .replaceAll("__HERO_SVG__", heroSvg)
-        .replaceAll("__VERSION__", version)
-        .replaceAll("__DATE_HUMAN__", humanDate)
-        .replaceAll("__DATE__", isoDate);
+function readDemo(repoRoot) {
+    const path = join(repoRoot, "assets", "demo", "demo.json");
+    if (!existsSync(path)) {
+        throw new Error(
+            "assets/demo/demo.json is missing. Regenerate it with " +
+                `scripts/render-assets.sh (looked in ${path})`,
+        );
+    }
+    const bytes = statSync(path).size;
+    if (bytes > MAX_DEMO_BUNDLE_BYTES) {
+        throw new Error(
+            `assets/demo/demo.json is ${bytes} bytes, ` +
+                `over the limit of ${MAX_DEMO_BUNDLE_BYTES}`,
+        );
+    }
+    const raw = readFileSync(path, "utf8");
+    const bundle = JSON.parse(raw);
+    if (bundle.version !== DEMO_BUNDLE_VERSION) {
+        throw new Error(
+            `demo.json has version ${bundle.version}, not ${DEMO_BUNDLE_VERSION}`,
+        );
+    }
+    if (bundle.pages.length !== DEMO_PAGE_COUNT) {
+        throw new Error(
+            `demo.json holds ${bundle.pages.length} pages, ` +
+                `the page needs ${DEMO_PAGE_COUNT}`,
+        );
+    }
+    const width = bundle.cols * bundle.cell_w + 2 * bundle.pad;
+    const height = bundle.rows * bundle.cell_h + 2 * bundle.pad;
+    if (width !== FRAME_WIDTH || height !== FRAME_HEIGHT) {
+        throw new Error(
+            `demo frames are ${width} by ${height}, ` +
+                `the page draws ${FRAME_WIDTH} by ${FRAME_HEIGHT}`,
+        );
+    }
+    const digest = createHash("sha256").update(raw).digest("hex");
+    return { raw, bundle, hash: digest.slice(0, DEMO_HASH_LENGTH) };
+}
+
+function fallbackFontCss(repoRoot) {
+    return FALLBACK_FONTS.map(({ weight, file }) => {
+        const path = join(repoRoot, "assets", "fonts", file);
+        const data = readFileSync(path).toString("base64");
+        return (
+            "@font-face{font-family:'JetBrains Mono';font-style:normal;" +
+            `font-weight:${weight};` +
+            `src:url(data:font/woff2;base64,${data}) format('woff2');}`
+        );
+    }).join("");
+}
+
+// Replacements go through a function, so a `$&` in a value stays literal.
+function fill(text, values) {
+    let out = text;
+    for (const [placeholder, value] of Object.entries(values)) {
+        out = out.replaceAll(placeholder, () => value);
+    }
+    return out;
 }
 
 // Order matters: backslash first, otherwise we double-escape our own escapes.
@@ -95,33 +151,83 @@ function replaceConstant(worker, constant, body) {
     return worker.slice(0, bodyStart) + body + worker.slice(end);
 }
 
-const sources = [
-    { constant: "INSTALL_SCRIPT", file: join(siteDir, "install.sh") },
-    { constant: "LANDING_PAGE", file: join(siteDir, "page.html") },
-    { constant: "LLMS_TXT", file: join(repoRoot, "llms.txt") },
-];
+export function build({ repoRoot, env = process.env, outPath, now = new Date() }) {
+    const siteDir = join(repoRoot, "site");
+    const { version, source: versionSource } = resolveVersion(repoRoot, env);
+    // Build date in UTC. `dateModified` reflects the last deploy; the human
+    // form ("May 2026") feeds the llms.txt status line.
+    const isoDate = now.toISOString().slice(0, 10);
+    const humanDate = now.toLocaleString("en-US", {
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+    });
+    const shared = {
+        __VERSION__: version,
+        __DATE_HUMAN__: humanDate,
+        __DATE__: isoDate,
+    };
 
-let worker = readFileSync(join(siteDir, "worker.ts"), "utf8");
-for (const { constant, file } of sources) {
-    const body = escapeForTemplate(inject(readFileSync(file, "utf8")));
-    worker = replaceConstant(worker, constant, body);
-}
-
-// Safety net: fail loudly rather than deploy a broken site if a placeholder
-// survived (source typo) or a document came back empty (missing source file).
-for (const placeholder of ["__VERSION__", "__DATE__", "__DATE_HUMAN__", "__HERO_SVG__"]) {
-    if (worker.includes(placeholder)) {
-        throw new Error(`unresolved placeholder ${placeholder} in generated worker`);
+    const demo = readDemo(repoRoot);
+    const demoScriptPath = join(siteDir, "demo.js");
+    const demoScript = readFileSync(demoScriptPath, "utf8");
+    if (demoScript.includes("</script")) {
+        throw new Error("site/demo.js must not contain a closing script tag");
     }
-}
-for (const { constant } of sources) {
-    if (worker.includes(`const ${constant} = \`\`;`)) {
-        throw new Error(`${constant} is empty in generated worker (source file missing?)`);
+    const { frameMarkup } = createRequire(import.meta.url)(demoScriptPath);
+    const firstRows = demo.bundle.pages[0].states[0].rows;
+    // The page-only values come first: the demo script is filled before the
+    // shared values, so a placeholder inside it would be caught below.
+    const pageOnly = {
+        __DEMO_SCRIPT__: demoScript,
+        __DEMO_FIRST_FRAME__: frameMarkup(demo.bundle, firstRows),
+        __DEMO_HASH__: demo.hash,
+        __STARS__: resolveStars(env),
+        __UI_MONO_FONT_CSS__: fallbackFontCss(repoRoot),
+    };
+
+    const documents = [
+        {
+            constant: "INSTALL_SCRIPT",
+            file: join(siteDir, "install.sh"),
+            values: shared,
+        },
+        {
+            constant: "LANDING_PAGE",
+            file: join(siteDir, "page.html"),
+            values: { ...pageOnly, ...shared },
+        },
+        { constant: "LLMS_TXT", file: join(repoRoot, "llms.txt"), values: shared },
+    ];
+
+    let worker = readFileSync(join(siteDir, "worker.ts"), "utf8");
+    for (const { constant, file, values } of documents) {
+        const body = fill(readFileSync(file, "utf8"), values);
+        // Fail loudly rather than deploy a broken site: a placeholder that
+        // survived is a typo in a source file, an empty body a missing one.
+        const leftover = body.match(LEFTOVER_PLACEHOLDER);
+        if (leftover) {
+            throw new Error(`unresolved placeholder ${leftover[0]} in ${constant}`);
+        }
+        if (body.trim() === "") {
+            throw new Error(`${constant} is empty (source file missing?)`);
+        }
+        worker = replaceConstant(worker, constant, escapeForTemplate(body));
     }
+    // The bundle goes in as it is on disk, with no placeholder pass.
+    worker = replaceConstant(worker, "DEMO_JSON", escapeForTemplate(demo.raw));
+    worker = replaceConstant(worker, "DEMO_HASH", demo.hash);
+
+    writeFileSync(outPath, worker);
+    return { version, versionSource, isoDate, demoHash: demo.hash };
 }
 
-const outPath = join(siteDir, "worker.generated.ts");
-writeFileSync(outPath, worker);
-process.stdout.write(
-    `worker.generated.ts written (version ${version} from ${versionSource}, ${isoDate}).\n`,
-);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+    const outPath = join(repoRoot, "site", "worker.generated.ts");
+    const result = build({ repoRoot, outPath });
+    process.stdout.write(
+        `worker.generated.ts written (version ${result.version} ` +
+            `from ${result.versionSource}, ${result.isoDate}).\n`,
+    );
+}

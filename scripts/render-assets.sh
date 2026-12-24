@@ -19,7 +19,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PURPLE_BIN="${PURPLE_BIN:-$ROOT/target/release/purple}"
 FONT_DIR="$ROOT/assets/fonts"
 PNG_DIR="${PNG_DIR:-$ROOT/assets/png}"
-HERO_OUT="${HERO_OUT:-$ROOT/assets/hero.svg}"
 DEMO_OUT="${DEMO_OUT:-$ROOT/assets/demo/demo.json}"
 DEMO_PAGES="${DEMO_PAGES:-}"
 SCALE="${SCALE:-2}"
@@ -36,9 +35,7 @@ fi
 SVG_DIR="$(mktemp -d)"
 trap 'rm -rf "$SVG_DIR"' EXIT
 
-# hero.svg is a committed artifact: the landing-page build inlines it via the
-# __HERO_SVG__ placeholder, so it ships as a vector and never rasterizes here.
-gen_args=(gen-assets "$SVG_DIR" --font-dir "$FONT_DIR" --hero-out "$HERO_OUT" --demo-out "$DEMO_OUT")
+gen_args=(gen-assets "$SVG_DIR" --font-dir "$FONT_DIR" --demo-out "$DEMO_OUT")
 if [[ -n "$DEMO_PAGES" ]]; then
   gen_args+=(--demo-pages "$DEMO_PAGES")
 fi

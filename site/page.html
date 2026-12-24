@@ -3,14 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>purple - Terminal SSH, Tunnel and Container Manager in Rust</title>
-<meta name="description" content="Open-source terminal SSH manager in Rust. Cloud sync across 18 providers, live tunnel monitoring and fleet-wide Docker and Podman container management.">
-<meta name="keywords" content="ssh manager, ssh client, ssh config editor, terminal ssh manager, tui ssh, rust ssh tui, ratatui, termius alternative, sshs alternative, ssh bookmarks manager, cloud ssh sync, multi-cloud ssh inventory, ssh tunnel manager, live ssh tunnel monitoring, ssh tunnel dashboard, real-time ssh tunnel, ssh tunnel throughput, ssh swimlane, sftp client, scp file transfer, docker over ssh, podman over ssh, multi-host docker management, docker fleet management, manage docker across servers, compose stack restart, docker logs over ssh, docker exec over ssh, agentless container management, lazydocker alternative, portainer alternative, hashicorp vault ssh, short-lived ssh certificates, mcp server, model context protocol, claude code ssh, claude desktop ssh, mcpb bundle, ssh mcp server, ai agent ssh tool, mcp audit log, devops, sysadmin, homelab">
+<title>Terminal SSH Manager and SSH Config Editor | purple SSH</title>
+<meta name="description" content="purple is an open-source terminal SSH manager for macOS and Linux. It syncs servers from 18 providers into ~/.ssh/config and manages tunnels and containers.">
 <meta name="robots" content="index, follow">
 <meta name="author" content="Eric Kochen">
 <meta name="color-scheme" content="dark">
-<meta property="og:title" content="purple - Terminal SSH, Tunnel and Container Manager in Rust">
-<meta property="og:description" content="Open-source terminal SSH manager in Rust. Cloud sync across 18 providers, live tunnel monitoring and fleet-wide Docker and Podman container management.">
+<meta property="og:title" content="Terminal SSH Manager and SSH Config Editor | purple SSH">
+<meta property="og:description" content="purple is an open-source terminal SSH manager for macOS and Linux. It syncs servers from 18 providers into ~/.ssh/config and manages tunnels and containers.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://getpurple.sh">
 <meta property="og:image" content="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/og-card.png">
@@ -21,8 +20,8 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:site_name" content="purple">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="purple - Terminal SSH, Tunnel and Container Manager in Rust">
-<meta name="twitter:description" content="Open-source terminal SSH manager in Rust. Cloud sync across 18 providers, live tunnel monitoring and fleet-wide Docker and Podman container management.">
+<meta name="twitter:title" content="Terminal SSH Manager and SSH Config Editor | purple SSH">
+<meta name="twitter:description" content="purple is an open-source terminal SSH manager for macOS and Linux. It syncs servers from 18 providers into ~/.ssh/config and manages tunnels and containers.">
 <meta name="twitter:image" content="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/og-card.png">
 <meta name="twitter:image:alt" content="purple terminal SSH manager showing the host list with the detail panel open: connection info, jump route, activity, tags, tunnels and containers for the selected host">
 <link rel="canonical" href="https://getpurple.sh">
@@ -32,326 +31,75 @@
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "purple",
-  "alternateName": "purple-ssh",
-  "description": "Open-source terminal SSH manager and SSH config editor in Rust for macOS and Linux. Syncs ~/.ssh/config with 18 cloud providers, monitors live SSH tunnels with per-app attribution, manages Docker and Podman containers fleet-wide, transfers files via scp, signs short-lived HashiCorp Vault SSH certificates and exposes an MCP server for AI agents. Edits ~/.ssh/config with round-trip fidelity. Single binary, no account, MIT licensed.",
-  "applicationCategory": "DeveloperApplication",
-  "applicationSubCategory": "Terminal User Interface",
-  "operatingSystem": "macOS, Linux",
-  "url": "https://getpurple.sh",
-  "downloadUrl": "https://getpurple.sh",
-  "installUrl": "https://github.com/erickochen/purple/releases",
-  "softwareVersion": "__VERSION__",
-  "datePublished": "2024-10-01",
-  "dateModified": "__DATE__",
-  "softwareRequirements": "macOS or Linux",
-  "programmingLanguage": "Rust",
-  "license": "https://opensource.org/licenses/MIT",
-  "codeRepository": "https://github.com/erickochen/purple",
-  "sameAs": [
-    "https://github.com/erickochen/purple",
-    "https://crates.io/crates/purple-ssh"
-  ],
-  "offers": {
-    "@type": "Offer",
-    "price": "0",
-    "priceCurrency": "USD"
-  },
-  "author": {
-    "@type": "Person",
-    "name": "Eric Kochen",
-    "url": "https://github.com/erickochen"
-  },
-  "keywords": "SSH, SSH client, SSH server manager, SSH command palette, SSH fuzzy search, SSH command bar, terminal SSH search, SSH tunnel monitor, live SSH tunnel monitoring, real-time SSH tunnel, SSH tunnel dashboard, SSH tunnel throughput, SSH swimlane, Docker, Podman, container management, Docker TUI, multi-host docker management, docker fleet management, manage docker across servers, compose stack restart, docker logs over ssh, docker exec over ssh, lazydocker alternative, Portainer alternative, SSH bookmarks, SSH launcher, TUI, terminal user interface, cloud sync, file transfer, DevOps, sysadmin, multi-cloud, open source, SSH key manager, SSH key push, multi-host SSH key push, ssh-copy-id alternative, SSH key dashboard, SSH key randomart, authorized_keys management",
-  "screenshot": "https://raw.githubusercontent.com/erickochen/purple/master/demo.gif",
-  "featureList": [
-    "Jump: universal fuzzy search bar across hosts, tunnels, containers, snippets and actions, with field-prefix syntax (user:, host:, proxy:, vault:, tag:)",
-    "SSH config round-trip fidelity",
-    "Fuzzy search across hosts",
-    "Host tagging and filtering",
-    "Live SSH tunnel monitoring with throughput, channel events and per-client process roster",
-    "Dedicated Containers tab for fleet-wide Docker and Podman management over SSH: shell in, stream logs, restart, stop, exec, compose stack restart, parallel refresh-all, with a detail panel surfacing image digest, restart policy, mounts, network and healthcheck",
-    "Command snippets with multi-host and parallel execution",
-    "Remote file explorer with dual-pane local/remote browsing and scp transfer",
-    "Cloud provider sync: AWS EC2, Azure, DigitalOcean, GCP (Compute Engine), Hetzner, i3D.net, Leaseweb, Linode (Akamai), NetBox, Oracle Cloud Infrastructure (OCI), OVHcloud, Proxmox VE, Scaleway, Tailscale, Teleport, TransIP, UpCloud, Vultr",
-    "Password management: OS Keychain, 1Password, Bitwarden, pass, HashiCorp Vault KV secrets engine, Proton Pass, custom commands",
-    "Short-lived SSH certificates signed via the HashiCorp Vault SSH secrets engine",
-    "Bulk import from hosts files and known_hosts",
-    "Dedicated Keys tab for SSH key inspection and push: per-key strength score, randomart fingerprint, activity sparkline, linked-hosts view, multi-host push to your fleet with automatic skip for Vault-managed hosts",
-    "Atomic writes with automatic backups",
-    "Split-pane detail panel with connection info, activity sparkline, provider metadata, tunnels and snippets",
-    "Shell completions for Bash, zsh, fish",
-    "Configurable ssh command for interactive logins: kitty's kitten ssh or any wrapper that takes ssh arguments, via the ssh_command preference or PURPLE_SSH_COMMAND",
-    "Its own SSH config file: set the ssh_config preference or PURPLE_SSH_CONFIG once and every run, the MCP server included, reads that file",
-    "XDG Base Directory support: config, data, state and cache split across XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME (or PURPLE_*_DIR overrides), ~/.purple by default",
-    "MCP server for AI agent integration (Claude Code, Codex CLI, VS Code, Claude Desktop, Cursor): list hosts, inspect them, run commands and manage containers via JSON-RPC 2.0 over stdio",
-    "AI tab: connect AI clients with one command, set a limit per tag from Read only to Never ask, approve a change before it runs and follow every call in an activity feed"
-  ]
-}
-</script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "HowTo",
-  "name": "Give AI agents access to your SSH hosts via Claude Desktop",
-  "description": "Install the purple .mcpb bundle in Claude Desktop: one double-click gives AI assistants access to your SSH hosts and containers. purple asks you before a change.",
-  "totalTime": "PT2M",
-  "tool": [{ "@type": "HowToTool", "name": "purple .mcpb bundle" }, { "@type": "HowToTool", "name": "Claude Desktop" }],
-  "step": [
+  "@graph": [
     {
-      "@type": "HowToStep",
-      "position": 1,
-      "name": "Download the .mcpb bundle",
-      "text": "Visit https://github.com/erickochen/purple/releases/latest and download the .mcpb file matching your architecture (purple-X.Y.Z-aarch64-apple-darwin.mcpb for Apple Silicon, x86_64-apple-darwin for Intel Macs, x86_64-unknown-linux-gnu for Linux x64)."
+      "@type": "SoftwareApplication",
+      "@id": "https://getpurple.sh/#app",
+      "name": "purple",
+      "alternateName": "purple-ssh",
+      "description": "Open-source terminal SSH manager and SSH config editor in Rust for macOS and Linux. Syncs ~/.ssh/config with 18 cloud providers, monitors live SSH tunnels with per-app attribution, manages Docker and Podman containers fleet-wide, transfers files via scp, signs short-lived HashiCorp Vault SSH certificates and exposes an MCP server for AI agents. Edits ~/.ssh/config with round-trip fidelity. Single binary, no account, MIT licensed.",
+      "applicationCategory": "DeveloperApplication",
+      "applicationSubCategory": "Terminal User Interface",
+      "operatingSystem": "macOS, Linux",
+      "url": "https://getpurple.sh",
+      "downloadUrl": "https://getpurple.sh",
+      "installUrl": "https://github.com/erickochen/purple/releases",
+      "softwareVersion": "__VERSION__",
+      "datePublished": "2024-10-01",
+      "dateModified": "__DATE__",
+      "softwareRequirements": "macOS or Linux",
+      "license": "https://opensource.org/licenses/MIT",
+      "sameAs": [
+        "https://github.com/erickochen/purple",
+        "https://crates.io/crates/purple-ssh"
+      ],
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "author": { "@id": "https://getpurple.sh/#author" },
+      "keywords": "SSH, SSH client, SSH server manager, SSH command palette, SSH fuzzy search, SSH command bar, terminal SSH search, SSH tunnel monitor, live SSH tunnel monitoring, real-time SSH tunnel, SSH tunnel dashboard, SSH tunnel throughput, SSH swimlane, Docker, Podman, container management, Docker TUI, multi-host docker management, docker fleet management, manage docker across servers, compose stack restart, docker logs over ssh, docker exec over ssh, lazydocker alternative, Portainer alternative, SSH bookmarks, SSH launcher, TUI, terminal user interface, cloud sync, file transfer, DevOps, sysadmin, multi-cloud, open source, SSH key manager, SSH key push, multi-host SSH key push, ssh-copy-id alternative, SSH key dashboard, SSH key randomart, authorized_keys management",
+      "screenshot": "https://raw.githubusercontent.com/erickochen/purple/master/assets/png/og-card.png",
+      "featureList": [
+        "Jump: universal fuzzy search bar across hosts, tunnels, containers, snippets and actions, with field-prefix syntax (user:, host:, proxy:, vault:, tag:)",
+        "SSH config round-trip fidelity",
+        "Fuzzy search across hosts",
+        "Host tagging and filtering",
+        "Live SSH tunnel monitoring with throughput, channel events and per-client process roster",
+        "Dedicated Containers tab for fleet-wide Docker and Podman management over SSH: shell in, stream logs, restart, stop, exec, compose stack restart, parallel refresh-all, with a detail panel surfacing image digest, restart policy, mounts, network and healthcheck",
+        "Command snippets with multi-host and parallel execution",
+        "Remote file explorer with dual-pane local/remote browsing and scp transfer",
+        "Cloud provider sync: AWS EC2, Azure, DigitalOcean, GCP (Compute Engine), Hetzner, i3D.net, Leaseweb, Linode (Akamai), NetBox, Oracle Cloud Infrastructure (OCI), OVHcloud, Proxmox VE, Scaleway, Tailscale, Teleport, TransIP, UpCloud, Vultr",
+        "Password management: OS Keychain, 1Password, Bitwarden, pass, HashiCorp Vault KV secrets engine, Proton Pass, custom commands",
+        "Short-lived SSH certificates signed via the HashiCorp Vault SSH secrets engine",
+        "Bulk import from hosts files and known_hosts",
+        "Dedicated Keys tab for SSH key inspection and push: per-key strength score, randomart fingerprint, activity sparkline, linked-hosts view, multi-host push to your fleet with automatic skip for Vault-managed hosts",
+        "Atomic writes with automatic backups",
+        "Split-pane detail panel with connection info, activity sparkline, provider metadata, tunnels and snippets",
+        "Shell completions for Bash, zsh, fish",
+        "Configurable ssh command for interactive logins: kitty's kitten ssh or any wrapper that takes ssh arguments, via the ssh_command preference or PURPLE_SSH_COMMAND",
+        "Its own SSH config file: set the ssh_config preference or PURPLE_SSH_CONFIG once and every run, the MCP server included, reads that file",
+        "XDG Base Directory support: config, data, state and cache split across XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME (or PURPLE_*_DIR overrides), ~/.purple by default",
+        "MCP server for AI agent integration (Claude Code, Codex CLI, VS Code, Claude Desktop, Cursor): list hosts, inspect them, run commands and manage containers via JSON-RPC 2.0 over stdio",
+        "AI tab: connect AI clients with one command, set a limit per tag from Read only to Never ask, approve a change before it runs and follow every call in an activity feed"
+      ]
     },
     {
-      "@type": "HowToStep",
-      "position": 2,
-      "name": "Double-click to install",
-      "text": "Double-click the downloaded .mcpb file. Claude Desktop opens an installer dialog showing the bundle metadata and asking for two paths: your SSH config file (default ~/.ssh/config) and the audit log path (default ~/.purple/mcp-audit.log). Click Install."
+      "@type": "SoftwareSourceCode",
+      "@id": "https://getpurple.sh/#source",
+      "name": "purple",
+      "codeRepository": "https://github.com/erickochen/purple",
+      "programmingLanguage": "Rust",
+      "license": "https://opensource.org/licenses/MIT",
+      "author": { "@id": "https://getpurple.sh/#author" },
+      "targetProduct": { "@id": "https://getpurple.sh/#app" }
     },
     {
-      "@type": "HowToStep",
-      "position": 3,
-      "name": "Use the tools in Claude Desktop",
-      "text": "Restart Claude Desktop if needed. In a new conversation, ask things like 'list my SSH hosts' or 'show me details of host web-prod-1'. The bundle offers six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. Commands that only read run right away. Before a change purple asks you. Claude Desktop cannot show that question, so you answer it in purple: press W in the TUI or run purple mcp approve in a shell. Set a limit per tag in the AI tab of purple."
-    }
-  ]
-}
-</script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "HowTo",
-  "name": "Monitor every SSH tunnel with live throughput and channel activity",
-  "description": "See every active SSH forward with real-time throughput, channel events and per-app activity on a dedicated Tunnels page in the purple TUI.",
-  "totalTime": "PT1M",
-  "tool": [{ "@type": "HowToTool", "name": "purple" }],
-  "step": [
-    {
-      "@type": "HowToStep",
-      "position": 1,
-      "name": "Open the Tunnels page",
-      "text": "Launch purple. From the host list press Tab to switch to the Tunnels page. Every LocalForward, RemoteForward and DynamicForward directive across all hosts in your ~/.ssh/config appears in one sortable, searchable list. Press Shift+Tab to return to the host list."
-    },
-    {
-      "@type": "HowToStep",
-      "position": 2,
-      "name": "Select an active tunnel",
-      "text": "Use j and k to move the cursor. Active tunnels show a green dot, current throughput in bytes per second, uptime and last connect time. The detail panel opens automatically on the right whenever the cursor lands on an active tunnel."
-    },
-    {
-      "@type": "HowToStep",
-      "position": 3,
-      "name": "Read the live detail panel",
-      "text": "The detail panel shows three things in real time. Top: a per-client roster with PID, source port, age, current bps and a sparkline of recent throughput per client process, plus the responsible app the OS reports (Ghostty, Safari, Chrome, DataGrip). Middle: a 20-second swimlane of every channel opened and closed in the window (Direct channels for Local/Remote forwards, Dynamic channels for SOCKS). Bottom: uptime, peak concurrent channels, total opens, current and peak rx/tx counters."
-    },
-    {
-      "@type": "HowToStep",
-      "position": 4,
-      "name": "Sort, search or manage",
-      "text": "Press s to cycle sort (most recent uptime / alphabetical by host). Press / to search by alias or forward (bind to remote, bind to any for SOCKS). Press a to add a new tunnel from this page (a fuzzy host picker filters editable hosts as you type, then opens the tunnel form). Press e to edit, d to delete, Enter to start or stop the selected tunnel."
-    }
-  ]
-}
-</script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "mainEntity": [
-    {
-      "@type": "Question",
-      "name": "What is purple SSH?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "purple is a free, open-source terminal SSH manager and SSH config editor in Rust for macOS and Linux that keeps ~/.ssh/config in sync with 18 cloud providers, monitors live SSH tunnels and manages Docker and Podman containers fleet-wide. New VMs appear in your host list automatically and decommissioned hosts dim. Plus instant fuzzy search, visual file transfer, command snippets, multi-host SSH key push, short-lived HashiCorp Vault SSH certificates and automatic password management. Single binary, no account, no telemetry."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Is purple a free, open source Termius alternative?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. purple is free, MIT licensed, needs no account and runs natively in your terminal. It edits your real ~/.ssh/config with round-trip fidelity instead of locking hosts in a proprietary database, and it syncs with 18 cloud providers. You also get live SSH tunnel monitoring, fleet-wide Docker and Podman management and an MCP server for AI agents, which Termius does not offer. Termius remains the better fit if you want mobile apps or a desktop GUI; for terminal workflows purple covers everything."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Is purple an SSH bookmark manager?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. purple stores every SSH host in ~/.ssh/config as a named bookmark, fuzzy-searches them by alias, hostname or tag and connects on Enter. Frecency sorting keeps your most-used bookmarks on top. purple also keeps your bookmarks in sync with 18 cloud providers and signs short-lived Vault SSH certificates."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "What cloud providers does purple support?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "purple keeps ~/.ssh/config in sync with 18 cloud providers: AWS EC2, Azure, DigitalOcean, GCP (Compute Engine), Hetzner, i3D.net, Leaseweb, Linode (Akamai), NetBox, Oracle Cloud Infrastructure (OCI), OVHcloud, Proxmox VE, Scaleway, Tailscale, Teleport, TransIP, UpCloud and Vultr. Drop in one API token per provider. New VMs appear in your host list automatically. Decommissioned hosts dim. No manual ssh config edits."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I sync AWS EC2 instances with purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "In the TUI, press S to open the provider list, then add AWS. Select your regions from the region picker and press Space on the Profile field to pick a profile purple found in ~/.aws. Leave the Profile and Token fields empty and purple uses the AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY exported in the shell it was started from. The CLI alternative is purple provider add aws --profile default --regions us-east-1,eu-west-1. For several accounts under an Organization, give each one a label and a profile with role_arn plus source_profile: purple assumes the role per account. Set Session Manager to auto and instances reachable through AWS Systems Manager get a ProxyCommand, so even an instance with no public address answers. EC2 tags are synced (excluding internal aws:* tags). AMI names are resolved for OS metadata."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I sync Google Cloud (GCP) instances with purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "In the TUI, press S to open the provider list, then add GCP. Fill in your service account JSON key file path, project ID and optionally specific zones. Purple reads the key, creates a JWT and exchanges it for an access token automatically. The CLI alternative is purple provider add gcp --token /path/to/sa-key.json --project my-project."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I sync Azure VMs with purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "In the TUI, press S to open the provider list, then add Azure. Fill in your service principal JSON file path and subscription IDs. Supports both az CLI and portal credential formats. The CLI alternative is purple provider add azure --token /path/to/sp.json --regions SUBSCRIPTION_ID."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I sync Oracle Cloud Infrastructure (OCI) instances with purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "In the TUI, press S to open the provider list, then add Oracle. Fill in your OCI config file path, compartment OCID and regions. The CLI alternative is purple provider add oracle --token ~/.oci/config --compartment OCID --regions eu-amsterdam-1. Add --profile NAME to use a profile other than DEFAULT. Requires IAM policies: read instance-family and read virtual-network-family."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I monitor SSH tunnels in the terminal?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Press Tab from the host list to switch to the dedicated Tunnels page. Every SSH forward across all your hosts shows up in one sortable, searchable list with current throughput, uptime and a green dot when active. The detail panel on the right opens automatically for active tunnels and shows: a per-client process roster (PID, source port, age, current bytes per second, sparkline of recent throughput, responsible app reported by the OS), a 20-second swimlane of channel opens and closes (Direct channels for LocalForward and RemoteForward, Dynamic channels for SOCKS), and uptime, peak concurrent and total opens counters. Sort with s, search with /, add a tunnel with a or use T from the host list for the per-host tunnel overlay."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I manage Docker containers across multiple servers from one terminal?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Press Tab from the Hosts page until you reach purple's dedicated Containers page. Every Docker and Podman container across your fleet appears in one list, grouped per host. The detail panel summarizes engine version, runtime, sync age and running counts when the cursor sits on a divider. Enter shells in. l tails the last 200 log lines. K restarts. S stops. e runs a one-off command. Ctrl-K cycles a compose stack member by member. R refreshes every host in parallel (max four at a time). Auto-detects Docker or Podman. It needs no agent on the remote, no web UI and no extra ports."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Can I manage Docker or Podman containers with purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. The Containers page lists every container across every cached host in one view, grouped per host. Enter shells in. l tails logs. K restarts. S stops. e runs a one-off command. Ctrl-K cycles a whole compose stack member by member. K or S on a host divider sweeps every running container on that host at once. The detail panel reads docker inspect once and remembers, so image digest, restart policy, mounts, network and healthcheck render instantly. Per-host C overlay still works on the Hosts page. Auto-detects Docker or Podman. No agent, no web UI, no extra ports."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How does purple compare to Lazydocker?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Lazydocker is built for one local host. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. R refreshes the whole fleet in parallel. K or S on a host divider sweeps every running container on that host at once. The detail panel reads docker inspect once and remembers, so image digest, restart policy, mounts, network and healthcheck render instantly. Use Lazydocker for single-host local management. Use purple for fleet-wide remote management."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Is purple a Portainer alternative?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "For container visibility and lifecycle control (shell, logs, restart, stop, exec, stack restart) over SSH, yes. The Containers tab lists every container across every host, grouped per host. No agent to install, no web UI to host, no ports to open. Works with Docker and Podman. Purple does not provide container creation, registry management or role-based access control."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Can AI assistants use purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. Run curl -fsSL getpurple.sh | sh, then purple mcp install to connect Claude Code, Codex CLI, VS Code, Claude Desktop or Cursor. The client gets six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. purple asks you before a command changes a host. The AI tab sets a limit per tag, from Read only to Never ask. It also shows every call. Every call is logged to ~/.purple/mcp-audit.log (JSON Lines, mode 0o600, known secret shapes masked). Claude Desktop users can install the .mcpb bundle from GitHub releases for a one-click setup. Full setup guide on the wiki."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Can I transfer files between local and remote servers with purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. Press F on any host to open the remote file explorer. It shows local files on the left and the remote server on the right. Navigate directories, select files and copy them between machines via scp. Works through ProxyJump chains, password sources and active tunnels."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do command snippets work in purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Save commands and run them on remote hosts via SSH. In the TUI, press r to run on the selected host, Space to multi-select hosts then r, or R to run on all visible hosts. purple shows a command's blast radius before you fan it out and tracks every run per snippet. The CLI alternative supports tag-based targeting (--tag prod) and parallel execution (--parallel). Snippets are stored locally in ~/.purple/snippets."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How does SSH password management work in purple?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Set a password source per host via the TUI or a global default. When you connect, purple acts as SSH_ASKPASS and retrieves the password automatically. Supported sources: OS Keychain, 1Password, Bitwarden, pass, HashiCorp Vault KV secrets engine, Proton Pass and custom commands. For short-lived SSH certificates purple also integrates with the HashiCorp Vault SSH secrets engine (a separate engine)."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Does purple modify my existing SSH config?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Only when you add, edit, delete or sync. All writes are atomic with automatic backups. Auto-sync runs on startup for providers that have it enabled (configurable per provider)."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Will purple break my SSH config comments or formatting?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "No. purple preserves comments, indentation and unknown directives through every read-write cycle. Consecutive blank lines are collapsed to one."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Does purple need a daemon or background process?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "No. purple is a single Rust binary. Run it, use it, close it. No runtime, no daemon, no async framework."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Does purple send my SSH config anywhere?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "No. Your config never leaves your machine. Provider sync calls cloud APIs to fetch server lists. The TUI checks GitHub for new releases on startup (cached for 1 hour). No config data is transmitted."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Can I use purple with SSH Include files?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. Hosts from Include files are displayed in the TUI but never modified. purple resolves Include directives recursively (up to depth 16) with tilde and glob expansion."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I troubleshoot connection problems?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Run with --verbose to enable debug logging, then purple logs --tail in another terminal. Logs are written to ~/.purple/purple.log with fault domain prefixes: [external] for remote/tool errors, [config] for local config issues. Set PURPLE_LOG=trace for maximum detail."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Does purple follow the XDG Base Directory specification?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes, once you set the variables. With XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME or XDG_CACHE_HOME set (or a PURPLE_CONFIG_DIR, PURPLE_DATA_DIR, PURPLE_STATE_DIR or PURPLE_CACHE_DIR override) purple keeps that category under $XDG_..._HOME/purple: preferences, snippets, providers and themes are config, certificates and the original SSH config backup are data, history, recents and logs are state, the container cache and version check are cache. Existing files are copied over on the first run and ~/.purple is left untouched. Without those variables everything stays in ~/.purple."
-      }
+      "@type": "Person",
+      "@id": "https://getpurple.sh/#author",
+      "name": "Eric Kochen",
+      "url": "https://github.com/erickochen"
     }
   ]
 }
@@ -368,13 +116,49 @@
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "VideoObject",
-  "name": "purple: Search, Connect and Manage Your SSH Fleet in the Terminal",
-  "description": "One terminal for your fleet: search hosts instantly, manage Docker and Podman containers across servers, sync cloud instances automatically, transfer files and monitor live tunnels",
-  "thumbnailUrl": "https://raw.githubusercontent.com/erickochen/purple/master/demo.gif",
-  "contentUrl": "https://raw.githubusercontent.com/erickochen/purple/master/demo.webm",
-  "uploadDate": "2024-10-01",
-  "encodingFormat": "video/webm"
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does purple change my ssh config?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. purple edits ~/.ssh/config in place and keeps your comments and formatting. It connects with the ssh binary already on your system." }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need an account?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. purple runs on your machine without an account, a daemon or telemetry." }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I install purple?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Run the curl command at the top of this page. You can also install purple with Homebrew, cargo, Nix or from the AUR." }
+    },
+    {
+      "@type": "Question",
+      "name": "How does an AI client connect to purple?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Through an MCP server. You set a limit per tag, purple asks you before a change and you can see every command the client ran." }
+    },
+    {
+      "@type": "Question",
+      "name": "Is purple a free, open source Termius alternative?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. purple is free, MIT licensed, needs no account and runs natively in your terminal. It edits your real ~/.ssh/config with round-trip fidelity instead of locking hosts in a proprietary database, and it syncs with 18 cloud providers. Termius remains the better fit if you want mobile apps or a desktop GUI." }
+    },
+    {
+      "@type": "Question",
+      "name": "Is purple an SSH bookmark manager?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. purple stores every SSH host in ~/.ssh/config as a named bookmark, fuzzy-searches them by alias, hostname or tag and connects on Enter. Frecency sorting keeps your most-used bookmarks on top." }
+    },
+    {
+      "@type": "Question",
+      "name": "How does purple compare to Lazydocker?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Lazydocker is built for one local host. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. Use Lazydocker for single-host local management. Use purple for fleet-wide remote management." }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I use purple on Windows?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Not natively. purple runs on macOS and Linux. On Windows, use WSL (Windows Subsystem for Linux) and install purple inside your WSL distribution with curl -fsSL getpurple.sh | sh. It works the same as on native Linux." }
+    }
+  ]
 }
 </script>
 <style>
@@ -402,1049 +186,192 @@
   font-display: swap;
   src: url("https://assets.getpurple.sh/fonts/BerkeleyMono-Bold.woff2") format("woff2");
 }
-:root {
-  --bg: #0a0a14;
-  --bg-s: #0f0f1e;
-  --bg-t: #161628;
-  --fg: #e0d6f0;
-  --fg-2: #bcb1d8;
-  --fg-3: #3d3558;
-  --border: #2a2045;
-  --accent: #b44aff;
-  --accent-soft: rgba(180, 74, 255, 0.1);
-  --cyan: #00f0ff;
-  --cyan-soft: rgba(0, 240, 255, 0.08);
-  --magenta: #ff2a6d;
-  --green: #05ffa1;
-  --red: #ff2a6d;
-  --yellow: #f0e030;
-  --mono: "Berkeley Mono", "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Monaco, "Courier New", monospace;
-  /* Neutral elevation. The page sits on near-black, so a shadow reads as
-     height only when it is dark rather than tinted. */
-  --lift: 0 2px 6px rgba(0, 0, 0, 0.5), 0 10px 28px rgba(0, 0, 0, 0.3);
-}
-*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
-html { scroll-behavior: smooth; }
-body {
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--mono);
-  font-size: 15px;
-  line-height: 1.65;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
-}
+/* JetBrains Mono subset for the status glyphs Berkeley Mono lacks. */
+__UI_MONO_FONT_CSS__
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--cell:9px;--line:24px;--edge:18px;--void:#08080c;--panel:#1b1c26;--fg:#8f8ca3;--hi:#f4f3f8;--rule:rgba(255,255,255,.08);--purple:#9333ea;--purple-hi:#a855f7}
+html{background:var(--void)}
+body{background:var(--void);color:var(--fg);font:15px/24px "Berkeley Mono",Menlo,monospace;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:var(--hi);text-decoration:none}
+.wrap{position:relative;max-width:1108px;margin:0 auto;padding:var(--line) 0 0}
+.in{margin:0 var(--edge)}
 
-/* ── Scanlines: only over the hero TUI screen (CRT look), never over text ── */
-.scanlines {
-  position: absolute;
-  inset: 0;
-  border-radius: 12px;
-  background: repeating-linear-gradient(
-    0deg,
-    transparent,
-    transparent 2px,
-    rgba(0, 0, 0, 0.04) 2px,
-    rgba(0, 0, 0, 0.04) 4px
-  );
-  pointer-events: none;
-  z-index: 2;
-  border-radius: 6px;
-}
+.bar{position:relative;display:flex;justify-content:space-between;height:calc(var(--line)*2.5);align-items:center}
+.name{color:#fff;background:var(--purple);font-size:20px;font-weight:700;padding:3px calc(var(--cell)*1.5)}
+.name:hover{text-decoration:none}
+.gh{display:flex;align-items:center;gap:var(--cell);color:#fff}
+.bar nav{display:flex;align-items:center;gap:calc(var(--cell)*4);font-size:17px}
+.bar nav a{color:var(--fg)}
+.bar nav a:hover{color:var(--hi)}
+.bar nav a.gh{color:#fff}
+.stars:empty{display:none}
+.hero{position:relative;display:flex;flex-direction:column;align-items:center;padding:calc(var(--line)*2) 0 calc(var(--line)*3.5)}
+h1{font-size:52px;line-height:60px;font-weight:600;color:var(--hi);letter-spacing:-0.025em;text-align:center}
+.oss{margin-top:var(--line);max-width:calc(var(--cell)*60);text-align:center;text-wrap:balance;font-size:17px;line-height:26px}
+.copy{margin-top:calc(var(--line)*1.5);font:inherit;font-size:17px;color:var(--hi);background:var(--panel);border:0;border-radius:8px;cursor:pointer;height:56px;padding:0 calc(var(--cell)*3);display:flex;align-items:center;gap:calc(var(--cell)*4)}
+.copy i{font-style:normal;color:var(--purple-hi);margin-right:calc(var(--cell)*1.5)}
+.copy .k{color:var(--fg);min-width:calc(var(--cell)*7);text-align:right}
+.copy:hover{background:#262735}
+.copy:hover .k{color:var(--hi)}
+.copy.done .k{color:var(--purple-hi)}
 
-/* ── Animations ── */
-@keyframes up {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
-}
-/* ── Cursor ── */
-.cursor {
-  display: inline-block;
-  width: 8px;
-  height: 1.1em;
-  background: var(--cyan);
-  vertical-align: text-bottom;
-  animation: blink 1s step-end infinite;
-}
-.h1-cursor {
-  width: 0.06em;
-  height: 0.75em;
-  background: var(--accent);
-  margin-left: 0.04em;
-  vertical-align: baseline;
-}
+.demo{position:relative}
+.try{display:flex;justify-content:space-between;align-items:center;height:calc(var(--line)*2)}
+.try.wait{visibility:hidden}
+.try .keys{display:flex;align-items:center}
+.try kbd{font:inherit;background:#3a3b49;color:var(--hi);padding:0 var(--cell);margin:0 var(--cell) 0 calc(var(--cell)*3);transition:background .28s ease,color .28s ease}
+.try kbd+kbd{margin-left:calc(var(--cell)*-0.5)}
+.try kbd.hit{background:var(--purple);color:#fff;transition-duration:.06s}
+.try.off .keys{opacity:.35}
+.shot{position:relative;width:100%;aspect-ratio:1108/712;overflow:hidden;border-radius:12px;background:var(--panel)}
+#frame{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+#frame text{font-family:"Berkeley Mono","JetBrains Mono",monospace;font-size:15px;white-space:pre}
+.prompt{position:absolute;left:var(--edge);top:24px;color:var(--hi);display:none}
+.prompt i{font-style:normal;color:var(--fg)}
+.prompt u{text-decoration:none;display:inline-block;width:var(--cell);height:18px;background:var(--hi);vertical-align:-3px}
+.dim{position:absolute;background:rgba(27,28,38,.84);opacity:0;transition:opacity .12s;pointer-events:none}
+.shot.lit .dim{opacity:1}
+.hot{position:absolute}
+.hot.tab{cursor:pointer}
+.tabs{display:none}
+.under{padding:calc(var(--line)*1.5) 0 calc(var(--line)*6)}
+.cap{color:var(--hi)}
+.cap[hidden]{display:none}
 
-/* ── Hero TUI (inline animated SVG generated from the live binary) ── */
-.hero-tui {
-  max-width: 880px;
-  margin: 0 auto;
-}
-.hero-tui svg {
-  display: block;
-  width: 100%;
-  height: auto;
-  /* The SVG is a rounded window with transparent corners: drop-shadow
-     follows the alpha where box-shadow would draw a square halo. */
-  filter: drop-shadow(0 18px 44px rgba(0, 0, 0, 0.55));
-}
-.hero-install { margin-top: 24px; }
-.alt-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: center;
-  align-items: center;
-  margin-top: 14px;
-}
-.alt-label {
-  font-size: 0.75rem;
-  color: var(--fg-2);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-.alt-chips code {
-  border: 1px solid var(--border);
-  background: var(--bg-s);
-  padding: 5px 12px;
-  border-radius: 3px;
-  font-size: 0.74rem;
-  color: var(--fg-2);
-  transition: border-color 0.25s, color 0.25s;
-}
-.alt-chips code:hover { border-color: var(--cyan); color: var(--cyan); }
+.sec{position:relative;border-top:1px solid var(--rule);padding:calc(var(--line)*2) 0 calc(var(--line)*4)}
+.sec h2{font:inherit;color:var(--hi);font-size:20px;line-height:24px;font-weight:600;margin-bottom:var(--line)}
+.r{display:grid;grid-template-columns:calc(var(--cell)*26) repeat(4,1fr);border-top:1px solid var(--rule);min-height:calc(var(--line)*2);padding:12px 0;align-items:center}
+.r:first-of-type{border-top:0}
+.r>:first-child{color:var(--hi)}
+.r .wide{grid-column:2 / -1}
+.r.head>*{color:var(--fg)}
+.r .y{color:var(--hi)}
+.checked{margin-top:var(--line)}
+.say{max-width:calc(var(--cell)*80);margin-bottom:calc(var(--line)*2)}
+.logos{list-style:none;display:grid;grid-template-columns:repeat(6,1fr);row-gap:var(--line)}
+.logos li{color:var(--hi)}
+.qa{border-top:1px solid var(--rule);padding:var(--line) 0}
+.qa:first-of-type{border-top:0;padding-top:0}
+.qa h3{font:inherit;color:var(--hi)}
+.qa p{max-width:calc(var(--cell)*86)}
+.foot{border-top:1px solid var(--rule);display:flex;justify-content:space-between;height:calc(var(--line)*3);align-items:center;font-size:13px}
+.foot a{color:var(--fg);margin-left:calc(var(--cell)*3)}
+.foot a:hover{color:var(--hi)}
+.foot a.cred{margin-left:0;color:var(--hi)}
 
-/* ── Hero ── */
-.hero {
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  /* Top padding gives the "purple." heading breathing room: the hero content
-     is taller than the viewport, so centering alone pins the h1 to the edge. */
-  padding: clamp(40px, 7vh, 80px) 24px 40px;
-  position: relative;
-  overflow: hidden;
+@media (max-width:1143px){
+  .in{margin:0 var(--line)}
+  .shot{border-radius:0}
+  .try .keys{display:none}
+  .tabs:not([hidden]){display:flex;flex-wrap:wrap;gap:var(--cell);margin-top:var(--line)}
+  .tabs button{font:inherit;color:var(--fg);background:var(--panel);border:0;height:calc(var(--line)*2);padding:0 calc(var(--cell)*2)}
+  .tabs button[aria-current="true"]{color:var(--hi)}
+  .logos{grid-template-columns:repeat(3,1fr)}
+  .scroll{overflow-x:auto}
+  .scroll .r{min-width:calc(var(--cell)*80)}
 }
-.hero::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(180deg, transparent 0%, var(--bg) 100%),
-    repeating-linear-gradient(
-      90deg,
-      transparent,
-      transparent 79px,
-      rgba(180, 74, 255, 0.07) 79px,
-      rgba(180, 74, 255, 0.07) 80px
-    ),
-    repeating-linear-gradient(
-      0deg,
-      transparent,
-      transparent 79px,
-      rgba(180, 74, 255, 0.07) 79px,
-      rgba(180, 74, 255, 0.07) 80px
-    );
-  pointer-events: none;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, black 0%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, black 0%, transparent 100%);
+@media (max-width:640px){
+  h1{font-size:32px;line-height:40px}
+  .bar nav{gap:calc(var(--cell)*2);font-size:15px}
+  .logos{grid-template-columns:repeat(2,1fr)}
+  .copy{font-size:13px;padding:0 calc(var(--cell)*2);gap:calc(var(--cell)*2)}
+  .r{grid-template-columns:calc(var(--cell)*14) repeat(4,1fr)}
+  .foot{flex-direction:column;height:auto;align-items:flex-start;gap:var(--line);padding:var(--line) 0}
+  .foot a{margin-left:0;margin-right:calc(var(--cell)*3)}
+  .foot span:first-child a:first-of-type::before{content:"\A";white-space:pre}
 }
-.hero::after {
-  content: "";
-  position: absolute;
-  width: 800px;
-  height: 800px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(180, 74, 255, 0.12) 0%, rgba(0, 240, 255, 0.04) 40%, transparent 70%);
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -55%);
-  pointer-events: none;
-}
-.hero-inner {
-  text-align: center;
-  max-width: 1000px;
-  width: 100%;
-  position: relative;
-  z-index: 1;
-}
-.hero-inner > * {
-  opacity: 0;
-  animation: up 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.hero-inner > :nth-child(1) { animation-delay: 0s; }
-.hero-inner > :nth-child(2) { animation-delay: 0.08s; }
-.hero-inner > :nth-child(3) { animation-delay: 0.16s; }
-.hero-inner > :nth-child(4) { animation-delay: 0.24s; }
-h1 {
-  font-size: clamp(3.5rem, 10vw, 6rem);
-  font-weight: 700;
-  letter-spacing: -0.05em;
-  line-height: 1;
-  margin-bottom: 16px;
-}
-h1 .dot { color: var(--cyan); }
-.h1-cursor {
-  width: 0.06em;
-  height: 0.72em;
-  background: var(--accent);
-  margin-left: 0.05em;
-  vertical-align: baseline;
-}
-.h1-sub {
-  display: block;
-  font-size: clamp(1rem, 2.4vw, 1.25rem);
-  color: var(--fg);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-transform: none;
-  margin-top: 20px;
-  text-shadow: none;
-  animation: none;
-}
-.h1-sub b { color: var(--accent); font-weight: 600; }
-.tagline {
-  font-size: clamp(0.85rem, 1.8vw, 1rem);
-  color: var(--fg-2);
-  margin-bottom: 36px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  max-width: 64ch;
-  margin-inline: auto;
-  text-wrap: balance;
-}
-
-/* ── Install block ── */
-.copy-btn {
-  background: none;
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  color: var(--fg-2);
-  padding: 4px 12px;
-  font-family: inherit;
-  font-size: 0.65rem;
-  cursor: pointer;
-  transition: all 0.25s;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.copy-btn:hover { border-color: var(--cyan); color: var(--cyan); }
-/* ── Content ── */
-.content {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 0 24px 80px;
-}
-
-/* ── Demo ── */
-.demo {
-  width: 100%;
-  margin: 0 auto 100px;
-}
-.demo img, .demo video {
-  width: 100%;
-  height: auto;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  display: block;
-  box-shadow: var(--lift);
-}
-
-/* ── Story ── */
-.story {
-  max-width: 620px;
-  margin: 0 auto 100px;
-  color: var(--fg-2);
-  font-size: 0.95rem;
-  line-height: 1.8;
-}
-.story p { margin-bottom: 16px; }
-.story p:last-child { margin-bottom: 0; }
-.story code {
-  font-size: 0.85em;
-  background: var(--bg-s);
-  padding: 2px 6px;
-  border-radius: 2px;
-  border: 1px solid var(--border);
-  color: var(--cyan);
-}
-.story strong { color: var(--fg); font-weight: 600; }
-
-/* ── Features ── */
-.features {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0;
-  max-width: 620px;
-  margin: 0 auto 100px;
-}
-.feat {
-  display: grid;
-  grid-template-columns: 2.2em 1fr;
-  align-items: baseline;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.85rem;
-  line-height: 1.6;
-  transition: background 0.25s;
-}
-.feat:first-child { border-top: 1px solid var(--border); }
-.feat:hover { background: var(--accent-soft); }
-.feat-icon { font-size: 1rem; line-height: 1.6; }
-.feat-text { color: var(--fg-2); }
-.feat-text strong { color: var(--fg); font-weight: 600; }
-
-/* ── Providers ── */
-.providers-section {
-  text-align: center;
-  margin-bottom: 100px;
-}
-.providers-label {
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  color: var(--fg-3);
-  margin-bottom: 16px;
-}
-.providers {
-  max-width: 820px;
-  margin: 0 auto;
-}
-.provider-track {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 14px 32px;
-  align-items: center;
-  padding: 6px 0;
-}
-.provider-item {
-  display: inline-flex;
-  gap: 10px;
-  align-items: center;
-  color: var(--fg-2);
-  font-size: 0.82rem;
-  white-space: nowrap;
-  letter-spacing: 0.02em;
-}
-.provider-item svg { width: 17px; height: 17px; flex-shrink: 0; opacity: 0.9; }
-
-/* ── Statement type ── */
-.statement {
-  text-align: center;
-  font-size: clamp(1.7rem, 4.6vw, 3rem);
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.2;
-  max-width: 880px;
-  margin: 0 auto 100px;
-  text-wrap: balance;
-}
-.statement .grad {
-  background: linear-gradient(90deg, var(--accent), var(--cyan));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-/* ── Tracing border: a neon arc that travels the frame edge ── */
-@property --tb-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
-@keyframes tb-spin { to { --tb-angle: 360deg; } }
-.traced { position: relative; }
-.traced::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: 7px;
-  padding: 1px;
-  background: conic-gradient(from var(--tb-angle), transparent 0%, var(--accent) 10%, var(--cyan) 20%, transparent 32%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  animation: tb-spin 7s linear infinite;
-  pointer-events: none;
-  z-index: 1;
-}
-
-/* ── Spotlight: cards glow where the pointer is ── */
-.spot { position: relative; }
-.spot::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 6px;
-  opacity: 0;
-  transition: opacity 0.35s;
-  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), rgba(180, 74, 255, 0.13), transparent 65%);
-  pointer-events: none;
-}
-.spot:hover::after { opacity: 1; }
-
-/* ── Divider ── */
-.divider {
-  border: none;
-  border-top: 1px solid var(--border);
-  margin: 0 0 100px;
-}
-
-/* ── FAQ (man page) ── */
-.faq { margin-bottom: 80px; }
-.faq-label {
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  color: var(--fg-3);
-  margin-bottom: 16px;
-  text-align: center;
-}
-.man-page {
-  background: var(--bg-s);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 20px 24px;
-  max-width: 700px;
-  margin: 0 auto;
-  box-shadow: inset 0 1px 0 rgba(180, 74, 255, 0.06);
-}
-.man-head, .man-foot {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.7rem;
-  color: var(--cyan);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.man-head { margin-bottom: 16px; }
-.man-foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
-.man-page details {
-  border-bottom: 1px solid var(--border);
-}
-.man-page details:last-of-type { border-bottom: none; }
-.man-page summary {
-  padding: 10px 0;
-  font-weight: 600;
-  font-size: 0.82rem;
-  cursor: pointer;
-  list-style: none;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  color: var(--fg);
-  transition: color 0.25s;
-  letter-spacing: -0.01em;
-}
-.man-page summary::-webkit-details-marker { display: none; }
-.man-page summary:hover { color: var(--accent); }
-.man-page summary::after {
-  content: "+";
-  font-size: 1rem;
-  color: var(--fg-3);
-  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), color 0.3s;
-  flex-shrink: 0;
-  margin-left: 16px;
-}
-.man-page details[open] summary::after {
-  transform: rotate(45deg);
-  color: var(--cyan);
-}
-.man-page .answer {
-  font-size: 0.85rem;
-  color: var(--fg-2);
-  line-height: 1.75;
-  max-width: 600px;
-  padding-bottom: 12px;
-}
-.man-page .answer code {
-  font-size: 0.85em;
-  background: var(--bg);
-  padding: 2px 6px;
-  border-radius: 2px;
-  border: 1px solid var(--border);
-  color: var(--cyan);
-}
-
-/* ── CTA ── */
-.cta {
-  text-align: center;
-  padding: 0 0 20px;
-}
-.cta-line {
-  font-size: 0.95rem;
-  color: var(--fg-2);
-  margin-bottom: 18px;
-}
-.cta-install {
-  background: var(--bg-s);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 14px 20px;
-  display: inline-flex;
-  align-items: center;
-  gap: 16px;
-  font-size: 0.9rem;
-  transition: all 0.25s;
-  margin-bottom: 20px;
-}
-.cta-install:hover { border-color: var(--accent); }
-.cta-install code { color: var(--fg); }
-.dim { color: var(--fg-3); }
-
-/* ── Footer ── */
-footer {
-  text-align: center;
-  padding: 56px 24px 40px;
-  color: var(--fg-2);
-  font-size: 0.8rem;
-  letter-spacing: 0.02em;
-  line-height: 2;
-}
-footer a {
-  color: var(--fg);
-  text-decoration: none;
-  border-bottom: 1px solid var(--border);
-  transition: color 0.25s, border-color 0.25s;
-}
-footer a:hover { color: var(--cyan); border-color: var(--cyan); }
-footer .sep { margin: 0 0.3em; }
-
-/* ── Lead definition ── */
-.lead {
-  max-width: 660px;
-  margin: 0 auto 40px;
-  text-align: center;
-  font-size: 1.05rem;
-  line-height: 1.7;
-  color: var(--fg);
-  text-wrap: balance;
-}
-.lead b { color: var(--accent); }
-.lead code {
-  font-size: 0.85em;
-  background: var(--bg-s);
-  padding: 2px 6px;
-  border-radius: 2px;
-  border: 1px solid var(--border);
-  color: var(--cyan);
-}
-
-/* ── Trust strip ── */
-.trust {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-  max-width: 760px;
-  margin: 0 auto 100px;
-}
-.trust span {
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  padding: 6px 14px;
-  font-size: 0.74rem;
-  color: var(--fg-2);
-  background: var(--bg-s);
-  letter-spacing: 0.02em;
-  transition: border-color 0.25s, color 0.25s;
-}
-.trust span:hover { border-color: var(--cyan); color: var(--cyan); }
-.trust b { color: var(--cyan); font-weight: 600; }
-
-/* ── Showcase (scrollytelling feature reveals) ── */
-.showcase {
-  max-width: 960px;
-  margin: 0 auto 100px;
-  display: flex;
-  flex-direction: column;
-  gap: 92px;
-}
-.show {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 40px;
-  align-items: center;
-}
-.show:nth-child(even) .show-media { order: 2; }
-.show-text h3 {
-  font-size: 1.3rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-  margin-bottom: 14px;
-  color: var(--fg);
-}
-.show-text h3 .k { color: var(--cyan); }
-.show-text p { color: var(--fg-2); font-size: 0.95rem; line-height: 1.8; }
-.show-text code {
-  font-size: 0.85em;
-  background: var(--bg-s);
-  padding: 2px 6px;
-  border-radius: 2px;
-  border: 1px solid var(--border);
-  color: var(--cyan);
-}
-.show-media img {
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  box-shadow: var(--lift);
-  display: block;
-}
-
-/* ── Reveal-on-scroll. Gated behind .js so content stays visible without
-   JavaScript and for crawlers that do not run it. ── */
-.js .reveal {
-  opacity: 0;
-  transform: translateY(26px);
-  transition: opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1), transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.js .reveal.in { opacity: 1; transform: none; }
-
-/* ── Comparison ── */
-.compare { max-width: 760px; margin: 0 auto 100px; }
-.compare-label {
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  color: var(--fg-3);
-  margin-bottom: 16px;
-  text-align: center;
-}
-.compare-scroll { overflow-x: auto; }
-.compare table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.8rem;
-  min-width: 520px;
-}
-.compare th, .compare td {
-  border: 1px solid var(--border);
-  padding: 9px 12px;
-  text-align: left;
-}
-.compare thead th { color: var(--fg); background: var(--bg-s); font-weight: 600; }
-.compare th[scope="row"] { color: var(--fg-2); font-weight: 400; }
-.compare td { color: var(--fg-2); }
-.compare td.y { color: var(--green); }
-.compare td.n { color: var(--fg-3); }
-.compare col.me { background: rgba(180, 74, 255, 0.06); }
-.compare thead th.me { color: var(--accent); }
-
-/* ── Responsive ── */
-@media (max-width: 640px) {
-  body { font-size: 14px; }
-  .hero { min-height: 92svh; padding: clamp(28px, 5vh, 56px) 16px 32px; }
-  .hero-tui { max-width: 100%; }
-  .alt-chips code { font-size: 0.66rem; padding: 4px 9px; }
-  .content { padding: 0 16px 60px; }
-  .demo { margin-bottom: 72px; }
-  .story { margin-bottom: 72px; }
-  .features { margin-bottom: 72px; }
-  .providers-section { margin-bottom: 72px; }
-  .divider { margin-bottom: 72px; }
-  .man-page { padding: 16px; }
-  .cta-install { padding: 12px 16px; gap: 12px; font-size: 0.8rem; }
-  .showcase { gap: 60px; margin-bottom: 72px; }
-  .show { grid-template-columns: 1fr; gap: 18px; }
-  .show:nth-child(even) .show-media { order: 0; }
-  .trust { margin-bottom: 72px; }
-  .compare { margin-bottom: 72px; }
-}
-@media (max-width: 480px) {
-  h1 { margin-bottom: 12px; }
-  .tagline { margin-bottom: 32px; }
-  .cta-install { flex-direction: column; gap: 8px; font-size: 0.75rem; }
-  .man-head span:nth-child(2), .man-foot span:nth-child(2) { display: none; }
-}
-
-/* ── Reduced motion: keep the neon look, drop the movement ── */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-  }
-  .scanlines { display: none; }
-  .hero-inner > * { opacity: 1; transform: none; }
-  .js .reveal { opacity: 1; transform: none; }
-  .cursor { display: none; }
-  .traced::before { animation: none; }
+/* A touch screen has no keyboard, so the line about keys stays away. */
+@media (hover:none){
+  .try{display:none}
 }
 </style>
 </head>
 <body>
+<div class="wrap">
+
+<div class="bar in">
+  <a class="name" href="https://getpurple.sh">purple</a>
+  <nav><a href="https://github.com/erickochen/purple/wiki" rel="noopener">Wiki</a><a href="https://github.com/erickochen/purple/releases" rel="noopener">Changelog</a><a class="gh" href="https://github.com/erickochen/purple" rel="noopener" aria-label="purple on GitHub"><svg viewBox="0 0 16 16" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="stars">__STARS__</span></a></nav>
+</div>
 
 <div class="hero">
-  <div class="hero-inner">
-    <h1>purple<span class="dot">.</span><span class="cursor h1-cursor"></span>
-      <span class="h1-sub">Your <b>ssh config</b>, synced with your cloud.</span>
-    </h1>
-    <h2 class="tagline">Spin up a VM and it's in your host list before the console catches up. Kill one and purple marks it stale, so your list never lies. Everything else you do over SSH lives in the same terminal.</h2>
-    <!-- Generated from the live TUI by `purple gen-assets --hero-out`; the
-         animation is pure CSS inside the SVG, so it runs without JavaScript
-         and freezes on the typed-out hosts frame under reduced motion. -->
-    <div class="hero-tui" aria-label="purple TUI tour: searching hosts, then the tunnels, containers, snippets and keys tabs, each with its detail panel">__HERO_SVG__<div class="scanlines"></div></div>
-    <div class="hero-install">
-      <div class="cta-install">
-        <code><span class="dim">$</span> curl -fsSL getpurple.sh | sh</code>
-        <button class="copy-btn" onclick="copy(this)">copy</button>
-      </div>
-      <div class="alt-chips">
-        <span class="alt-label">or</span>
-        <code>brew install erickochen/purple/purple</code>
-        <code>cargo install purple-ssh</code>
-        <code>nix profile install github:erickochen/purple</code>
-        <code>paru -S purple-bin</code>
-      </div>
-    </div>
+  <h1>Your ssh config,<br>synced with your cloud.</h1>
+  <p class="oss">purple is an open-source terminal SSH manager and SSH config editor for macOS and Linux. MIT licensed.</p>
+  <button class="copy" id="copy" title="Copy the install command"><span class="c"><i>$</i>curl -fsSL getpurple.sh | sh</span><span class="k" id="copyk">Copy</span></button>
+</div>
+
+<div class="demo" id="demo" data-src="/demo.json?v=__DEMO_HASH__">
+  <p class="try in wait" id="try" data-paused="Paused. Click the terminal to use the keys again."><span id="trymsg">Live demo. Use your keyboard.</span><span class="keys"><kbd id="k-Tab">Tab</kbd><span>page</span><kbd id="k-j">j</kbd><kbd id="k-k">k</kbd><span>move</span><kbd id="k-v">v</kbd><span>view</span><kbd id="k-:">:</kbd><span>jump</span><kbd id="k-?">?</kbd><span>help</span></span></p>
+  <div class="shot" id="shot">
+    <svg id="frame" viewBox="0 0 1108 712" role="img" aria-label="purple host list with the detail panel of the selected host">__DEMO_FIRST_FRAME__</svg>
+    <div class="dim" id="d0"></div><div class="dim" id="d1"></div><div class="dim" id="d2"></div><div class="dim" id="d3"></div>
+    <div id="hots"></div>
+    <div class="prompt" id="prompt"><i>~ $ </i><span id="typed"></span><u></u></div>
+  </div>
+  <p class="tabs in" id="tabs" hidden><button data-page="0">hosts</button><button data-page="1">tunnels</button><button data-page="2">containers</button><button data-page="3">snippets</button><button data-page="4">keys</button><button data-page="5">ai</button></p>
+  <div class="under in">
+    <p class="cap" data-cap="0">Every host in your ssh config, with how you reach it.</p>
+    <p class="cap" data-cap="1" hidden>Every SSH tunnel you have open, with the app behind each connection.</p>
+    <p class="cap" data-cap="2" hidden>Docker and Podman containers on all your hosts. No agent on the remote.</p>
+    <p class="cap" data-cap="3" hidden>Save a command once and run it on many hosts.</p>
+    <p class="cap" data-cap="4" hidden>Every key in ~/.ssh, with its strength and the hosts it unlocks.</p>
+    <p class="cap" data-cap="5" hidden>Connect an AI client, set a limit per tag and see every command it ran.</p>
+    <p class="cap" data-cap="jump" hidden>Type to jump to any host, tunnel, container, snippet or action.</p>
+    <p class="cap" data-cap="help" hidden>Every key is listed here. Esc closes it.</p>
+    <p class="cap" data-cap="other" hidden>That key works in purple, not in this demo. Install it to try.</p>
   </div>
 </div>
 
-<main class="content">
+<div class="sec in">
+  <h2>Syncs with 18 providers</h2>
+  <p class="say">Add an API token and purple writes your servers into ~/.ssh/config. New machines and changed addresses follow on every sync.</p>
+  <ul class="logos"><li>AWS</li><li>Azure</li><li>DigitalOcean</li><li>Google Cloud</li><li>Hetzner</li><li>i3D.net</li><li>Leaseweb</li><li>Linode</li><li>NetBox</li><li>Oracle Cloud</li><li>OVHcloud</li><li>Proxmox VE</li><li>Scaleway</li><li>Tailscale</li><li>Teleport</li><li>TransIP</li><li>UpCloud</li><li>Vultr</li></ul>
+</div>
 
-  <p class="lead reveal"><b>purple</b> is a free, open-source terminal SSH manager and SSH config editor in Rust for macOS and Linux that keeps <code>~/.ssh/config</code> in sync with 18 cloud providers, monitors live SSH tunnels and manages Docker and Podman containers fleet-wide.</p>
+<div class="sec in">
+  <h2>Works with your AI client</h2>
+  <p class="say">Your AI client connects through an MCP server and can run commands on your hosts. You set what it may do per tag, and purple asks you before a change.</p>
+  <ul class="logos"><li>Claude Code</li><li>Claude Desktop</li><li>Codex CLI</li><li>Cursor</li><li>VS Code</li></ul>
+</div>
 
-  <div class="trust reveal">
-    <span><b>18</b> cloud providers</span>
-    <span><b>6,700+</b> tests</span>
-    <span>Single Rust binary</span>
-    <span>MIT licensed</span>
-    <span>No account, no telemetry</span>
+<div class="sec in">
+  <h2>Also in purple</h2>
+  <div class="r"><span>Config</span><span class="wide">purple edits ~/.ssh/config in place and keeps your comments and formatting.</span></div>
+  <div class="r"><span>Files</span><span class="wide">Copy files between your machine and a host, side by side.</span></div>
+  <div class="r"><span>Passwords</span><span class="wide">Read from your keychain, 1Password, Bitwarden, pass, Proton Pass or the HashiCorp Vault KV secrets engine.</span></div>
+  <div class="r"><span>Certificates</span><span class="wide">The HashiCorp Vault SSH secrets engine signs short-lived certificates.</span></div>
+</div>
+
+<div class="sec in">
+  <h2>purple vs Termius, sshs and Lazydocker</h2>
+  <div class="scroll">
+  <div class="r head"><span></span><span class="y">purple</span><span>Termius</span><span>sshs</span><span>Lazydocker</span></div>
+  <div class="r"><span>Open source</span><span class="y">MIT</span><span>No</span><span>Yes</span><span>Yes</span></div>
+  <div class="r"><span>Cloud sync</span><span class="y">18 providers</span><span>Limited</span><span>No</span><span>No</span></div>
+  <div class="r"><span>Containers over SSH</span><span class="y">Yes</span><span>No</span><span>No</span><span>Local only</span></div>
+  <div class="r"><span>Live tunnel monitor</span><span class="y">Yes</span><span>No</span><span>No</span><span>No</span></div>
+  <div class="r"><span>Account required</span><span class="y">No</span><span>Optional</span><span>No</span><span>No</span></div>
   </div>
+  <p class="checked">Termius, sshs and Lazydocker checked in December 2026.</p>
+</div>
 
-  <div class="story">
-    <p>I had a perfectly good SSH config. Clean, well-organized, no complaints.</p>
-    <p>What didn't work was the six other things I needed to do every day. Every container check was <code>ssh</code>, <code>docker ps</code>, scroll, repeat. Every file transfer was remembering <code>scp</code> flags. Every new cloud VM meant opening a console, copying an IP, editing my config by hand. And running the same command across a dozen hosts? That was either a bash loop or a whole Ansible setup for a one-liner.</p>
-    <p><strong>So I put all of it in one terminal.</strong></p>
-  </div>
+<div class="sec in">
+  <h2>Questions</h2>
+  <div class="qa"><h3>Does purple change my ssh config?</h3><p>Yes. purple edits ~/.ssh/config in place and keeps your comments and formatting. It connects with the ssh binary already on your system.</p></div>
+  <div class="qa"><h3>Do I need an account?</h3><p>No. purple runs on your machine without an account, a daemon or telemetry.</p></div>
+  <div class="qa"><h3>How do I install purple?</h3><p>Run the curl command at the top of this page. You can also install purple with Homebrew, cargo, Nix or from the AUR.</p></div>
+  <div class="qa"><h3>How does an AI client connect to purple?</h3><p>Through an MCP server. You set a limit per tag, purple asks you before a change and you can see every command the client ran.</p></div>
+  <div class="qa"><h3>Is purple a free, open source Termius alternative?</h3><p>Yes. purple is free, MIT licensed, needs no account and runs natively in your terminal. It edits your real ~/.ssh/config with round-trip fidelity instead of locking hosts in a proprietary database, and it syncs with 18 cloud providers. Termius remains the better fit if you want mobile apps or a desktop GUI.</p></div>
+  <div class="qa"><h3>Is purple an SSH bookmark manager?</h3><p>Yes. purple stores every SSH host in ~/.ssh/config as a named bookmark, fuzzy-searches them by alias, hostname or tag and connects on Enter. Frecency sorting keeps your most-used bookmarks on top.</p></div>
+  <div class="qa"><h3>How does purple compare to Lazydocker?</h3><p>Lazydocker is built for one local host. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. Use Lazydocker for single-host local management. Use purple for fleet-wide remote management.</p></div>
+  <div class="qa"><h3>Can I use purple on Windows?</h3><p>Not natively. purple runs on macOS and Linux. On Windows, use WSL (Windows Subsystem for Linux) and install purple inside your WSL distribution with curl -fsSL getpurple.sh | sh. It works the same as on native Linux.</p></div>
+</div>
 
-  <p class="statement reveal">One terminal. <span class="grad">Five hundred servers.</span> Zero tabs.</p>
-
-  <div class="showcase">
-    <div class="show reveal">
-      <div class="show-media traced spot"><img src="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/zoom-providers.png" alt="purple cloud provider list close-up: per-provider sync status with host counts and stale markers" loading="lazy" decoding="async"></div>
-      <div class="show-text">
-        <h3>Your ssh config <span class="k">tracks your infra</span></h3>
-        <p>Drop in one API token per provider. New machines land in <code>~/.ssh/config</code> the moment they boot, IPs follow instances as they move and decommissioned hosts gray out instead of lingering. It reaches 18 providers, with multiple accounts each running side by side.</p>
-      </div>
-    </div>
-    <div class="show reveal">
-      <div class="show-media traced spot"><img src="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/zoom-host-detail.png" alt="purple host detail close-up: connection info, ping, password source and a one-year activity sparkline" loading="lazy" decoding="async"></div>
-      <div class="show-text">
-        <h3>Everything at a glance, <span class="k">no editor required</span></h3>
-        <p>One panel answers the questions you actually have. Is it up. How do I reach it. When was I last on it. What runs there. Connection info, jump route, a year of SSH activity, tags, tunnels and containers per host. Underneath sits a real <code>~/.ssh/config</code> editor with round-trip fidelity: your hand-written config stays yours.</p>
-      </div>
-    </div>
-    <div class="show reveal">
-      <div class="show-media traced spot"><img src="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/zoom-jump.png" alt="purple Jump bar close-up: universal fuzzy search across hosts, tunnels, containers, snippets and actions" loading="lazy" decoding="async"></div>
-      <div class="show-text">
-        <h3>Jump to anything with <span class="k">one keystroke</span></h3>
-        <p>Press <code>:</code> and type four letters. Any host, tunnel, container, snippet or action, ranked by how often you use it. It searches the SSH <code>User</code>, <code>ProxyJump</code> and Vault SSH role too, and field prefixes (<code>user:</code>, <code>proxy:</code>, <code>vault:</code>, <code>tag:</code>) cut straight to one directive. Like Linear's <code>Cmd+K</code>, but in your terminal.</p>
-      </div>
-    </div>
-    <div class="show reveal">
-      <div class="show-media traced spot"><img src="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/zoom-container-fleet.png" alt="purple Containers tab close-up: containers across multiple hosts grouped per host with state and uptime" loading="lazy" decoding="async"></div>
-      <div class="show-text">
-        <h3>Manage Docker and Podman on every server, <span class="k">over SSH</span></h3>
-        <p>Your whole fleet's containers in one list, grouped per host. Shell in, stream logs, restart, stop, exec or cycle a compose stack member by member. It all runs over plain SSH, with no agent on the remote, no web UI and no extra ports.</p>
-      </div>
-    </div>
-    <div class="show reveal">
-      <div class="show-media traced spot"><img src="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/zoom-tunnel-live.png" alt="purple tunnel detail close-up: per-client process roster with live throughput sparklines and a channel swimlane" loading="lazy" decoding="async"></div>
-      <div class="show-text">
-        <h3>Monitor SSH tunnels <span class="k">in real time</span></h3>
-        <p>Forwards run blind. purple doesn't: every Local, Remote and Dynamic SOCKS forward with live throughput, channel activity and uptime, down to the exact app behind each connection. You see whether curl, psql or Safari is on the other end.</p>
-      </div>
-    </div>
-    <div class="show reveal">
-      <div class="show-media traced spot"><img src="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/zoom-snippet-impact.png" alt="purple snippet detail close-up: command with parameters, a blast-radius impact card and a host-run track record" loading="lazy" decoding="async"></div>
-      <div class="show-text">
-        <h3>Run one command <span class="k">across your fleet</span></h3>
-        <p>Save a command once, run it on any set of hosts. purple shows the blast radius before you fan out and keeps the track record per snippet. "28 of 29 host runs ok" is a number you want to see before production.</p>
-      </div>
-    </div>
-    <div class="show reveal">
-      <div class="show-media traced spot"><img src="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/zoom-key-randomart.png" alt="purple key detail close-up: randomart fingerprint, strength score, agent status and per-key activity" loading="lazy" decoding="async"></div>
-      <div class="show-text">
-        <h3>Push any SSH key to your fleet, <span class="k">no ssh-copy-id loop</span></h3>
-        <p>Every key in <code>~/.ssh</code>, scored and fingerprinted, with the hosts it unlocks and the last time it was used. Push one to your whole fleet with <code>p</code>. Vault-managed hosts skip automatically, so cert-managed stays cert-managed.</p>
-      </div>
-    </div>
-    <div class="show reveal">
-      <div class="show-media traced spot"><img src="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/zoom-vault-ttl.png" alt="purple Vault SSH close-up: signed certificates with remaining TTL bars per host" loading="lazy" decoding="async"></div>
-      <div class="show-text">
-        <h3>Short-lived SSH certificates, <span class="k">signed by Vault</span></h3>
-        <p>Permanent keys on production are a standing liability. purple signs short-lived certificates via the HashiCorp Vault SSH secrets engine, bulk-signs the fleet with <code>V</code> and shows every certificate's remaining TTL. Renewal is automatic.</p>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="providers-label" style="margin-bottom:24px">See it in motion</h2>
-  <div class="demo reveal">
-    <!-- Lazy: preload="none" plus a play-on-visibility observer keeps the
-         video off the critical path now that it lives below the fold. -->
-    <video loop muted playsinline preload="none"
-           width="1920" height="900"
-           poster="https://raw.githubusercontent.com/erickochen/purple/master/assets/png/hosts.png"
-           aria-label="purple terminal SSH client demo: searching hosts, monitoring live SSH tunnels, managing containers across the fleet, transferring files and syncing cloud providers">
-      <source src="https://raw.githubusercontent.com/erickochen/purple/master/demo.webm" type="video/webm">
-      <img src="https://raw.githubusercontent.com/erickochen/purple/master/demo.gif"
-           alt="purple terminal SSH client demo" loading="lazy" decoding="async" width="1920" height="900">
-    </video>
-  </div>
-
-  <h2 class="providers-label" style="margin-bottom:24px">And more</h2>
-  <div class="features">
-    <div class="feat">
-      <span class="feat-icon">📂</span>
-      <span class="feat-text"><strong>Browse and copy files between machines.</strong> Dual-pane file explorer. Local filesystem on one side, remote on the other. Handles ProxyJump chains and tunnels.</span>
-    </div>
-    <div class="feat">
-      <span class="feat-icon">🔑</span>
-      <span class="feat-text"><strong>Passwords handled for you.</strong> Auto-filled at connect time from OS Keychain, 1Password, Bitwarden, pass, the HashiCorp Vault KV secrets engine, Proton Pass or a custom script.</span>
-    </div>
-    <div class="feat">
-      <span class="feat-icon">🤖</span>
-      <span class="feat-text"><strong>Let AI agents manage your servers.</strong> Connect Claude Code, Codex CLI, VS Code, Claude Desktop or Cursor with <code>purple mcp install</code>. The AI tab sets a limit per tag, from Read only to Never ask. purple asks you before a change and every call lands in the activity feed.</span>
-    </div>
-    <div class="feat">
-      <span class="feat-icon">🐱</span>
-      <span class="feat-text"><strong>Bring your own ssh.</strong> Point purple at kitty's <code>kitten ssh</code> or any wrapper that takes ssh arguments with one preference or <code>PURPLE_SSH_COMMAND</code>. Interactive logins use it; tunnels, snippets and transfers stay on plain ssh.</span>
-    </div>
-    <div class="feat">
-      <span class="feat-icon">📁</span>
-      <span class="feat-text"><strong>Your dotfiles, your rules.</strong> Set <code>XDG_CONFIG_HOME</code> and friends (or <code>PURPLE_CONFIG_DIR</code> and friends) and purple splits its files into config, data, state and cache, copying what it has on the first run. Leave them unset and everything stays in <code>~/.purple</code>.</span>
-    </div>
-    <div class="feat">
-      <span class="feat-icon">📬</span>
-      <span class="feat-text"><strong>Release notes in the TUI.</strong> A summary of everything that changed since you last opened purple, right on startup. Press n to reopen.</span>
-    </div>
-  </div>
-
-  <div class="providers-section">
-    <div class="providers-label">Syncs with 18 cloud providers</div>
-    <div class="providers" role="list" aria-label="Cloud providers purple syncs with">
-      <div class="provider-track"><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M6.429 17.571h10.714V6.857H6.429v10.714ZM18 6.857h1.714v.857H18V9.43h1.714v.857H18v1.285h1.714v.858H18v1.714h1.714V15H18v1.714h1.714v.857H18v.059a.8.8 0 0 1-.799.799h-.058v1.714h-.857v-1.714H14.57v1.714h-.857v-1.714H12.43v1.714h-.858v-1.714H9.857v1.714H9v-1.714H7.286v1.714h-.857v-1.714H6.37a.8.8 0 0 1-.799-.8v-.058H4.286v-.857H5.57V15H4.286v-.857H5.57v-1.714H4.286v-.858H5.57v-1.285H4.286v-.857H5.57V7.714H4.286v-.857H5.57V6.8a.8.8 0 0 1 .8-.799h.058V4.286h.857V6H9V4.286h.857V6h1.714V4.286h.858V6h1.285V4.286h.857V6h1.715V4.286h.857V6h.058a.8.8 0 0 1 .799.799v.058ZM12.429 23.09a.054.054 0 0 1-.054.053H.91a.053.053 0 0 1-.053-.053V11.625c0-.03.024-.054.053-.054h2.52v-.857H.91a.911.911 0 0 0-.91.91V23.09c0 .502.408.91.91.91h11.465a.91.91 0 0 0 .91-.91V21h-.856ZM24 .91v11.465a.91.91 0 0 1-.91.91h-2.52v-.856h2.519a.054.054 0 0 0 .053-.054V.91a.053.053 0 0 0-.053-.053H11.625a.053.053 0 0 0-.054.053v2.52h-.857V.91c0-.502.409-.91.91-.91H23.09a.91.91 0 0 1 .91.91Z"/></svg>AWS EC2</span><span class="provider-item" role="listitem">Azure</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12.04 0C5.408-.02.005 5.37.005 11.992h4.638c0-4.923 4.882-8.731 10.064-6.855a6.95 6.95 0 014.147 4.148c1.889 5.177-1.924 10.055-6.84 10.064v-4.61H7.391v4.623h4.61V24c7.86 0 13.967-7.588 11.397-15.83-1.115-3.59-3.985-6.446-7.575-7.575A12.8 12.8 0 0012.039 0zM7.39 19.362H3.828v3.564H7.39zm-3.563 0v-2.978H.85v2.978z"/></svg>DigitalOcean</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12.19 2.38a9.344 9.344 0 0 0-9.234 6.893c.053-.02-.055.013 0 0-3.875 2.551-3.922 8.11-.247 10.941l.006-.007-.007.03a6.717 6.717 0 0 0 4.077 1.356h5.173l.03.03h5.192c6.687.053 9.376-8.605 3.835-12.35a9.365 9.365 0 0 0-2.821-4.552l-.043.043.006-.05A9.344 9.344 0 0 0 12.19 2.38zm-.358 4.146c1.244-.04 2.518.368 3.486 1.15a5.186 5.186 0 0 1 1.862 4.078v.518c3.53-.07 3.53 5.262 0 5.193h-5.193l-.008.009v-.04H6.785a2.59 2.59 0 0 1-1.067-.23h.001a2.597 2.597 0 1 1 3.437-3.437l3.013-3.012A6.747 6.747 0 0 0 8.11 8.24c.018-.01.04-.026.054-.023a5.186 5.186 0 0 1 3.67-1.69z"/></svg>GCP</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M0 0v24h24V0H0zm4.602 4.025h2.244c.509 0 .716.215.716.717v5.64h8.883v-5.64c0-.509.215-.717.717-.717h2.229c.5 0 .71.23.724.717v14.516c0 .509-.215.717-.717.717h-2.23c-.51 0-.717-.215-.717-.717v-5.735H7.562v5.735c0 .516-.215.717-.716.717H4.602c-.51 0-.717-.208-.717-.717V4.742c0-.509.207-.717.717-.717z"/></svg>Hetzner</span><span class="provider-item" role="listitem">i3D.net</span><span class="provider-item" role="listitem">Leaseweb</span><span class="provider-item" role="listitem">Linode</span><span class="provider-item" role="listitem">NetBox</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M16.412 4.412h-8.82a7.588 7.588 0 0 0-.008 15.176h8.828a7.588 7.588 0 0 0 0-15.176zm-.193 12.502H7.786a4.915 4.915 0 0 1 0-9.828h8.433a4.914 4.914 0 1 1 0 9.828z"/></svg>Oracle Cloud</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M19.881 10.095l2.563-4.45C23.434 7.389 24 9.404 24 11.555c0 2.88-1.017 5.523-2.71 7.594h-6.62l2.04-3.541h-2.696l3.176-5.513h2.691zm-2.32-5.243L9.333 19.14l.003.009H2.709C1.014 17.077 0 14.435 0 11.555c0-2.152.57-4.17 1.561-5.918L5.855 13.1 10.6 4.852h6.961z"/></svg>OVHcloud</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M4.928 1.825c-1.09.553-1.09.64-.07 1.78 5.655 6.295 7.004 7.782 7.107 7.782.139.017 7.971-8.542 8.058-8.801.034-.07-.208-.312-.519-.536-.415-.312-.864-.433-1.712-.467-1.59-.104-2.144.242-4.115 2.455-.899 1.003-1.66 1.833-1.66 1.833-.017 0-.76-.813-1.642-1.798S8.473 2.1 8.127 1.91c-.796-.45-2.421-.484-3.2-.086zM1.297 4.367C.45 4.695 0 5.007 0 5.248c0 .121 1.331 1.678 2.94 3.459 1.625 1.78 2.939 3.268 2.939 3.302 0 .035-1.331 1.522-2.94 3.303C1.314 17.11.017 18.683.035 18.822c.086.467 1.504 1.055 2.541 1.055 1.678-.018 2.058-.312 5.603-4.202 1.78-1.954 3.233-3.614 3.233-3.666 0-.069-1.435-1.694-3.199-3.63-2.3-2.508-3.423-3.632-3.96-3.874-.812-.398-2.126-.467-2.956-.138zm18.467.12c-.502.26-1.764 1.505-3.943 3.891-1.763 1.937-3.199 3.562-3.199 3.631 0 .07 1.453 1.712 3.234 3.666 3.544 3.89 3.925 4.184 5.602 4.202 1.038 0 2.455-.588 2.542-1.055.017-.156-1.28-1.712-2.905-3.493-1.608-1.78-2.94-3.285-2.94-3.32 0-.034 1.332-1.539 2.94-3.32C22.72 6.91 24.017 5.352 24 5.214c-.087-.45-1.366-.968-2.473-1.038-.795-.034-1.21.035-1.763.312zM7.954 16.973c-2.144 2.369-3.908 4.374-3.943 4.46-.034.07.208.312.52.537.414.311.864.432 1.711.467 1.574.103 2.161-.26 4.15-2.508.864-.968 1.608-1.78 1.625-1.78s.761.812 1.643 1.798c2.023 2.248 2.559 2.576 4.132 2.49.848-.035 1.297-.156 1.712-.467.311-.225.553-.467.519-.536-.087-.26-7.92-8.819-8.058-8.801-.069 0-1.867 1.954-4.011 4.34z"/></svg>Proxmox VE</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M16.605 11.11v5.72a1.77 1.77 0 01-1.54 1.69h-4a1.43 1.43 0 01-1.31-1.22 1.09 1.09 0 010-.18 1.37 1.37 0 011.37-1.36h1.74a1 1 0 001-1v-3.62a1.4 1.4 0 011.18-1.39h.17a1.37 1.37 0 011.39 1.36zm-6.46 1.74V9.26a1 1 0 011-1h1.85a1.37 1.37 0 001.37-1.37 1 1 0 000-.17 1.45 1.45 0 00-1.41-1.2h-3.96a1.81 1.81 0 00-1.58 1.66v5.7a1.37 1.37 0 001.37 1.37h.21a1.4 1.4 0 001.15-1.4zm12-4.29V20a4.53 4.53 0 01-4.15 4h-7.58a8.57 8.57 0 01-8.56-8.57V4.54A4.54 4.54 0 016.395 0h7.18a8.56 8.56 0 018.56 8.56zm-2.74 0a5.83 5.83 0 00-5.82-5.82h-7.19a1.79 1.79 0 00-1.8 1.8v10.89a5.83 5.83 0 005.82 5.8h7.44a1.79 1.79 0 001.54-1.48z"/></svg>Scaleway</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M24 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm-9 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0-9a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm6-6a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 24a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zm18 .5a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm9-9a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm-3 2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6 3a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM3 5.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/></svg>Tailscale</span><span class="provider-item" role="listitem">Teleport</span><span class="provider-item" role="listitem">TransIP</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M22.1155 12.9964a1.8845 1.8845 0 110 3.769H8.6643V11.87h.888v4.0072h12.5849a1.0078 1.0078 0 00.9964-.9964 1.0317 1.0317 0 00-1.0397-.9964H10.397v-.888zm-8.6859-5.7617H8.6643v1.9927h.888V8.1011h3.899a1.0078 1.0078 0 01.9964.9964 1.0653 1.0653 0 01-1.018 1.0397H1.8845a1.8845 1.8845 0 100 3.769h5.8917v-.8881H1.8845a.9964.9964 0 010-1.9928h11.5668a1.8999 1.8999 0 001.8844-1.8845 1.9375 1.9375 0 00-1.9061-1.9061z"/></svg>UpCloud</span><span class="provider-item" role="listitem"><svg fill="currentColor" aria-hidden="true" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M8.36 2.172A1.194 1.194 0 007.348 1.6H1.2A1.2 1.2 0 000 2.8a1.211 1.211 0 00.182.64l11.6 18.4a1.206 1.206 0 002.035 0l3.075-4.874a1.229 1.229 0 00.182-.64 1.211 1.211 0 00-.182-.642zm10.349 8.68a1.206 1.206 0 002.035 0L21.8 9.178l2.017-3.2a1.211 1.211 0 00.183-.64 1.229 1.229 0 00-.183-.64l-1.6-2.526a1.206 1.206 0 00-1.016-.571h-6.148a1.2 1.2 0 00-1.201 1.2 1.143 1.143 0 00.188.64z"/></svg>Vultr</span></div>
-    </div>
-  </div>
-
-  <div class="compare reveal">
-    <h2 class="compare-label">How purple compares</h2>
-    <div class="compare-scroll">
-      <table>
-        <colgroup><col><col class="me"><col><col><col></colgroup>
-        <thead>
-          <tr><th scope="col"></th><th scope="col" class="me">purple</th><th scope="col">Termius</th><th scope="col">sshs</th><th scope="col">Lazydocker</th></tr>
-        </thead>
-        <tbody>
-          <tr><th scope="row">Open source</th><td class="y">Yes (MIT)</td><td class="n">No</td><td class="y">Yes</td><td class="y">Yes</td></tr>
-          <tr><th scope="row">Language</th><td>Rust</td><td>Electron</td><td>Rust</td><td>Go</td></tr>
-          <tr><th scope="row">Multi-cloud SSH sync</th><td class="y">18 providers</td><td>Limited</td><td class="n">No</td><td class="n">No</td></tr>
-          <tr><th scope="row">Containers over SSH</th><td class="y">Docker and Podman, fleet-wide</td><td class="n">No</td><td class="n">No</td><td>Local host only</td></tr>
-          <tr><th scope="row">Live tunnel monitoring</th><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">No</td></tr>
-          <tr><th scope="row">MCP server for AI agents</th><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">No</td></tr>
-          <tr><th scope="row">Account required</th><td class="y">No</td><td class="n">Yes</td><td class="y">No</td><td class="y">No</td></tr>
-          <tr><th scope="row">Price</th><td class="y">Free</td><td>Freemium</td><td class="y">Free</td><td class="y">Free</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <hr class="divider">
-
-  <p class="statement reveal">Your <span class="grad">~/.ssh/config</span> stays true to production.</p>
-
-  <div class="faq">
-    <div class="faq-label">FAQ</div>
-    <div class="man-page spot">
-      <div class="man-head"><span>PURPLE(1)</span><span>General Commands Manual</span><span>PURPLE(1)</span></div>
-      <details>
-        <summary>What is purple SSH?</summary>
-        <div class="answer">purple is a free, open-source terminal SSH manager and SSH config editor in Rust for macOS and Linux that keeps <code>~/.ssh/config</code> in sync with 18 cloud providers, monitors live SSH tunnels and manages Docker and Podman containers fleet-wide. New VMs appear in your host list automatically and decommissioned hosts dim. Plus instant fuzzy search, visual file transfer, command snippets, multi-host SSH key push, short-lived HashiCorp Vault SSH certificates and automatic password management. Single binary, no account, no telemetry.</div>
-      </details>
-      <details>
-        <summary>Is purple a free, open source Termius alternative?</summary>
-        <div class="answer">Yes. purple is free, MIT licensed, needs no account and runs natively in your terminal. It edits your real <code>~/.ssh/config</code> with round-trip fidelity instead of locking hosts in a proprietary database, and it syncs with 18 cloud providers. You also get live SSH tunnel monitoring, fleet-wide Docker and Podman management and an MCP server for AI agents, which Termius does not offer. Termius remains the better fit if you want mobile apps or a desktop GUI; for terminal workflows purple covers everything.</div>
-      </details>
-      <details>
-        <summary>Is purple an SSH bookmark manager?</summary>
-        <div class="answer">Yes. purple stores every SSH host in <code>~/.ssh/config</code> as a named bookmark, fuzzy-searches them by alias, hostname or tag and connects on Enter. Frecency sorting keeps your most-used bookmarks on top. purple also keeps your bookmarks in sync with 18 cloud providers and signs short-lived Vault SSH certificates.</div>
-      </details>
-      <details>
-        <summary>What cloud providers does purple support?</summary>
-        <div class="answer">purple keeps <code>~/.ssh/config</code> in sync with 18 cloud providers: AWS EC2, Azure, DigitalOcean, GCP (Compute Engine), Hetzner, i3D.net, Leaseweb, Linode (Akamai), NetBox, Oracle Cloud Infrastructure (OCI), OVHcloud, Proxmox VE, Scaleway, Tailscale, Teleport, TransIP, UpCloud and Vultr. Drop in one API token per provider. New VMs appear in your host list automatically. Decommissioned hosts dim. No manual ssh config edits.</div>
-      </details>
-      <details>
-        <summary>How do I sync AWS EC2 instances with purple?</summary>
-        <div class="answer">In the TUI, press <code>S</code> to open the provider list, then add AWS. Select your regions from the region picker and press <code>Space</code> on the Profile field to pick a profile purple found in <code>~/.aws</code>. Leave the Profile and Token fields empty and purple uses the <code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code> exported in the shell it was started from. The CLI alternative is <code>purple provider add aws --profile default --regions us-east-1,eu-west-1</code>. For several accounts under an Organization, give each one a label and a profile with <code>role_arn</code> plus <code>source_profile</code>: purple assumes the role per account. Set Session Manager to <code>auto</code> and instances reachable through AWS Systems Manager get a <code>ProxyCommand</code>, so even an instance with no public address answers. EC2 tags are synced (excluding internal aws:* tags). AMI names are resolved for OS metadata.</div>
-      </details>
-      <details>
-        <summary>How do I sync Google Cloud (GCP) instances with purple?</summary>
-        <div class="answer">In the TUI, press <code>S</code> to open the provider list, then add GCP. Fill in your service account JSON key file path, project ID and optionally specific zones. Purple reads the key, creates a JWT and exchanges it for an access token automatically. The CLI alternative is <code>purple provider add gcp --token /path/to/sa-key.json --project my-project</code>.</div>
-      </details>
-      <details>
-        <summary>How do I sync Azure VMs with purple?</summary>
-        <div class="answer">In the TUI, press <code>S</code> to open the provider list, then add Azure. Fill in your service principal JSON file path and subscription IDs. Supports both az CLI and portal credential formats. The CLI alternative is <code>purple provider add azure --token /path/to/sp.json --regions SUBSCRIPTION_ID</code>.</div>
-      </details>
-      <details>
-        <summary>How do I sync Oracle Cloud Infrastructure (OCI) instances with purple?</summary>
-        <div class="answer">In the TUI, press <code>S</code> to open the provider list, then add Oracle. Fill in your OCI config file path, compartment OCID and regions. The CLI alternative is <code>purple provider add oracle --token ~/.oci/config --compartment OCID --regions eu-amsterdam-1</code>. Add <code>--profile NAME</code> to use a profile other than DEFAULT. Requires IAM policies: read instance-family and read virtual-network-family.</div>
-      </details>
-      <details>
-        <summary>How do I monitor SSH tunnels in the terminal?</summary>
-        <div class="answer">Press <code>Tab</code> from the host list to switch to the dedicated Tunnels page. Every SSH forward across all your hosts shows up in one sortable, searchable list with current throughput, uptime and a green dot when active. The detail panel on the right opens automatically for active tunnels and shows: a per-client process roster (PID, source port, age, current bytes per second, sparkline of recent throughput, responsible app reported by the OS), a 20-second swimlane of channel opens and closes (Direct channels for LocalForward and RemoteForward, Dynamic channels for SOCKS), and uptime, peak concurrent and total opens counters. Sort with <code>s</code>, search with <code>/</code>, add a tunnel with <code>a</code> or use <code>T</code> from the host list for the per-host tunnel overlay.</div>
-      </details>
-      <details>
-        <summary>How do I manage Docker containers across multiple servers from one terminal?</summary>
-        <div class="answer">Press <code>Tab</code> from the Hosts page until you reach purple's dedicated Containers page. Every Docker and Podman container across your fleet appears in one list, grouped per host. The detail panel summarizes engine version, runtime, sync age and running counts when the cursor sits on a divider. <code>Enter</code> shells in. <code>l</code> tails the last 200 log lines. <code>K</code> restarts. <code>S</code> stops. <code>e</code> runs a one-off command. <code>Ctrl-K</code> cycles a compose stack member by member. <code>R</code> refreshes every host in parallel (max four at a time). Auto-detects Docker or Podman. It needs no agent on the remote, no web UI and no extra ports.</div>
-      </details>
-      <details>
-        <summary>Can I manage Docker or Podman containers with purple?</summary>
-        <div class="answer">Yes. The Containers page lists every container across every cached host in one view, grouped per host. <code>Enter</code> shells in. <code>l</code> tails logs. <code>K</code> restarts. <code>S</code> stops. <code>e</code> runs a one-off command. <code>Ctrl-K</code> cycles a whole compose stack member by member. <code>K</code> or <code>S</code> on a host divider sweeps every running container on that host at once. The detail panel reads <code>docker inspect</code> once and remembers, so image digest, restart policy, mounts, network and healthcheck render instantly. Per-host <code>C</code> overlay still works on the Hosts page. Auto-detects Docker or Podman. No agent, no web UI, no extra ports.</div>
-      </details>
-      <details>
-        <summary>How does purple compare to Lazydocker?</summary>
-        <div class="answer">Lazydocker is built for one local host. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. <code>R</code> refreshes the whole fleet in parallel. <code>K</code> or <code>S</code> on a host divider sweeps every running container on that host at once. The detail panel reads <code>docker inspect</code> once and remembers, so image digest, restart policy, mounts, network and healthcheck render instantly. Use Lazydocker for single-host local management. Use purple for fleet-wide remote management.</div>
-      </details>
-      <details>
-        <summary>Is purple a Portainer alternative?</summary>
-        <div class="answer">For container visibility and lifecycle control (shell, logs, restart, stop, exec, stack restart) over SSH, yes. The Containers tab lists every container across every host, grouped per host. No agent to install, no web UI to host, no ports to open. Works with Docker and Podman. Purple does not provide container creation, registry management or role-based access control.</div>
-      </details>
-      <details>
-        <summary>Can AI assistants use purple?</summary>
-        <div class="answer">Yes. Run <code>curl -fsSL getpurple.sh | sh</code>, then <code>purple mcp install</code> to connect Claude Code, Codex CLI, VS Code, Claude Desktop or Cursor. The client gets six tools: list_hosts, get_host, inspect, run_command, list_containers and container_action. purple asks you before a command changes a host. The AI tab sets a limit per tag, from Read only to Never ask. It also shows every call. Every call is logged to <code>~/.purple/mcp-audit.log</code> (JSON Lines, mode 0o600, known secret shapes masked). Claude Desktop users can install the <code>.mcpb</code> bundle from <a href="https://github.com/erickochen/purple/releases/latest">GitHub releases</a> for a one-click setup. Full setup guide on the <a href="https://github.com/erickochen/purple/wiki/MCP-Server">wiki</a>.</div>
-      </details>
-      <details>
-        <summary>Can I transfer files between local and remote servers with purple?</summary>
-        <div class="answer">Yes. Press <code>F</code> on any host to open the remote file explorer. It shows local files on the left and the remote server on the right. Navigate directories, select files and copy them between machines via scp. Works through ProxyJump chains, password sources and active tunnels.</div>
-      </details>
-      <details>
-        <summary>How do command snippets work in purple?</summary>
-        <div class="answer">Save commands and run them on remote hosts via SSH. In the TUI, press <code>r</code> to run on the selected host, <code>Space</code> to multi-select hosts then <code>r</code>, or <code>R</code> to run on all visible hosts. purple shows a command's blast radius before you fan it out and tracks every run per snippet. The CLI alternative supports tag-based targeting (<code>--tag prod</code>) and parallel execution (<code>--parallel</code>). Snippets are stored locally in <code>~/.purple/snippets</code>.</div>
-      </details>
-      <details>
-        <summary>How does SSH password management work in purple?</summary>
-        <div class="answer">Set a password source per host via the TUI or a global default. When you connect, purple acts as SSH_ASKPASS and retrieves the password automatically. Supported sources: OS Keychain, 1Password, Bitwarden, pass, HashiCorp Vault KV secrets engine, Proton Pass and custom commands. For short-lived SSH certificates purple also integrates with the HashiCorp Vault SSH secrets engine (a separate engine).</div>
-      </details>
-      <details>
-        <summary>Does purple modify my existing SSH config?</summary>
-        <div class="answer">Only when you add, edit, delete or sync. All writes are atomic with automatic backups. Auto-sync runs on startup for providers that have it enabled (configurable per provider).</div>
-      </details>
-      <details>
-        <summary>Will purple break my SSH config comments or formatting?</summary>
-        <div class="answer">No. purple preserves comments, indentation and unknown directives through every read-write cycle. Consecutive blank lines are collapsed to one.</div>
-      </details>
-      <details>
-        <summary>Does purple need a daemon or background process?</summary>
-        <div class="answer">No. purple is a single Rust binary. Run it, use it, close it. No runtime, no daemon, no async framework.</div>
-      </details>
-      <details>
-        <summary>Does purple send my SSH config anywhere?</summary>
-        <div class="answer">No. Your config never leaves your machine. Provider sync calls cloud APIs to fetch server lists. The TUI checks GitHub for new releases on startup (cached for 1 hour). No config data is transmitted.</div>
-      </details>
-      <details>
-        <summary>Can I use purple with SSH Include files?</summary>
-        <div class="answer">Yes. Hosts from Include files are displayed in the TUI but never modified. purple resolves Include directives recursively (up to depth 16) with tilde and glob expansion.</div>
-      </details>
-      <details>
-        <summary>How do I troubleshoot connection problems?</summary>
-        <div class="answer">Run with <code>--verbose</code> to enable debug logging, then <code>purple logs --tail</code> in another terminal. Logs are written to <code>~/.purple/purple.log</code> with fault domain prefixes: <code>[external]</code> for remote/tool errors, <code>[config]</code> for local config issues. Set <code>PURPLE_LOG=trace</code> for maximum detail.</div>
-      </details>
-      <details>
-        <summary>Does purple follow the XDG Base Directory specification?</summary>
-        <div class="answer">Yes, once you set the variables. With <code>XDG_CONFIG_HOME</code>, <code>XDG_DATA_HOME</code>, <code>XDG_STATE_HOME</code> or <code>XDG_CACHE_HOME</code> set (or a <code>PURPLE_CONFIG_DIR</code>, <code>PURPLE_DATA_DIR</code>, <code>PURPLE_STATE_DIR</code> or <code>PURPLE_CACHE_DIR</code> override) purple keeps that category under <code>$XDG_..._HOME/purple</code>: preferences, snippets, providers and themes are config, certificates and the original SSH config backup are data, history, recents and logs are state, the container cache and version check are cache. Existing files are copied over on the first run and <code>~/.purple</code> is left untouched. Without those variables everything stays in <code>~/.purple</code>.</div>
-      </details>
-      <div class="man-foot"><span>purple v__VERSION__</span><span>__DATE__</span><span>PURPLE(1)</span></div>
-    </div>
-  </div>
-
-  <div class="cta">
-    <p class="cta-line">One command to install. One search to any server after that.</p>
-    <div class="cta-install">
-      <code><span class="dim">$</span> curl -fsSL getpurple.sh | sh</code>
-      <button class="copy-btn" onclick="copy(this)">copy</button>
-    </div>
-  </div>
-
-</main>
-
-<footer>
-  <a href="https://github.com/erickochen/purple" rel="noopener">GitHub</a> &middot; <a href="https://github.com/erickochen/purple/wiki" rel="noopener">Docs</a> &middot; <a href="https://crates.io/crates/purple-ssh" rel="noopener">crates.io</a> &middot; MIT License &middot; Rust &middot; 6700+ tests<br>
-  Type set in Berkeley Mono by <a href="https://usgraphics.com/" rel="noopener">U.S. Graphics Company</a>
-</footer>
+<div class="foot in"><span>MIT licensed. Written in Rust by Eric Kochen.<a href="https://github.com/erickochen/purple" rel="noopener">Source on GitHub</a><a href="https://github.com/erickochen/purple/wiki" rel="noopener">Wiki</a><a href="/llms.txt">llms.txt</a></span><span>Type set in Berkeley Mono by <a class="cred" href="https://usgraphics.com/" rel="noopener">U.S. Graphics Company</a></span></div>
+</div>
 
 <script>
-// Mark that JS is running so reveal animations engage. Without this class the
-// .reveal content renders fully visible (no-JS users, crawlers).
-document.documentElement.classList.add("js");
-var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-function copy(btn) {
-  navigator.clipboard.writeText("curl -fsSL getpurple.sh | sh").then(function() {
-    btn.textContent = "copied";
-    setTimeout(function() { btn.textContent = "copy"; }, 2000);
-  }).catch(function() {});
-}
-
-// Reveal sections on scroll. Under reduced motion (or without observer
-// support) everything is shown at once.
-(function() {
-  var items = document.querySelectorAll(".reveal");
-  if (reducedMotion || !("IntersectionObserver" in window)) {
-    items.forEach(function(el) { el.classList.add("in"); });
-    return;
-  }
-  var obs = new IntersectionObserver(function(entries) {
-    entries.forEach(function(entry) {
-      if (entry.isIntersecting) {
-        entry.target.classList.add("in");
-        obs.unobserve(entry.target);
-      }
-    });
-  }, { rootMargin: "0px 0px -10% 0px", threshold: 0.15 });
-  items.forEach(function(el) { obs.observe(el); });
-})();
-
-// Spotlight: cards glow where the pointer is. Fine pointers only.
-(function() {
-  if (reducedMotion || !window.matchMedia("(pointer: fine)").matches) return;
-  document.querySelectorAll(".spot").forEach(function(el) {
-    el.addEventListener("pointermove", function(e) {
-      var r = el.getBoundingClientRect();
-      el.style.setProperty("--mx", (e.clientX - r.left) + "px");
-      el.style.setProperty("--my", (e.clientY - r.top) + "px");
-    });
-  });
-})();
-
-// Demo video lives below the fold with preload="none": start it only when it
-// scrolls into view, and not at all under reduced motion (poster stays).
-(function() {
-  var v = document.querySelector(".demo video");
-  if (!v || reducedMotion) return;
-  if (!("IntersectionObserver" in window)) {
-    v.play().catch(function() {});
-    return;
-  }
-  var obs = new IntersectionObserver(function(entries) {
-    entries.forEach(function(entry) {
-      if (entry.isIntersecting) {
-        v.play().catch(function() {});
-      } else {
-        v.pause();
-      }
-    });
-  }, { threshold: 0.25 });
-  obs.observe(v);
-})();
+__DEMO_SCRIPT__
 </script>
 </body>
 </html>
