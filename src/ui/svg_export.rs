@@ -111,6 +111,25 @@ pub fn buffer_to_svg(buf: &Buffer, opts: &SvgOpts) -> String {
     s
 }
 
+/// Draw each row of `buf` as its own SVG fragment, placed at the top of the
+/// canvas. Equal rows give equal strings, so a caller can store each distinct
+/// row once and move it into place with a `translate`.
+pub fn buffer_row_fragments(buf: &Buffer, opts: &SvgOpts) -> Vec<String> {
+    let baseline = baseline(opts);
+    let width = buf.area.width;
+    (0..buf.area.height)
+        .map(|y| {
+            let mut row = Buffer::empty(ratatui::layout::Rect::new(0, 0, width, 1));
+            for x in 0..width {
+                row[(x, 0)] = buf[(x, y)].clone();
+            }
+            let mut s = String::new();
+            emit_cells(&mut s, &row, opts, baseline, &|_, _| true, None);
+            s
+        })
+        .collect()
+}
+
 /// One frame of an animated SVG: the buffer, how long it holds, and whether
 /// it is a self-contained keyframe (starts a scene, hides everything before
 /// it) or a delta painted over the frames since the last keyframe.
@@ -853,6 +872,36 @@ mod tests {
             default_bg: (10, 10, 20),
             ..SvgOpts::default()
         }
+    }
+
+    #[test]
+    fn row_fragments_are_one_per_row_and_position_free() {
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 4, 3));
+        buf[(1, 0)].set_symbol("A");
+        buf[(1, 2)].set_symbol("A");
+        let rows = buffer_row_fragments(&buf, &test_opts());
+        assert_eq!(rows.len(), 3, "one fragment per row");
+        assert_eq!(rows[0], rows[2], "equal rows give equal fragments");
+        assert!(rows[1].is_empty(), "a blank row draws nothing");
+        assert!(
+            rows[0].contains(">A</text>"),
+            "the glyph is in the fragment"
+        );
+    }
+
+    #[test]
+    fn row_fragment_keeps_a_vertical_line_one_cell_high() {
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 2, 2));
+        buf[(0, 0)].set_symbol("│");
+        buf[(0, 1)].set_symbol("│");
+        let opts = test_opts();
+        let rows = buffer_row_fragments(&buf, &opts);
+        assert_eq!(rows[0], rows[1], "both rows draw the same piece of line");
+        assert!(
+            rows[0].contains(&format!("height=\"{}\"", opts.cell_h)),
+            "the line piece is one cell high: {}",
+            rows[0]
+        );
     }
 
     #[test]

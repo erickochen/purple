@@ -1339,6 +1339,50 @@ fn cli_gen_assets_hero_out_parsing() {
     }
 }
 
+#[test]
+fn cli_gen_assets_demo_out_parsing() {
+    use clap::Parser;
+    let cli = Cli::try_parse_from(["purple", "gen-assets", "/tmp/svgs"]).unwrap();
+    match cli.command {
+        Some(Commands::GenAssets {
+            demo_out,
+            demo_pages,
+            ..
+        }) => {
+            assert!(demo_out.is_none(), "the demo data is opt-in");
+            assert!(demo_pages.is_empty(), "no page filter by default");
+        }
+        _ => panic!("expected GenAssets"),
+    }
+
+    let cli = Cli::try_parse_from([
+        "purple",
+        "gen-assets",
+        "/tmp/svgs",
+        "--demo-out",
+        "assets/demo/demo.json",
+        "--demo-pages",
+        "keys,ai",
+    ])
+    .unwrap();
+    match cli.command {
+        Some(Commands::GenAssets {
+            demo_out,
+            demo_pages,
+            ..
+        }) => {
+            assert_eq!(demo_out.as_deref(), Some("assets/demo/demo.json"));
+            assert_eq!(demo_pages, vec!["keys".to_string(), "ai".to_string()]);
+        }
+        _ => panic!("expected GenAssets"),
+    }
+
+    assert!(
+        Cli::try_parse_from(["purple", "gen-assets", "/tmp/svgs", "--demo-pages", "keys"]).is_err(),
+        "a page filter needs a data file to write"
+    );
+}
+
 // `--config` is optional so the resolver can tell "not given" apart. It is
 // global so it parses on either side of a subcommand.
 #[test]

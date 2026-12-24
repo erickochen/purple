@@ -28,6 +28,10 @@ impl Notify for PingCtx<'_> {
 /// status to `Checking` and schedules a single-host TCP probe. Skips when
 /// `auto_ping` is off so the user's "no network noise" intent is respected.
 pub(crate) fn refresh_selected_if_stale(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
+    // The demo runs without a network, so it never probes.
+    if app.demo_mode {
+        return;
+    }
     if !app.ping.auto_ping() {
         return;
     }

@@ -8,11 +8,11 @@
 │  prod-eu2      ssh-client-signer/sign/admin  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄   1:30   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ KEYS ─ 1/5 ──────────────╮ ╭─────────────────────╮ ╭─────────────────────────────────────────────╮
-│id_ed25519           ╭ Push Key ────────────────────────────────────────────╮                     │
-│yubikey_work         │                                                      │00                   │
-│customer-x           │  Push id_ed25519.pub to 3 hosts?                     │ted                  │
-│id_rsa_legacy        │                                                      │                     │
-│id_rsa.bak           │  bastion-ams                                         │3-27 (2y ago)        │
+│▌id_ed25519          ╭ Push Key ────────────────────────────────────────────╮                     │
+│ yubikey_work        │                                                      │00                   │
+│ customer-x          │  Push id_ed25519.pub to 3 hosts?                     │ted                  │
+│ id_rsa_legacy       │                                                      │                     │
+│ id_rsa.bak          │  bastion-ams                                         │3-27 (2y ago)        │
 │                     │  db-primary                                          │9 256                │
 │                     │  db-proton                                           │:dGVzdGRlbW9rZXlmb3… │
 │                     │                                                      │/id_ed25519          │
@@ -1030,27 +1030,27 @@
 (98,9) fg=DarkGray bg=Reset mod=DIM
 (99,9) fg=DarkGray bg=Reset mod=DIM
 (0,10) fg=DarkGray bg=Reset mod=DIM
-(1,10) fg=DarkGray bg=Reset mod=DIM
-(2,10) fg=DarkGray bg=Reset mod=DIM
-(3,10) fg=DarkGray bg=Reset mod=DIM
-(4,10) fg=DarkGray bg=Reset mod=DIM
-(5,10) fg=DarkGray bg=Reset mod=DIM
-(6,10) fg=DarkGray bg=Reset mod=DIM
-(7,10) fg=DarkGray bg=Reset mod=DIM
-(8,10) fg=DarkGray bg=Reset mod=DIM
-(9,10) fg=DarkGray bg=Reset mod=DIM
-(10,10) fg=DarkGray bg=Reset mod=DIM
-(11,10) fg=DarkGray bg=Reset mod=DIM
-(12,10) fg=DarkGray bg=Reset mod=DIM
-(13,10) fg=DarkGray bg=Reset mod=DIM
-(14,10) fg=DarkGray bg=Reset mod=DIM
-(15,10) fg=DarkGray bg=Reset mod=DIM
-(16,10) fg=DarkGray bg=Reset mod=DIM
-(17,10) fg=DarkGray bg=Reset mod=DIM
-(18,10) fg=DarkGray bg=Reset mod=DIM
-(19,10) fg=DarkGray bg=Reset mod=DIM
-(20,10) fg=DarkGray bg=Reset mod=DIM
-(21,10) fg=DarkGray bg=Reset mod=DIM
+(1,10) fg=White bg=Magenta mod=BOLD|DIM
+(2,10) fg=White bg=Magenta mod=BOLD|DIM
+(3,10) fg=White bg=Magenta mod=BOLD|DIM
+(4,10) fg=White bg=Magenta mod=BOLD|DIM
+(5,10) fg=White bg=Magenta mod=BOLD|DIM
+(6,10) fg=White bg=Magenta mod=BOLD|DIM
+(7,10) fg=White bg=Magenta mod=BOLD|DIM
+(8,10) fg=White bg=Magenta mod=BOLD|DIM
+(9,10) fg=White bg=Magenta mod=BOLD|DIM
+(10,10) fg=White bg=Magenta mod=BOLD|DIM
+(11,10) fg=White bg=Magenta mod=BOLD|DIM
+(12,10) fg=White bg=Magenta mod=BOLD|DIM
+(13,10) fg=White bg=Magenta mod=BOLD|DIM
+(14,10) fg=White bg=Magenta mod=BOLD|DIM
+(15,10) fg=White bg=Magenta mod=BOLD|DIM
+(16,10) fg=White bg=Magenta mod=BOLD|DIM
+(17,10) fg=White bg=Magenta mod=BOLD|DIM
+(18,10) fg=White bg=Magenta mod=BOLD|DIM
+(19,10) fg=White bg=Magenta mod=BOLD|DIM
+(20,10) fg=White bg=Magenta mod=BOLD|DIM
+(21,10) fg=White bg=Magenta mod=BOLD|DIM
 (22,10) fg=Reset bg=Reset mod=DIM
 (23,10) fg=Reset bg=Reset mod=BOLD
 (24,10) fg=Reset bg=Reset mod=BOLD

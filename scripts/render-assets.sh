@@ -7,6 +7,10 @@
 # terminal substitutes a fallback font. The shipped artifact is a PNG (pixels),
 # so no font file is committed to the repository.
 #
+# The same run writes assets/demo/demo.json, the data behind the interactive
+# demo on the landing page.
+# DEMO_PAGES limits the demo data to the named pages, for a quick check.
+#
 # Requires: rsvg-convert (librsvg / librsvg2-bin) and both Berkeley Mono and
 # JetBrains Mono available to fontconfig. Optional: pngquant for size.
 set -euo pipefail
@@ -16,6 +20,8 @@ PURPLE_BIN="${PURPLE_BIN:-$ROOT/target/release/purple}"
 FONT_DIR="$ROOT/assets/fonts"
 PNG_DIR="${PNG_DIR:-$ROOT/assets/png}"
 HERO_OUT="${HERO_OUT:-$ROOT/assets/hero.svg}"
+DEMO_OUT="${DEMO_OUT:-$ROOT/assets/demo/demo.json}"
+DEMO_PAGES="${DEMO_PAGES:-}"
 SCALE="${SCALE:-2}"
 
 if [[ ! -x "$PURPLE_BIN" ]]; then
@@ -32,7 +38,11 @@ trap 'rm -rf "$SVG_DIR"' EXIT
 
 # hero.svg is a committed artifact: the landing-page build inlines it via the
 # __HERO_SVG__ placeholder, so it ships as a vector and never rasterizes here.
-"$PURPLE_BIN" gen-assets "$SVG_DIR" --font-dir "$FONT_DIR" --hero-out "$HERO_OUT"
+gen_args=(gen-assets "$SVG_DIR" --font-dir "$FONT_DIR" --hero-out "$HERO_OUT" --demo-out "$DEMO_OUT")
+if [[ -n "$DEMO_PAGES" ]]; then
+  gen_args+=(--demo-pages "$DEMO_PAGES")
+fi
+"$PURPLE_BIN" "${gen_args[@]}"
 
 mkdir -p "$PNG_DIR"
 for svg in "$SVG_DIR"/*.svg; do

@@ -1407,10 +1407,23 @@ fn seed_demo_snippet_runs(log: &mut crate::snippet_runs::SnippetRunLog) {
 }
 
 pub fn build_demo_app() -> App {
+    build_demo_app_on(None)
+}
+
+/// The demo app with its paths taken from `env`. With `Env::empty()` it has no
+/// path at all, so it touches nothing on disk.
+pub fn build_demo_app_with_env(env: std::sync::Arc<crate::runtime::env::Env>) -> App {
+    build_demo_app_on(Some(env))
+}
+
+fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> App {
     crate::demo_flag::enable();
 
     let config = SshConfigFile::from_content(DEMO_SSH_CONFIG, PathBuf::from("/demo/ssh/config"));
-    let mut app = App::new(config);
+    let mut app = match env {
+        Some(env) => App::with_env(config, env),
+        None => App::new(config),
+    };
     app.demo_mode = true;
 
     // History (timestamps relative to now for sparkline visibility)
@@ -1609,6 +1622,9 @@ pub fn build_demo_app() -> App {
     }
 
     app.keys.set_list(demo_keys());
+    if !app.keys.list().is_empty() && app.keys.list_state().selected().is_none() {
+        app.keys.list_state_mut().select(Some(0));
+    }
     app.keys.set_activity(demo_key_activity());
 
     // AI tab: four tags, each on another limit.

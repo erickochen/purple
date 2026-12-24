@@ -38,6 +38,27 @@ pub fn gen_assets_hero_done(path: &str) -> String {
     format!("Wrote animated hero SVG to {path}.")
 }
 
+/// Confirmation printed after `purple gen-assets --demo-out` writes the data
+/// file for the landing page demo.
+pub fn gen_assets_demo_done(path: &str, states: usize, bytes: usize) -> String {
+    format!("Wrote demo data to {path}: {states} states, {bytes} bytes.")
+}
+
+/// A page has more states than the walk allows.
+pub fn demo_bundle_too_many_states(page: &str, max: usize) -> String {
+    format!("Demo page '{page}' has more than {max} states.")
+}
+
+/// A rendered demo frame is not the fixed demo size.
+pub fn demo_bundle_wrong_size(cols: u16, rows: u16) -> String {
+    format!("Demo frame is {cols} by {rows} cells, not the fixed demo size.")
+}
+
+/// `--demo-pages` names a page that does not exist.
+pub fn demo_bundle_unknown_page(name: &str) -> String {
+    format!("Unknown demo page '{name}'.")
+}
+
 // ── Import ──────────────────────────────────────────────────────
 
 pub const IMPORT_NO_FILE: &str =

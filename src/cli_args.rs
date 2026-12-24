@@ -194,6 +194,16 @@ pub enum Commands {
         /// detail panels, search typing itself) to this path.
         #[arg(long)]
         hero_out: Option<String>,
+
+        /// Also write the data file for the interactive demo on the landing
+        /// page to this path.
+        #[arg(long)]
+        demo_out: Option<String>,
+
+        /// Limit the demo data to these pages, by name and comma separated.
+        /// Without it all six pages are written.
+        #[arg(long, value_delimiter = ',', requires = "demo_out")]
+        demo_pages: Vec<String>,
     },
 }
 

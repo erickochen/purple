@@ -18,6 +18,7 @@ pub mod clipboard;
 pub mod connection;
 pub mod containers;
 pub mod demo;
+pub mod demo_bundle;
 pub mod demo_flag;
 pub mod event;
 pub mod file_browser;

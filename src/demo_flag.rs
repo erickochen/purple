@@ -59,3 +59,39 @@ pub(crate) fn now_secs() -> u64 {
             .as_secs()
     })
 }
+
+/// Seconds since the Unix epoch for anything drawn against stored timestamps:
+/// the frozen demo clock in demo mode, the wall clock otherwise.
+#[allow(dead_code)]
+pub(crate) fn clock_secs() -> u64 {
+    if is_demo() {
+        return now_secs();
+    }
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// Just over one second, the resolution of the clock, so the wall clock
+    /// moves past the frozen one.
+    const PAST_ONE_TICK: Duration = Duration::from_millis(1100);
+
+    #[test]
+    fn clock_secs_is_frozen_in_demo_mode_and_live_outside_it() {
+        let _lock = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        enable();
+        let frozen = now_secs();
+        std::thread::sleep(PAST_ONE_TICK);
+        assert_eq!(clock_secs(), frozen, "demo mode reads the frozen clock");
+        disable();
+
+        assert!(clock_secs() > frozen, "outside demo mode the clock is live");
+    }
+}

@@ -69,6 +69,8 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
         out_dir,
         font_dir,
         hero_out,
+        demo_out,
+        demo_pages,
     }) = &cli.command
     {
         let font = if font_dir.is_empty() {
@@ -76,11 +78,20 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
         } else {
             Some(Path::new(font_dir))
         };
+        // Resolve the page filter first, so a wrong name writes nothing.
+        let pages = crate::demo_bundle::pages_by_name(demo_pages).map_err(anyhow::Error::msg)?;
         let written = crate::asset_gen::generate(Path::new(out_dir), font)?;
         println!("{}", messages::cli::gen_assets_done(written.len(), out_dir));
         if let Some(hero) = hero_out {
             crate::asset_gen::generate_hero(Path::new(hero), font)?;
             println!("{}", messages::cli::gen_assets_hero_done(hero));
+        }
+        if let Some(demo) = demo_out {
+            let stats = crate::demo_bundle::generate(Path::new(demo), &pages)?;
+            println!(
+                "{}",
+                messages::cli::gen_assets_demo_done(demo, stats.states, stats.bytes)
+            );
         }
         return Ok(());
     }
@@ -734,6 +745,73 @@ mod tests {
             "empty font-dir embeds no font: {}",
             svgs[0].path().display()
         );
+
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn gen_assets_dispatch_writes_the_demo_data() {
+        use clap::Parser;
+
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let out_dir = tmp.path().join("svg");
+        let demo = tmp.path().join("demo.json");
+        let cli = Cli::try_parse_from([
+            "purple",
+            "gen-assets",
+            out_dir.to_str().expect("utf8"),
+            "--font-dir",
+            "",
+            "--demo-out",
+            demo.to_str().expect("utf8"),
+            "--demo-pages",
+            "keys",
+        ])
+        .expect("parse gen-assets");
+        let env = std::sync::Arc::new(crate::runtime::env::Env::for_test(tmp.path()));
+
+        run(cli, env).expect("gen-assets dispatch");
+
+        let body = std::fs::read_to_string(&demo).expect("demo data written");
+        let value: serde_json::Value = serde_json::from_str(&body).expect("valid json");
+        assert_eq!(value["pages"][0]["name"], "keys");
+        assert_eq!(value["pages"].as_array().expect("pages").len(), 1);
+
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn gen_assets_dispatch_rejects_an_unknown_demo_page() {
+        use clap::Parser;
+
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let demo = tmp.path().join("demo.json");
+        let cli = Cli::try_parse_from([
+            "purple",
+            "gen-assets",
+            tmp.path().join("svg").to_str().expect("utf8"),
+            "--font-dir",
+            "",
+            "--demo-out",
+            demo.to_str().expect("utf8"),
+            "--demo-pages",
+            "nope",
+        ])
+        .expect("parse gen-assets");
+        let env = std::sync::Arc::new(crate::runtime::env::Env::for_test(tmp.path()));
+
+        let err = run(cli, env).expect_err("unknown page");
+        assert_eq!(
+            err.to_string(),
+            crate::messages::cli::demo_bundle_unknown_page("nope")
+        );
+        assert!(!demo.exists(), "nothing written");
 
         crate::demo_flag::disable();
     }

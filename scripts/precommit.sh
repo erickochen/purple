@@ -130,9 +130,11 @@ if command -v rsvg-convert >/dev/null 2>&1 && command -v vhs >/dev/null 2>&1 \
     step "asset pipeline (render + validate; matches assets.yml)"
     asset_tmp="$(mktemp -d)"
     PURPLE_BIN="$(pwd)/target/debug/purple" PNG_DIR="$asset_tmp/png" HERO_OUT="$asset_tmp/hero.svg" \
-        ./scripts/render-assets.sh >/dev/null
+        DEMO_OUT="$asset_tmp/demo.json" DEMO_PAGES="keys" ./scripts/render-assets.sh >/dev/null
     [[ "$(head -c 64 "$asset_tmp/hero.svg")" == *"<svg"* ]] && grep -q '</svg>' "$asset_tmp/hero.svg" \
         || { echo -e "${RED}    hero.svg is not a complete SVG${RESET}"; exit 1; }
+    [[ -s "$asset_tmp/demo.json" && "$(head -c 11 "$asset_tmp/demo.json")" == '{"version":' ]] \
+        || { echo -e "${RED}    demo.json is missing or not the demo data${RESET}"; exit 1; }
     png_count=0
     for p in "$asset_tmp"/png/*.png; do
         { [[ -s "$p" ]] && [[ "$(file "$p")" == *"PNG image data"* ]]; } \

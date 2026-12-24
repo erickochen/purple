@@ -15867,3 +15867,37 @@ fn a_forward_at_top_level_and_in_an_include_is_not_blamed_on_the_include() {
     );
     assert_eq!(app.hosts_state.ssh_config().serialize(), before);
 }
+
+/// More `j` presses than the demo has hosts, so every host gets selected once.
+const DEMO_HOST_WALK: usize = 64;
+
+#[test]
+fn demo_selection_never_starts_a_ping() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut app = crate::demo::build_demo_app();
+    let (tx, _rx) = mpsc::channel();
+
+    for _ in 0..DEMO_HOST_WALK {
+        let _ = handle_key_event(&mut app, key(KeyCode::Char('j')), &tx);
+    }
+
+    let checking: Vec<String> = app
+        .hosts_state
+        .list()
+        .iter()
+        .filter(|h| {
+            matches!(
+                app.ping.status_of(&h.alias),
+                Some(crate::app::PingStatus::Checking)
+            )
+        })
+        .map(|h| h.alias.clone())
+        .collect();
+    assert!(
+        checking.is_empty(),
+        "selecting hosts in demo mode starts no probe: {checking:?}"
+    );
+    crate::demo_flag::disable();
+}

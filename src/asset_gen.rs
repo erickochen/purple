@@ -552,4 +552,61 @@ mod tests {
         assert!(css.contains("font-weight:400"), "regular weight embedded");
         assert!(!css.contains("font-weight:700"), "bold skipped when absent");
     }
+
+    #[test]
+    fn demo_app_builds_and_renders_without_a_home_directory() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        let env = std::sync::Arc::new(crate::runtime::env::Env::empty());
+        let mut app = demo::build_demo_app_with_env(env);
+        assert!(app.env().paths().is_none(), "no path to read or write");
+        assert!(app.demo_mode, "demo mode is on");
+        hero_buffer(&mut app).expect("renders without a home directory");
+
+        crate::demo_flag::disable();
+    }
+
+    /// `messages::relative_age` leaves "just now" at 5 s, so wait a bit longer.
+    const CLOCK_PROBE: std::time::Duration = std::time::Duration::from_millis(5_100);
+    /// gateway-vpn is the fourth demo host and carries a signed certificate.
+    const CERT_HOST_INDEX: usize = 3;
+
+    #[test]
+    fn demo_host_detail_does_not_follow_the_wall_clock() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        let mut pinged = demo::build_demo_app();
+        setup_hosts(&mut pinged);
+        let mut signed = demo::build_demo_app();
+        setup_hosts(&mut signed);
+        for _ in 0..CERT_HOST_INDEX {
+            signed.select_next();
+        }
+        assert!(
+            signed
+                .selected_host()
+                .is_some_and(|h| h.alias == "gateway-vpn"),
+            "the certificate host is selected"
+        );
+
+        let pinged_before = hero_buffer(&mut pinged).expect("render");
+        let signed_before = hero_buffer(&mut signed).expect("render");
+        std::thread::sleep(CLOCK_PROBE);
+        let pinged_after = hero_buffer(&mut pinged).expect("render");
+        let signed_after = hero_buffer(&mut signed).expect("render");
+
+        assert!(
+            pinged_before == pinged_after,
+            "the ping age stays the same in demo mode"
+        );
+        assert!(
+            signed_before == signed_after,
+            "the certificate time left stays the same in demo mode"
+        );
+        crate::demo_flag::disable();
+    }
 }

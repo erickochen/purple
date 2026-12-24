@@ -11,19 +11,17 @@ name: Regenerate marketing assets
 # Berkeley Mono is fetched at build time from Cloudflare R2 (woff2 not committed, per
 # the foundry's webfont license) and decompressed to TTF for fontconfig.
 #
-# Regenerates whenever the UI, demo data, exporter, tapes or this workflow
-# change on master, then commits the refreshed PNGs and demo. The commit only
-# touches assets/png and demo.*, none of which are trigger paths, so it never
-# loops.
+# Regenerates whenever anything under src/, the render script, the tapes, the
+# fonts or this workflow changes on master, then commits the refreshed PNGs and
+# demo. The commit only touches assets/png, assets/hero.svg, assets/demo and
+# demo.*, none of which are trigger paths, so it never loops.
 
 on:
   workflow_dispatch:
   push:
     branches: [master]
     paths:
-      - "src/ui/**"
-      - "src/demo.rs"
-      - "src/asset_gen.rs"
+      - "src/**"
       - "scripts/render-assets.sh"
       - "assets/tapes/**"
       - "assets/fonts/**"
@@ -94,6 +92,6 @@ jobs:
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "chore: regenerate marketing assets from the live TUI"
-          file_pattern: "assets/png/*.png assets/hero.svg demo.gif demo.webm"
+          file_pattern: "assets/png/*.png assets/hero.svg assets/demo/demo.json demo.gif demo.webm"
           commit_user_name: "github-actions[bot]"
           commit_user_email: "github-actions[bot]@users.noreply.github.com"

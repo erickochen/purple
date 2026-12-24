@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::Frame;
@@ -434,8 +435,14 @@ fn render_header(
         && !status_spans.is_empty()
         && let Some(t) = app.ping.last_checked_at(&host.alias)
     {
+        // Demo frames show the age the data was seeded with.
+        let age = if crate::demo_flag::is_demo() {
+            std::time::Duration::ZERO
+        } else {
+            t.elapsed()
+        };
         status_spans.push(Span::styled(
-            format!("  checked {}", crate::messages::relative_age(t.elapsed())),
+            format!("  checked {}", crate::messages::relative_age(age)),
             theme::muted(),
         ));
     }
@@ -572,10 +579,7 @@ fn render_activity(
     );
 
     if !entry.timestamps.is_empty() && chart_width >= 10 {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = crate::demo_flag::clock_secs();
         let chart_lines = super::activity_chart::render(&entry.timestamps, chart_width, now);
         if !chart_lines.is_empty() {
             section_line(lines, vec![], box_width);
@@ -859,7 +863,12 @@ fn render_vault_cert(
         let (status_text, status_style) = if app.vault.is_cert_check_in_flight(&host.alias) {
             ("Checking...".to_string(), theme::muted())
         } else if let Some((checked_at, status, _mtime)) = app.vault.cert_entry(&host.alias) {
-            let elapsed = checked_at.elapsed().as_secs() as i64;
+            // Demo certificates keep the time left they were seeded with.
+            let elapsed = if crate::demo_flag::is_demo() {
+                0
+            } else {
+                checked_at.elapsed().as_secs() as i64
+            };
             match status {
                 crate::vault_ssh::CertStatus::Valid { remaining_secs, .. } => {
                     let adjusted = remaining_secs - elapsed;
