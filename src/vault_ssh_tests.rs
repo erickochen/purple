@@ -32,7 +32,8 @@ fn sign_certificate_rejects_pubkey_path_with_equals() {
     let bad = dir.join("key=foo.pub");
     std::fs::write(&bad, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI test@test\n").unwrap();
 
-    let env = crate::runtime::env::Env::from_process();
+    let home = tempfile::tempdir().unwrap();
+    let env = crate::runtime::env::Env::for_test(home.path());
     let result = sign_certificate(&env, "ssh/sign/test", &bad, "alias", None);
     let err = result.unwrap_err().to_string();
     assert!(
@@ -1387,7 +1388,8 @@ fn sign_certificate_rejects_invalid_vault_addr() {
     // clear error before spawning the vault CLI.
     let key = write_fake_pubkey("addr_bad");
     let alias = "mock-addr-bad";
-    let env = crate::runtime::env::Env::from_process();
+    let home = tempfile::tempdir().unwrap();
+    let env = crate::runtime::env::Env::for_test(home.path());
     let res = sign_certificate(
         &env,
         "ssh/sign/role",
