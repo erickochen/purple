@@ -1,4 +1,4 @@
-## 4.0.0 - 2026-12-24
+## 4.0.0 - 2026-12-25
 
 - feat: An AI tab: you decide what your AI agents may do.
 - feat: Connect your AI client with one `purple mcp install`.
