@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Generate site/worker.generated.ts for deploy.
 //
-// The content lives in site/page.html, site/demo.js, site/install.sh, llms.txt
-// and assets/demo/demo.json. This script fills the placeholders in the three
-// documents, inlines the demo script, its first frame and the fallback font
-// into the page, then embeds everything into the worker template
+// The content lives in site/page.html, site/demo.js, site/install.sh, llms.txt,
+// llms-full.txt and assets/demo/demo.json. This script fills the placeholders
+// in the four documents, inlines the demo script, its first frame and the
+// fallback font into the page, then embeds everything into the worker template
 // (site/worker.ts, which holds the server logic and empty constants). The
 // committed worker.ts is never deployed; worker.generated.ts is. CI runs this
 // (site.yml) before the Cloudflare deploy. A local run gives a preview.
@@ -198,6 +198,11 @@ export function build({ repoRoot, env = process.env, outPath, now = new Date() }
             values: { ...pageOnly, ...shared },
         },
         { constant: "LLMS_TXT", file: join(repoRoot, "llms.txt"), values: shared },
+        {
+            constant: "LLMS_FULL_TXT",
+            file: join(repoRoot, "llms-full.txt"),
+            values: shared,
+        },
     ];
 
     let worker = readFileSync(join(siteDir, "worker.ts"), "utf8");

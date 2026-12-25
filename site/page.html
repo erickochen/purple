@@ -28,6 +28,7 @@
 <link rel="alternate" hreflang="en" href="https://getpurple.sh">
 <link rel="alternate" hreflang="x-default" href="https://getpurple.sh">
 <link rel="alternate" type="text/plain" href="https://getpurple.sh/llms.txt" title="LLM context">
+<link rel="alternate" type="text/plain" href="https://getpurple.sh/llms-full.txt" title="LLM full reference">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -45,7 +46,7 @@
       "downloadUrl": "https://getpurple.sh",
       "installUrl": "https://github.com/erickochen/purple/releases",
       "softwareVersion": "__VERSION__",
-      "datePublished": "2024-10-01",
+      "datePublished": "2026-02-19",
       "dateModified": "__DATE__",
       "softwareRequirements": "macOS or Linux",
       "license": "https://opensource.org/licenses/MIT",
@@ -206,7 +207,8 @@ a{color:var(--hi);text-decoration:none}
 .bar nav a.gh{color:#fff}
 .stars:empty{display:none}
 .hero{position:relative;display:flex;flex-direction:column;align-items:center;padding:calc(var(--line)*2) 0 calc(var(--line)*3.5)}
-h1{font-size:52px;line-height:60px;font-weight:600;color:var(--hi);letter-spacing:-0.025em;text-align:center}
+h1{font:inherit;display:flex;flex-direction:column;align-items:center}
+.tag{font-size:52px;line-height:60px;font-weight:600;color:var(--hi);letter-spacing:-0.025em;text-align:center}
 .oss{margin-top:var(--line);max-width:calc(var(--cell)*60);text-align:center;text-wrap:balance;font-size:17px;line-height:26px}
 .copy{margin-top:calc(var(--line)*1.5);font:inherit;font-size:17px;color:var(--hi);background:var(--panel);border:0;border-radius:8px;cursor:pointer;height:56px;padding:0 calc(var(--cell)*3);display:flex;align-items:center;gap:calc(var(--cell)*4)}
 .copy i{font-style:normal;color:var(--purple-hi);margin-right:calc(var(--cell)*1.5)}
@@ -245,6 +247,12 @@ h1{font-size:52px;line-height:60px;font-weight:600;color:var(--hi);letter-spacin
 .r>:first-child{color:var(--hi)}
 .r .wide{grid-column:2 / -1}
 .r.head>*{color:var(--fg)}
+/* The comparison is a real table that keeps the look of the rows above. The
+   roles in the markup keep it a table for a browser that drops them once
+   the display changes. */
+.cmp,.cmp thead,.cmp tbody{display:block;width:100%}
+.cmp th{font:inherit;text-align:left}
+.cmp tbody .r:first-of-type{border-top:1px solid var(--rule)}
 .r .y{color:var(--hi)}
 .checked{margin-top:var(--line)}
 .say{max-width:calc(var(--cell)*80);margin-bottom:calc(var(--line)*2)}
@@ -271,7 +279,7 @@ h1{font-size:52px;line-height:60px;font-weight:600;color:var(--hi);letter-spacin
   .scroll .r{min-width:calc(var(--cell)*80)}
 }
 @media (max-width:640px){
-  h1{font-size:32px;line-height:40px}
+  .tag{font-size:32px;line-height:40px}
   .bar nav{gap:calc(var(--cell)*2);font-size:15px}
   .logos{grid-template-columns:repeat(2,1fr)}
   .copy{font-size:13px;padding:0 calc(var(--cell)*2);gap:calc(var(--cell)*2)}
@@ -289,14 +297,14 @@ h1{font-size:52px;line-height:60px;font-weight:600;color:var(--hi);letter-spacin
 <body>
 <div class="wrap">
 
-<div class="bar in">
+<header class="bar in">
   <a class="name" href="https://getpurple.sh">purple</a>
   <nav><a href="https://github.com/erickochen/purple/wiki" rel="noopener">Wiki</a><a href="https://github.com/erickochen/purple/releases" rel="noopener">Changelog</a><a class="gh" href="https://github.com/erickochen/purple" rel="noopener" aria-label="purple on GitHub"><svg viewBox="0 0 16 16" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="stars">__STARS__</span></a></nav>
-</div>
+</header>
 
+<main>
 <div class="hero">
-  <h1>Your ssh config,<br>synced with your cloud.</h1>
-  <p class="oss">purple is an open-source terminal SSH manager and SSH config editor for macOS and Linux. MIT licensed.</p>
+  <h1><span class="tag">Your ssh config,<br>synced with your cloud.</span> <span class="oss">purple is an open-source terminal SSH manager and SSH config editor for macOS and Linux. MIT licensed.</span></h1>
   <button class="copy" id="copy" title="Copy the install command"><span class="c"><i>$</i>curl -fsSL getpurple.sh | sh</span><span class="k" id="copyk">Copy</span></button>
 </div>
 
@@ -322,40 +330,56 @@ h1{font-size:52px;line-height:60px;font-weight:600;color:var(--hi);letter-spacin
   </div>
 </div>
 
-<div class="sec in">
+<section class="sec in">
   <h2>Syncs with 18 providers</h2>
   <p class="say">Add an API token and purple writes your servers into ~/.ssh/config. New machines and changed addresses follow on every sync.</p>
   <ul class="logos"><li>AWS</li><li>Azure</li><li>DigitalOcean</li><li>Google Cloud</li><li>Hetzner</li><li>i3D.net</li><li>Leaseweb</li><li>Linode</li><li>NetBox</li><li>Oracle Cloud</li><li>OVHcloud</li><li>Proxmox VE</li><li>Scaleway</li><li>Tailscale</li><li>Teleport</li><li>TransIP</li><li>UpCloud</li><li>Vultr</li></ul>
-</div>
+</section>
 
-<div class="sec in">
+<section class="sec in">
   <h2>Works with your AI client</h2>
   <p class="say">Your AI client connects through an MCP server and can run commands on your hosts. You set what it may do per tag, and purple asks you before a change.</p>
   <ul class="logos"><li>Claude Code</li><li>Claude Desktop</li><li>Codex CLI</li><li>Cursor</li><li>VS Code</li></ul>
-</div>
+</section>
 
-<div class="sec in">
+<section class="sec in">
+  <h2>Six pages, one terminal</h2>
+  <div class="r"><span>Hosts</span><span class="wide">Every host in your ssh config, with how you reach it. Search by name, address or tag and connect with Enter.</span></div>
+  <div class="r"><span>Tunnels</span><span class="wide">Every SSH tunnel you have open, with the app behind each connection.</span></div>
+  <div class="r"><span>Containers</span><span class="wide">Docker and Podman containers on all your hosts. No agent on the remote.</span></div>
+  <div class="r"><span>Snippets</span><span class="wide">Save a command once and run it on many hosts.</span></div>
+  <div class="r"><span>Keys</span><span class="wide">Every key in ~/.ssh, with its strength and the hosts it unlocks.</span></div>
+  <div class="r"><span>AI</span><span class="wide">Connect an AI client, set a limit per tag and see every command it ran.</span></div>
+</section>
+
+<section class="sec in">
   <h2>Also in purple</h2>
   <div class="r"><span>Config</span><span class="wide">purple edits ~/.ssh/config in place and keeps your comments and formatting.</span></div>
   <div class="r"><span>Files</span><span class="wide">Copy files between your machine and a host, side by side.</span></div>
   <div class="r"><span>Passwords</span><span class="wide">Read from your keychain, 1Password, Bitwarden, pass, Proton Pass or the HashiCorp Vault KV secrets engine.</span></div>
   <div class="r"><span>Certificates</span><span class="wide">The HashiCorp Vault SSH secrets engine signs short-lived certificates.</span></div>
-</div>
+</section>
 
-<div class="sec in">
+<section class="sec in">
   <h2>purple vs Termius, sshs and Lazydocker</h2>
   <div class="scroll">
-  <div class="r head"><span></span><span class="y">purple</span><span>Termius</span><span>sshs</span><span>Lazydocker</span></div>
-  <div class="r"><span>Open source</span><span class="y">MIT</span><span>No</span><span>Yes</span><span>Yes</span></div>
-  <div class="r"><span>Cloud sync</span><span class="y">18 providers</span><span>Limited</span><span>No</span><span>No</span></div>
-  <div class="r"><span>Containers over SSH</span><span class="y">Yes</span><span>No</span><span>No</span><span>Local only</span></div>
-  <div class="r"><span>Live tunnel monitor</span><span class="y">Yes</span><span>No</span><span>No</span><span>No</span></div>
-  <div class="r"><span>Account required</span><span class="y">No</span><span>Optional</span><span>No</span><span>No</span></div>
+  <table class="cmp" role="table">
+  <thead role="rowgroup">
+  <tr class="r head" role="row"><td role="cell"></td><th scope="col" role="columnheader" class="y">purple</th><th scope="col" role="columnheader">Termius</th><th scope="col" role="columnheader">sshs</th><th scope="col" role="columnheader">Lazydocker</th></tr>
+  </thead>
+  <tbody role="rowgroup">
+  <tr class="r" role="row"><th scope="row" role="rowheader">Open source</th><td role="cell" class="y">MIT</td><td role="cell">No</td><td role="cell">Yes</td><td role="cell">Yes</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Cloud sync</th><td role="cell" class="y">18 providers</td><td role="cell">Limited</td><td role="cell">No</td><td role="cell">No</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Containers over SSH</th><td role="cell" class="y">Yes</td><td role="cell">No</td><td role="cell">No</td><td role="cell">Local only</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Live tunnel monitor</th><td role="cell" class="y">Yes</td><td role="cell">No</td><td role="cell">No</td><td role="cell">No</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Account required</th><td role="cell" class="y">No</td><td role="cell">Optional</td><td role="cell">No</td><td role="cell">No</td></tr>
+  </tbody>
+  </table>
   </div>
   <p class="checked">Termius, sshs and Lazydocker checked in December 2026.</p>
-</div>
+</section>
 
-<div class="sec in">
+<section class="sec in">
   <h2>Questions</h2>
   <div class="qa"><h3>Does purple change my ssh config?</h3><p>Yes. purple edits ~/.ssh/config in place and keeps your comments and formatting. It connects with the ssh binary already on your system.</p></div>
   <div class="qa"><h3>Do I need an account?</h3><p>No. purple runs on your machine without an account, a daemon or telemetry.</p></div>
@@ -365,9 +389,10 @@ h1{font-size:52px;line-height:60px;font-weight:600;color:var(--hi);letter-spacin
   <div class="qa"><h3>Is purple an SSH bookmark manager?</h3><p>Yes. purple stores every SSH host in ~/.ssh/config as a named bookmark, fuzzy-searches them by alias, hostname or tag and connects on Enter. Frecency sorting keeps your most-used bookmarks on top.</p></div>
   <div class="qa"><h3>How does purple compare to Lazydocker?</h3><p>Lazydocker is built for one local host. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. Use Lazydocker for single-host local management. Use purple for fleet-wide remote management.</p></div>
   <div class="qa"><h3>Can I use purple on Windows?</h3><p>Not natively. purple runs on macOS and Linux. On Windows, use WSL (Windows Subsystem for Linux) and install purple inside your WSL distribution with curl -fsSL getpurple.sh | sh. It works the same as on native Linux.</p></div>
-</div>
+</section>
+</main>
 
-<div class="foot in"><span>MIT licensed. Written in Rust by Eric Kochen.<a href="https://github.com/erickochen/purple" rel="noopener">Source on GitHub</a><a href="https://github.com/erickochen/purple/wiki" rel="noopener">Wiki</a><a href="/llms.txt">llms.txt</a></span><span>Type set in Berkeley Mono by <a class="cred" href="https://usgraphics.com/" rel="noopener">U.S. Graphics Company</a></span></div>
+<footer class="foot in"><span>MIT licensed. Written in Rust by Eric Kochen.<a href="https://github.com/erickochen/purple" rel="noopener">Source on GitHub</a><a href="https://github.com/erickochen/purple/wiki" rel="noopener">Wiki</a><a href="/llms.txt">llms.txt</a></span><span>Type set in Berkeley Mono by <a class="cred" href="https://usgraphics.com/" rel="noopener">U.S. Graphics Company</a></span></footer>
 </div>
 
 <script>

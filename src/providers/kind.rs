@@ -380,16 +380,23 @@ mod tests {
 
     /// Marketing copy hardcodes the provider count in prose ("17 cloud
     /// providers"). This guard fails when a provider is added to `ALL`
-    /// without updating the headline count in `llms.txt` and
-    /// `site/page.html`, so the marketing sweep cannot be silently skipped.
+    /// without updating the headline count in `llms.txt`, `llms-full.txt`
+    /// and `site/page.html`, so the marketing sweep cannot be silently
+    /// skipped.
     #[test]
     fn marketing_provider_count_matches_all() {
         let phrase = format!("{} cloud provider", ALL.len());
         let llms = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/llms.txt"));
+        let llms_full = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/llms-full.txt"));
         let page = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/site/page.html"));
         assert!(
             llms.contains(&phrase),
             "llms.txt must mention \"{phrase}\" (ProviderKind has {} variants); update marketing when adding a provider",
+            ALL.len()
+        );
+        assert!(
+            llms_full.contains(&phrase),
+            "llms-full.txt must mention \"{phrase}\" (ProviderKind has {} variants); update marketing when adding a provider",
             ALL.len()
         );
         assert!(

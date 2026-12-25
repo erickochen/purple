@@ -49,7 +49,18 @@ Run `purple`. Press `?` on any screen for help.
 
 **Syncs with 18 providers.** AWS, Azure, DigitalOcean, Google Cloud, Hetzner, i3D.net, Leaseweb, Linode, NetBox, Oracle Cloud, OVHcloud, Proxmox VE, Scaleway, Tailscale, Teleport, TransIP, UpCloud and Vultr.
 
-**Works with your AI client.** Claude Code, Claude Desktop, Codex CLI, Cursor and VS Code.
+**Works with your AI client.** Claude Code, Claude Desktop, Codex CLI, Cursor and VS Code connect through an MCP server and can run commands on your hosts. You set what they may do per tag, and purple asks you before a change.
+
+## Six pages, one terminal
+
+| | |
+|---|---|
+| Hosts | Every host in your ssh config, with how you reach it. Search by name, address or tag and connect with Enter. |
+| Tunnels | Every SSH tunnel you have open, with the app behind each connection. |
+| Containers | Docker and Podman containers on all your hosts. No agent on the remote. |
+| Snippets | Save a command once and run it on many hosts. |
+| Keys | Every key in ~/.ssh, with its strength and the hosts it unlocks. |
+| AI | Connect an AI client, set a limit per tag and see every command it ran. |
 
 ## Also in purple
 

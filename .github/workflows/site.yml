@@ -5,9 +5,9 @@ on:
     branches: [master]
     # Cargo.toml is left out on purpose: a version bump reaches the site
     # through the dispatch in release.yml, once its release is published.
-    paths: [site/**, llms.txt, assets/demo/demo.json, assets/fonts/**, scripts/site/build.mjs, .github/workflows/site.yml]
+    paths: [site/**, llms.txt, llms-full.txt, assets/demo/demo.json, assets/fonts/**, scripts/site/build.mjs, .github/workflows/site.yml]
   pull_request:
-    paths: [site/**, llms.txt, Cargo.toml, assets/demo/demo.json, assets/fonts/**, scripts/site/build.mjs, .github/workflows/site.yml]
+    paths: [site/**, llms.txt, llms-full.txt, Cargo.toml, assets/demo/demo.json, assets/fonts/**, scripts/site/build.mjs, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:

@@ -1,10 +1,20 @@
-// Embedded copy of site/install.sh (source of truth).
-// Must stay in sync — CI checks for drift on every PR and push (site.yml).
+// The constants below are empty here. scripts/site/build.mjs fills them from
+// the source files and writes the worker that deploys.
 const INSTALL_SCRIPT = ``;
 
 const LANDING_PAGE = ``;
 
+// The short overview for language models. It links to the full reference.
 const LLMS_TXT = ``;
+
+// The full reference: every feature in one file.
+const LLMS_FULL_TXT = ``;
+
+// The two documents for language models, by path.
+const LLMS_DOCS: Record<string, string> = {
+  "/llms.txt": LLMS_TXT,
+  "/llms-full.txt": LLMS_FULL_TXT,
+};
 
 // Data behind the interactive demo on the landing page.
 const DEMO_JSON = ``;
@@ -29,8 +39,9 @@ async function handle(request: Request): Promise<Response> {
   if (host === "purple-ssh.com" || host === "www.purple-ssh.com" || host === "www.getpurple.sh") {
     return Response.redirect(`https://getpurple.sh${url.pathname}${url.search}`, 301);
   }
-  if (url.pathname === "/llms.txt") {
-    return new Response(LLMS_TXT, {
+  const llmsDoc = LLMS_DOCS[url.pathname];
+  if (llmsDoc !== undefined) {
+    return new Response(llmsDoc, {
       headers: {
         "content-type": "text/plain; charset=utf-8",
         "cache-control": "public, max-age=3600",
@@ -41,7 +52,7 @@ async function handle(request: Request): Promise<Response> {
   // policy (not the HTML page) and can discover llms.txt.
   if (url.pathname === "/robots.txt") {
     return new Response(
-      "User-agent: *\nAllow: /\n\nSitemap: https://getpurple.sh/sitemap.xml\n\n# AI/LLM overview: https://getpurple.sh/llms.txt\n",
+      "User-agent: *\nAllow: /\n\nSitemap: https://getpurple.sh/sitemap.xml\n\n# AI/LLM overview: https://getpurple.sh/llms.txt\n# Full reference: https://getpurple.sh/llms-full.txt\n",
       {
         headers: {
           "content-type": "text/plain; charset=utf-8",

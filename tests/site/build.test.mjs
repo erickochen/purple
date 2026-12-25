@@ -24,12 +24,14 @@ const WORKER = [
   "const INSTALL_SCRIPT = ``;",
   "const LANDING_PAGE = ``;",
   "const LLMS_TXT = ``;",
+  "const LLMS_FULL_TXT = ``;",
   "const DEMO_JSON = ``;",
   "const DEMO_HASH = ``;",
 ].join("\n");
 // Every character the build has to escape inside a template literal.
 const TRICKY = "back\\slash `tick` ${dollar} $& end";
-const CONSTANTS = "INSTALL_SCRIPT, LANDING_PAGE, LLMS_TXT, DEMO_JSON, DEMO_HASH";
+const CONSTANTS =
+  "INSTALL_SCRIPT, LANDING_PAGE, LLMS_TXT, LLMS_FULL_TXT, DEMO_JSON, DEMO_HASH";
 
 // Runs the generated worker source and hands back its constants.
 function evaluate(out) {
@@ -59,6 +61,7 @@ function fixture(t) {
   }
   writeFileSync(join(root, "Cargo.toml"), 'version = "1.2.3"\n');
   writeFileSync(join(root, "llms.txt"), "purple __VERSION__ __DATE_HUMAN__\n");
+  writeFileSync(join(root, "llms-full.txt"), "all of purple __VERSION__\n");
   writeFileSync(join(root, "site", "install.sh"), "VERSION=__VERSION__\n");
   writeFileSync(join(root, "site", "page.html"), PAGE);
   writeFileSync(join(root, "site", "worker.ts"), WORKER);
@@ -93,6 +96,7 @@ test("the generated worker holds every document unchanged", (t) => {
   const { result, out } = run(root);
   const worker = evaluate(out);
   assert.equal(worker.LLMS_TXT, `${TRICKY}\n`);
+  assert.equal(worker.LLMS_FULL_TXT, "all of purple 1.2.3\n");
   assert.equal(worker.DEMO_JSON, raw);
   assert.equal(worker.DEMO_HASH, result.demoHash);
   assert.equal(worker.INSTALL_SCRIPT, "VERSION=1.2.3\n");
@@ -151,6 +155,23 @@ test("the build fails on an empty document", (t) => {
   const root = fixture(t);
   writeFileSync(join(root, "llms.txt"), "");
   assert.throws(() => run(root), /LLMS_TXT is empty/);
+});
+
+test("the build fails on an empty full reference", (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, "llms-full.txt"), "");
+  assert.throws(() => run(root), /LLMS_FULL_TXT is empty/);
+});
+
+test("the worker serves the overview and the full reference by path", (t) => {
+  const worker = readFileSync(join(repo, "site", "worker.ts"), "utf8");
+  assert.ok(worker.includes('"/llms.txt": LLMS_TXT,'));
+  assert.ok(worker.includes('"/llms-full.txt": LLMS_FULL_TXT,'));
+  const overview = readFileSync(join(repo, "llms.txt"), "utf8");
+  assert.ok(overview.includes("https://getpurple.sh/llms-full.txt"));
+  // An overview stays small enough to read in one go.
+  const OVERVIEW_MAX_BYTES = 8 * 1024;
+  assert.ok(Buffer.byteLength(overview) < OVERVIEW_MAX_BYTES);
 });
 
 test("the question markup says what the page shows", () => {
