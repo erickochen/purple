@@ -1,8 +1,8 @@
-<img src="site/purple-logo.svg" alt="purple" width="213" height="48">
+<h1><img src="site/purple-logo.svg" alt="purple: terminal SSH manager and SSH config editor" width="213" height="48"></h1>
 
 **Your ssh config, synced with your cloud.**
 
-purple is an open-source terminal SSH manager and SSH config editor for macOS and Linux. MIT licensed.
+purple is a free, open-source terminal SSH manager and SSH config editor for macOS and Linux. It keeps `~/.ssh/config` in sync with 18 cloud providers, monitors live SSH tunnels, manages Docker and Podman containers over SSH and has an MCP server for AI agents. Keyboard-driven TUI, single Rust binary, MIT licensed, no account.
 
 [![purple host list with the detail panel: connection info, jump route, activity, tags, tunnels and containers](assets/png/hosts.png)](https://getpurple.sh)
 
@@ -42,7 +42,7 @@ cd purple && cargo build --release
 ```
 </details>
 
-Run `purple`. Press `?` on any screen for help.
+Run `purple`. Press `?` on any screen for help. On Windows it runs inside WSL.
 
 <a href="https://crates.io/crates/purple-ssh"><img src="https://img.shields.io/crates/v/purple-ssh?color=555555&labelColor=333333" alt="crates.io version"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555555?labelColor=333333" alt="MIT license"></a>
@@ -53,9 +53,9 @@ Run `purple`. Press `?` on any screen for help.
 
 ## Six pages, one terminal
 
-| | |
+| Page | What you get |
 |---|---|
-| Hosts | Every host in your ssh config, with how you reach it. Search by name, address or tag and connect with Enter. |
+| Hosts | Every host in your ssh config, with how you reach it. Search by name, address or tag and connect with Enter. Works as an SSH bookmark manager. |
 | Tunnels | Every SSH tunnel you have open, with the app behind each connection. |
 | Containers | Docker and Podman containers on all your hosts. No agent on the remote. |
 | Snippets | Save a command once and run it on many hosts. |
@@ -64,7 +64,7 @@ Run `purple`. Press `?` on any screen for help.
 
 ## Also in purple
 
-| | |
+| Feature | What it does |
 |---|---|
 | Config | purple edits `~/.ssh/config` in place and keeps your comments and formatting. |
 | Files | Copy files between your machine and a host, side by side. |
@@ -72,6 +72,8 @@ Run `purple`. Press `?` on any screen for help.
 | Certificates | The HashiCorp Vault SSH secrets engine signs short-lived certificates. |
 
 ## purple vs Termius, sshs and Lazydocker
+
+purple is a free, open-source alternative to Termius that runs in the terminal and needs no account.
 
 | | purple | Termius | sshs | Lazydocker |
 |---|---|---|---|---|
@@ -93,7 +95,7 @@ I wanted one place for all of that. So I built it.
 
 ## Links
 
-[Wiki](https://github.com/erickochen/purple/wiki) · [Cloud Providers](https://github.com/erickochen/purple/wiki/Cloud-Providers) · [MCP Server](https://github.com/erickochen/purple/wiki/MCP-Server) · [FAQ](https://github.com/erickochen/purple/wiki/FAQ) · [Troubleshooting](https://github.com/erickochen/purple/wiki/Troubleshooting) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [llms.txt](https://getpurple.sh/llms.txt)
+[Wiki](https://github.com/erickochen/purple/wiki) · [Cloud Providers](https://github.com/erickochen/purple/wiki/Cloud-Providers) · [MCP Server](https://github.com/erickochen/purple/wiki/MCP-Server) · [FAQ](https://github.com/erickochen/purple/wiki/FAQ) · [Troubleshooting](https://github.com/erickochen/purple/wiki/Troubleshooting) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [llms.txt](https://getpurple.sh/llms.txt) · [llms-full.txt](https://getpurple.sh/llms-full.txt)
 
 ## Sponsors
 
