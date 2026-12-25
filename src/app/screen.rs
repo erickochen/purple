@@ -177,7 +177,7 @@ pub enum Screen {
     },
     TagPicker,
     ThemePicker,
-    /// The five limits for one row of the AI tab. The row lives in
+    /// The limits for one row of the AI tab. The row lives in
     /// `AiState`, so the variant holds no data.
     AiLimitPicker,
     /// The tags that have no limit yet, offered on the AI tab.

@@ -11,6 +11,7 @@
 // and "unknown sentinel" lines surface in the same path.
 
 pub const CONTAINER_ID_EMPTY: &str = "Container ID must not be empty.";
+pub const CONTAINER_ID_LEADING_DASH: &str = "Container ID must not start with a dash.";
 pub const CONTAINER_RUNTIME_MISSING: &str = "No container runtime found. Install Docker or Podman.";
 
 pub fn container_id_invalid_char(c: char) -> String {

@@ -1369,7 +1369,7 @@ fn visual_ai_overview_no_activity() {
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
     app.ai.set_feed(crate::mcp_feed::Feed::default());
-    app.ai.list_state_mut().select(Some(2));
+    app.ai.list_state_mut().select(Some(3));
     let actual = render_screen(&mut app);
     assert_golden("ai_overview_no_activity", &actual);
 }
@@ -1379,7 +1379,7 @@ fn visual_ai_limit_picker() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
-    app.ai.list_state_mut().select(Some(3));
+    app.ai.list_state_mut().select(Some(0));
     app.ai_open_limit_picker();
     assert!(matches!(app.screen, Screen::AiLimitPicker));
     let actual = render_screen(&mut app);
@@ -1402,7 +1402,7 @@ fn visual_ai_confirm_remove() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
-    app.ai.list_state_mut().select(Some(3));
+    app.ai.list_state_mut().select(Some(0));
     app.ai_request_remove();
     let actual = render_screen(&mut app);
     assert_golden("ai_confirm_remove", &actual);
@@ -1462,14 +1462,16 @@ fn waiting_ai_requests() -> Vec<crate::mcp_approvals::Request> {
     ]
     .into_iter()
     .map(|(alias, command, client)| {
+        // How long the calls wait, read against the fixed demo clock.
+        const WAITED_SECS: u64 = 120;
         let mut request = crate::mcp_approvals::Request::open(
             "run_command",
             &serde_json::json!({"alias": alias, "command": command}),
             std::path::Path::new("/cfg"),
-            1,
+            crate::demo_flag::now_secs() - WAITED_SECS,
         );
         request.verdict = "runs as root (sudo)".into();
-        request.limit = "ask-if-risky".into();
+        request.limit = "ask-always".into();
         request.tag = Some("staging".into());
         request.client = Some(client.into());
         request
@@ -1486,6 +1488,17 @@ fn visual_ai_approval() {
     assert!(matches!(app.screen, Screen::AiApproval));
     let actual = render_screen(&mut app);
     assert_golden("ai_approval", &actual);
+}
+
+#[test]
+fn visual_ai_overview_waiting() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    // The line above the list stays when the dialog was closed with Esc.
+    app.ai.set_requests(waiting_ai_requests());
+    let actual = render_screen(&mut app);
+    assert_golden("ai_overview_waiting", &actual);
 }
 
 #[test]

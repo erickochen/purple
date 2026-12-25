@@ -599,6 +599,7 @@ pub fn render_footer_with_help(
     let right_width: u16 = right_spans.iter().map(|s| s.width()).sum::<usize>() as u16;
     let [left, right] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(right_width)]).areas(area);
+    let footer_spans = design::fit_footer_spans(footer_spans, left.width as usize);
     frame.render_widget(Paragraph::new(Line::from(footer_spans)), left);
     frame.render_widget(Paragraph::new(Line::from(right_spans)), right);
 }
@@ -624,11 +625,12 @@ pub fn render_footer_with_status(
 fn render_footer_status_right(
     frame: &mut Frame,
     area: Rect,
-    mut footer_spans: Vec<Span<'_>>,
+    footer_spans: Vec<Span<'_>>,
     status: &crate::app::StatusMessage,
 ) {
-    let shortcuts_width: usize = footer_spans.iter().map(|s| s.width()).sum();
     let total_width = area.width as usize;
+    let mut footer_spans = design::fit_footer_spans(footer_spans, total_width);
+    let shortcuts_width: usize = footer_spans.iter().map(|s| s.width()).sum();
 
     let (icon, icon_style, text) = if status.sticky {
         // Sticky non-error = in-progress action. The spinner character

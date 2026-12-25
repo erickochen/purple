@@ -42,7 +42,7 @@ fn row(tag: Option<&str>, hosts: usize, limit: Limit) -> LimitRow {
 }
 
 #[test]
-fn the_default_row_comes_first_and_counts_the_hosts_no_tag_decides_for() {
+fn the_strictest_tag_comes_first_and_the_default_row_last() {
     let mut app = make_app();
     assert_eq!(
         app.ai_limit_rows(),
@@ -50,27 +50,161 @@ fn the_default_row_comes_first_and_counts_the_hosts_no_tag_decides_for() {
         "no tag set: every host falls under the default"
     );
     let policy = app.ai.policy_mut();
-    policy.tags.insert("prod".into(), Limit::ReadOnly);
-    policy.tags.insert("staging".into(), Limit::AskIfRisky);
-    policy.tags.insert("unused".into(), Limit::NeverAsk);
+    // Named so that an alphabetical list would read the other way round.
+    policy.tags.insert("unused".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::AskAlways);
+    policy.tags.insert("prod".into(), Limit::NeverAsk);
+    policy.tags.insert("alpha".into(), Limit::AskAlways);
     assert_eq!(
         app.ai_limit_rows(),
         vec![
+            row(Some("unused"), 0, Limit::ReadOnly),
+            // Two tags on one limit stand in name order.
+            row(Some("alpha"), 0, Limit::AskAlways),
+            row(Some("staging"), 1, Limit::AskAlways),
+            row(Some("prod"), 2, Limit::NeverAsk),
+            // The default row counts the hosts no tag decides for.
             row(None, 1, Limit::AskAlways),
-            row(Some("prod"), 2, Limit::ReadOnly),
-            row(Some("staging"), 1, Limit::AskIfRisky),
-            row(Some("unused"), 0, Limit::NeverAsk),
         ]
     );
+}
+
+#[test]
+fn the_fleet_counts_each_host_once_under_the_limit_that_applies() {
+    let mut app = make_app();
+    assert_eq!(app.ai_fleet_counts(), [0, 4, 0], "all on the default");
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::NeverAsk);
+    assert_eq!(app.ai_fleet_counts(), [2, 1, 1]);
+    assert_eq!(app.ai_fleet_counts().iter().sum::<usize>(), 4);
+}
+
+#[test]
+fn a_row_names_the_hosts_it_counts() {
+    let mut app = make_app();
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::AskAlways);
+    for row in app.ai_limit_rows() {
+        let names = app.ai_hosts_for(&row);
+        assert_eq!(names.len(), row.hosts, "{:?}", row.tag);
+        match row.tag.as_deref() {
+            Some("prod") => assert_eq!(names, ["web-1", "web-2"]),
+            Some("staging") => assert_eq!(names, ["db-1"]),
+            _ => assert_eq!(names, ["laptop"]),
+        }
+    }
+}
+
+#[test]
+fn the_newest_call_per_row_matches_the_calls_of_that_row() {
+    let mut app = make_app();
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::AskAlways);
+    policy.tags.insert("unused".into(), Limit::NeverAsk);
+    let call = |host: Option<&str>, tool: &str, at: u64| FeedRow {
+        tool: tool.into(),
+        host: host.map(str::to_string),
+        at,
+        decision: "ran".into(),
+        ..Default::default()
+    };
+    // Newest first, as the feed holds them.
+    app.ai.set_feed(Feed {
+        rows: vec![
+            // A lookup touches no host and never counts.
+            call(None, "list_hosts", 900),
+            call(Some("gone-host"), "run_command", 800),
+            call(Some("db-1"), "run_command", 700),
+            call(Some("web-2"), "run_command", 600),
+            call(Some("web-1"), "run_command", 500),
+        ],
+        cut: false,
+    });
+    let rows = app.ai_limit_rows();
+    let newest = app.ai_last_calls(&rows);
+    for (row, at) in rows.iter().zip(&newest) {
+        let expected = app
+            .ai_feed_for(row)
+            .into_iter()
+            .find(|call| call.reaches_host())
+            .map_or(0, |call| call.at);
+        assert_eq!(*at, expected, "{:?}", row.tag);
+    }
+    // prod, staging, unused, then the row for all other hosts.
+    assert_eq!(newest, [600, 700, 0, 800]);
+}
+
+#[test]
+fn the_cursor_follows_a_row_that_moves_with_its_new_limit() {
+    let mut app = make_app();
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("staging".into(), Limit::AskAlways);
+    app.ai.list_state_mut().select(Some(0));
+    assert_eq!(app.ai_selected_row().unwrap().tag.as_deref(), Some("prod"));
+    // Looser than staging now, so prod drops a row.
+    app.ai_set_limit(Some("prod"), Limit::NeverAsk);
+    assert_eq!(app.ai.list_state().selected(), Some(1));
+    assert_eq!(app.ai_selected_row().unwrap().tag.as_deref(), Some("prod"));
+    // A change to another row moves prod up. The cursor goes with it.
+    app.ai_set_limit(Some("staging"), Limit::NeverAsk);
+    assert_eq!(app.ai.list_state().selected(), Some(0));
+    assert_eq!(app.ai_selected_row().unwrap().tag.as_deref(), Some("prod"));
+}
+
+#[test]
+fn the_cursor_follows_its_row_when_the_file_changes_outside_purple() {
+    let mut app = with_tags(make_app());
+    app.ai.list_state_mut().select(Some(DEFAULT_ROW));
+    // Written by another process: a stricter tag joins above the cursor.
+    let mut outside = app.ai.policy().clone();
+    outside.tags.insert("laptops".into(), Limit::ReadOnly);
+    mcp_policy::save(&policy_file(&app), &outside).unwrap();
+    app.ai_reload_policy_if_changed();
+    assert_eq!(app.ai_limit_rows().len(), 4);
+    assert_eq!(
+        app.ai_selected_row().unwrap().tag,
+        None,
+        "still on the row for all other hosts"
+    );
+
+    // The row under the cursor is gone: the cursor stays where it is.
+    app.ai.list_state_mut().select(Some(2));
+    assert_eq!(
+        app.ai_selected_row().unwrap().tag.as_deref(),
+        Some("staging")
+    );
+    outside.tags.remove("staging");
+    let file = policy_file(&app);
+    mcp_policy::save(&file, &outside).unwrap();
+    // A second write within the clock tick of the first keeps its time.
+    const LATER_SECS: u64 = 5;
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(LATER_SECS);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    app.ai_reload_policy_if_changed();
+    assert_eq!(app.ai_limit_rows().len(), 3, "the file was read again");
+    assert_eq!(app.ai.list_state().selected(), Some(2));
 }
 
 #[test]
 fn a_tag_matches_exactly_and_never_as_a_part() {
     let mut policy = Policy::default();
     policy.tags.insert("pro".into(), Limit::ReadOnly);
-    let rows = limit_rows(&policy, &[vec!["prod".into()], vec!["pro".into()]]);
-    assert_eq!(rows[0].hosts, 1);
-    assert_eq!(rows[1], row(Some("pro"), 1, Limit::ReadOnly));
+    let certain = |tag: &str| HostTags {
+        certain: vec![tag.to_string()],
+        possible: Vec::new(),
+    };
+    let rows = limit_rows(&policy, &[certain("prod"), certain("pro")]);
+    assert_eq!(rows[0], row(Some("pro"), 1, Limit::ReadOnly));
+    assert_eq!(rows[1].hosts, 1);
 }
 
 #[test]
@@ -78,7 +212,7 @@ fn a_search_narrows_the_list_to_matching_tags() {
     let mut app = make_app();
     let policy = app.ai.policy_mut();
     policy.tags.insert("prod".into(), Limit::ReadOnly);
-    policy.tags.insert("staging".into(), Limit::AskIfRisky);
+    policy.tags.insert("staging".into(), Limit::AskAlways);
     app.search.set_query(Some("PRO".into()));
     assert_eq!(
         app.ai_limit_rows(),
@@ -248,7 +382,7 @@ fn a_row_stands_for_the_calls_on_its_hosts() {
     let mut app = make_app();
     let policy = app.ai.policy_mut();
     policy.tags.insert("prod".into(), Limit::ReadOnly);
-    policy.tags.insert("staging".into(), Limit::AskIfRisky);
+    policy.tags.insert("staging".into(), Limit::AskAlways);
     policy.tags.insert("unused".into(), Limit::NeverAsk);
     let log = audit_log(&app);
     let body = [
@@ -268,16 +402,27 @@ fn a_row_stands_for_the_calls_on_its_hosts() {
             .map(|call| call.summary().to_string())
             .collect()
     };
-    assert_eq!(shown(0).len(), 5, "the default row shows every call");
-    assert_eq!(shown(1), ["three", "one"], "prod: web-1 and web-2");
-    assert_eq!(shown(2), ["two"], "staging: db-1");
-    assert!(shown(3).is_empty());
+    assert_eq!(shown(0), ["three", "one"], "prod: web-1 and web-2");
+    assert_eq!(shown(1), ["two"], "staging: db-1");
+    assert!(shown(2).is_empty());
+    assert_eq!(shown(3).len(), 5, "the default row shows every call");
 }
 
 fn with_tags(mut app: App) -> App {
     let policy = app.ai.policy_mut();
     policy.tags.insert("prod".into(), Limit::ReadOnly);
-    policy.tags.insert("staging".into(), Limit::AskIfRisky);
+    policy.tags.insert("staging".into(), Limit::AskAlways);
+    app
+}
+
+/// Where the row for all other hosts stands with the tags of `with_tags`:
+/// after prod and staging.
+const DEFAULT_ROW: usize = 2;
+
+/// The same app with the cursor on the row for all other hosts, which
+/// holds every call.
+fn on_default_row(mut app: App) -> App {
+    app.ai.list_state_mut().select(Some(DEFAULT_ROW));
     app
 }
 
@@ -295,13 +440,18 @@ fn saved(app: &App) -> Policy {
 #[test]
 fn the_limit_picker_opens_on_the_current_limit_of_the_row() {
     let mut app = with_tags(make_app());
-    app.ai.list_state_mut().select(Some(2));
+    app.ai.list_state_mut().select(Some(1));
     app.ai_open_limit_picker();
     assert!(matches!(app.screen, crate::app::Screen::AiLimitPicker));
     assert_eq!(app.ai.picker_tag(), Some("staging"));
-    assert_eq!(app.ai.picker_state().selected(), Some(2), "Ask if risky");
+    assert_eq!(app.ai.picker_state().selected(), Some(1), "Ask always");
 
     app.ai.list_state_mut().select(Some(0));
+    app.ai_open_limit_picker();
+    assert_eq!(app.ai.picker_tag(), Some("prod"));
+    assert_eq!(app.ai.picker_state().selected(), Some(0), "Read only");
+
+    app.ai.list_state_mut().select(Some(DEFAULT_ROW));
     app.ai_open_limit_picker();
     assert_eq!(app.ai.picker_tag(), None);
     assert_eq!(app.ai.picker_state().selected(), Some(1), "Ask always");
@@ -318,14 +468,14 @@ fn every_limit_can_be_set_for_a_tag_and_for_the_default() {
         app.ai_set_limit(None, limit);
         assert_eq!(saved(&app).default, limit);
     }
-    assert_eq!(saved(&app).tags["staging"], Limit::AskIfRisky);
+    assert_eq!(saved(&app).tags["staging"], Limit::AskAlways);
 }
 
 #[test]
 fn a_changed_limit_says_from_what_to_what() {
     let mut app = with_tags(make_app());
-    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
-    assert_eq!(toast(&app), "prod: Read only \u{2192} Ask if risky");
+    app.ai_set_limit(Some("prod"), Limit::AskAlways);
+    assert_eq!(toast(&app), "prod: Read only \u{2192} Ask always");
     app.ai_set_limit(None, Limit::NeverAsk);
     assert_eq!(
         toast(&app),
@@ -385,7 +535,7 @@ fn a_policy_that_could_not_be_read_is_never_written_over() {
 #[test]
 fn an_edit_made_outside_the_tab_is_picked_up_and_never_written_over() {
     let mut app = with_tags(make_app());
-    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
+    app.ai_set_limit(Some("prod"), Limit::AskAlways);
     let file = policy_file(&app);
 
     // Someone edits the file by hand: a new tag and another default.
@@ -455,7 +605,7 @@ fn an_added_tag_starts_on_ask_always_with_the_cursor_on_it() {
 fn adding_a_tag_that_got_a_limit_elsewhere_keeps_that_limit() {
     let mut app = with_tags(make_app());
     // A first save, so there is a file an edit from outside can change.
-    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
+    app.ai_set_limit(Some("prod"), Limit::AskAlways);
     let file = policy_file(&app);
     let edited = std::fs::read_to_string(&file).unwrap() + "web = \"read-only\"\n";
     std::fs::write(&file, edited).unwrap();
@@ -475,11 +625,11 @@ fn adding_a_tag_that_got_a_limit_elsewhere_keeps_that_limit() {
 #[test]
 fn a_limit_is_compared_with_the_file_before_it_is_set() {
     let mut app = with_tags(make_app());
-    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
+    app.ai_set_limit(Some("prod"), Limit::AskAlways);
     let file = policy_file(&app);
     let edited = std::fs::read_to_string(&file)
         .unwrap()
-        .replace("\"prod\" = \"ask-if-risky\"", "\"prod\" = \"never-ask\"");
+        .replace("\"prod\" = \"ask-always\"", "\"prod\" = \"never-ask\"");
     assert!(edited.contains("\"prod\" = \"never-ask\""), "{edited}");
     std::fs::write(&file, edited).unwrap();
     let later = std::time::SystemTime::now() + Duration::from_secs(5);
@@ -490,16 +640,16 @@ fn a_limit_is_compared_with_the_file_before_it_is_set() {
         .set_modified(later)
         .unwrap();
 
-    // Memory still says Ask if risky. The file says Never ask.
-    app.ai_set_limit(Some("prod"), Limit::AskIfRisky);
-    assert_eq!(saved(&app).tags["prod"], Limit::AskIfRisky);
-    assert_eq!(toast(&app), "prod: Never ask \u{2192} Ask if risky");
+    // Memory still says Ask always. The file says Never ask.
+    app.ai_set_limit(Some("prod"), Limit::AskAlways);
+    assert_eq!(saved(&app).tags["prod"], Limit::AskAlways);
+    assert_eq!(toast(&app), "prod: Never ask \u{2192} Ask always");
 }
 
 #[test]
 fn removing_a_tag_asks_first() {
     let mut app = with_tags(make_app());
-    app.ai.list_state_mut().select(Some(2));
+    app.ai.list_state_mut().select(Some(1));
     app.ai_request_remove();
     assert_eq!(app.ai.pending_remove(), Some("staging"));
     assert!(app.ai.policy().tags.contains_key("staging"));
@@ -515,15 +665,14 @@ fn removing_a_tag_asks_first() {
     assert_eq!(
         app.ai.list_state().selected(),
         Some(1),
-        "the cursor moves up to the last row"
+        "the cursor stays in place, on the row that moved up"
     );
     assert_eq!(toast(&app), "Removed the limit for staging.");
 }
 
 #[test]
 fn the_default_row_cannot_be_removed() {
-    let mut app = with_tags(make_app());
-    app.ai.list_state_mut().select(Some(0));
+    let mut app = on_default_row(with_tags(make_app()));
     app.ai_request_remove();
     assert_eq!(app.ai.pending_remove(), None);
     assert_eq!(toast(&app), crate::messages::ai::DEFAULT_ROW_STAYS);
@@ -565,14 +714,14 @@ fn summaries(app: &App) -> Vec<String> {
 
 #[test]
 fn the_activity_overlay_holds_the_calls_of_its_row() {
-    let mut app = with_feed(with_tags(make_app()));
+    let mut app = on_default_row(with_feed(with_tags(make_app())));
     app.ai_open_activity();
     assert!(matches!(app.screen, crate::app::Screen::AiActivity));
     assert_eq!(app.ai.activity_tag(), None);
     assert_eq!(summaries(&app).len(), 3);
 
     app.set_screen(crate::app::Screen::HostList);
-    app.ai.list_state_mut().select(Some(1));
+    app.ai.list_state_mut().select(Some(0));
     app.ai_open_activity();
     assert_eq!(app.ai.activity_tag(), Some("prod"));
     assert_eq!(summaries(&app), ["df -h", "systemctl stop nginx"]);
@@ -581,7 +730,7 @@ fn the_activity_overlay_holds_the_calls_of_its_row() {
 
 #[test]
 fn the_activity_search_looks_at_host_command_and_client() {
-    let mut app = with_feed(with_tags(make_app()));
+    let mut app = on_default_row(with_feed(with_tags(make_app())));
     app.ai_open_activity();
     for (query, expected) in [
         ("DB-1", vec!["uptime"]),
@@ -597,7 +746,7 @@ fn the_activity_search_looks_at_host_command_and_client() {
 
 #[test]
 fn the_detail_holds_the_call_under_the_cursor() {
-    let mut app = with_feed(with_tags(make_app()));
+    let mut app = on_default_row(with_feed(with_tags(make_app())));
     app.ai_open_activity();
     app.ai.activity_state_mut().select(Some(1));
     app.ai_open_detail();
@@ -614,7 +763,7 @@ fn the_detail_holds_the_call_under_the_cursor() {
 
 #[test]
 fn a_denied_call_leads_to_the_limit_of_the_row_that_decided() {
-    let mut app = with_feed(with_tags(make_app()));
+    let mut app = on_default_row(with_feed(with_tags(make_app())));
     app.ai_open_activity();
     app.ai.activity_state_mut().select(Some(2));
     app.ai_open_detail();
@@ -627,7 +776,7 @@ fn a_denied_call_leads_to_the_limit_of_the_row_that_decided() {
 
 #[test]
 fn a_denied_call_whose_tag_lost_its_limit_gets_a_notice() {
-    let mut app = with_feed(with_tags(make_app()));
+    let mut app = on_default_row(with_feed(with_tags(make_app())));
     app.ai_open_activity();
     app.ai.activity_state_mut().select(Some(2));
     app.ai_open_detail();
@@ -639,7 +788,7 @@ fn a_denied_call_whose_tag_lost_its_limit_gets_a_notice() {
 
 #[test]
 fn a_call_that_ran_offers_no_limit_edit() {
-    let mut app = with_feed(with_tags(make_app()));
+    let mut app = on_default_row(with_feed(with_tags(make_app())));
     app.ai_open_activity();
     app.ai_open_detail();
     app.ai_edit_deciding_limit();
@@ -648,7 +797,7 @@ fn a_call_that_ran_offers_no_limit_edit() {
 
 #[test]
 fn a_call_the_default_row_denied_edits_the_default_row() {
-    let mut app = with_tags(make_app());
+    let mut app = on_default_row(with_tags(make_app()));
     app.ai.set_feed(Feed {
         rows: vec![FeedRow {
             limit: Some("read-only".into()),
@@ -1152,6 +1301,216 @@ fn a_connect_report_tells_each_result_and_asks_the_clients_again() {
             .any(|text| text == crate::messages::ai::CONNECT_FAILED_SEE_OVERLAY),
         "{texts:?}"
     );
+    // The toast points at connect, so the outcome is there on that opening
+    // and gone on the one after.
+    app.ai_open_connect();
+    assert_eq!(app.ai.connect_outcome().len(), 4);
+    app.ai_open_connect();
+    assert!(app.ai.connect_outcome().is_empty());
+}
+
+#[test]
+fn a_note_behind_another_screen_gets_a_toast_and_waits_for_connect() {
+    use crate::mcp_install::{Change, Installed};
+    let mut app = with_clients(make_app());
+    app.set_screen(crate::app::Screen::AiActivity);
+    let done = Installed {
+        change: Change::Added,
+        note: ClientId::Cursor.note(),
+    };
+    let report = (
+        "/opt/purple".to_string(),
+        vec![(ClientId::Cursor, Ok(done))],
+    );
+    app.ai_take_connect_report(Ok(report));
+    assert!(matches!(app.screen, crate::app::Screen::AiActivity));
+    assert_eq!(
+        all_toasts(&mut app),
+        vec![crate::messages::ai::CONNECT_NOTE_SEE_OVERLAY.to_string()]
+    );
+    app.ai_open_connect();
+    let outcome = app.ai.connect_outcome();
+    assert!(matches!(&outcome[1], ConnectLine::Note(t) if t.starts_with("Restart Cursor")));
+}
+
+#[test]
+fn an_open_connect_overlay_takes_the_outcome_without_a_toast() {
+    use crate::mcp_install::{Change, Installed};
+    let mut app = with_clients(make_app());
+    app.ai_open_connect();
+    let done = Installed {
+        change: Change::Added,
+        note: ClientId::Cursor.note(),
+    };
+    let report = (
+        "/opt/purple".to_string(),
+        vec![(ClientId::Cursor, Ok(done))],
+    );
+    app.ai_take_connect_report(Ok(report));
+    assert!(matches!(app.screen, crate::app::Screen::AiConnect));
+    assert_eq!(app.ai.connect_outcome().len(), 2);
+    assert!(all_toasts(&mut app).is_empty());
+    // It was seen, so the next opening starts clean.
+    app.ai_open_connect();
+    assert!(app.ai.connect_outcome().is_empty());
+}
+
+#[test]
+fn a_connect_report_leaves_another_status_in_the_footer() {
+    use crate::mcp_install::{Change, Installed};
+    let mut app = with_clients(make_app());
+    app.notify_progress("Syncing AWS...");
+    let done = Installed {
+        change: Change::Added,
+        note: None,
+    };
+    let report = (
+        "/opt/purple".to_string(),
+        vec![(ClientId::Cursor, Ok(done))],
+    );
+    app.ai_take_connect_report(Ok(report));
+    let shown = app.status_center.status().map(|s| s.text.clone());
+    assert_eq!(shown.as_deref(), Some("Syncing AWS..."));
+}
+
+#[test]
+fn a_plain_connect_leaves_an_unseen_outcome_waiting() {
+    use crate::mcp_install::{Change, InstallError, Installed};
+    let mut app = with_clients(make_app());
+    app.set_screen(crate::app::Screen::AiActivity);
+    let failed = (
+        "/opt/purple".to_string(),
+        vec![(ClientId::Codex, Err(InstallError::Conflict))],
+    );
+    app.ai_take_connect_report(Ok(failed));
+    let done = Installed {
+        change: Change::Added,
+        note: None,
+    };
+    let plain = (
+        "/opt/purple".to_string(),
+        vec![(ClientId::Cursor, Ok(done))],
+    );
+    app.ai_take_connect_report(Ok(plain));
+    app.ai_open_connect();
+    let outcome = app.ai.connect_outcome();
+    assert!(matches!(&outcome[0], ConnectLine::Failed(_)), "{outcome:?}");
+}
+
+#[test]
+fn a_note_on_a_top_page_opens_the_overlay_without_a_failure() {
+    use crate::mcp_install::{Change, Installed};
+    let mut app = with_clients(make_app());
+    let done = Installed {
+        change: Change::Added,
+        note: ClientId::Cursor.note(),
+    };
+    let report = (
+        "/opt/purple".to_string(),
+        vec![(ClientId::Cursor, Ok(done))],
+    );
+    app.ai_take_connect_report(Ok(report));
+    assert!(matches!(app.screen, crate::app::Screen::AiConnect));
+    assert_eq!(app.ai.connect_outcome().len(), 2);
+    assert!(all_toasts(&mut app).is_empty());
+}
+
+#[test]
+fn several_plain_connects_share_one_toast() {
+    use crate::mcp_install::{Change, Installed};
+    let mut app = with_clients(make_app());
+    let done = || Installed {
+        change: Change::Added,
+        note: None,
+    };
+    let report = (
+        "/opt/purple".to_string(),
+        vec![
+            (ClientId::Codex, Ok(done())),
+            (ClientId::ClaudeDesktop, Ok(done())),
+        ],
+    );
+    app.ai_take_connect_report(Ok(report));
+    let expected =
+        crate::messages::ai::connected(&[ClientId::Codex.label(), ClientId::ClaudeDesktop.label()]);
+    assert_eq!(all_toasts(&mut app), vec![expected]);
+}
+
+#[test]
+fn a_limit_counts_over_every_block_and_for_a_block_that_may_apply() {
+    let scratch = tempfile::tempdir().expect("tempdir").keep();
+    let config = SshConfigFile {
+        elements: SshConfigFile::parse_content(include_str!(
+            "../../tests/fixtures/mcp_limit_edge_config"
+        )),
+        path: scratch.join("cfg"),
+        crlf: false,
+        bom: false,
+    };
+    let mut app = App::new(config);
+    assert_eq!(app.ai_addable_tags(), vec!["guarded", "prod", "q"]);
+    let policy = app.ai.policy_mut();
+    policy.default = Limit::NeverAsk;
+    policy.tags.insert("prod".into(), Limit::ReadOnly);
+    policy.tags.insert("guarded".into(), Limit::ReadOnly);
+    // Both rows of the alias show what the server applies.
+    let lines: Vec<_> = app
+        .hosts_state
+        .list()
+        .iter()
+        .filter(|host| host.alias == "twice")
+        .map(|host| app.ai_limit_line(host))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.as_deref() == Some("Read only (prod)"))
+    );
+    assert_eq!(
+        limit_line(&app, "maybe").as_deref(),
+        Some("Read only (guarded)")
+    );
+    assert_eq!(limit_line(&app, "plain").as_deref(), Some("Never ask"));
+    // A call on the host shows under the tag it may carry.
+    app.ai.set_feed(Feed {
+        rows: vec![feed_call("maybe", "uptime", "c", "ran")],
+        ..Feed::default()
+    });
+    let row = app
+        .ai_limit_rows()
+        .into_iter()
+        .find(|row| row.tag.as_deref() == Some("guarded"))
+        .expect("guarded row");
+    assert_eq!(row.hosts, 1);
+    assert_eq!(app.ai_feed_for(&row).len(), 1);
+}
+
+#[test]
+fn a_connect_report_ends_the_progress_line() {
+    use crate::mcp_install::{Change, Installed};
+    let mut app = with_clients(make_app());
+    app.ai_open_connect();
+    app.ai.connect_checked.push(ClientId::Cursor);
+    app.ai_apply_connect();
+    let shown = app.status_center.status().map(|s| s.text.clone());
+    assert_eq!(shown.as_deref(), Some(crate::messages::ai::CONNECTING));
+
+    let done = Installed {
+        change: Change::Added,
+        note: None,
+    };
+    let report = (
+        "/opt/purple".to_string(),
+        vec![(ClientId::Cursor, Ok(done))],
+    );
+    app.ai_take_connect_report(Ok(report));
+    assert!(app.status_center.status().is_none());
+    // No note and no failure: a toast says it and the overlay stays away.
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
+    assert!(app.ai.connect_outcome().is_empty());
+    assert_eq!(all_toasts(&mut app), vec!["Connected Cursor.".to_string()]);
+    assert_eq!(app.ai.take_pending_work(), Some(AiWork::CheckClients));
 }
 
 #[test]
@@ -1178,6 +1537,40 @@ fn limit_line(app: &App, alias: &str) -> Option<String> {
 }
 
 #[test]
+fn a_limit_on_an_inherited_tag_counts_and_shows_on_the_host() {
+    let scratch = tempfile::tempdir().expect("tempdir").keep();
+    let config = SshConfigFile {
+        elements: SshConfigFile::parse_content(
+            "Host web.example\n  HostName 1.1.1.1\n  Tag edge\n\n\
+             Host solo\n  HostName 1.1.1.2\n\n\
+             Host *.example\n  # purple:tags fleet\n\n\
+             Match tagged edge\n  # purple:tags gated\n",
+        ),
+        path: scratch.join("cfg"),
+        crlf: false,
+        bom: false,
+    };
+    let mut app = App::new(config);
+    assert_eq!(app.ai_addable_tags(), vec!["fleet", "gated"]);
+    let policy = app.ai.policy_mut();
+    policy.tags.insert("fleet".into(), Limit::AskAlways);
+    policy.tags.insert("gated".into(), Limit::ReadOnly);
+    assert_eq!(
+        limit_line(&app, "web.example").as_deref(),
+        Some("Read only (gated)")
+    );
+    let rows = app.ai_limit_rows();
+    let hosts_for = |tag: Option<&str>| {
+        rows.iter()
+            .find(|row| row.tag.as_deref() == tag)
+            .map(|row| row.hosts)
+    };
+    assert_eq!(hosts_for(Some("fleet")), Some(1));
+    assert_eq!(hosts_for(Some("gated")), Some(1));
+    assert_eq!(hosts_for(None), Some(1), "solo keeps the default limit");
+}
+
+#[test]
 fn a_host_shows_no_ai_line_until_a_limit_was_set() {
     let app = make_app();
     assert_eq!(limit_line(&app, "web-1"), None);
@@ -1192,7 +1585,7 @@ fn a_host_shows_its_limit_and_the_tag_that_set_it() {
     );
     assert_eq!(
         limit_line(&app, "db-1").as_deref(),
-        Some("Ask if risky (staging)")
+        Some("Ask always (staging)")
     );
     // No tag of this host has a limit, so the default row decides.
     assert_eq!(limit_line(&app, "laptop").as_deref(), Some("Ask always"));

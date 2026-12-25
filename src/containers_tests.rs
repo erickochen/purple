@@ -431,6 +431,18 @@ fn validate_container_id_rejects_empty() {
 }
 
 #[test]
+fn validate_container_id_rejects_a_leading_dash() {
+    for bad in ["-f", "--help", "-", "-web"] {
+        assert_eq!(
+            validate_container_id(bad).unwrap_err(),
+            crate::messages::CONTAINER_ID_LEADING_DASH,
+            "{bad}"
+        );
+    }
+    assert!(validate_container_id("web-1").is_ok());
+}
+
+#[test]
 fn validate_container_id_rejects_shell_metacharacters() {
     // The defense-in-depth check in handle_pending_container_exec relies
     // on this rejection to keep crafted container names off the SSH
@@ -1114,7 +1126,7 @@ fn id_just_dot() {
 
 #[test]
 fn id_just_dash() {
-    assert!(validate_container_id("-").is_ok());
+    assert!(validate_container_id("-").is_err());
 }
 
 #[test]

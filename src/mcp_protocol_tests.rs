@@ -95,6 +95,30 @@ fn handshake_reads_name_and_elicitation() {
 }
 
 #[test]
+fn a_client_is_shown_by_its_label_then_its_title_then_its_name() {
+    let shown = |info: Value| client_name(Some(&info));
+    assert_eq!(
+        shown(json!({"name": "claude-code"})).as_deref(),
+        Some(crate::messages::ai::CLIENT_LABEL_CLAUDE_CLI)
+    );
+    assert_eq!(
+        shown(json!({"name": "codex-mcp-client", "title": "Other"})).as_deref(),
+        Some(crate::messages::ai::CLIENT_LABEL_CODEX)
+    );
+    assert_eq!(
+        shown(json!({"name": "acme-ide", "title": "Acme IDE"})).as_deref(),
+        Some("Acme IDE")
+    );
+    assert_eq!(
+        shown(json!({"name": "acme-ide", "title": "  "})).as_deref(),
+        Some("acme-ide")
+    );
+    assert_eq!(shown(json!({"name": "Tester"})).as_deref(), Some("Tester"));
+    assert_eq!(shown(json!({"title": 5})), None);
+    assert_eq!(client_name(None), None);
+}
+
+#[test]
 fn oldest_handshake_version_cannot_ask() {
     let mut session = Session::default();
     let params = json!({
@@ -177,9 +201,9 @@ fn ask_queues_requests_that_arrive_while_waiting() {
 }
 
 #[test]
-fn ask_treats_end_of_input_as_cancel() {
+fn ask_reports_end_of_input_as_a_client_that_is_gone() {
     let mut peer = peer_over("");
-    assert_eq!(peer.ask("Run it?"), Answer::Cancel);
+    assert_eq!(peer.ask("Run it?"), Answer::Gone);
 }
 
 #[test]
@@ -187,6 +211,14 @@ fn ask_treats_an_error_response_as_cancel() {
     let id = "purple-ask-1";
     let error = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -1}});
     let mut peer = peer_over(&format!("{error}\n"));
+    assert_eq!(peer.ask("Run it?"), Answer::Cancel);
+}
+
+#[test]
+fn ask_treats_an_unknown_action_as_cancel() {
+    let id = "purple-ask-1";
+    let odd = json!({"jsonrpc": "2.0", "id": id, "result": {"action": "later"}});
+    let mut peer = peer_over(&format!("{odd}\n"));
     assert_eq!(peer.ask("Run it?"), Answer::Cancel);
 }
 
@@ -229,7 +261,7 @@ fn cancel_of(request_id: i64) -> String {
 fn a_cancel_of_the_request_in_flight_ends_the_question() {
     let mut peer = peer_over(&format!("{}\n{}\n", cancel_of(7), reply("accept")));
     peer.set_in_flight(Some(json!(7)));
-    assert_eq!(peer.ask("Run it?"), Answer::Cancel);
+    assert_eq!(peer.ask("Run it?"), Answer::Gone);
 }
 
 #[test]
@@ -280,6 +312,72 @@ fn abandoned_reports_a_cancel_of_the_request_in_flight_before_the_input_ends() {
     peer.set_in_flight(Some(json!(7)));
     wait_until_abandoned(&mut peer);
     assert_eq!(peer.next_line().as_deref(), Some(later));
+}
+
+/// Input that stays open until its sender is dropped.
+pub(crate) struct OpenInput {
+    chunks: std::sync::mpsc::Receiver<String>,
+    rest: Vec<u8>,
+}
+
+impl std::io::Read for OpenInput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.rest.is_empty() {
+            match self.chunks.recv() {
+                Ok(chunk) => self.rest = chunk.into_bytes(),
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = buf.len().min(self.rest.len());
+        buf[..n].copy_from_slice(&self.rest[..n]);
+        self.rest.drain(..n);
+        Ok(n)
+    }
+}
+
+/// A sender of input and the reader that gets what is sent.
+pub(crate) fn open_input() -> (
+    std::sync::mpsc::Sender<String>,
+    std::io::BufReader<OpenInput>,
+) {
+    let (input, chunks) = std::sync::mpsc::channel();
+    let reader = std::io::BufReader::new(OpenInput {
+        chunks,
+        rest: Vec::new(),
+    });
+    (input, reader)
+}
+
+#[test]
+fn a_cancel_of_another_request_does_not_abandon_the_one_in_flight() {
+    const POLL_PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+    let (input, reader) = open_input();
+    let mut peer = LinePeer::new(reader, Vec::new());
+    peer.set_in_flight(Some(json!(7)));
+    assert!(!peer.abandoned(), "nothing arrived");
+
+    // The request sits behind the cancel, so once it is queued the cancel
+    // of the other request was read too.
+    let request = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
+    input
+        .send(format!("{}\n{request}\n", cancel_of(8)))
+        .unwrap();
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while peer.queued.is_empty() {
+        assert!(!peer.abandoned(), "another request was canceled");
+        assert!(std::time::Instant::now() < deadline, "the request arrives");
+        std::thread::sleep(POLL_PAUSE);
+    }
+    assert!(!peer.abandoned());
+
+    input.send(format!("{}\n", cancel_of(7))).unwrap();
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while !peer.abandoned() {
+        assert!(std::time::Instant::now() < deadline, "the cancel arrives");
+        std::thread::sleep(POLL_PAUSE);
+    }
+    assert_eq!(peer.next_line().as_deref(), Some(request));
 }
 
 #[test]

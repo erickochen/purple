@@ -391,8 +391,8 @@ pub mod update {
     pub const HINT_NIX: &str = "update with Nix";
 
     pub const NIX_INSTALL: &str = "purple appears to be installed via Nix.\n  \
-         Update it with Nix: upgrade your profile, or update the flake input \
-         or channel that provides purple and rebuild.";
+         Upgrade your Nix profile. With a flake input or a channel, \
+         update that and rebuild.";
 
     /// Two-space-indented progress prefixes printed before each step.
     /// Trailing space is intentional so the success/fail glyph or

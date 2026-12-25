@@ -226,7 +226,98 @@ const READ_ONLY_HEADS: &[&str] = &[
     "yq",
     "nl",
     "tac",
+    "rev",
+    "fold",
+    "paste",
+    "join",
+    "comm",
+    "cmp",
+    "diff",
+    "od",
+    "seq",
+    "sleep",
+    "nproc",
+    "findmnt",
+    "locale",
+    "getfacl",
+    "lsattr",
+    "namei",
+    "lsmod",
+    "tracepath",
+    "bzcat",
+    "xzcat",
+    "apt-cache",
+    "dpkg-query",
 ];
+
+/// `dpkg` modes that only query the package database.
+const DPKG_QUERY_MODES: &[&str] = &[
+    "-l",
+    "-L",
+    "-s",
+    "-S",
+    "-p",
+    "--list",
+    "--listfiles",
+    "--status",
+    "--search",
+    "--get-selections",
+    "--print-architecture",
+];
+
+/// `rpm` long options that change the package database.
+const RPM_CHANGING_OPTIONS: &[&str] = &[
+    "--erase",
+    "--install",
+    "--upgrade",
+    "--freshen",
+    "--reinstall",
+    "--rebuilddb",
+    "--initdb",
+    "--import",
+];
+
+const TIMEDATECTL_READS: &[&str] = &[
+    "status",
+    "show",
+    "list-timezones",
+    "timesync-status",
+    "show-timesync",
+];
+
+const LOGINCTL_READS: &[&str] = &[
+    "list-sessions",
+    "list-users",
+    "list-seats",
+    "show-session",
+    "show-user",
+    "show-seat",
+    "session-status",
+    "user-status",
+    "seat-status",
+];
+
+const RESOLVECTL_READS: &[&str] = &["status", "query", "statistics"];
+
+const CHRONYC_READS: &[&str] = &[
+    "tracking",
+    "sources",
+    "sourcestats",
+    "activity",
+    "ntpdata",
+    "serverstats",
+];
+
+/// `ntpq` options that print the peer list and nothing else.
+const NTPQ_PEER_OPTIONS: &[&str] = &["-p", "-n", "-pn", "-np", "-4", "-6"];
+
+/// `sysctl` long options that write values.
+const SYSCTL_WRITING_OPTIONS: &[&str] = &["--write", "--load", "--system"];
+
+/// A systemd control tool reads when it has no verb or one of `reads`.
+fn reads_with_verb(args: &[String], reads: &[&str]) -> bool {
+    first_subcommand(args).is_none_or(|verb| reads.contains(&verb))
+}
 
 /// Wrapper commands that run another command; the real head is what follows.
 /// `sudo`/`su`/`doas` additionally flag a privilege finding for the segment.
@@ -949,6 +1040,10 @@ fn classify_head(
                 head,
             ));
         }
+        // `fdisk -l` lists partition tables and exits.
+        "fdisk"
+            if args.first().is_some_and(|a| a == "-l" || a == "--list")
+                && args.iter().skip(1).all(|a| !a.starts_with('-')) => {}
         "shred" | "wipefs" | "fdisk" | "sgdisk" | "parted" | "mkswap" => {
             findings.push(Finding::new(
                 Severity::Critical,
@@ -1391,9 +1486,93 @@ fn classify_head(
                 findings.push(Finding::new(Severity::WritesState, Category::Service, head));
             }
         }
+        // A bare `mount` or `mount -l` lists what is mounted.
+        "mount" if args.iter().all(|a| a == "-l") => {}
         "mount" | "umount" | "swapoff" | "swapon" => {
             findings.push(Finding::new(Severity::WritesState, Category::Service, head));
         }
+        "sysctl" => {
+            let writes = has_flag(args, &['w', 'p'], SYSCTL_WRITING_OPTIONS)
+                || args.iter().any(|a| a.contains('='));
+            if writes {
+                findings.push(Finding::new(Severity::WritesState, Category::Service, head));
+            }
+        }
+        "dpkg" => {
+            let query = args
+                .first()
+                .is_some_and(|mode| DPKG_QUERY_MODES.contains(&mode.as_str()));
+            if !query {
+                findings.push(Finding::new(Severity::WritesState, Category::Package, head));
+            }
+        }
+        "rpm" => {
+            let mode = args.first().map_or("", String::as_str);
+            let changes = args.iter().any(|a| {
+                let name = a.split('=').next().unwrap_or(a);
+                RPM_CHANGING_OPTIONS.contains(&name)
+            });
+            let query = mode == "--query" || (mode.starts_with("-q") && !mode.starts_with("--"));
+            // rpm expands a macro in an argument, and `%(...)` runs a command.
+            let has_macro = args.iter().any(|a| a.contains('%'));
+            if has_macro {
+                findings.push(Finding::new(Severity::WritesState, Category::Unknown, head));
+            } else if changes || !query {
+                findings.push(Finding::new(Severity::WritesState, Category::Package, head));
+            }
+        }
+        "timedatectl" => {
+            if !reads_with_verb(args, TIMEDATECTL_READS) {
+                findings.push(Finding::new(Severity::WritesState, Category::Service, head));
+            }
+        }
+        "loginctl" => {
+            if !reads_with_verb(args, LOGINCTL_READS) {
+                findings.push(Finding::new(Severity::Elevated, Category::Service, head));
+            }
+        }
+        "resolvectl" => {
+            if !reads_with_verb(args, RESOLVECTL_READS) {
+                findings.push(Finding::new(Severity::WritesState, Category::Service, head));
+            }
+        }
+        "chronyc" => {
+            // With `-m` every argument is a command of its own.
+            let reads = first_subcommand(args).is_some_and(|verb| CHRONYC_READS.contains(&verb))
+                && !has_flag(args, &['m'], &[]);
+            if !reads {
+                findings.push(Finding::new(Severity::WritesState, Category::Service, head));
+            }
+        }
+        "ntpq" => {
+            if !args.iter().all(|a| NTPQ_PEER_OPTIONS.contains(&a.as_str())) {
+                findings.push(Finding::new(Severity::WritesState, Category::Unknown, head));
+            }
+        }
+        "docker-compose" => match first_subcommand(args) {
+            Some(s @ ("down" | "stop" | "kill" | "restart")) => {
+                findings.push(Finding::new(
+                    Severity::Elevated,
+                    Category::Service,
+                    format!("{head} {s}"),
+                ));
+            }
+            Some(s @ ("up" | "start")) => {
+                findings.push(Finding::new(
+                    Severity::WritesState,
+                    Category::Service,
+                    format!("{head} {s}"),
+                ));
+            }
+            Some("rm") => {
+                findings.push(Finding::new(
+                    Severity::WritesState,
+                    Category::Destructive,
+                    format!("{head} rm"),
+                ));
+            }
+            _ => {}
+        },
         "tar" => {
             // Extraction overwrites files; create/list are read-ish (the archive
             // file write, if any, is covered by the redirect/output).

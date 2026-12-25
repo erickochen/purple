@@ -7,23 +7,22 @@ use crate::app::{App, Screen};
 /// How far PgUp and PgDn move the cursor.
 const PAGE_ROWS: i64 = 10;
 
-fn move_cursor(app: &mut App, count: usize, delta: i64) {
+/// Moves a list cursor by `delta` rows and stops at both ends.
+fn step(state: &mut ratatui::widgets::ListState, count: usize, delta: i64) {
     if count == 0 {
         return;
     }
-    let current = app.ai.list_state().selected().unwrap_or(0) as i64;
+    let current = state.selected().unwrap_or(0) as i64;
     let next = (current + delta).clamp(0, count as i64 - 1) as usize;
-    app.ai.list_state_mut().select(Some(next));
+    state.select(Some(next));
 }
 
-/// Moves the cursor of the activity overlay and stops at both ends.
+fn move_cursor(app: &mut App, count: usize, delta: i64) {
+    step(app.ai.list_state_mut(), count, delta);
+}
+
 fn move_activity(app: &mut App, count: usize, delta: i64) {
-    if count == 0 {
-        return;
-    }
-    let current = app.ai.activity_state().selected().unwrap_or(0) as i64;
-    let next = (current + delta).clamp(0, count as i64 - 1) as usize;
-    app.ai.activity_state_mut().select(Some(next));
+    step(app.ai.activity_state_mut(), count, delta);
 }
 
 /// Keys of the activity overlay: scroll, search and open one call.
@@ -171,19 +170,10 @@ fn handle_search_key(app: &mut App, key: KeyEvent) {
 
 /// Moves a picker cursor one step and stops at both ends.
 fn move_picker(app: &mut App, count: usize, down: bool) {
-    if count == 0 {
-        return;
-    }
-    let current = app.ai.picker_state().selected().unwrap_or(0);
-    let next = if down {
-        (current + 1).min(count - 1)
-    } else {
-        current.saturating_sub(1)
-    };
-    app.ai.picker_state_mut().select(Some(next));
+    step(app.ai.picker_state_mut(), count, if down { 1 } else { -1 });
 }
 
-/// Keys of the limit picker: choose one of the five limits for a row.
+/// Keys of the limit picker: choose a limit for a row.
 pub(super) fn handle_limit_picker_key(app: &mut App, key: KeyEvent) {
     let count = crate::mcp_policy::Limit::ALL.len();
     match key.code {
@@ -366,7 +356,7 @@ mod tests {
         use crate::mcp_policy::Limit;
         let policy = app.ai.policy_mut();
         policy.tags.insert("prod".into(), Limit::ReadOnly);
-        policy.tags.insert("staging".into(), Limit::AskIfRisky);
+        policy.tags.insert("staging".into(), Limit::NeverAsk);
         app
     }
 
@@ -446,11 +436,11 @@ mod tests {
     #[test]
     fn enter_and_e_open_the_limit_picker_and_enter_there_sets_the_limit() {
         for open in [KeyCode::Enter, KeyCode::Char('e')] {
+            // The strictest row stands first: prod.
             let mut app = with_tags(make_app());
-            handle_key(&mut app, k(KeyCode::Down));
             handle_key(&mut app, k(open));
             assert!(matches!(app.screen, Screen::AiLimitPicker));
-            // prod is on Read only, the first of the five.
+            // prod is on Read only, the first of the three.
             assert_eq!(app.ai.picker_state().selected(), Some(0));
             handle_limit_picker_key(&mut app, k(KeyCode::Up));
             assert_eq!(
@@ -461,13 +451,13 @@ mod tests {
             for _ in 0..9 {
                 handle_limit_picker_key(&mut app, k(KeyCode::Char('j')));
             }
-            assert_eq!(app.ai.picker_state().selected(), Some(4), "and at the end");
+            assert_eq!(app.ai.picker_state().selected(), Some(2), "and at the end");
             handle_limit_picker_key(&mut app, k(KeyCode::Char('k')));
             handle_limit_picker_key(&mut app, k(KeyCode::Enter));
             assert!(matches!(app.screen, Screen::HostList));
             assert_eq!(
                 app.ai.policy().tags["prod"],
-                crate::mcp_policy::Limit::AskIfDestructive
+                crate::mcp_policy::Limit::AskAlways
             );
         }
     }
@@ -537,7 +527,6 @@ mod tests {
     #[test]
     fn d_asks_and_only_y_removes() {
         let mut app = with_tags(make_app());
-        handle_key(&mut app, k(KeyCode::Down));
         handle_key(&mut app, k(KeyCode::Char('d')));
         assert_eq!(app.ai.pending_remove(), Some("prod"));
         // Any other key leaves the question standing.
@@ -587,6 +576,8 @@ mod tests {
     #[test]
     fn l_opens_the_activity_and_esc_walks_back_out() {
         let mut app = with_calls(with_tags(make_app()));
+        // The last row stands for all other hosts and holds every call.
+        handle_key(&mut app, k(KeyCode::Char('G')));
         handle_key(&mut app, k(KeyCode::Char('l')));
         assert!(matches!(app.screen, Screen::AiActivity));
         handle_activity_key(&mut app, k(KeyCode::Char('G')));
@@ -611,6 +602,7 @@ mod tests {
     #[test]
     fn the_activity_search_types_moves_and_clears() {
         let mut app = with_calls(with_tags(make_app()));
+        handle_key(&mut app, k(KeyCode::Char('G')));
         handle_key(&mut app, k(KeyCode::Char('l')));
         handle_activity_key(&mut app, k(KeyCode::Char('/')));
         // Letters that are keys outside the search go into the query here.
@@ -634,6 +626,7 @@ mod tests {
     #[test]
     fn e_in_the_detail_of_a_denied_call_opens_the_limit_picker() {
         let mut app = with_calls(with_tags(make_app()));
+        handle_key(&mut app, k(KeyCode::Char('G')));
         handle_key(&mut app, k(KeyCode::Char('l')));
         handle_activity_key(&mut app, k(KeyCode::Enter));
         handle_detail_key(&mut app, k(KeyCode::Char('e')));
@@ -676,6 +669,92 @@ mod tests {
         assert!(matches!(app.screen, Screen::HostList));
         assert_eq!(app.ai.requests().len(), 1, "Esc answers nothing");
         assert!(app.running);
+    }
+
+    /// Puts one waiting call on disk and in the app, opens its dialog with
+    /// `W` and draws a frame, as the event loop does before a key arrives.
+    /// Returns the path of the request file.
+    fn waiting_call_on_screen(app: &mut App) -> std::path::PathBuf {
+        let request = crate::mcp_approvals::Request::open(
+            "run_command",
+            &serde_json::json!({"alias": "h1", "command": "reboot"}),
+            std::path::Path::new("/cfg"),
+            crate::mcp_approvals::unix_now(),
+        );
+        let dir = app.env().paths().expect("sandbox paths").mcp_approvals();
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{}.json", request.id));
+        std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
+        app.ai.set_requests(vec![request]);
+        handle_key(app, k(KeyCode::Char('W')));
+        assert!(matches!(app.screen, Screen::AiApproval));
+
+        // The render reads the theme, which other tests swap.
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        const WIDTH: u16 = 100;
+        const HEIGHT: u16 = 30;
+        let backend = ratatui::backend::TestBackend::new(WIDTH, HEIGHT);
+        let mut terminal = ratatui::Terminal::new(backend).expect("terminal");
+        let mut anim = crate::animation::AnimationState::new();
+        terminal
+            .draw(|frame| crate::ui::render(frame, app, &mut anim))
+            .expect("draw");
+        file
+    }
+
+    fn status_in(file: &std::path::Path) -> String {
+        let body = std::fs::read_to_string(file).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+        value["status"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn y_approves_the_call_on_screen_and_n_declines_it() {
+        for (key, status) in [('y', "approved"), ('n', "declined")] {
+            let mut app = make_app();
+            let file = waiting_call_on_screen(&mut app);
+            assert_eq!(status_in(&file), "pending");
+            handle_approval_key(&mut app, k(KeyCode::Char(key)));
+            assert_eq!(status_in(&file), status, "{key}");
+            assert!(matches!(app.screen, Screen::HostList), "{key}");
+            assert!(app.ai.requests().is_empty(), "{key}");
+        }
+    }
+
+    #[test]
+    fn y_on_a_dialog_that_was_never_drawn_answers_nothing() {
+        let request = crate::mcp_approvals::Request::open(
+            "run_command",
+            &serde_json::json!({"alias": "h1", "command": "reboot"}),
+            std::path::Path::new("/cfg"),
+            crate::mcp_approvals::unix_now(),
+        );
+        let mut app = make_app();
+        let dir = app.env().paths().expect("sandbox paths").mcp_approvals();
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{}.json", request.id));
+        std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
+        app.ai.set_requests(vec![request]);
+        handle_key(&mut app, k(KeyCode::Char('W')));
+        for key in ['y', 'n'] {
+            handle_approval_key(&mut app, k(KeyCode::Char(key)));
+            assert_eq!(status_in(&file), "pending", "{key}");
+            assert!(matches!(app.screen, Screen::AiApproval), "{key}");
+        }
+    }
+
+    #[test]
+    fn y_before_the_first_frame_answers_nothing() {
+        let mut app = make_app();
+        let file = waiting_call_on_screen(&mut app);
+        // Opened again, the dialog has not drawn this request yet.
+        handle_approval_key(&mut app, k(KeyCode::Esc));
+        handle_key(&mut app, k(KeyCode::Char('W')));
+        handle_approval_key(&mut app, k(KeyCode::Char('y')));
+        assert_eq!(status_in(&file), "pending");
+        assert!(matches!(app.screen, Screen::AiApproval));
     }
 
     #[test]

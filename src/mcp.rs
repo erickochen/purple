@@ -118,7 +118,7 @@ impl McpContext {
             audit,
             env,
             policy_path,
-            runner: ssh_exec,
+            runner: DEFAULT_RUNNER,
             ask_key: random_key(),
             open_questions: Mutex::new(HashSet::new()),
             approvals_dir,
@@ -260,7 +260,7 @@ pub(crate) const DECISION_WAITING: &str = "waiting";
 /// A host tool whose call ended before a command went to the host.
 pub(crate) const DECISION_REJECTED: &str = "rejected";
 /// Tools that answer from the SSH config alone.
-const LOCAL_TOOLS: [&str; 2] = ["list_hosts", "get_host"];
+pub(crate) const LOCAL_TOOLS: [&str; 2] = ["list_hosts", "get_host"];
 
 /// One line of the audit log.
 pub struct AuditEntry<'a> {
@@ -383,58 +383,7 @@ fn args_for_audit(tool: &str, args: &Value, log_commands: bool) -> Value {
     shown
 }
 
-const MASK: &str = "***";
-/// Assignments whose value is masked up to the next separator.
-const SECRET_KEYS: [&str; 3] = ["password=", "token=", "secret="];
-const SECRET_STOPS: [char; 6] = [' ', '\t', '"', '\'', '&', ';'];
-/// A header whose value is masked up to the closing quote.
-const AUTH_HEADER: &str = "authorization:";
-const AUTH_STOPS: [char; 2] = ['"', '\''];
-
-fn value_end(text: &str, from: usize, stops: &[char]) -> usize {
-    text[from..]
-        .find(|c| stops.contains(&c))
-        .map_or(text.len(), |offset| from + offset)
-}
-
-/// Masks the secret shapes purple knows. Best effort: a secret in any other
-/// shape passes through.
-pub(crate) fn mask_secrets(command: &str) -> String {
-    // ASCII lowercasing keeps every byte offset in place.
-    let lower = command.to_ascii_lowercase();
-    let mut out = String::with_capacity(command.len());
-    let mut i = 0;
-    while i < command.len() {
-        let rest = &lower[i..];
-        if let Some(key) = SECRET_KEYS.iter().find(|k| rest.starts_with(**k)) {
-            out.push_str(&command[i..i + key.len()]);
-            let from = i + key.len();
-            // A quoted value runs to its closing quote.
-            i = match command[from..].chars().next() {
-                Some(quote @ ('"' | '\'')) => {
-                    out.push(quote);
-                    value_end(command, from + quote.len_utf8(), &[quote])
-                }
-                _ => value_end(command, from, &SECRET_STOPS),
-            };
-            out.push_str(MASK);
-            continue;
-        }
-        if rest.starts_with(AUTH_HEADER) {
-            out.push_str(&command[i..i + AUTH_HEADER.len()]);
-            out.push(' ');
-            out.push_str(MASK);
-            i = value_end(command, i + AUTH_HEADER.len(), &AUTH_STOPS);
-            continue;
-        }
-        let Some(ch) = command[i..].chars().next() else {
-            break;
-        };
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
+pub(crate) use crate::mcp_mask::mask_secrets;
 
 /// RFC 3339 / ISO 8601 UTC timestamp with second precision built from
 /// `SystemTime`. Avoids pulling in chrono for a single format use.
@@ -606,15 +555,55 @@ fn refuse_unknown_host(
     Err(host_not_found(alias))
 }
 
+/// The runner a new context starts with.
+#[cfg(not(test))]
+const DEFAULT_RUNNER: Runner = ssh_exec;
+
+/// In tests a new context starts with a runner that fails, so a test only
+/// reaches a host through a runner it sets itself.
+#[cfg(test)]
+const DEFAULT_RUNNER: Runner = no_runner_set;
+
+#[cfg(test)]
+fn no_runner_set(
+    alias: &str,
+    _config_path: &Path,
+    command: &str,
+    _timeout_secs: u64,
+) -> Result<(i32, String, String), Value> {
+    panic!("a test reached the runner without setting one: {alias}: {command}");
+}
+
+/// The program that reaches a host.
+const SSH_PROGRAM: &str = "ssh";
+
 /// Run an SSH command with a timeout. Returns (exit_code, stdout, stderr).
+#[cfg_attr(test, allow(dead_code))]
 fn ssh_exec(
     alias: &str,
     config_path: &Path,
     command: &str,
     timeout_secs: u64,
 ) -> Result<(i32, String, String), Value> {
+    ssh_exec_with(
+        std::ffi::OsStr::new(SSH_PROGRAM),
+        alias,
+        config_path,
+        command,
+        timeout_secs,
+    )
+}
+
+/// [`ssh_exec`] with the program to start given by the caller.
+fn ssh_exec_with(
+    program: &std::ffi::OsStr,
+    alias: &str,
+    config_path: &Path,
+    command: &str,
+    timeout_secs: u64,
+) -> Result<(i32, String, String), Value> {
     let config_str = config_path.to_string_lossy();
-    let child = match std::process::Command::new("ssh")
+    let child = match std::process::Command::new(program)
         .args([
             "-F",
             &config_str,
@@ -709,6 +698,8 @@ pub(crate) fn dispatch_in(
     let mut response = match method {
         "initialize" => handle_initialize(params.as_ref(), session),
         "server/discover" => JsonRpcResponse::success(None, mcp_protocol::discover_result()),
+        // The protocol asks every side to answer a ping with an empty result.
+        "ping" => JsonRpcResponse::success(None, serde_json::json!({})),
         "tools/list" => handle_tools_list(ctx),
         "tools/call" => handle_tools_call(params, ctx, session, peer),
         _ => {
@@ -1033,12 +1024,37 @@ struct ApprovalRequest<'a> {
 }
 
 impl McpContext {
-    /// Opens a request for approval in purple and waits for its answer.
-    /// `None` when there is no place to keep the request.
+    /// The id of the approval request a call has in purple.
+    fn request_id_of(&self, about: &ApprovalRequest<'_>) -> String {
+        let now = mcp_approvals::unix_now();
+        mcp_approvals::Request::open(about.tool, about.args, &self.config_path, now).id
+    }
+
+    /// A yes or no the user already gave in purple for this call.
+    fn answer_from_purple(&self, about: &ApprovalRequest<'_>) -> Option<Waited> {
+        let dir = self.approvals_dir.as_deref()?;
+        let answer = mcp_approvals::answer_given(dir, &self.request_id_of(about))?;
+        debug!(
+            "[purple] MCP call uses the answer given in purple: tool={} alias={} answer={answer:?}",
+            about.tool, about.host
+        );
+        Some(answer)
+    }
+
+    /// Removes the request of a call the client's own question settled.
+    fn settle_request(&self, about: &ApprovalRequest<'_>) {
+        if let Some(dir) = self.approvals_dir.as_deref() {
+            mcp_approvals::settle(dir, &self.request_id_of(about));
+        }
+    }
+
+    /// Opens a request for approval in purple and waits up to `wait` for
+    /// its answer. `None` when there is no place to keep the request.
     fn wait_for_approval(
         &self,
         about: &ApprovalRequest<'_>,
         peer: &mut dyn Peer,
+        wait: Duration,
     ) -> Option<Waited> {
         let dir = self.approvals_dir.as_deref()?;
         let now = mcp_approvals::unix_now();
@@ -1053,7 +1069,7 @@ impl McpContext {
             about.tool, about.host
         );
         let mut abandoned = || peer.abandoned();
-        mcp_approvals::await_answer(dir, &request, self.approval_wait, &mut abandoned)
+        mcp_approvals::await_answer(dir, &request, wait, &mut abandoned)
     }
 }
 /// The name of the one input request purple sends.
@@ -1061,7 +1077,7 @@ const ASK_REQUEST: &str = "confirm";
 
 /// What the user is asked to approve, in one line that is safe to show.
 fn ask_subject(tool_name: &str, args: &Value) -> String {
-    mcp_approvals::printable(&mcp_approvals::subject_of(tool_name, args))
+    mcp_approvals::printable_ascii(&mcp_approvals::subject_of(tool_name, args))
 }
 
 /// The answer a stateless retry carries, when its state matches this call.
@@ -1119,16 +1135,17 @@ fn handle_tools_call(
         .cloned()
         .unwrap_or(serde_json::json!({}));
 
+    let mcp_policy::Loaded { policy, unreadable } = ctx.load_policy();
     if !ctx.is_tool_allowed(tool_name) {
         debug!("[purple] MCP tool denied (read-only mode): tool={tool_name}");
         let mut entry = AuditEntry::basic(tool_name, &args, AuditOutcome::Denied);
         entry.client = session.client_name.clone();
+        entry.log_commands = policy.log_commands;
         ctx.audit_call(&entry);
         let result = mcp_tool_error(messages::MCP_TOOL_DENIED_READ_ONLY);
         return JsonRpcResponse::success(None, result);
     }
 
-    let mcp_policy::Loaded { policy, unreadable } = ctx.load_policy();
     let verdict = mcp_gate::verdict_for(tool_name, &args);
     let mut entry = AuditEntry::basic(tool_name, &args, AuditOutcome::Allowed);
     entry.client = session.client_name.clone();
@@ -1165,7 +1182,7 @@ fn handle_tools_call(
     if let Some(v) = changing
         && let Some(tags) = known_tags
     {
-        let (limit, tag) = policy.limit_for(&tags);
+        let (limit, tag) = policy.limit_for_host(&tags);
         entry.limit = Some(limit);
         entry.tag = tag.clone();
         let stateless = session.generation == Generation::Stateless;
@@ -1182,21 +1199,105 @@ fn handle_tools_call(
             v.severity,
             limit.as_str()
         );
+        let request = ApprovalRequest {
+            tool: tool_name,
+            args: &args,
+            host: alias,
+            verdict: &v.text,
+            limit,
+            tag: tag.as_deref(),
+            client: session.client_name.as_deref(),
+        };
         // A client that cannot ask leaves the question to purple itself.
-        let waited = if outcome == Outcome::Deny(DenyReason::CannotAsk) {
-            let request = ApprovalRequest {
-                tool: tool_name,
-                args: &args,
-                host: alias,
-                verdict: &v.text,
-                limit,
-                tag: tag.as_deref(),
-                client: session.client_name.as_deref(),
-            };
-            ctx.wait_for_approval(&request, peer)
+        let mut waited = if outcome == Outcome::Deny(DenyReason::CannotAsk) {
+            ctx.wait_for_approval(&request, peer, ctx.approval_wait)
         } else {
             None
         };
+        // The state of the question on the stateless generation.
+        let state = ctx
+            .ask_key
+            .filter(|_| stateless && outcome == Outcome::Ask)
+            .map(|key| mcp_gate::ask_state(&key, tool_name, &args));
+        // An answer the retry carries counts once, for a question that is
+        // open. A yes or a no in it settles the call.
+        let carried = state.as_ref().and_then(|state| {
+            stateless_answer(&params, state).filter(|_| ctx.close_question(state))
+        });
+        // A yes or no the user gave in purple counts before the client is
+        // asked again and ends the open question. A no wins on either side:
+        // a carried no stands, and a carried yes stands unless purple holds
+        // a no.
+        if outcome == Outcome::Ask && carried != Some(Answer::Decline) {
+            let given = ctx.answer_from_purple(&request);
+            let client_said_yes = carried == Some(Answer::Accept);
+            if !client_said_yes || given == Some(Waited::Declined) {
+                waited = given;
+            }
+            if let (Some(_), Some(state)) = (waited, state.as_ref()) {
+                ctx.close_question(state);
+            }
+        }
+        if outcome == Outcome::Ask && waited.is_none() {
+            let shown_tag = tag.as_deref().map(mcp_approvals::printable);
+            // The client draws this as plain text, so what runs comes last,
+            // in marked rows.
+            let rows = mcp_approvals::command_rows(
+                &ask_subject(tool_name, &args),
+                mcp_approvals::PLAIN_ROW_MAX,
+            );
+            let prompt = messages::ai::ask_prompt_plain(
+                &mcp_approvals::printable(alias),
+                &rows,
+                &mcp_approvals::printable_ascii(&v.text),
+                shown_tag.as_deref(),
+                limit.label(),
+            );
+            let answer = match (carried, state.as_ref()) {
+                (Some(answer), _) => answer,
+                (None, Some(state)) => {
+                    ctx.open_question(state);
+                    debug!("[purple] MCP question returned: tool={tool_name} alias={alias}");
+                    return input_required(&prompt, state);
+                }
+                (None, None) => {
+                    debug!("[purple] MCP question asked: tool={tool_name} alias={alias}");
+                    peer.ask(&prompt)
+                }
+            };
+            match answer {
+                Answer::Accept => {
+                    ctx.settle_request(&request);
+                    entry.decision = DECISION_APPROVED;
+                    debug!("[purple] MCP call approved: tool={tool_name} alias={alias}");
+                }
+                // No yes and no no came back. The request opens in purple
+                // and the call returns at once, so a dismissed question
+                // holds nothing up.
+                Answer::Cancel => {
+                    debug!(
+                        "[purple] MCP client gave no answer, request left in purple: tool={tool_name} alias={alias}"
+                    );
+                    waited = ctx.wait_for_approval(&request, peer, Duration::ZERO);
+                    if waited.is_none() {
+                        let reason = DenyReason::CannotAsk;
+                        let text = denial_text(reason, alias, &v.text, limit, tag.as_deref());
+                        return finish_denied(ctx, entry, reason.as_str(), DECISION_DENIED, &text);
+                    }
+                }
+                Answer::Decline => {
+                    ctx.settle_request(&request);
+                    let text = messages::ai::declined(alias);
+                    return finish_denied(ctx, entry, REASON_DECLINED, DECISION_DECLINED, &text);
+                }
+                // A call the client gave up leaves no request behind. Nobody
+                // said no, so it is no decline.
+                Answer::Gone => {
+                    let text = messages::ai::client_left(alias);
+                    return finish_denied(ctx, entry, REASON_ABANDONED, DECISION_REJECTED, &text);
+                }
+            }
+        }
         match (outcome, waited) {
             (_, Some(Waited::Approved)) => {
                 entry.decision = DECISION_APPROVED;
@@ -1226,44 +1327,8 @@ fn handle_tools_call(
                 let text = denial_text(reason, alias, &v.text, limit, tag.as_deref());
                 return finish_denied(ctx, entry, reason.as_str(), decision, &text);
             }
-            (Outcome::Ask, None) => {
-                let shown_tag = tag.as_deref().map(mcp_approvals::printable);
-                let prompt = messages::ai::ask_prompt(
-                    &mcp_approvals::printable(alias),
-                    &ask_subject(tool_name, &args),
-                    &mcp_approvals::printable(&v.text),
-                    shown_tag.as_deref(),
-                    limit.label(),
-                );
-                let answer = match ctx.ask_key.filter(|_| stateless) {
-                    Some(key) => {
-                        let state = mcp_gate::ask_state(&key, tool_name, &args);
-                        // An answer counts once, for a question that is open.
-                        let answer = stateless_answer(&params, &state)
-                            .filter(|_| ctx.close_question(&state));
-                        match answer {
-                            Some(answer) => answer,
-                            None => {
-                                ctx.open_question(&state);
-                                debug!(
-                                    "[purple] MCP question returned: tool={tool_name} alias={alias}"
-                                );
-                                return input_required(&prompt, &state);
-                            }
-                        }
-                    }
-                    None => {
-                        debug!("[purple] MCP question asked: tool={tool_name} alias={alias}");
-                        peer.ask(&prompt)
-                    }
-                };
-                if answer != Answer::Accept {
-                    let text = messages::ai::declined(alias);
-                    return finish_denied(ctx, entry, REASON_DECLINED, DECISION_DECLINED, &text);
-                }
-                entry.decision = DECISION_APPROVED;
-                debug!("[purple] MCP call approved: tool={tool_name} alias={alias}");
-            }
+            // The client's own yes is booked above.
+            (Outcome::Ask, None) => {}
         }
     }
 
@@ -1401,7 +1466,7 @@ fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
         _ => return mcp_tool_error("Missing required parameter: alias"),
     };
     let command = match args.get("command").and_then(|c| c.as_str()) {
-        Some(c) if !c.is_empty() => c,
+        Some(c) if !c.trim().is_empty() => c,
         _ => return mcp_tool_error("Missing required parameter: command"),
     };
     // Clamp to the schema-advertised maximum. A misbehaving or compromised

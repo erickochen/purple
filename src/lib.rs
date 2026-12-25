@@ -47,6 +47,7 @@ pub mod mcp_approvals;
 pub mod mcp_feed;
 pub mod mcp_gate;
 pub mod mcp_install;
+pub mod mcp_mask;
 pub mod mcp_policy;
 pub mod mcp_protocol;
 pub mod mcp_reads;

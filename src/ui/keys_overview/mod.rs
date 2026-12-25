@@ -220,7 +220,7 @@ fn render_key_list_card(frame: &mut Frame, app: &mut App, area: Rect) {
 /// pre-padded `Line` ready for `main_block_line(...)`. Shared with
 /// `vault_strip` and `linked_hosts` so all four cards on the Keys tab
 /// pick up the same title rhythm.
-pub(super) fn card_title(label: &str, count: Option<&str>) -> Line<'static> {
+pub(in crate::ui) fn card_title(label: &str, count: Option<&str>) -> Line<'static> {
     let mut spans = vec![
         Span::raw(" "),
         Span::styled(label.to_uppercase(), theme::bold()),

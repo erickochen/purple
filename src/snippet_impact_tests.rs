@@ -574,3 +574,55 @@ fn an_interpreter_that_reads_its_program_from_stdin_is_unverified() {
     assert!(has_cat("bash < /tmp/script", Category::Unknown));
     assert_eq!(verdict("echo hi | python3"), Severity::WritesState);
 }
+
+#[test]
+fn the_query_forms_of_system_tools_are_read_only() {
+    for command in [
+        "sysctl -a",
+        "sysctl net.ipv4.ip_forward",
+        "mount",
+        "mount -l",
+        "fdisk -l",
+        "fdisk -l /dev/sda",
+        "dpkg -l",
+        "dpkg -S /bin/ls",
+        "rpm -qa",
+        "rpm -qi nginx",
+        "apt-cache policy nginx",
+        "dpkg-query -W",
+        "timedatectl",
+        "timedatectl status",
+        "loginctl list-sessions",
+        "resolvectl query example.com",
+        "chronyc sources -v",
+        "ntpq -pn",
+        "docker-compose ps",
+        "diff a b",
+        "lsmod",
+    ] {
+        assert_eq!(verdict(command), Severity::ReadOnly, "{command}");
+    }
+}
+
+#[test]
+fn the_changing_forms_of_system_tools_keep_a_finding() {
+    assert!(has_cat("sysctl -w vm.swappiness=10", Category::Service));
+    assert!(has_cat("sysctl vm.swappiness=10", Category::Service));
+    assert!(has_cat("sysctl --system", Category::Service));
+    assert!(has_cat("mount /dev/sda1 /mnt", Category::Service));
+    assert_eq!(verdict("fdisk /dev/sda"), Severity::Critical);
+    assert!(has_cat("dpkg -i x.deb", Category::Package));
+    assert!(has_cat("dpkg", Category::Package));
+    assert!(has_cat("rpm -e nginx", Category::Package));
+    assert!(has_cat("rpm -q --erase nginx", Category::Package));
+    assert!(has_cat("rpm --import key.asc", Category::Package));
+    assert!(has_cat("timedatectl set-time 12:00", Category::Service));
+    assert_eq!(verdict("loginctl terminate-session 3"), Severity::Elevated);
+    assert!(has_cat("resolvectl flush-caches", Category::Service));
+    assert!(has_cat("chronyc makestep", Category::Service));
+    assert!(has_cat("chronyc -m tracking makestep", Category::Service));
+    assert!(has_cat("ntpq -c rv", Category::Unknown));
+    assert_eq!(verdict("docker-compose down"), Severity::Elevated);
+    assert_eq!(verdict("docker-compose up -d"), Severity::WritesState);
+    assert!(has_cat("docker-compose rm -f", Category::Destructive));
+}

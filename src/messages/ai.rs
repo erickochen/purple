@@ -2,8 +2,6 @@
 
 pub const LIMIT_READ_ONLY: &str = "Read only";
 pub const LIMIT_ASK_ALWAYS: &str = "Ask always";
-pub const LIMIT_ASK_IF_RISKY: &str = "Ask if risky";
-pub const LIMIT_ASK_IF_DESTRUCTIVE: &str = "Ask if destructive";
 pub const LIMIT_NEVER_ASK: &str = "Never ask";
 
 pub const CLIENT_LABEL_CLAUDE_CLI: &str = "Claude Code";
@@ -40,8 +38,6 @@ pub const POLICY_UNREADABLE: &str =
 
 pub const LIMIT_HINT_READ_ONLY: &str = "Reads run. Changes are refused.";
 pub const LIMIT_HINT_ASK_ALWAYS: &str = "Asks before every change.";
-pub const LIMIT_HINT_ASK_IF_RISKY: &str = "Asks before root, a service stop or data loss.";
-pub const LIMIT_HINT_ASK_IF_DESTRUCTIVE: &str = "Asks only before data loss or a reboot.";
 pub const LIMIT_HINT_NEVER_ASK: &str = "Runs everything without asking.";
 
 pub const TAG_PICKER_TITLE: &str = "Add a limit for a tag";
@@ -89,8 +85,15 @@ pub fn approval_waiting(client: Option<&str>, host: &str) -> String {
     format!("{APPROVAL_KEY_HINT} {client} asks to change {host}")
 }
 
-pub fn approval_title(client: Option<&str>) -> String {
-    format!("{} asks", client.unwrap_or(APPROVAL_CLIENT_UNNAMED))
+/// The title of the approval dialog. `age` is how long the call waits, such
+/// as `3m`. Empty when the time is unknown.
+pub fn approval_title(client: Option<&str>, age: &str) -> String {
+    let client = client.unwrap_or(APPROVAL_CLIENT_UNNAMED);
+    if age.is_empty() {
+        format!("{client} asks")
+    } else {
+        format!("{client} asks ({age} ago)")
+    }
 }
 
 pub fn approval_count(place: usize, total: usize) -> String {
@@ -127,27 +130,102 @@ pub fn host_limit_paused(limit: &str) -> String {
     format!("Paused ({limit})")
 }
 
-pub const CONNECT_TITLE: &str = "Connect an AI client";
+/// The title of the connect overlay, in the form of the other pickers with
+/// checkboxes. `eligible` counts the clients found on this machine.
+pub fn connect_title(selected: usize, total: usize, eligible: usize) -> String {
+    if selected == 0 {
+        format!("Connect \u{203A} Select Clients ({eligible} eligible of {total})")
+    } else {
+        format!("Connect \u{203A} {selected} selected of {total} ({eligible} eligible)")
+    }
+}
+
+/// The note behind a client that says where it stands, such as
+/// `(connected)`.
+pub fn connect_note(state: &str) -> String {
+    format!("({state})")
+}
 pub const CONNECT_NONE_CHECKED: &str = "Check at least one client with Space.";
 pub const CONNECTING: &str = "Connecting...";
-pub const CONNECT_DONE: &str = "Connecting finished.";
 pub const CONNECT_NOT_INSTALLED: &str = "not installed";
-pub const CONNECT_EXPLAINER: &str = "Enter connects every checked client. A connected one is \
-     set up again. Nothing here disconnects.";
-pub const CLIENTS_CONNECTED: &str = "Connected:";
+/// The label in the title of the strip under the tab bar.
+pub const STRIP_TITLE: &str = "AI";
+
+/// How many hosts the limits cover, in front of the bar of the strip.
+pub fn fleet_hosts(count: usize) -> String {
+    match count {
+        1 => "1 host".to_string(),
+        n => format!("{n} hosts"),
+    }
+}
+
+/// One share of the bar of the strip, such as `11 read only`.
+pub fn fleet_share(count: usize, limit: &str) -> String {
+    format!("{count} {}", limit.to_lowercase())
+}
+
+pub const LIMITS_HEADER_LIMIT: &str = "LIMIT";
+pub const LIMITS_HEADER_TAG: &str = "TAG";
+pub const LIMITS_HEADER_HOSTS: &str = "HOSTS";
+/// Over the sentence that says what a limit does, in a list with room.
+pub const LIMITS_HEADER_DOES: &str = "WHAT IT DOES";
+/// Over the age of the newest call, in a list with room.
+pub const LIMITS_HEADER_LAST: &str = "LAST";
+
+/// The rule the limits list follows, shown in its bottom border.
+pub const LIMITS_RULE: &str = "strictest limit wins";
+
+pub const CARD_LIMIT: &str = "Limit";
+pub const CARD_HOSTS: &str = "Hosts";
+pub const CARD_HOSTS_NONE: &str = "No hosts";
+pub const CARD_ACTIVITY: &str = "Activity";
+/// What the activity card of the row for all other hosts covers.
+pub const ACTIVITY_ALL_HOSTS: &str = "all hosts";
+
+/// Closes the hosts card when not every host fits.
+pub fn hosts_more(count: usize) -> String {
+    format!("+{count}")
+}
+
+/// Closes the line about a waiting call when more calls wait behind it.
+pub fn approval_more(count: usize) -> String {
+    format!("+{count} more")
+}
+
+/// The reason for a question when two parts of a command count: the worst
+/// one and the one that makes the limit ask.
+pub fn two_reasons(worst: &str, asking: &str) -> String {
+    format!("{worst}; {asking}")
+}
+
+/// A container call in the activity list, such as `restart web`.
+pub fn container_call(action: &str, container: &str) -> String {
+    format!("{action} {container}")
+}
+
+/// Closes the clients strip when not every client fits.
+pub fn clients_more(count: usize) -> String {
+    format!("+{count}")
+}
+
+/// The toast after a connect run. The CLI line also names the command the
+/// client starts. In the TUI the client name is enough.
+pub fn connected(labels: &[&str]) -> String {
+    format!("Connected {}.", labels.join(", "))
+}
 
 pub fn connect_not_started(error: &str) -> String {
     format!("Connecting could not start: {error}")
 }
 pub const CONNECT_FAILED_SEE_OVERLAY: &str =
     "A client could not be connected. Press c on the AI tab.";
+pub const CONNECT_NOTE_SEE_OVERLAY: &str = "Connected, with a next step. Press c on the AI tab.";
 pub const DEMO_CONNECT_DISABLED: &str = "Demo mode. Connecting is disabled.";
 pub const CONNECT_CHECKING: &str = "checking";
 pub const FRAGMENT_COPIED: &str = "Copied the config for other clients to the clipboard.";
 pub const CLIENTS_NONE: &str = "No client connected";
 pub const CLIENTS_CHECKING: &str = "Checking clients";
-pub const AI_ACTIVE: &str = "AI active";
-pub const AI_PAUSED: &str = "AI paused";
+pub const CLIENTS_PAUSED: &str = "paused";
 
 pub fn fragment_copy_failed(error: &str) -> String {
     format!("Could not copy to the clipboard: {error}")
@@ -208,6 +286,7 @@ pub fn severity_words(severity: &str) -> &str {
 }
 
 pub const ACTIVITY_TITLE_ALL: &str = "Activity";
+pub const ACTIVITY_ONLY_LOOKUPS: &str = "No call reached a host yet. Press l to see the lookups.";
 pub const ACTIVITY_EMPTY: &str = "No calls yet. Try asking your AI client:";
 pub const ACTIVITY_EXAMPLES: [&str; 3] = [
     "Which of my hosts is low on disk space?",
@@ -235,7 +314,8 @@ pub const SYNTAX_COMMENT: &str = "a # comment";
 pub const SYNTAX_REDIRECT: &str = "a redirect other than > /dev/null or < file";
 pub const SYNTAX_QUOTE: &str = "an unclosed quote";
 pub const SYNTAX_EMPTY: &str = "an empty command";
-pub const SYNTAX_HISTORY: &str = "a ! or ^ outside single quotes";
+pub const SYNTAX_HISTORY: &str = "a ! or an unquoted ^";
+pub const SYNTAX_NON_ASCII: &str = "a character outside ASCII outside quotes";
 
 /// The command has rules for its arguments and one is an unquoted wildcard.
 pub fn not_read_wildcard(name: &str) -> String {
@@ -321,16 +401,57 @@ pub fn ask_prompt(
     )
 }
 
+/// The line above what runs in a question shown as plain text.
+pub const ASK_RUNS_LABEL: &str = "What runs is everything below this line:";
+
+/// What every row of what runs starts with in plain text: four spaces. A
+/// reader of Markdown draws such rows as code, character for character.
+/// A command has no way to end that. A plain reader shows them indented.
+pub const ASK_ROW_MARK: &str = "    ";
+
+/// The question for plain text. What runs comes last and every row of it
+/// starts with `ASK_ROW_MARK`, so no part of a command reads as a line of
+/// purple. `rows` holds what runs, cut to rows that fit the reader.
+pub fn ask_prompt_plain(
+    host: &str,
+    rows: &[String],
+    verdict: &str,
+    tag: Option<&str>,
+    limit: &str,
+) -> String {
+    let runs: Vec<String> = rows
+        .iter()
+        .map(|row| format!("{ASK_ROW_MARK}{row}"))
+        .collect();
+    format!(
+        "Run this on {host}?\n\n\
+         {ASK_WHY_LABEL} {verdict}. {}.\n\n\
+         {ASK_RUNS_LABEL}\n\n{}",
+        set_to(tag, limit),
+        runs.join("\n")
+    )
+}
+
+/// Closes a list of reasons that was cut short.
+pub fn reasons_more(count: usize) -> String {
+    format!("and {count} more")
+}
+
 pub fn waiting_for_approval(host: &str) -> String {
     format!(
         "purple has not run this on {host}. It waits for the user's approval. \
-         Ask the user to run `purple mcp approve` in a terminal, then call \
-         this tool again with the same arguments."
+         Ask the user to press W in purple, or to run `purple mcp approve` \
+         in a terminal, then call this tool again with the same arguments."
     )
 }
 
 pub fn declined(host: &str) -> String {
-    format!("purple did not run this on {host}. You declined it.")
+    format!("purple did not run this on {host}. The user declined it.")
+}
+
+/// The client gave up the call while its question was open.
+pub fn client_left(host: &str) -> String {
+    format!("purple did not run this on {host}. The client ended the call.")
 }
 
 pub fn inspect_refused(verdict: &str) -> String {

@@ -24,13 +24,12 @@ fn common_reads_pass() {
         "cd /srv/app && ls",
         "ls /etc/hosts || echo missing",
         "ps aux | sort -k3 -r | head -n 5",
-        "awk '{print $1}' /var/log/nginx/access.log | sort | uniq -c",
-        "awk -F: '{print $1}' /etc/passwd",
-        "sed -n 1,20p /etc/hosts",
-        "sed -n '/server/p' nginx.conf",
-        "sed 's/a/b/g' file",
-        "sed -E -e 's|/old|/new|' file",
-        "find /var/log -name '*.log' -mtime -1",
+        "cut -d: -f1 /etc/passwd | sort | uniq -c",
+        "sort -t: -k3 -n /etc/passwd",
+        "sort -k2,2n -u names",
+        "uniq -f1 -c names",
+        "file -b /bin/ls",
+        "sensors",
         "date",
         "date +%s",
         "date -u --iso-8601=seconds",
@@ -40,11 +39,21 @@ fn common_reads_pass() {
         "ip -br addr show",
         "ip route get 1.1.1.1",
         "ifconfig",
-        "ifconfig eth0",
+        "ifconfig -a",
+        "netstat -tlnp",
+        "netstat -rn",
+        "top -b -n 1",
+        "systemctl",
+        "systemctl --failed",
+        "systemctl is-system-running",
         "ss -tlnp",
+        "ss -tlnp sport = :22",
         "ping -c 3 10.0.0.1",
+        "ping -c3 -W2 10.0.0.1",
         "lsof -i :443",
+        "lsof -nP -iTCP:8080 -sTCP:LISTEN",
         "lspci -v",
+        "lspci -nn -s 00:1f.2",
         "uniq -c access.log",
         "sort --reverse names",
         "ls /var/log/*.log",
@@ -56,30 +65,29 @@ fn common_reads_pass() {
         "service nginx status",
         "journalctl -u nginx -n 100 --no-pager",
         "journalctl --since=today -p err",
+        "journalctl -unginx -n50 -perr",
+        "systemctl show nginx -p ActiveState --value",
+        "systemctl status nginx -n 20 --no-pager",
+        "loginctl list-sessions --no-legend",
         "dmesg -T",
+        "dmesg -lerr,warn",
         "crontab -l",
-        "git status",
-        "git -C /srv/app log --oneline -n 5",
-        "git diff HEAD~1",
-        "git branch -a",
-        "git remote -v",
-        "git config --get user.name",
         "docker ps -a",
         "docker logs --tail 50 web",
         "docker inspect web",
         "docker compose ps",
         "docker container ls",
         "podman images",
-        "kubectl get pods -A",
-        "kubectl describe pod web",
-        "kubectl config current-context",
-        "tar tzf backup.tgz",
+        "docker-compose ps",
+        "docker-compose logs --tail 20 web",
         "apt list --installed",
         "apt-cache policy nginx",
         "dpkg -l",
+        "dpkg -L nginx",
         "rpm -qa",
         "yum list installed",
         "pacman -Q",
+        "pacman -Qi nginx",
         "iptables -L -n -v",
         "iptables -S",
         "nft list ruleset",
@@ -88,14 +96,181 @@ fn common_reads_pass() {
         "mount",
         "fdisk -l",
         "timedatectl",
-        "ethtool eth0",
         "echo 'rm -rf /'",
         "echo \"; rm x\"",
         "ls 'a;b'",
+        "journalctl -u api --since -1h",
+        "journalctl -S -30min -U -5min",
     ];
     for command in reads {
         assert!(reads_only(command), "should read: {command}");
+        // The gate runs a read only when the impact check agrees.
+        assert_eq!(
+            crate::snippet_impact::analyze_command(command).verdict(),
+            crate::snippet_impact::Severity::ReadOnly,
+            "the impact check calls it a change: {command}"
+        );
     }
+}
+
+#[test]
+fn chronyc_passes_a_report_alone_or_with_one_known_option() {
+    for command in [
+        "chronyc tracking",
+        "chronyc sources -v",
+        "chronyc sources -a",
+    ] {
+        assert!(reads_only(command), "should read: {command}");
+    }
+    for command in [
+        "chronyc tracking makestep",
+        "chronyc sources -v makestep",
+        "chronyc -m tracking makestep",
+        "chronyc -h other tracking",
+        "chronyc makestep",
+        "chronyc",
+    ] {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+}
+
+#[test]
+fn a_relative_time_is_a_value_only_behind_a_time_option() {
+    assert!(is_relative_time("-1h"));
+    assert!(is_relative_time("-30min"));
+    assert!(is_relative_time("-5"));
+    for word in ["1h", "-h", "-", "--1h", "-1H", "-1h=x", "-1 h"] {
+        assert!(!is_relative_time(word), "{word}");
+    }
+    for command in [
+        "journalctl -u api -1h",
+        "journalctl --since=today -1h",
+        "journalctl --since -1h -1h",
+        "journalctl --since -K",
+        "journalctl --since -1h --rotate",
+        "journalctl -o -1h",
+    ] {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+}
+
+#[test]
+fn a_tool_that_can_run_a_program_is_not_on_the_list() {
+    // Even the plainest form of these counts as a change: a script, a
+    // config file or an option can make each of them write or run.
+    for (command, name) in [
+        ("sed -n 1,20p /etc/hosts", "sed"),
+        ("awk '{print $1}' access.log", "awk"),
+        ("find /var/log -name app.log", "find"),
+        ("git status", "git"),
+        ("git -C /srv/app diff", "git"),
+        ("kubectl get pods", "kubectl"),
+        ("tar tzf backup.tgz", "tar"),
+        ("xxd /etc/hostname", "xxd"),
+        ("rg listen /etc/nginx", "rg"),
+        ("tree /srv", "tree"),
+        ("zgrep error app.log.gz", "zgrep"),
+        ("nslookup example.com", "nslookup"),
+    ] {
+        let off_list = Err(vec![NotRead::Command(name.to_string())]);
+        assert_eq!(check(command), off_list, "{command}");
+    }
+}
+
+#[test]
+fn a_listed_tool_passes_with_its_known_options_alone() {
+    for command in [
+        "sort -T /tmp names",
+        "sort -S 1K names",
+        "sort --files0-from=list",
+        "sort --rev names",
+        "uniq --group names",
+        "file -m magic /bin/ls",
+        "file -z archive.gz",
+        "sensors -c /tmp/conf",
+        "ss -F /tmp/filter",
+        "ss -N other -tln",
+        "ss -E",
+        "lsof -k /tmp/kernel",
+        "lsof -r 1",
+        "lspci -q",
+        "lspci -H1",
+        "ping -s 65000 10.0.0.1",
+        "ping -i 0.2 10.0.0.1",
+        "ping -b 10.0.0.255",
+        "journalctl -D /tmp/journal",
+        "journalctl --file=/tmp/x.journal",
+        "journalctl --cursor-file=/tmp/cursor",
+        "systemctl status nginx --image=/tmp/disk.img",
+        "systemctl status nginx --root=/mnt",
+        "systemctl status -iH root@other nginx",
+        "resolvectl query -i eth0 example.com",
+        "nft list ruleset -f /tmp/rules",
+        "dpkg -l --admindir=/tmp/x",
+        "dpkg -s nginx --root=/mnt",
+        "pacman -Q --dbpath /tmp/x",
+        "pacman -Qp /tmp/x.pkg",
+        "pacman -Q --config /tmp/x.conf",
+        "docker-compose ps --project-directory /tmp/x",
+        "docker-compose -f other.yml ps",
+    ] {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+}
+
+#[test]
+fn a_read_that_changes_state_on_some_systems_fails() {
+    for command in [
+        // busybox sets the clock from a second `+` word.
+        "date -u +%F +2020.01.01-00:00:00",
+        "date +%F '+2020-01-01 00:00'",
+        // FreeBSD top takes kill commands from its input with `-i`.
+        "echo k1234 | top -i -d2",
+        "top -bi",
+        "top --version",
+        // FreeBSD netstat resets its counters with `-z`.
+        "netstat -sz",
+        "netstat -s -z",
+        // A lookup by name can load a kernel module.
+        "ifconfig eth0",
+        "ifconfig dummy",
+        "ethtool eth0",
+        "ip tunnel show sit0",
+        // toybox pgrep sends a signal with `-L`.
+        "pgrep -L 9 nginx",
+        "pgrep -fL9 nginx",
+        "pgrep --signal 9 nginx",
+        // OpenBSD cksum writes the checksum into a file with `-h`.
+        "cksum -h /tmp/sums /etc/hosts",
+        "cksum -a sha256 /etc/hosts",
+        // zsh reads `<1-9>` as a pattern, so its matches become operands.
+        "ifconfig -a <0-9> /dev/null",
+        "hostname <1-1> /dev/null",
+        "ls <-> /dev/null",
+    ] {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+    assert!(reads_only("date -u +%F"));
+    assert!(reads_only("pgrep -fl nginx"));
+    assert!(reads_only("pgrep -u root -x sshd"));
+    assert!(reads_only("cksum /etc/hosts"));
+    assert!(reads_only("wc -l < /etc/hosts > /dev/null"));
+}
+
+#[test]
+fn the_rest_of_a_word_after_a_valued_option_is_its_value() {
+    assert!(options_known(&["-k2,2n"], "r", "k", &[]));
+    assert!(options_known(&["-rk2"], "r", "k", &[]));
+    assert!(options_known(
+        &["-r5", "--key=2", "names"],
+        "r",
+        "k",
+        &["--key"]
+    ));
+    assert!(!options_known(&["-ro"], "r", "k", &[]));
+    assert!(!options_known(&["-ok"], "r", "k", &[]));
+    assert!(!options_known(&["--ke=2"], "r", "k", &["--key"]));
+    assert!(!options_known(&["--"], "r", "k", &["--key"]));
 }
 
 #[test]
@@ -240,7 +415,6 @@ fn changing_forms_of_listed_tools_fail() {
         "systemctl stop nginx",
         "systemctl daemon-reload",
         "systemctl suspend",
-        "systemctl",
         "service nginx restart",
         "journalctl --vacuum-size=1M",
         "journalctl --rotate",
@@ -324,15 +498,104 @@ fn a_number_before_a_redirect_stays_an_argument() {
         "uniq in '0'</dev/null",
         "uniq in 10>/dev/null",
         "uniq in 99999999999>/dev/null",
-        "xxd in '1'>/dev/null",
-        "git branch '1'>/dev/null",
-        "git tag '1'>/dev/null",
         "hostname '1'>/dev/null",
         "date '0101000099'>/dev/null",
     ];
     for command in as_argument {
         assert!(!reads_only(command), "should not read: {command}");
     }
+}
+
+#[test]
+fn a_number_before_a_redirect_is_also_judged_as_a_descriptor() {
+    // With the number each of these is a read. sh drops the number, and
+    // what is left is not.
+    for command in [
+        "crontab -l -u 2>/dev/null",
+        "cd /var && crontab -l -u 2>/dev/null",
+        "crontab -l -u 0</dev/null",
+        "crontab -l -u 2>>/dev/null",
+        "service 2>/dev/null status",
+        "2>/dev/null",
+    ] {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+    // Both readings are a read.
+    for command in ["ls /x 2>/dev/null", "cat f 2>/dev/null | head -5"] {
+        assert!(reads_only(command), "should read: {command}");
+    }
+}
+
+#[test]
+fn a_character_outside_ascii_passes_only_inside_quotes() {
+    // fish reads these as a space, so the word behind one is an option.
+    for space in ['\u{2003}', '\u{00a0}', '\u{2028}', '\u{3000}'] {
+        for command in [
+            format!("sort /etc/hostname {space}-o /tmp/x"),
+            format!("git log {space}--output=/tmp/x"),
+            format!("dmesg {space}-C"),
+        ] {
+            assert_eq!(check(&command), Err(vec![NotRead::NonAscii]), "{command}");
+        }
+    }
+    assert_eq!(check("ls caf\u{e9}"), Err(vec![NotRead::NonAscii]));
+    assert!(reads_only("ls 'caf\u{e9}'"));
+    assert!(reads_only("grep \"na\u{ef}ve\" /etc/motd"));
+}
+
+#[test]
+fn two_backslashes_inside_single_quotes_fail() {
+    assert_eq!(check("grep 'a\\\\b' f"), Err(vec![NotRead::Backslash]));
+    assert!(reads_only("grep 'a\\.b' f"));
+}
+
+#[test]
+fn a_second_operand_is_a_file_to_write_whatever_it_starts_with() {
+    for command in ["echo x | uniq - -pwned", "uniq in out", "uniq in -c"] {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+    for command in ["uniq -c in", "sort f | uniq -c"] {
+        assert!(reads_only(command), "should read: {command}");
+    }
+}
+
+#[test]
+fn a_container_read_takes_only_known_options() {
+    for command in [
+        "podman ps --root /tmp/newroot --runroot /tmp/newrun",
+        "podman info --runtime /srv/evilrt",
+        "podman ps --url ssh://root@10.9.9.9/run/podman.sock",
+        "podman ps --connection other",
+        "docker ps -H tcp://x",
+        "docker ps --",
+        "kubectl get pods --kubeconfig /srv/evil.kubeconfig",
+        "kubectl get pods --kubeconfig=/srv/evil.kubeconfig",
+        "arch -arm64 touch x",
+    ] {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+    for command in [
+        "docker ps -a --format '{{.Names}}'",
+        "docker logs --tail 50 -f web",
+        "docker logs --since=1h web",
+        "podman images -q --no-trunc",
+        "docker stats --no-stream",
+        "docker compose logs --tail 20 web",
+    ] {
+        assert!(reads_only(command), "should read: {command}");
+    }
+}
+
+#[test]
+fn a_remote_option_cut_short_is_still_a_remote_option() {
+    for command in [
+        "systemctl status --hos=root@10.9.9.9 sshd",
+        "systemctl status --mach=web sshd",
+        "systemctl status --host root@10.9.9.9 sshd",
+    ] {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+    assert!(reads_only("systemctl status sshd"));
 }
 
 #[test]
@@ -399,7 +662,8 @@ fn the_error_names_the_part_that_is_not_a_read() {
         ("printf x", off_list("printf")),
         ("df -h | sudo tee x", off_list("sudo")),
         ("/bin/ls", off_list("/bin/ls")),
-        ("git push", on_list("git")),
+        ("git push", off_list("git")),
+        ("docker rm web", on_list("docker")),
         ("ps aux | sort -o out", on_list("sort")),
     ];
     for (command, reason) in cases {
@@ -484,11 +748,11 @@ fn a_wildcard_passes_only_where_the_arguments_are_free() {
     let wildcard = |name: &str| Err(vec![NotRead::Wildcard(name.to_string())]);
     assert_eq!(check("ls *.log"), Ok(()));
     assert_eq!(check("cat conf[12] | grep x"), Ok(()));
-    assert_eq!(check("find . -name '*.log'"), Ok(()));
+    assert_eq!(check("grep -r listen '*.conf'"), Ok(()));
     assert_eq!(check("sort *"), wildcard("sort"));
     assert_eq!(check("uniq /srv/app/conf[12]"), wildcard("uniq"));
-    assert_eq!(check("tar tf a.tar *"), wildcard("tar"));
-    assert_eq!(check("git log -- src/?.rs"), wildcard("git"));
+    assert_eq!(check("file *"), wildcard("file"));
+    assert_eq!(check("journalctl -u ngin?"), wildcard("journalctl"));
     assert_eq!(check("ls | sort *"), wildcard("sort"));
 }
 
@@ -503,7 +767,10 @@ fn characters_that_some_shells_rewrite_fail() {
     assert_eq!(check("ls /x ^/etc/passwd"), history);
     assert_eq!(check("grep ^root /etc/passwd"), history);
     assert_eq!(check("grep '^root' /etc/passwd"), Ok(()));
-    assert_eq!(check("sed -n '3!p' f"), Ok(()));
+    // tcsh expands history inside single quotes and in a redirect target.
+    assert_eq!(check("sed -n '3!p' f"), history);
+    assert_eq!(check("echo 'x;touch /tmp/p;' '!#:1'"), history);
+    assert!(!reads_only("cat <a!b"));
     assert_eq!(check("crontab -u root#x -l"), Err(vec![NotRead::Comment]));
 }
 
@@ -549,18 +816,4 @@ fn every_refused_part_is_named_at_once() {
 fn each_operator_starts_a_stage() {
     let split = split("a | b || c && d ; e").unwrap();
     assert_eq!(split.len(), 5);
-}
-
-#[test]
-fn sed_addresses_are_recognized() {
-    for script in [
-        "p", "5p", "$p", "1,5p", "5,$d", "/a/,/b/p", "/a\\/b/d", "3!d", "10q",
-    ] {
-        assert!(sed_script_reads(script), "should read: {script}");
-    }
-    for script in [
-        "", "w f", "e", "/open", "1,/open", "s", "s/a", "s/a/b", "sxaxbxe",
-    ] {
-        assert!(!sed_script_reads(script), "should not read: {script}");
-    }
 }

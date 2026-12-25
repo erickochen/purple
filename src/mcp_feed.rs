@@ -45,6 +45,11 @@ impl FeedRow {
     pub fn summary(&self) -> &str {
         self.command.as_deref().unwrap_or(&self.tool)
     }
+
+    /// False for a tool that answers from the SSH config alone.
+    pub fn reaches_host(&self) -> bool {
+        !crate::mcp::LOCAL_TOOLS.contains(&self.tool.as_str())
+    }
 }
 
 /// The newest calls first.
@@ -110,7 +115,7 @@ fn parse_row(line: &str) -> Option<FeedRow> {
         ts,
         tool,
         host: arg("alias"),
-        command: arg("command"),
+        command: arg("command").or_else(|| container_summary(&arg)),
         client: text(&value, "client"),
         decision: text(&value, "decision")
             .unwrap_or_else(|| decision_from_outcome(outcome).to_string()),
@@ -119,6 +124,14 @@ fn parse_row(line: &str) -> Option<FeedRow> {
         limit: text(&value, "limit"),
         tag: text(&value, "tag"),
     })
+}
+
+/// What a container call did, such as `restart web`: its action and the
+/// container it named.
+fn container_summary(arg: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let action = arg("action")?;
+    let container = arg("container_id")?;
+    Some(crate::messages::ai::container_call(&action, &container))
 }
 
 /// Reads at most the last `max_bytes` of the log and keeps the newest

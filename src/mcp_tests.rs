@@ -32,7 +32,7 @@ fn mcp_dispatch_with(
     (resp, ctx)
 }
 
-// --- Task 1: JSON-RPC types and parsing ---
+// --- JSON-RPC types and parsing ---
 
 #[test]
 fn parse_valid_request() {
@@ -76,7 +76,7 @@ fn response_error_serialization() {
     assert!(!json.contains("result"));
 }
 
-// --- Task 2: MCP initialize and tools/list handlers ---
+// --- initialize and tools/list ---
 
 #[test]
 fn test_handle_initialize() {
@@ -118,7 +118,7 @@ fn test_handle_unknown_method() {
     assert_eq!(resp.error.unwrap().code, -32601);
 }
 
-// --- Task 3: list_hosts and get_host tool handlers ---
+// --- list_hosts and get_host ---
 
 #[test]
 fn tool_list_hosts_returns_all_concrete_hosts() {
@@ -198,7 +198,7 @@ fn tool_get_host_missing_alias() {
     assert!(result["isError"].as_bool().unwrap());
 }
 
-// --- Task 4: run_command tool handler ---
+// --- run_command ---
 
 #[test]
 fn tool_run_command_missing_alias() {
@@ -227,6 +227,53 @@ fn tool_run_command_missing_command() {
 }
 
 #[test]
+fn a_blank_command_counts_as_missing() {
+    let config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
+    for blank in ["   ", "\t", "\n"] {
+        let args = serde_json::json!({"alias": "web-1", "command": blank});
+        let resp = mcp_dispatch(
+            "tools/call",
+            Some(serde_json::json!({"name": "run_command", "arguments": args.clone()})),
+            &config_path,
+        );
+        let result = resp.result.unwrap();
+        assert_eq!(
+            result["content"][0]["text"], "Missing required parameter: command",
+            "{blank:?}"
+        );
+        let resp = mcp_dispatch(
+            "tools/call",
+            Some(serde_json::json!({"name": "inspect", "arguments": args})),
+            &config_path,
+        );
+        assert_eq!(resp.result.unwrap()["isError"], true, "{blank:?}");
+    }
+}
+
+#[test]
+fn ping_gets_an_empty_result() {
+    let resp = mcp_dispatch("ping", None, &std::path::PathBuf::from("/dev/null"));
+    assert!(resp.error.is_none());
+    assert_eq!(resp.result.unwrap(), serde_json::json!({}));
+}
+
+#[test]
+fn a_container_id_with_a_leading_dash_is_refused() {
+    let config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
+    let args = serde_json::json!({"alias": "web-1", "container_id": "-f", "action": "stop"});
+    let resp = mcp_dispatch(
+        "tools/call",
+        Some(serde_json::json!({"name": "container_action", "arguments": args})),
+        &config_path,
+    );
+    let result = resp.result.unwrap();
+    assert_eq!(
+        result["content"][0]["text"],
+        crate::messages::CONTAINER_ID_LEADING_DASH
+    );
+}
+
+#[test]
 fn tool_run_command_empty_alias() {
     let config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
     let args = serde_json::json!({"alias": "", "command": "uptime"});
@@ -252,7 +299,7 @@ fn tool_run_command_empty_command() {
     assert!(result["isError"].as_bool().unwrap());
 }
 
-// --- Task 5: list_containers and container_action tool handlers ---
+// --- list_containers and container_action ---
 
 #[test]
 fn tool_list_containers_missing_alias() {
@@ -443,11 +490,8 @@ fn tool_list_hosts_filter_no_match() {
     assert!(hosts.is_empty());
 }
 
-// Regression for the .mcpb-with-unexpanded-${HOME} bug. Before this guard
-// existed the parser silently produced an empty config for missing files,
-// and list_hosts returned `[]` with `isError: false`. The MCP client then
-// presented "no hosts configured" to the user instead of surfacing the real
-// problem.
+// A config path that does not exist, such as an unexpanded `${HOME}`, is an
+// error and not an empty host list.
 #[test]
 fn tool_list_hosts_missing_config_returns_explicit_error() {
     let config_path = std::path::PathBuf::from("/nonexistent/purple/mcp/test/path/ssh_config");
@@ -734,25 +778,9 @@ fn tool_run_command_rejects_non_string_command() {
 
 #[test]
 fn tool_run_command_timeout_string_falls_back_to_default() {
-    // Use a deliberately non-existent alias so the test never invokes ssh
-    // even if the local fixture name resolves on the host machine.
-    let config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
-    let args = serde_json::json!({
-        "alias": "nonexistent-host",
-        "command": "uptime",
-        "timeout": "not-a-number"
-    });
-    let resp = mcp_dispatch(
-        "tools/call",
-        Some(serde_json::json!({"name": "run_command", "arguments": args})),
-        &config_path,
-    );
-    let result = resp.result.unwrap();
-    assert_eq!(result["isError"], true);
-    // The error should be the alias-not-found path, not an input validation
-    // error - which proves the bad timeout was tolerated.
-    let text = result["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("not found"), "got: {text}");
+    assert_eq!(timeout_handed_to_the_runner(serde_json::json!("soon")), 30);
+    assert_eq!(timeout_handed_to_the_runner(Value::Null), 30);
+    assert_eq!(timeout_handed_to_the_runner(serde_json::json!(-5)), 30);
 }
 
 // --- container_action additional tests ---
@@ -824,19 +852,95 @@ fn tool_container_action_uppercase_action() {
 
 #[test]
 fn tool_container_action_container_id_with_dots_and_hyphens() {
-    // Valid container IDs can have dots, hyphens, underscores
-    let config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
-    let args = serde_json::json!({"alias": "web-1", "container_id": "my-container_v1.2", "action": "start"});
-    let resp = mcp_dispatch(
-        "tools/call",
-        Some(serde_json::json!({"name": "container_action", "arguments": args})),
-        &config_path,
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = docker_host;
+    let args = serde_json::json!({
+        "alias": "web-1", "container_id": "my-container_v1.2", "action": "start"
+    });
+    let result = call(&ctx, "container_action", args);
+    assert!(result.get("isError").is_none(), "{result}");
+    assert!(text_of(&result).contains("Container my-container_v1.2 started"));
+    let seen = seen_by_the_runner();
+    assert_eq!(seen.len(), 2, "one listing, then the action");
+    assert_eq!(seen[0].0, crate::containers::container_list_command(None));
+    assert_eq!(seen[1].0, "docker start my-container_v1.2");
+}
+
+#[test]
+fn a_container_action_runs_with_the_runtime_the_host_has() {
+    for (action, past) in [("stop", "stopped"), ("restart", "restarted")] {
+        let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+        ctx.runner = podman_host;
+        let args = serde_json::json!({
+            "alias": "web-1", "container_id": "abc", "action": action
+        });
+        let result = call(&ctx, "container_action", args);
+        assert!(text_of(&result).contains(&format!("Container abc {past}")));
+        let seen = seen_by_the_runner();
+        assert_eq!(seen[1].0, format!("podman {action} abc"), "{action}");
+    }
+}
+
+#[test]
+fn a_container_action_that_fails_on_the_host_is_an_error() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = failing_action_host;
+    let args = serde_json::json!({
+        "alias": "web-1", "container_id": "abc", "action": "start"
+    });
+    let result = call(&ctx, "container_action", args);
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        text_of(&result),
+        "Container action failed: no such container"
     );
-    let result = resp.result.unwrap();
-    // Should NOT error on validation - container_id is valid
-    // Will proceed to alias check and SSH (which may fail), but no validation error
-    let text = result["content"][0]["text"].as_str().unwrap();
-    assert!(!text.contains("invalid character"));
+}
+
+#[test]
+fn a_container_action_on_a_host_without_a_runtime_runs_nothing_more() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = host_without_runtime;
+    let args = serde_json::json!({
+        "alias": "web-1", "container_id": "abc", "action": "start"
+    });
+    let result = call(&ctx, "container_action", args);
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("Failed to detect container runtime"));
+    assert_eq!(seen_by_the_runner().len(), 1, "only the listing ran");
+}
+
+#[test]
+fn list_containers_returns_what_the_host_lists() {
+    let (_dir, mut ctx, _log) = gated_ctx("");
+    ctx.runner = podman_host;
+    let result = call(
+        &ctx,
+        "list_containers",
+        serde_json::json!({"alias": "web-1"}),
+    );
+    assert!(result.get("isError").is_none(), "{result}");
+    let listing: Value = serde_json::from_str(text_of(&result)).unwrap();
+    assert_eq!(listing["runtime"], "podman");
+    assert_eq!(listing["engine_version"], "5.8.2");
+    assert_eq!(listing["containers"].as_array().unwrap().len(), 2);
+    assert_eq!(listing["containers"][0]["name"], "one");
+    assert_eq!(listing["containers"][1]["state"], "exited");
+    let seen = seen_by_the_runner();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, crate::containers::container_list_command(None));
+}
+
+#[test]
+fn list_containers_reports_a_listing_that_failed() {
+    let (_dir, mut ctx, _log) = gated_ctx("");
+    ctx.runner = unreachable_host;
+    let result = call(
+        &ctx,
+        "list_containers",
+        serde_json::json!({"alias": "web-1"}),
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(text_of(&result), "SSH command failed: connection refused");
 }
 
 #[test]
@@ -915,7 +1019,7 @@ fn tools_list_schema_has_required_fields() {
 
 #[test]
 fn every_tool_has_annotations_required_by_directory_submission() {
-    // Anthropic's Desktop Extension submission requires every tool to expose
+    // A Desktop Extension directory requires every tool to expose
     // a `title` and the appropriate `readOnlyHint` or `destructiveHint`. The
     // hints must agree with the READ_ONLY_TOOLS allowlist: a tool is in the
     // allowlist iff `readOnlyHint == true` and `destructiveHint == false`.
@@ -1343,8 +1447,7 @@ fn audit_log_init_failure_does_not_break_dispatch() {
 
 #[test]
 fn audit_log_records_allowed_call_in_read_only_mode() {
-    // Closes the gap where read-only + audit + an allowed tool was not
-    // exercised together. Earlier tests covered each pair but not the trio.
+    // Read-only mode, an audit log and an allowed tool together.
     let dir = tempfile::tempdir().unwrap();
     let log_path = dir.path().join("audit.log");
     let opts = McpOptions {
@@ -1588,44 +1691,21 @@ fn audit_log_refuses_symlink_target() {
 
 #[test]
 fn run_command_timeout_clamps_to_max_300() {
-    // We cannot easily observe the internal clamped value via dispatch, so we
-    // exercise the path with an unreachable host. The clamp guarantees that a
-    // huge `timeout` does not actually affect this code path either way -
-    // assertion is that the call returns an error WITHOUT hanging the test.
-    let config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
-    let args = serde_json::json!({
-        "alias": "nonexistent-host",
-        "command": "uptime",
-        "timeout": 99_999_999u64
-    });
-    let resp = mcp_dispatch(
-        "tools/call",
-        Some(serde_json::json!({"name": "run_command", "arguments": args})),
-        &config_path,
+    assert_eq!(timeout_handed_to_the_runner(serde_json::json!(300)), 300);
+    assert_eq!(timeout_handed_to_the_runner(serde_json::json!(301)), 300);
+    let huge = serde_json::json!(99_999_999u64);
+    assert_eq!(timeout_handed_to_the_runner(huge), 300);
+    assert_eq!(
+        timeout_handed_to_the_runner(serde_json::json!(u64::MAX)),
+        300
     );
-    let result = resp.result.unwrap();
-    assert_eq!(result["isError"], true);
 }
 
 #[test]
 fn run_command_timeout_clamps_zero_to_one() {
-    // A timeout of 0 would cause the wait to fire immediately. The clamp
-    // floors to 1 second, giving the not-found path room to return.
-    let config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
-    let args = serde_json::json!({
-        "alias": "nonexistent-host",
-        "command": "uptime",
-        "timeout": 0u64
-    });
-    let resp = mcp_dispatch(
-        "tools/call",
-        Some(serde_json::json!({"name": "run_command", "arguments": args})),
-        &config_path,
-    );
-    let result = resp.result.unwrap();
-    assert_eq!(result["isError"], true);
-    let text = result["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("not found"), "got: {text}");
+    assert_eq!(timeout_handed_to_the_runner(serde_json::json!(0)), 1);
+    assert_eq!(timeout_handed_to_the_runner(serde_json::json!(1)), 1);
+    assert_eq!(timeout_handed_to_the_runner(serde_json::json!(45)), 45);
 }
 
 // ── default_audit_log_path branches ──────────────────────────────────
@@ -1799,6 +1879,194 @@ fn mask_secrets_hides_known_shapes() {
 }
 
 #[test]
+fn mask_secrets_hides_more_assignments() {
+    for (command, want) in [
+        ("echo 'api_key=abc123'", "echo 'api_key=***'"),
+        ("run --api-key=abc123 now", "run --api-key=*** now"),
+        ("APIKEY=abc ./x", "APIKEY=*** ./x"),
+        (
+            "aws_secret_access_key=AKIA aws s3 ls",
+            "aws_secret_access_key=*** aws s3 ls",
+        ),
+        ("x passwd=hunter2", "x passwd=***"),
+    ] {
+        assert_eq!(mask_secrets(command), want);
+    }
+}
+
+#[test]
+fn mask_secrets_hides_a_value_that_is_a_word_of_its_own() {
+    for (command, want) in [
+        ("deploy --token abc123", "deploy --token ***"),
+        ("deploy --token  abc123 --now", "deploy --token  *** --now"),
+        ("deploy --TOKEN abc123", "deploy --TOKEN ***"),
+        ("x --password 'two words' y", "x --password '***' y"),
+        ("x --api-key \"k\" y", "x --api-key \"***\" y"),
+        ("sshpass -p hunter2 ssh host", "sshpass -p *** ssh host"),
+        (
+            "/usr/bin/sshpass -p hunter2 ssh h",
+            "/usr/bin/sshpass -p *** ssh h",
+        ),
+        ("mysql -phunter2 -e 'select 1'", "mysql -p*** -e 'select 1'"),
+        ("mysqldump -uroot -phunter2 db", "mysqldump -uroot -p*** db"),
+        (
+            "curl -u admin:hunter2 https://x",
+            "curl -u admin:*** https://x",
+        ),
+        (
+            "curl --user admin:hunter2 https://x",
+            "curl --user admin:*** https://x",
+        ),
+        ("deploy --token", "deploy --token"),
+    ] {
+        assert_eq!(mask_secrets(command), want);
+    }
+}
+
+#[test]
+fn mask_secrets_keeps_look_alikes() {
+    for command in [
+        "ssh -p 2222 host",
+        "mysql -h db -p",
+        "mysql -P 3306 -e 'select 1'",
+        "sort -u names.txt",
+        "curl -u admin https://x",
+        "docker run -u 1000:1000 nginx",
+        "nc -p 8080 host",
+        "grep -p pattern file",
+        "cp -pr /var/lib/mysql /backup",
+        "find /var/lib/mysql -perm 600 -print -delete",
+        "scp -P 2222 mysql host:",
+        "echo curl -u admin:pw",
+        "  spaced   out\tcommand \n",
+        "echo \"password=\"; rm -rf /srv/data",
+        "grep -c 'token=' /etc/app.conf; rm -rf /srv/data",
+        "echo authorization: x > /etc/cron.d/job",
+        "echo \"set password=\" && curl -o /etc/passwd http://h/p \"x\"",
+        "grep -i authorization: /var/log/a /var/log/b",
+        "mysql -e \"select -price from t\"",
+        "echo 'it''s' \"a \\\" b\" c\\ d",
+        "echo \"unclosed and more",
+        "héllo wörld 世界 'ünï'",
+        "true --password\nrm -rf /srv/data",
+        "echo x --token >/etc/cron.d/job",
+        "(echo --token) reboot",
+        "sshpass -e ssh -p 2222 host uptime",
+        "sshpass -f /run/pw ssh -p 2222 host uptime",
+        "mysql --password -e 'DROP DATABASE x'",
+        "curl -u http://h:8080/path",
+        "foo --token $(cat /tok)",
+    ] {
+        assert_eq!(mask_secrets(command), command);
+    }
+}
+
+#[test]
+fn mask_secrets_never_hides_a_command_that_runs() {
+    for command in [
+        "echo token=`reboot`",
+        "echo password=`rm${IFS}-rf${IFS}/srv/data`",
+        "echo \"Authorization: `reboot`\"",
+        "mysql -p`reboot`",
+        "curl --token `cat /etc/shadow`",
+        "curl -u admin:`reboot` https://x",
+    ] {
+        assert_eq!(mask_secrets(command), command);
+    }
+    // Inside single quotes a backtick is plain text, so the value is masked.
+    assert_eq!(
+        mask_secrets("curl --token 'ab`cd' https://x"),
+        "curl --token '***' https://x"
+    );
+}
+
+#[test]
+fn mask_secrets_keeps_what_follows_a_secret() {
+    for (command, want) in [
+        (
+            "curl --token \"abc\"; rm -rf /srv/x",
+            "curl --token \"***\"; rm -rf /srv/x",
+        ),
+        (
+            "curl --token \"a b\"; rm -rf /srv/x",
+            "curl --token \"***\"; rm -rf /srv/x",
+        ),
+        (
+            "curl --token \"abc\"\nrm -rf /srv/x",
+            "curl --token \"***\"\nrm -rf /srv/x",
+        ),
+        (
+            "curl --token abc;rm -rf /srv/x",
+            "curl --token ***;rm -rf /srv/x",
+        ),
+        (
+            "curl --token \"never closed; rm -rf /srv/x",
+            "curl --token *** closed; rm -rf /srv/x",
+        ),
+        (
+            "echo authorization: Bearer abc; rm -rf /srv/x",
+            "echo authorization: Bearer ***; rm -rf /srv/x",
+        ),
+        ("curl -H authorization:tok x", "curl -H authorization:*** x"),
+        (
+            "echo password=x>/etc/cron.d/job",
+            "echo password=***>/etc/cron.d/job",
+        ),
+        (
+            "mysql --password=abc<dump.sql",
+            "mysql --password=***<dump.sql",
+        ),
+        ("(export TOKEN=abc) && ls", "(export TOKEN=***) && ls"),
+        ("x password=abc\r\n", "x password=***\r\n"),
+        (
+            "curl --token --password hunter2 http://x",
+            "curl --token --password *** http://x",
+        ),
+        ("echo hi;mysql -phunter2 db", "echo hi;mysql -p*** db"),
+        (
+            "cat x|curl -u bob:pw http://x",
+            "cat x|curl -u bob:*** http://x",
+        ),
+        ("mysql -p\"my pass\" db", "mysql -p*** db"),
+        ("tool --token \"a\\\"b c\" z", "tool --token *** z"),
+        ("tool --token abc\"def ghi\" z", "tool --token *** z"),
+        (
+            "curl -u 'bo b:pass word' http://x",
+            "curl -u 'bo b:***' http://x",
+        ),
+        ("sshpass -ppw ssh h", "sshpass -p*** ssh h"),
+        (
+            "sh -c 'TOKEN=abc;rm -rf /data'",
+            "sh -c 'TOKEN=***;rm -rf /data'",
+        ),
+        (
+            "sh -c 'echo authorization: x; rm -rf /data'",
+            "sh -c 'echo authorization: ***; rm -rf /data'",
+        ),
+        (
+            "curl -H \"Authorization: Bearer $(cat /t; rm -rf /x)\" http://h",
+            "curl -H \"Authorization: ***$(cat /t; rm -rf /x)\" http://h",
+        ),
+        (
+            "curl 'https://h/p?token=abc&cmd=delete&id=7'",
+            "curl 'https://h/p?token=***&cmd=delete&id=7'",
+        ),
+        (
+            "sshpass -p pw ssh -p 2222 h",
+            "sshpass -p *** ssh -p 2222 h",
+        ),
+        (
+            "curl -u \"bob:pa ss\" https://x",
+            "curl -u \"bob:***\" https://x",
+        ),
+        ("uptime; mysql -phunter2|cat", "uptime; mysql -p***|cat"),
+        ("x --token\tabc\ty", "x --token\t***\ty"),
+    ] {
+        assert_eq!(mask_secrets(command), want);
+    }
+}
+
+#[test]
 fn mask_secrets_leaves_other_text_alone() {
     assert_eq!(mask_secrets("df -h"), "df -h");
     assert_eq!(mask_secrets("echo héllo wörld"), "echo héllo wörld");
@@ -1895,6 +2163,97 @@ fn fake_runner(
     Ok((0, format!("ran: {command}"), String::new()))
 }
 
+thread_local! {
+    /// The commands the recording runners of this test got, with their
+    /// timeouts.
+    static SEEN: std::cell::RefCell<Vec<(String, u64)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+type RunnerResult = Result<(i32, String, String), Value>;
+
+fn note(command: &str, timeout: u64) -> usize {
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        seen.push((command.to_string(), timeout));
+        seen.len()
+    })
+}
+
+/// What the recording runners got so far in this test. Empties the list.
+fn seen_by_the_runner() -> Vec<(String, u64)> {
+    SEEN.with(std::cell::RefCell::take)
+}
+
+const DOCKER_LISTING: &str = "##purple:docker##\n##purple:engine##\n25.0.3\n";
+const PODMAN_LISTING: &str = "\
+##purple:podman##\n\
+{\"Id\":\"a\",\"Names\":[\"one\"],\"Image\":\"i\",\"State\":\"running\",\"Status\":\"\",\"Ports\":null}\n\
+{\"Id\":\"b\",\"Names\":[\"two\"],\"Image\":\"i\",\"State\":\"exited\",\"Status\":\"\",\"Ports\":null}\n\
+##purple:engine##\n\
+5.8.2";
+
+/// A host with docker and no containers. Notes what it is asked.
+fn docker_host(_alias: &str, _config: &std::path::Path, command: &str, t: u64) -> RunnerResult {
+    note(command, t);
+    Ok((0, DOCKER_LISTING.to_string(), String::new()))
+}
+
+/// A host with podman and two containers. Notes what it is asked.
+fn podman_host(_alias: &str, _config: &std::path::Path, command: &str, t: u64) -> RunnerResult {
+    note(command, t);
+    Ok((0, PODMAN_LISTING.to_string(), String::new()))
+}
+
+/// A docker host where the listing works and the command after it fails.
+fn failing_action_host(
+    _alias: &str,
+    _config: &std::path::Path,
+    command: &str,
+    t: u64,
+) -> RunnerResult {
+    if note(command, t) == 1 {
+        Ok((0, DOCKER_LISTING.to_string(), String::new()))
+    } else {
+        Ok((1, String::new(), "no such container\n".to_string()))
+    }
+}
+
+/// A host with neither docker nor podman.
+fn host_without_runtime(
+    _alias: &str,
+    _config: &std::path::Path,
+    command: &str,
+    t: u64,
+) -> RunnerResult {
+    note(command, t);
+    Ok((0, "##purple:none##\n".to_string(), String::new()))
+}
+
+/// A host ssh cannot reach.
+fn unreachable_host(
+    _alias: &str,
+    _config: &std::path::Path,
+    command: &str,
+    t: u64,
+) -> RunnerResult {
+    note(command, t);
+    Ok((255, String::new(), "connection refused\n".to_string()))
+}
+
+/// Runs `uptime` on web-1 with `timeout` as given by the client and returns
+/// the timeout the runner got.
+fn timeout_handed_to_the_runner(timeout: Value) -> u64 {
+    let (_dir, mut ctx, _log) = gated_ctx("");
+    ctx.runner = docker_host;
+    let args = serde_json::json!({"alias": "web-1", "command": "uptime", "timeout": timeout});
+    let result = call(&ctx, "run_command", args);
+    assert!(result.get("isError").is_none(), "{result}");
+    let seen = seen_by_the_runner();
+    assert_eq!(seen.len(), 1);
+    seen[0].1
+}
+
 type Gated = (tempfile::TempDir, McpContext, std::path::PathBuf);
 
 /// A context over the fixture config with `policy` on disk, a stand-in
@@ -1914,6 +2273,8 @@ fn gated_ctx(policy: &str) -> Gated {
     );
     ctx.policy_path = Some(policy_path);
     ctx.runner = fake_runner;
+    // A recording runner starts from an empty list.
+    seen_by_the_runner();
     (dir, ctx, log_path)
 }
 
@@ -1935,8 +2296,93 @@ const RESTART: &str = "systemctl restart nginx";
 /// Rated `WritesState` by the analyzer.
 const RELOAD: &str = "systemctl reload nginx";
 const PROD_READ_ONLY: &str = "default = \"never-ask\"\n[tags]\nprod = \"read-only\"\n";
-const PROD_ASK_IF_RISKY: &str = "[tags]\nprod = \"ask-if-risky\"\n";
+const PROD_ASK_ALWAYS: &str = "default = \"never-ask\"\n[tags]\nprod = \"ask-always\"\n";
 const ALL_PAUSED: &str = "default = \"never-ask\"\npaused = true\n";
+
+#[test]
+fn a_limit_on_an_inherited_tag_stops_a_change_on_the_host() {
+    for tag in ["fleet", "gated"] {
+        let policy = format!("default = \"never-ask\"\n[tags]\n{tag} = \"read-only\"\n");
+        let (_dir, mut ctx, log) = gated_ctx(&policy);
+        ctx.config_path = std::path::PathBuf::from("tests/fixtures/mcp_inherited_tags_config");
+        let inherits = serde_json::json!({"alias": "web.example", "command": RESTART});
+        let result = call(&ctx, "run_command", inherits);
+        let expected = format!("Tag {tag} is set to Read only");
+        assert!(text_of(&result).contains(&expected), "{tag}");
+        let entry = read_audit_entries(&log).remove(0);
+        assert_eq!(entry["reason"], "read-only limit");
+        assert_eq!(entry["tag"], tag);
+        // A host that does not inherit the tag keeps the default limit.
+        let plain = serde_json::json!({"alias": "solo", "command": RESTART});
+        let result = call(&ctx, "run_command", plain);
+        assert!(text_of(&result).contains("ran: "), "{tag}");
+    }
+}
+
+#[test]
+fn a_limit_on_a_later_block_of_the_alias_stops_a_change() {
+    let (_dir, mut ctx, log) = gated_ctx(PROD_READ_ONLY);
+    ctx.config_path = std::path::PathBuf::from("tests/fixtures/mcp_limit_edge_config");
+    let args = serde_json::json!({"alias": "twice", "command": RESTART});
+    let result = call(&ctx, "run_command", args);
+    assert!(text_of(&result).contains("Tag prod is set to Read only"));
+    assert_eq!(read_audit_entries(&log).remove(0)["tag"], "prod");
+}
+
+#[test]
+fn a_tag_from_a_block_that_may_apply_only_makes_the_limit_stricter() {
+    // Stricter than the default: it counts.
+    let strict = "default = \"never-ask\"\n[tags]\nguarded = \"read-only\"\n";
+    let (_dir, mut ctx, log) = gated_ctx(strict);
+    ctx.config_path = std::path::PathBuf::from("tests/fixtures/mcp_limit_edge_config");
+    let args = serde_json::json!({"alias": "maybe", "command": RESTART});
+    let result = call(&ctx, "run_command", args.clone());
+    assert!(text_of(&result).contains("Tag guarded is set to Read only"));
+    assert_eq!(read_audit_entries(&log).remove(0)["tag"], "guarded");
+
+    // Looser than the default: the default stays.
+    let loose = "default = \"read-only\"\n[tags]\nguarded = \"never-ask\"\n";
+    let (_dir, mut ctx, log) = gated_ctx(loose);
+    ctx.config_path = std::path::PathBuf::from("tests/fixtures/mcp_limit_edge_config");
+    let result = call(&ctx, "run_command", args);
+    assert!(!text_of(&result).contains("ran: "));
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["reason"], "read-only limit");
+    assert!(entry.get("tag").is_none_or(serde_json::Value::is_null));
+}
+
+#[test]
+fn a_tagged_block_ssh_applies_keeps_its_limit() {
+    for tagged_line in [
+        "Host * !db.pro[d]",
+        "Host !d[a-z].prod *",
+        "Host 'db.*'",
+        "Host d\"b\".*",
+        "\"Host\" db.*",
+        "\"Match\" originalhost db.*",
+        "Host d\"b\".prod",
+        "Host 'db.prod'",
+        "Host * !\"db.prod x\"",
+    ] {
+        let host_line = tagged_line;
+        let (dir, mut ctx, log) = gated_ctx(PROD_READ_ONLY);
+        ctx.runner = never_runs;
+        let config = dir.path().join("config");
+        // The tagged block comes first, so its tags line cannot land in the
+        // block of the host itself.
+        let body =
+            format!("{tagged_line}\n  # purple:tags prod\n\nHost db.prod\n  HostName 10.0.0.9\n");
+        std::fs::write(&config, body).unwrap();
+        ctx.config_path = config;
+        let args = serde_json::json!({"alias": "db.prod", "command": RESTART});
+        let result = call(&ctx, "run_command", args);
+        assert!(
+            text_of(&result).contains("Tag prod is set to Read only"),
+            "{host_line}: {result}"
+        );
+        assert_eq!(read_audit_entries(&log).remove(0)["tag"], "prod");
+    }
+}
 
 #[test]
 fn tools_list_offers_inspect() {
@@ -1985,13 +2431,28 @@ fn a_read_only_tag_denies_and_names_the_tag() {
 }
 
 #[test]
-fn a_change_runs_when_the_limit_allows_it() {
-    let (_dir, ctx, log) = gated_ctx(PROD_ASK_IF_RISKY);
+fn the_mildest_change_asks_under_ask_always() {
+    let (_dir, ctx, log) = gated_ctx(PROD_ASK_ALWAYS);
     let result = call(&ctx, "run_command", on_web1(RELOAD));
-    assert!(text_of(&result).contains("ran: systemctl reload nginx"));
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("cannot ask"));
     let entry = read_audit_entries(&log).remove(0);
-    assert_eq!(entry["decision"], "ran");
+    assert_eq!(entry["decision"], "denied");
+    assert_eq!(entry["limit"], "ask-always");
+    assert_eq!(entry["tag"], "prod");
     assert_eq!(entry["severity"], "WritesState");
+    let read = call(&ctx, "run_command", on_web1("uptime"));
+    assert!(text_of(&read).contains("ran: uptime"));
+}
+
+#[test]
+fn a_limit_name_from_an_older_file_locks_every_change() {
+    let (_dir, ctx, log) = gated_ctx("default = \"never-ask\"\n[tags]\nprod = \"ask-if-risky\"\n");
+    let result = call(&ctx, "run_command", on_web1(RELOAD));
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("The limits file cannot be read"));
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["reason"], "policy unreadable");
 }
 
 #[test]
@@ -2137,21 +2598,39 @@ fn handshake_client_is_asked_and_accept_runs_the_command() {
     assert!(asked[0].contains("Run this on web-1?"));
     assert!(asked[0].contains(RESTART));
     assert!(asked[0].contains("All other hosts are set to Ask always"));
+    // The client draws plain text, so what runs comes last, under its label.
+    let label = crate::messages::ai::ASK_RUNS_LABEL;
+    assert!(
+        asked[0].ends_with(&format!(
+            "{label}\n\n{}{RESTART}",
+            crate::messages::ai::ASK_ROW_MARK
+        )),
+        "{}",
+        asked[0]
+    );
     assert_eq!(entries[0]["decision"], "approved");
     assert_eq!(entries[0]["outcome"], "allowed");
     assert_eq!(entries[0]["client"], "Tester");
 }
 
 #[test]
-fn decline_and_cancel_do_not_run_the_command() {
-    for answer in [Answer::Decline, Answer::Cancel] {
-        let (result, _asked, entries) = ask_with(answer, "2025-11-25");
-        assert_eq!(result["isError"], true);
-        assert!(text_of(&result).contains("You declined it"));
-        assert_eq!(entries[0]["decision"], "declined");
-        assert_eq!(entries[0]["outcome"], "denied");
-        assert_eq!(entries[0]["reason"], "declined");
-    }
+fn a_decline_does_not_run_the_command() {
+    let (result, _asked, entries) = ask_with(Answer::Decline, "2025-11-25");
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("The user declined it"));
+    assert_eq!(entries[0]["decision"], "declined");
+    assert_eq!(entries[0]["outcome"], "denied");
+    assert_eq!(entries[0]["reason"], "declined");
+}
+
+#[test]
+fn a_cancel_does_not_run_the_command_and_is_no_decline() {
+    let (result, asked, entries) = ask_with(Answer::Cancel, "2025-11-25");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(result["isError"], true);
+    assert!(!text_of(&result).contains("The user declined it"));
+    assert_eq!(entries[0]["outcome"], "denied");
+    assert_ne!(entries[0]["decision"], "declined");
 }
 
 #[test]
@@ -2224,7 +2703,7 @@ fn stateless_retry_with_decline_does_not_run() {
     let (_dir, ctx, log) = gated_ctx("");
     let first = stateless_call(&ctx, serde_json::json!({}));
     let result = stateless_call(&ctx, retry("decline", &first["requestState"]));
-    assert!(text_of(&result).contains("You declined it"));
+    assert!(text_of(&result).contains("The user declined it"));
     assert_eq!(read_audit_entries(&log)[0]["decision"], "declined");
 }
 
@@ -2414,7 +2893,55 @@ fn a_cancel_of_the_call_ends_its_question() {
     });
     let out = serve_a_question(&[cancel.to_string()]);
     assert_eq!(out[2]["id"], 2);
-    assert!(text_of(&out[2]["result"]).contains("You declined it"));
+    let text = text_of(&out[2]["result"]);
+    assert!(text.contains("The client ended the call"), "{text}");
+    assert!(!text.contains("declined"), "{text}");
+}
+
+#[test]
+fn a_call_the_client_gave_up_is_logged_as_no_decline() {
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = never_runs;
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Gone,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    let resp = dispatch_in("tools/call", params, &ctx, &mut session, &mut peer);
+    assert!(text_of(&resp.result.unwrap()).contains("The client ended the call"));
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["decision"], "rejected");
+    assert_eq!(entry["reason"], "client left");
+    assert_eq!(entry["outcome"], "denied");
+
+    // With a place for requests it still leaves none behind.
+    let ((_dir, mut ctx, _log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Gone,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    dispatch_in("tools/call", params, &ctx, &mut session, &mut peer);
+    assert!(open_ids(&approvals).is_empty());
+}
+
+#[test]
+fn a_call_refused_in_read_only_mode_follows_the_log_setting() {
+    for (policy, logged) in [
+        ("", "x token=***"),
+        ("log_commands = false\n", "<redacted>"),
+    ] {
+        let (_dir, mut ctx, log) = gated_ctx(policy);
+        ctx.runner = never_runs;
+        ctx.options.read_only = true;
+        call(&ctx, "run_command", on_web1("x token=abc"));
+        let entry = read_audit_entries(&log).remove(0);
+        assert_eq!(entry["reason"], "read-only mode");
+        assert_eq!(entry["args"]["command"], logged, "{policy:?}");
+    }
 }
 
 #[test]
@@ -2469,11 +2996,13 @@ fn open_ids(approvals: &std::path::Path) -> Vec<String> {
 
 #[test]
 fn a_client_that_cannot_ask_leaves_a_request_in_purple() {
-    let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_IF_RISKY);
+    let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_ALWAYS);
     ctx.runner = never_runs;
     let result = call(&ctx, "run_command", on_web1(RESTART));
     assert_eq!(result["isError"], true);
     assert!(text_of(&result).contains("purple has not run this on web-1"));
+    // Both ways to answer: the key in purple first, then the command.
+    assert!(text_of(&result).contains("press W in purple"));
     assert!(text_of(&result).contains("purple mcp approve"));
 
     let now = mcp_approvals::unix_now();
@@ -2482,13 +3011,189 @@ fn a_client_that_cannot_ask_leaves_a_request_in_purple() {
     assert_eq!(open[0].host(), "web-1");
     assert_eq!(open[0].subject(), RESTART);
     assert_eq!(open[0].config, "tests/fixtures/mcp_test_config");
-    assert_eq!(open[0].limit, "ask-if-risky");
+    assert_eq!(open[0].limit, "ask-always");
     assert_eq!(open[0].tag.as_deref(), Some("prod"));
 
     let entry = read_audit_entries(&log).remove(0);
     assert_eq!(entry["decision"], "waiting");
     assert_eq!(entry["outcome"], "denied");
     assert_eq!(entry["reason"], "needs approval");
+}
+
+#[test]
+fn a_client_that_gives_no_answer_leaves_a_request_in_purple() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Cancel,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    let resp = dispatch_in("tools/call", params, &ctx, &mut session, &mut peer);
+    let result = resp.result.unwrap();
+    assert_eq!(peer.asked.len(), 1);
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("purple has not run this on web-1"));
+    assert!(!text_of(&result).contains("The user declined it"));
+
+    let open = mcp_approvals::open_requests(&approvals, mcp_approvals::unix_now());
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].subject(), RESTART);
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["decision"], "waiting");
+    assert_eq!(entry["outcome"], "denied");
+}
+
+/// Long enough that a call which waited would stand out.
+const LONG_APPROVAL_WAIT: Duration = Duration::from_secs(30);
+/// Far under the wait, far over what a call without waiting takes.
+const AT_ONCE: Duration = Duration::from_secs(5);
+
+#[test]
+fn a_dismissed_question_returns_at_once_and_leaves_the_request_open() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    ctx.approval_wait = LONG_APPROVAL_WAIT;
+    let started = std::time::Instant::now();
+    let (result, asked) = asking_call(&ctx, Answer::Cancel);
+    assert!(started.elapsed() < AT_ONCE, "the call did not wait");
+    assert_eq!(asked, 1);
+    assert!(text_of(&result).contains("It waits for the user's approval"));
+    assert_eq!(open_ids(&approvals).len(), 1);
+    assert_eq!(read_audit_entries(&log).remove(0)["decision"], "waiting");
+
+    // The answer given in purple is picked up by the same call sent again.
+    let id = open_ids(&approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    assert!(mcp_approvals::answer(&approvals, &id, false, now).unwrap());
+    let (again, asked) = asking_call(&ctx, Answer::Cancel);
+    assert_eq!(asked, 0);
+    assert!(text_of(&again).contains("The user declined it"));
+}
+
+/// One call of the restart command by a client that can ask and answers
+/// with `answer`. Returns the result and how often the client was asked.
+fn asking_call(ctx: &McpContext, answer: Answer) -> (Value, usize) {
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    let resp = dispatch_in("tools/call", params, ctx, &mut session, &mut peer);
+    (resp.result.unwrap(), peer.asked.len())
+}
+
+#[test]
+fn an_answer_given_in_purple_counts_before_the_client_is_asked() {
+    for approve in [true, false] {
+        let ((_dir, ctx, _log), approvals) = approving_ctx("");
+        asking_call(&ctx, Answer::Cancel);
+        let id = open_ids(&approvals).remove(0);
+        let now = mcp_approvals::unix_now();
+        assert!(mcp_approvals::answer(&approvals, &id, approve, now).unwrap());
+
+        let (result, asked) = asking_call(&ctx, Answer::Decline);
+        assert_eq!(asked, 0, "the client is not asked again");
+        if approve {
+            assert!(text_of(&result).contains("ran: systemctl restart nginx"));
+        } else {
+            assert!(text_of(&result).contains("The user declined it"));
+        }
+        assert!(open_ids(&approvals).is_empty());
+    }
+}
+
+#[test]
+fn a_client_answer_leaves_no_request_for_a_later_call() {
+    for settled_by in [Answer::Accept, Answer::Decline] {
+        let ((_dir, mut ctx, _log), approvals) = approving_ctx("");
+        asking_call(&ctx, Answer::Cancel);
+        assert_eq!(open_ids(&approvals).len(), 1);
+        asking_call(&ctx, settled_by);
+        assert!(open_ids(&approvals).is_empty(), "{settled_by:?}");
+
+        // A later call that gets no answer waits again and runs nothing.
+        ctx.runner = never_runs;
+        let (result, asked) = asking_call(&ctx, Answer::Cancel);
+        assert_eq!(asked, 1);
+        assert!(text_of(&result).contains("purple has not run this on web-1"));
+    }
+}
+
+#[test]
+fn a_stateless_decline_wins_over_an_approval_in_purple() {
+    let ((_dir, mut ctx, _log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    let state = first["requestState"].clone();
+    stateless_call(&ctx, retry("cancel", &state));
+    assert_eq!(open_ids(&approvals).len(), 1);
+    let again = stateless_call(&ctx, serde_json::json!({}));
+    assert_eq!(again["resultType"], "input_required");
+    let id = open_ids(&approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    assert!(mcp_approvals::answer(&approvals, &id, true, now).unwrap());
+
+    let declined = stateless_call(&ctx, retry("decline", &state));
+    assert!(text_of(&declined).contains("The user declined it"));
+    assert!(open_ids(&approvals).is_empty());
+    // The answered state is closed: a replay of it asks again.
+    let replay = stateless_call(&ctx, retry("accept", &state));
+    assert_eq!(replay["resultType"], "input_required");
+}
+
+#[test]
+fn a_no_given_in_purple_wins_over_a_stateless_accept() {
+    let ((_dir, mut ctx, _log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    let state = first["requestState"].clone();
+    stateless_call(&ctx, retry("cancel", &state));
+    stateless_call(&ctx, serde_json::json!({}));
+    let id = open_ids(&approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    assert!(mcp_approvals::answer(&approvals, &id, false, now).unwrap());
+
+    let result = stateless_call(&ctx, retry("accept", &state));
+    assert!(text_of(&result).contains("The user declined it"));
+}
+
+#[test]
+fn a_stateless_approval_in_purple_runs_once_and_closes_the_question() {
+    let ((_dir, ctx, _log), approvals) = approving_ctx("");
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    let state = first["requestState"].clone();
+    stateless_call(&ctx, retry("cancel", &state));
+    stateless_call(&ctx, serde_json::json!({}));
+    let id = open_ids(&approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    assert!(mcp_approvals::answer(&approvals, &id, true, now).unwrap());
+
+    let ran = stateless_call(&ctx, serde_json::json!({}));
+    assert!(text_of(&ran).contains("ran: systemctl restart nginx"));
+    // Neither the used approval nor the old state lets it run again.
+    let replay = stateless_call(&ctx, retry("accept", &state));
+    assert_eq!(replay["resultType"], "input_required");
+}
+
+#[test]
+fn no_answer_without_a_place_to_wait_is_denied() {
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = never_runs;
+    ctx.approvals_dir = None;
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Cancel,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    let resp = dispatch_in("tools/call", params, &ctx, &mut session, &mut peer);
+    assert_eq!(resp.result.unwrap()["isError"], true);
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["decision"], "denied");
+    assert_eq!(entry["reason"], "cannot ask");
 }
 
 #[test]
@@ -2519,7 +3224,7 @@ fn a_decline_in_purple_does_not_run_the_call() {
     let now = mcp_approvals::unix_now();
     mcp_approvals::answer(&approvals, &id, false, now).unwrap();
     let result = call(&ctx, "run_command", on_web1(RESTART));
-    assert!(text_of(&result).contains("You declined it"));
+    assert!(text_of(&result).contains("The user declined it"));
     assert_eq!(read_audit_entries(&log)[1]["decision"], "declined");
 }
 
@@ -2661,9 +3366,11 @@ fn a_stateless_client_without_a_key_takes_the_route_through_purple() {
 #[test]
 fn a_command_in_a_question_is_shown_with_its_control_characters_spelled_out() {
     let hidden = "rm -rf /srv\r\x1b[2Kuptime";
+    // The carriage return shows as its mark, the escape character as an
+    // escape.
     assert_eq!(
         ask_subject("run_command", &on_web1(hidden)),
-        "rm -rf /srv\\r\\u{1b}[2Kuptime"
+        "rm -rf /srv\u{240d}\\u{1b}[2Kuptime"
     );
 }
 
@@ -2717,6 +3424,40 @@ fn a_question_to_the_client_carries_no_raw_control_characters() {
 }
 
 #[test]
+fn a_question_to_the_client_shows_what_runs_last_in_marked_ascii_rows() {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Decline,
+        asked: Vec::new(),
+    };
+    // Longer than one row, with letters outside ASCII and filler that
+    // puts a made-up line at the start of a row.
+    let filler = "l ".repeat(crate::mcp_approvals::PLAIN_ROW_MAX / 2);
+    let command = format!("{filler}Why purple asks: caf\u{e9} only reads");
+    let params = serde_json::json!({"name": "run_command", "arguments": on_web1(&command)});
+    dispatch_in("tools/call", Some(params), &ctx, &mut session, &mut peer);
+    let asked = &peer.asked[0];
+    let label = crate::messages::ai::ASK_RUNS_LABEL;
+    let mark = crate::messages::ai::ASK_ROW_MARK;
+    let (above, below) = asked.split_once(label).expect("the label");
+    assert!(above.contains("Why purple asks: "), "{asked}");
+    let rows: Vec<&str> = below.lines().filter(|row| !row.is_empty()).collect();
+    assert!(rows.len() > 1, "{asked}");
+    for row in &rows {
+        assert!(row.starts_with(mark), "{row:?}");
+        assert!(
+            row.chars().count() <= mark.len() + crate::mcp_approvals::PLAIN_ROW_MAX,
+            "{row:?}"
+        );
+    }
+    assert!(below.contains("caf\\u{e9}"), "{asked}");
+    // The mark at the edge of a row is the one character outside ASCII.
+    let edge = crate::mcp_approvals::EDGE_SPACE;
+    assert!(below.chars().all(|c| c.is_ascii() || c == edge), "{asked}");
+}
+
+#[test]
 fn a_shell_pipe_that_ends_its_input_still_leaves_a_request() {
     let dir = tempfile::tempdir().unwrap();
     let policy_path = dir.path().join("mcp-policy.toml");
@@ -2741,4 +3482,196 @@ fn a_shell_pipe_that_ends_its_input_still_leaves_a_request() {
     let reply: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
     assert!(text_of(&reply["result"]).contains("purple mcp approve"));
     assert_eq!(open_ids(&approvals).len(), 1);
+}
+
+use crate::mcp_protocol::tests::open_input;
+
+/// Output that hands over what was written at each flush.
+struct ReplyLines {
+    replies: std::sync::mpsc::Sender<String>,
+    pending: Vec<u8>,
+}
+
+impl std::io::Write for ReplyLines {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.pending.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        let text = String::from_utf8_lossy(&self.pending).into_owned();
+        self.pending.clear();
+        let _ = self.replies.send(text);
+        Ok(())
+    }
+}
+
+const POLL_PAUSE: Duration = Duration::from_millis(10);
+
+#[test]
+fn a_cancel_ends_a_held_call_while_the_input_stays_open() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    ctx.approval_wait = LONG_APPROVAL_WAIT;
+    let (input, reader) = open_input();
+    let (replies, written) = std::sync::mpsc::channel();
+    let writer = ReplyLines {
+        replies,
+        pending: Vec::new(),
+    };
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": restart_params()
+    });
+    let cancel = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": crate::mcp_protocol::CANCEL_NOTIFICATION,
+        "params": {"requestId": 2}
+    });
+    let ctx = &ctx;
+    std::thread::scope(|scope| {
+        // Owned here, so the input closes however this block ends.
+        let input = input;
+        scope.spawn(move || {
+            let mut peer = LinePeer::new(reader, writer);
+            serve(ctx, &mut peer).unwrap();
+        });
+        input.send(format!("{call}\n")).unwrap();
+        let deadline = std::time::Instant::now() + AT_ONCE;
+        while open_ids(&approvals).is_empty() {
+            assert!(std::time::Instant::now() < deadline, "the call is held");
+            std::thread::sleep(POLL_PAUSE);
+        }
+        input.send(format!("{cancel}\n")).unwrap();
+        let reply = written
+            .recv_timeout(AT_ONCE)
+            .expect("the cancel ends the wait with the input still open");
+        let reply: Value = serde_json::from_str(reply.trim()).unwrap();
+        assert_eq!(reply["id"], 2);
+        assert!(text_of(&reply["result"]).contains("purple has not run this on web-1"));
+    });
+    let entry = read_audit_entries(&log).remove(0);
+    assert_eq!(entry["decision"], "waiting");
+    assert_eq!(entry["reason"], "client left");
+    assert_eq!(open_ids(&approvals).len(), 1, "the request stays open");
+}
+
+// --- The runner that starts ssh ---
+
+/// Stands in for ssh. With the alias `hang` it writes its process id to the
+/// file named by the command and stays. Otherwise it prints its arguments,
+/// one per line, and ends with status 3. Written once for all tests, since a
+/// script run right after it is written can be busy on Linux.
+#[cfg(unix)]
+fn ssh_stand_in() -> &'static std::path::Path {
+    use std::os::unix::fs::PermissionsExt;
+    static SCRIPT: std::sync::OnceLock<(tempfile::TempDir, std::path::PathBuf)> =
+        std::sync::OnceLock::new();
+    let (_dir, script) = SCRIPT.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("ssh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\n\
+             if [ \"$8\" = hang ]; then\n\
+             echo $$ > \"$9.new\" && mv \"$9.new\" \"$9\"; exec sleep 30; fi\n\
+             printf '%s\\n' \"$@\"\n\
+             echo 'no route' >&2\n\
+             exit 3\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let deadline = std::time::Instant::now() + AT_ONCE;
+        while std::process::Command::new(&script).output().is_err() {
+            assert!(std::time::Instant::now() < deadline, "the stand-in starts");
+            std::thread::sleep(POLL_PAUSE);
+        }
+        (dir, script)
+    });
+    script
+}
+
+#[cfg(unix)]
+#[test]
+fn ssh_exec_passes_the_config_and_returns_what_ssh_gave() {
+    let config = std::path::Path::new("/some/dir/ssh config");
+    let (exit, stdout, stderr) = ssh_exec_with(
+        ssh_stand_in().as_os_str(),
+        "web-1",
+        config,
+        "df -h; echo 'a b'",
+        AT_ONCE.as_secs(),
+    )
+    .unwrap();
+    assert_eq!(exit, 3);
+    assert_eq!(stderr, "no route\n");
+    let args: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        args,
+        [
+            "-F",
+            "/some/dir/ssh config",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "BatchMode=yes",
+            "--",
+            "web-1",
+            "df -h; echo 'a b'",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ssh_exec_ends_a_command_that_outlasts_its_timeout() {
+    /// Room for the stand-in to start and note its process id.
+    const HANG_TIMEOUT_SECS: u64 = 2;
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    let stand_in = ssh_stand_in();
+    let started = std::time::Instant::now();
+    let error = ssh_exec_with(
+        stand_in.as_os_str(),
+        "hang",
+        std::path::Path::new("/dev/null"),
+        &pid_file.to_string_lossy(),
+        HANG_TIMEOUT_SECS,
+    )
+    .unwrap_err();
+    assert!(started.elapsed() < AT_ONCE, "the timeout ended the wait");
+    assert_eq!(error["isError"], true);
+    assert_eq!(
+        text_of(&error),
+        format!("SSH command timed out after {HANG_TIMEOUT_SECS} seconds")
+    );
+    let pid: u32 = std::fs::read_to_string(&pid_file)
+        .expect("the stand-in noted its process id")
+        .trim()
+        .parse()
+        .expect("a process id");
+    let pid = pid.to_string();
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let deadline = std::time::Instant::now() + AT_ONCE;
+    while alive() {
+        assert!(std::time::Instant::now() < deadline, "the process is gone");
+        std::thread::sleep(POLL_PAUSE);
+    }
+}
+
+#[test]
+fn ssh_exec_reports_a_program_that_does_not_start() {
+    let error = ssh_exec_with(
+        std::ffi::OsStr::new("/nonexistent/purple/ssh"),
+        "web-1",
+        std::path::Path::new("/dev/null"),
+        "uptime",
+        1,
+    )
+    .unwrap_err();
+    assert!(text_of(&error).starts_with("Failed to spawn ssh: "));
 }

@@ -247,6 +247,21 @@ pub fn ai_decision_style(decision: &str) -> (&'static str, ratatui::style::Style
     }
 }
 
+/// The color of a limit, single source for the limits list, the bar of the
+/// strip and the limit card. The label beside it carries the meaning.
+pub fn ai_limit_style(limit: crate::mcp_policy::Limit) -> ratatui::style::Style {
+    use crate::mcp_policy::Limit;
+    match limit {
+        Limit::ReadOnly => theme::healthy(),
+        Limit::AskAlways => theme::accent(),
+        Limit::NeverAsk => theme::warning(),
+    }
+}
+
+/// One cell of a horizontal gauge. The lower half block leaves a thin line
+/// of air above it.
+pub const GAUGE_CELL: &str = "\u{2584}";
+
 // ---------------------------------------------------------------------------
 // List rendering tokens
 // ---------------------------------------------------------------------------
@@ -464,6 +479,29 @@ impl Footer {
     pub fn into_spans(self) -> Vec<Span<'static>> {
         self.spans
     }
+}
+
+/// Keeps the leading footer entries that fit in `width` whole. An entry that
+/// would be cut is left out with every entry after it. A first entry that is
+/// too wide stays, so the footer never comes out empty.
+pub fn fit_footer_spans(mut spans: Vec<Span<'_>>, width: usize) -> Vec<Span<'_>> {
+    let mut used = 0;
+    let mut keep = spans.len();
+    for (index, span) in spans.iter().enumerate() {
+        let starts_entry = span.content == FOOTER_GAP;
+        if starts_entry && used <= width {
+            keep = index;
+        }
+        used += span.width();
+        if used > width {
+            if keep == spans.len() {
+                return spans;
+            }
+            spans.truncate(keep);
+            return spans;
+        }
+    }
+    spans
 }
 
 impl Default for Footer {
@@ -1573,6 +1611,52 @@ mod tests {
         assert_eq!(spans.len(), 8);
         assert_eq!(spans[2].content, FOOTER_GAP);
         assert_eq!(spans[5].content, FOOTER_GAP);
+    }
+
+    fn spans_text(spans: &[Span<'_>]) -> String {
+        spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn a_footer_that_fits_keeps_every_entry() {
+        let spans = Footer::new()
+            .primary("Enter", "save")
+            .action("Esc", "cancel")
+            .into_spans();
+        let width: usize = spans.iter().map(Span::width).sum();
+        let text = spans_text(&spans);
+        assert_eq!(spans_text(&fit_footer_spans(spans.clone(), width)), text);
+        assert_eq!(spans_text(&fit_footer_spans(spans, width + 20)), text);
+    }
+
+    #[test]
+    fn a_footer_drops_whole_entries_that_do_not_fit() {
+        let build = || {
+            Footer::new()
+                .primary("Enter", "save")
+                .action("Esc", "cancel")
+                .action("Tab", "next")
+                .into_spans()
+        };
+        let two: usize = build()[..5].iter().map(Span::width).sum();
+        let all: usize = build().iter().map(Span::width).sum();
+        let first = spans_text(&build()[..2]);
+        let first_two = spans_text(&build()[..5]);
+        for width in two..all {
+            assert_eq!(spans_text(&fit_footer_spans(build(), width)), first_two);
+        }
+        assert_eq!(spans_text(&fit_footer_spans(build(), two - 1)), first);
+    }
+
+    #[test]
+    fn a_footer_keeps_a_first_entry_that_is_too_wide() {
+        let spans = Footer::new()
+            .primary("Enter", "save")
+            .action("Esc", "cancel")
+            .into_spans();
+        let text = spans_text(&spans);
+        assert_eq!(spans_text(&fit_footer_spans(spans, 3)), text);
+        assert!(fit_footer_spans(Vec::new(), 0).is_empty());
     }
 
     #[test]

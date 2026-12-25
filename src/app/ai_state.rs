@@ -9,7 +9,7 @@ use crate::app::{App, ViewMode};
 use crate::mcp_approvals::{self, Request};
 use crate::mcp_feed::{self, Feed, FeedRow};
 use crate::mcp_install::{ClientId, ClientState, Connected, InstallReport, NoStateDir};
-use crate::mcp_policy::{self, Limit, Policy};
+use crate::mcp_policy::{self, HostTags, Limit, Policy};
 use crate::runtime::env::Paths;
 
 /// One row of the limits list.
@@ -73,6 +73,8 @@ pub struct AiState {
     pub(in crate::app) connect_checked: Vec<ClientId>,
     /// What the last connect run did, shown under the client rows.
     pub(in crate::app) connect_outcome: Vec<ConnectLine>,
+    /// The outcome came in behind another screen and was not shown yet.
+    pub(in crate::app) connect_outcome_unseen: bool,
 }
 
 /// One line of what a connect run did.
@@ -132,6 +134,7 @@ impl Default for AiState {
             pending_work: std::collections::VecDeque::new(),
             connect_checked: Vec::new(),
             connect_outcome: Vec::new(),
+            connect_outcome_unseen: false,
         }
     }
 }
@@ -305,39 +308,64 @@ impl AiState {
     }
 }
 
-/// The rows of the limits list: the default row first, then one row per tag
-/// that has an entry. `host_tags` holds the tags of each host.
-pub fn limit_rows(policy: &Policy, host_tags: &[Vec<String>]) -> Vec<LimitRow> {
+/// The rows of the limits list: one row per tag that has an entry, the
+/// strictest limit first, then the row every other host falls under.
+/// `host_tags` holds the tags of each host.
+pub fn limit_rows(policy: &Policy, host_tags: &[HostTags]) -> Vec<LimitRow> {
+    let mut rows: Vec<LimitRow> = policy
+        .tags
+        .iter()
+        .map(|(tag, limit)| LimitRow {
+            tag: Some(tag.clone()),
+            hosts: host_tags.iter().filter(|tags| tags.carries(tag)).count(),
+            limit: *limit,
+        })
+        .collect();
+    // The sort is stable, so tags of one limit stay in name order.
+    rows.sort_by_key(|row| row.limit);
     let undecided = host_tags
         .iter()
-        .filter(|tags| policy.limit_for(tags).1.is_none())
+        .filter(|tags| policy.limit_for_host(tags).1.is_none())
         .count();
-    let mut rows = vec![LimitRow {
+    rows.push(LimitRow {
         tag: None,
         hosts: undecided,
         limit: policy.default,
-    }];
-    for (tag, limit) in &policy.tags {
-        rows.push(LimitRow {
-            tag: Some(tag.clone()),
-            hosts: host_tags.iter().filter(|tags| tags.contains(tag)).count(),
-            limit: *limit,
-        });
-    }
+    });
     rows
 }
 
+/// How many hosts fall under each limit, in the order of `Limit::ALL`. A
+/// host counts once, under the limit that applies to it.
+pub fn fleet_counts(policy: &Policy, host_tags: &[HostTags]) -> [usize; Limit::ALL.len()] {
+    let mut counts = [0; Limit::ALL.len()];
+    for tags in host_tags {
+        let (limit, _) = policy.limit_for_host(tags);
+        if let Some(index) = Limit::ALL.iter().position(|l| *l == limit) {
+            counts[index] += 1;
+        }
+    }
+    counts
+}
+
+/// What a toast or the AI tab says about a call that waits, safe to print.
+fn waiting_text(request: &Request) -> String {
+    let client = request.client.as_deref().map(mcp_approvals::client_name);
+    crate::messages::ai::approval_waiting(
+        client.as_deref(),
+        &mcp_approvals::printable(request.host()),
+    )
+}
+
 impl App {
-    /// The user tags plus the provider tags of every host: the set the MCP
-    /// server matches a limit on.
-    pub fn ai_host_tags(&self) -> Vec<Vec<String>> {
+    /// The tags of every host as the MCP server matches a limit on them.
+    pub fn ai_host_tags(&self) -> Vec<HostTags> {
         self.hosts_state
             .list()
             .iter()
-            .map(|host| {
-                let mut tags = host.tags.clone();
-                tags.extend(host.provider_tags.iter().cloned());
-                tags
+            .map(|host| HostTags {
+                certain: host.limit_tags(),
+                possible: host.possible_tags.clone(),
             })
             .collect()
     }
@@ -351,9 +379,9 @@ impl App {
         if *policy == Policy::default() && !self.ai.unreadable {
             return None;
         }
-        let mut tags = host.tags.clone();
-        tags.extend(host.provider_tags.iter().cloned());
-        let (limit, tag) = policy.limit_for(&tags);
+        // Every block of the alias counts, as it does for the server.
+        let tags = HostTags::of_alias(self.hosts_state.list(), &host.alias).unwrap_or_default();
+        let (limit, tag) = policy.limit_for_host(&tags);
         Some(match tag {
             _ if policy.paused => crate::messages::ai::host_limit_paused(limit.label()),
             Some(tag) => crate::messages::ai::host_limit_by_tag(limit.label(), &tag),
@@ -388,6 +416,72 @@ impl App {
                     .is_some_and(|tag| tag.to_lowercase().contains(&needle))
             })
             .collect()
+    }
+
+    /// How many hosts fall under each limit, in the order of `Limit::ALL`.
+    pub fn ai_fleet_counts(&self) -> [usize; Limit::ALL.len()] {
+        fleet_counts(self.ai.policy(), &self.ai_host_tags())
+    }
+
+    /// The hosts a row of the limits list counts: the ones carrying the tag
+    /// for a tag row, the ones no tag decides for on the default row.
+    pub fn ai_hosts_for(&self, row: &LimitRow) -> Vec<String> {
+        let policy = self.ai.policy();
+        self.hosts_state
+            .list()
+            .iter()
+            .zip(self.ai_host_tags())
+            .filter(|(_, tags)| match &row.tag {
+                Some(tag) => tags.carries(tag),
+                None => policy.limit_for_host(tags).1.is_none(),
+            })
+            .map(|(host, _)| host.alias.clone())
+            .collect()
+    }
+
+    /// When the newest call reached a host of each row, in the order of
+    /// `rows`, in seconds since the epoch. 0 for a row without one. The
+    /// same calls as `ai_feed_for` gives per row, with the hosts of the
+    /// feed looked up once for all rows.
+    pub fn ai_last_calls(&self, rows: &[LimitRow]) -> Vec<u64> {
+        use std::collections::{HashMap, HashSet};
+        let calls: Vec<&FeedRow> = self
+            .ai
+            .feed
+            .rows
+            .iter()
+            .filter(|call| call.reaches_host())
+            .collect();
+        let in_feed: HashSet<&str> = calls
+            .iter()
+            .filter_map(|call| call.host.as_deref())
+            .collect();
+        let mut tags_of: HashMap<&str, Vec<String>> = HashMap::new();
+        for host in self.hosts_state.list() {
+            if in_feed.contains(host.alias.as_str()) {
+                let tags = tags_of.entry(host.alias.as_str()).or_default();
+                tags.extend(host.limit_tags());
+                tags.extend(host.possible_tags.iter().cloned());
+            }
+        }
+        rows.iter()
+            .map(|row| {
+                let newest = calls.iter().find(|call| match &row.tag {
+                    None => true,
+                    Some(tag) => call
+                        .host
+                        .as_deref()
+                        .and_then(|host| tags_of.get(host))
+                        .is_some_and(|tags| tags.contains(tag)),
+                });
+                newest.map_or(0, |call| call.at)
+            })
+            .collect()
+    }
+
+    /// The line that says a call waits, for the oldest waiting call.
+    pub fn ai_waiting_line(&self) -> Option<String> {
+        self.ai.requests.first().map(waiting_text)
     }
 
     /// Rereads the audit log when it changed since the last look. Called on
@@ -432,7 +526,7 @@ impl App {
             .hosts_state
             .list()
             .iter()
-            .filter(|host| host.tags.contains(tag) || host.provider_tags.contains(tag))
+            .filter(|host| host.limit_tags().contains(tag) || host.possible_tags.contains(tag))
             .map(|host| host.alias.as_str())
             .collect();
         self.ai
@@ -479,13 +573,7 @@ impl App {
         let fresh = open
             .iter()
             .find(|request| !self.ai.announced.contains(&request.id))
-            .map(|request| {
-                let client = request.client.as_deref().map(mcp_approvals::printable);
-                crate::messages::ai::approval_waiting(
-                    client.as_deref(),
-                    &mcp_approvals::printable(request.host()),
-                )
-            });
+            .map(waiting_text);
         if open.len() != self.ai.requests.len() {
             log::debug!("[purple] MCP approvals: {} waiting", open.len());
         }
@@ -625,10 +713,13 @@ impl App {
         }
     }
 
-    /// Opens the connect overlay with nothing checked and no old outcome.
+    /// Opens the connect overlay with nothing checked. An outcome shows once:
+    /// one that was not seen yet stays for this opening.
     pub fn ai_open_connect(&mut self) {
         self.ai.connect_checked.clear();
-        self.ai.connect_outcome.clear();
+        if !std::mem::take(&mut self.ai.connect_outcome_unseen) {
+            self.ai.connect_outcome.clear();
+        }
         self.ai.picker_state.select(Some(0));
         // The rows show where each client stands now.
         self.ai_request_client_check();
@@ -697,20 +788,28 @@ impl App {
     /// line per client, each note under its client. A toast is too short for
     /// a note. Asks the clients again afterwards.
     pub fn ai_take_connect_report(&mut self, report: Result<InstallReport, NoStateDir>) {
-        // Ends the progress line.
-        self.notify(crate::messages::ai::CONNECT_DONE);
+        // Ends the progress line. A toast or the overlay tells the result.
+        // A status something else put there stays.
+        let progress = self
+            .status_center
+            .status()
+            .is_some_and(|status| status.text == crate::messages::ai::CONNECTING);
+        if progress {
+            self.clear_status();
+        }
         let Ok((server, results)) = report else {
             self.notify_error(crate::messages::cli::MCP_NO_STATE_DIR);
             return;
         };
         let mut outcome = Vec::new();
+        let mut connected = Vec::new();
         for (id, result) in results {
             match result {
                 Ok(done) => {
-                    outcome.push(ConnectLine::Done(crate::messages::cli::mcp_installed(
-                        id.label(),
-                        &server,
-                    )));
+                    connected.push(id.label());
+                    outcome.push(ConnectLine::Done(crate::messages::ai::connected(&[
+                        id.label()
+                    ])));
                     if let Some(note) = done.note {
                         outcome.push(ConnectLine::Note(note.to_string()));
                     }
@@ -718,7 +817,7 @@ impl App {
                 Err(error) => {
                     let text = crate::cli::mcp_failure_line(id, &error, &server);
                     // The first line says why. The fragment under it is for
-                    // a terminal. In the overlay `c` copies it.
+                    // a terminal. In the overlay `y` copies it.
                     let first = text.lines().next().unwrap_or_default().to_string();
                     log::debug!("[purple] MCP connect failed: {}: {first}", id.as_str());
                     outcome.push(ConnectLine::Failed(first));
@@ -728,15 +827,47 @@ impl App {
         let failed = outcome
             .iter()
             .any(|line| matches!(line, ConnectLine::Failed(_)));
+        // Every client connected and none has a next step: a toast says it.
+        let plain = outcome
+            .iter()
+            .all(|line| matches!(line, ConnectLine::Done(_)));
+        if plain {
+            // An outcome nobody saw yet keeps waiting for connect to open.
+            if !self.ai.connect_outcome_unseen {
+                self.ai.connect_outcome.clear();
+            }
+            log::debug!(
+                "[purple] MCP connect outcome: {} connected",
+                connected.len()
+            );
+            if !connected.is_empty() {
+                self.notify(crate::messages::ai::connected(&connected));
+            }
+            self.ai.clients_requested = false;
+            self.ai_request_client_check();
+            return;
+        }
         self.ai.connect_outcome = outcome;
-        // The overlay comes back on a top page only. Over a form the outcome
-        // waits there until the user opens connect again.
-        if matches!(self.screen, crate::app::Screen::HostList) {
+        // A note or a failure needs room, so the overlay comes back with
+        // it. On a top page only: behind another screen a toast points at
+        // the overlay and the outcome waits until connect opens again.
+        let on_top_page = matches!(self.screen, crate::app::Screen::HostList);
+        // An open connect overlay draws the outcome as it comes in.
+        let overlay_open = matches!(self.screen, crate::app::Screen::AiConnect);
+        self.ai.connect_outcome_unseen = !on_top_page && !overlay_open;
+        if on_top_page {
             self.ai.picker_state.select(Some(0));
             self.set_screen(crate::app::Screen::AiConnect);
+        } else if overlay_open {
         } else if failed {
             self.notify_error(crate::messages::ai::CONNECT_FAILED_SEE_OVERLAY);
+        } else {
+            self.notify(crate::messages::ai::CONNECT_NOTE_SEE_OVERLAY);
         }
+        log::debug!(
+            "[purple] MCP connect outcome: {} lines, shown={on_top_page}",
+            self.ai.connect_outcome.len()
+        );
         self.ai.clients_requested = false;
         self.ai_request_client_check();
     }
@@ -853,9 +984,26 @@ impl App {
             loaded.policy.tags.len(),
             loaded.unreadable
         );
+        // The list sorts on the limit, so a changed file can move the rows.
+        let under_cursor = self.ai_selected_row().map(|row| row.tag);
         self.ai.policy = loaded.policy;
         self.ai.unreadable = loaded.unreadable;
         self.ai.policy_mtime = mtime;
+        self.ai_keep_cursor_on(under_cursor);
+    }
+
+    /// Puts the cursor back on the row it stood on after the rows moved.
+    /// `row` is the tag of that row, `Some(None)` for the default row. A row
+    /// that is gone leaves the cursor where it is.
+    fn ai_keep_cursor_on(&mut self, row: Option<Option<String>>) {
+        let index = row.and_then(|tag| {
+            self.ai_limit_rows()
+                .iter()
+                .position(|candidate| candidate.tag == tag)
+        });
+        if let Some(index) = index {
+            self.ai.list_state.select(Some(index));
+        }
     }
 
     /// Applies one change to the policy and saves it. A failed save puts the
@@ -941,6 +1089,8 @@ impl App {
         let Some(before) = before.filter(|before| *before != limit) else {
             return;
         };
+        // The list sorts on the limit, so the row under the cursor can move.
+        let under_cursor = self.ai_selected_row().map(|row| row.tag);
         let changed = self.ai_change_policy(|policy| match tag {
             Some(tag) => {
                 policy.tags.insert(tag.to_string(), limit);
@@ -948,6 +1098,7 @@ impl App {
             None => policy.default = limit,
         });
         if changed {
+            self.ai_keep_cursor_on(under_cursor);
             let row = tag.unwrap_or(crate::messages::ai::ROW_ALL_OTHER_HOSTS);
             log::debug!(
                 "[purple] MCP policy: {row} {} -> {}",
@@ -967,7 +1118,7 @@ impl App {
         let mut tags: Vec<String> = self
             .ai_host_tags()
             .into_iter()
-            .flatten()
+            .flat_map(|tags| tags.certain.into_iter().chain(tags.possible))
             .filter(|tag| !self.ai.policy.tags.contains_key(tag))
             .collect();
         tags.sort();

@@ -1,11 +1,11 @@
-## 4.0.0 - 2026-11-17
+## 4.0.0 - 2026-12-24
 
 - feat: An AI tab: you decide what your AI agents may do.
 - feat: Connect your AI client with one `purple mcp install`.
-- feat: Set a limit per tag, from Read only to Never ask.
-- feat: Approve a change with W before it touches a host.
+- feat: Set a limit per tag and approve a change with W.
+- feat: Include files, Match final and Host brackets read the way ssh does.
 - feat: Follow every call your agents make in a live activity feed.
-- change: Changes ask first. Set a tag to Never ask to skip that.
+- change: Changes ask first. Commands land in the audit log, secrets masked.
 - How it works: see the MCP Server page on the wiki.
 
 ## 3.40.1 - 2026-12-22

@@ -7,19 +7,19 @@
 │▌  ● bastion-ams ⇄                    production     <1m  │╰──────────────────────────────────────╯
 │   ● db-primary ↗ ⇄                   production      1h  │╭─ CONNECTION ─────────────────────────╮
 │   ● monitoring ↗ ⇄                   production      2h  ││ Host          140.82.121.3           │
-│   ● gateway-vpn ╭ Cursor asks ─────────────────────────────────────────────────╮                 │
+│   ● gateway-vpn ╭ Cursor asks (2m ago) ────────────────────────────────────────╮                 │
 │   ● podman-edge │                                                              │5519             │
 │   ● prod-eu1    │  Run this on aws-api-staging?                                │in               │
 │   ● prod-eu2    │                                                              │                 │
-│   ● customer-jum│  sudo systemctl restart nginx                                │nly (production) │
+│   ● customer-jum│  │ $ sudo systemctl restart nginx                            │nly (production) │
 │   ● customer-db-│                                                              │─────────────────╯
 │   ✖ legacy-prod │  Why purple asks: runs as root (sudo). Tag staging is set    │─────────────────╮
-│   ● aws-api-prod│  to Ask if risky.                                            │o                │
+│   ● aws-api-prod│  to Ask always.                                              │o                │
 │   ● aws-api-stag│                                                              │                 │
 │   ● aws-worker-e│  1 of 2 waiting                                              │                 │
 │   ● aws-batch-us│                                                              │ ▅  ▂▄▃▃  ▄ ▁    │
 │   ● aws-ml-eu   ╰──────────────────────────────────────────────────────────────╯▆██▇████▇██▆█▇▄▂ │
-│   ● do-work-web- y  run    n  decline    Esc  close                                          now │
+│   ● do-work-web- y  run    n  decline    Esc  later                                          now │
 │   ● do-work-staging-ams ⇄            staging        17h  │╰──────────────────────────────────────╯
 │   ● do-work-worker-ams               worker         18h  │╭─ TAGS ───────────────────────────────╮
 │   ● do-work-ci-runner ↗              ci             19h  ││ production, vpn                      │
@@ -1086,36 +1086,6 @@
 (16,11) fg=DarkGray bg=Reset mod=DIM
 (17,11) fg=DarkGray bg=Reset mod=DIM
 (18,11) fg=Red bg=Reset mod=BOLD
-(19,11) fg=Reset bg=Reset mod=BOLD
-(20,11) fg=Reset bg=Reset mod=BOLD
-(21,11) fg=Reset bg=Reset mod=BOLD
-(22,11) fg=Reset bg=Reset mod=BOLD
-(23,11) fg=Reset bg=Reset mod=BOLD
-(24,11) fg=Reset bg=Reset mod=BOLD
-(25,11) fg=Reset bg=Reset mod=BOLD
-(26,11) fg=Reset bg=Reset mod=BOLD
-(27,11) fg=Reset bg=Reset mod=BOLD
-(28,11) fg=Reset bg=Reset mod=BOLD
-(29,11) fg=Reset bg=Reset mod=BOLD
-(30,11) fg=Reset bg=Reset mod=BOLD
-(31,11) fg=Reset bg=Reset mod=BOLD
-(32,11) fg=Reset bg=Reset mod=BOLD
-(33,11) fg=Reset bg=Reset mod=BOLD
-(34,11) fg=Reset bg=Reset mod=BOLD
-(35,11) fg=Reset bg=Reset mod=BOLD
-(36,11) fg=Reset bg=Reset mod=BOLD
-(37,11) fg=Reset bg=Reset mod=BOLD
-(38,11) fg=Reset bg=Reset mod=BOLD
-(39,11) fg=Reset bg=Reset mod=BOLD
-(40,11) fg=Reset bg=Reset mod=BOLD
-(41,11) fg=Reset bg=Reset mod=BOLD
-(42,11) fg=Reset bg=Reset mod=BOLD
-(43,11) fg=Reset bg=Reset mod=BOLD
-(44,11) fg=Reset bg=Reset mod=BOLD
-(45,11) fg=Reset bg=Reset mod=BOLD
-(46,11) fg=Reset bg=Reset mod=BOLD
-(47,11) fg=Reset bg=Reset mod=BOLD
-(48,11) fg=Reset bg=Reset mod=BOLD
 (81,11) fg=Red bg=Reset mod=BOLD
 (82,11) fg=DarkGray bg=Reset mod=BOLD|DIM
 (83,11) fg=DarkGray bg=Reset mod=BOLD|DIM
@@ -1192,6 +1162,38 @@
 (16,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (17,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (18,13) fg=Red bg=Reset mod=BOLD
+(21,13) fg=Magenta bg=Reset mod=-
+(22,13) fg=Magenta bg=Reset mod=-
+(23,13) fg=Reset bg=Reset mod=BOLD
+(24,13) fg=Reset bg=Reset mod=BOLD
+(25,13) fg=Reset bg=Reset mod=BOLD
+(26,13) fg=Reset bg=Reset mod=BOLD
+(27,13) fg=Reset bg=Reset mod=BOLD
+(28,13) fg=Reset bg=Reset mod=BOLD
+(29,13) fg=Reset bg=Reset mod=BOLD
+(30,13) fg=Reset bg=Reset mod=BOLD
+(31,13) fg=Reset bg=Reset mod=BOLD
+(32,13) fg=Reset bg=Reset mod=BOLD
+(33,13) fg=Reset bg=Reset mod=BOLD
+(34,13) fg=Reset bg=Reset mod=BOLD
+(35,13) fg=Reset bg=Reset mod=BOLD
+(36,13) fg=Reset bg=Reset mod=BOLD
+(37,13) fg=Reset bg=Reset mod=BOLD
+(38,13) fg=Reset bg=Reset mod=BOLD
+(39,13) fg=Reset bg=Reset mod=BOLD
+(40,13) fg=Reset bg=Reset mod=BOLD
+(41,13) fg=Reset bg=Reset mod=BOLD
+(42,13) fg=Reset bg=Reset mod=BOLD
+(43,13) fg=Reset bg=Reset mod=BOLD
+(44,13) fg=Reset bg=Reset mod=BOLD
+(45,13) fg=Reset bg=Reset mod=BOLD
+(46,13) fg=Reset bg=Reset mod=BOLD
+(47,13) fg=Reset bg=Reset mod=BOLD
+(48,13) fg=Reset bg=Reset mod=BOLD
+(49,13) fg=Reset bg=Reset mod=BOLD
+(50,13) fg=Reset bg=Reset mod=BOLD
+(51,13) fg=Reset bg=Reset mod=BOLD
+(52,13) fg=Reset bg=Reset mod=BOLD
 (81,13) fg=Red bg=Reset mod=BOLD
 (82,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (83,13) fg=DarkGray bg=Reset mod=BOLD|DIM

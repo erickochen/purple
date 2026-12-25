@@ -16,31 +16,18 @@ pub enum Limit {
     ReadOnly,
     /// Every change asks.
     AskAlways,
-    /// A plain change runs. Root, a service stop and anything destructive
-    /// ask.
-    AskIfRisky,
-    /// Only a destructive command asks.
-    AskIfDestructive,
     /// Everything runs.
     NeverAsk,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 5] = [
-        Limit::ReadOnly,
-        Limit::AskAlways,
-        Limit::AskIfRisky,
-        Limit::AskIfDestructive,
-        Limit::NeverAsk,
-    ];
+    pub const ALL: [Limit; 3] = [Limit::ReadOnly, Limit::AskAlways, Limit::NeverAsk];
 
     /// The value written to the policy file.
     pub fn as_str(self) -> &'static str {
         match self {
             Limit::ReadOnly => "read-only",
             Limit::AskAlways => "ask-always",
-            Limit::AskIfRisky => "ask-if-risky",
-            Limit::AskIfDestructive => "ask-if-destructive",
             Limit::NeverAsk => "never-ask",
         }
     }
@@ -54,19 +41,7 @@ impl Limit {
         match self {
             Limit::ReadOnly => messages::ai::LIMIT_READ_ONLY,
             Limit::AskAlways => messages::ai::LIMIT_ASK_ALWAYS,
-            Limit::AskIfRisky => messages::ai::LIMIT_ASK_IF_RISKY,
-            Limit::AskIfDestructive => messages::ai::LIMIT_ASK_IF_DESTRUCTIVE,
             Limit::NeverAsk => messages::ai::LIMIT_NEVER_ASK,
-        }
-    }
-
-    /// The highest severity that runs without a question.
-    pub fn free_up_to(self) -> Severity {
-        match self {
-            Limit::ReadOnly | Limit::AskAlways => Severity::ReadOnly,
-            Limit::AskIfRisky => Severity::WritesState,
-            Limit::AskIfDestructive => Severity::Elevated,
-            Limit::NeverAsk => Severity::Critical,
         }
     }
 }
@@ -140,9 +115,74 @@ impl Policy {
             None => (self.default, None),
         }
     }
+
+    /// The limit for one host. A possible tag counts only when it makes the
+    /// limit stricter, so a block purple cannot decide never loosens one.
+    pub fn limit_for_host(&self, tags: &HostTags) -> (Limit, Option<String>) {
+        let (mut limit, mut by) = self.limit_for(&tags.certain);
+        for tag in &tags.possible {
+            if let Some(found) = self.tags.get(tag)
+                && *found < limit
+            {
+                limit = *found;
+                by = Some(tag.clone());
+            }
+        }
+        (limit, by)
+    }
 }
 
-/// What happens to a call of `severity` on a host with `limit`.
+/// The tags a limit is matched on for one host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostTags {
+    /// Own tags, provider tags and tags from blocks that apply.
+    pub certain: Vec<String>,
+    /// Tags from Match blocks that may apply.
+    pub possible: Vec<String>,
+}
+
+impl HostTags {
+    /// The tags of every block that carries `alias`, joined. ssh merges
+    /// those blocks, so a tag on any of them counts. `None` without such a
+    /// block.
+    pub fn of_alias<'a>(
+        entries: impl IntoIterator<Item = &'a crate::ssh_config::model::HostEntry>,
+        alias: &str,
+    ) -> Option<Self> {
+        let mut found = false;
+        let mut tags = Self::default();
+        // ssh reads `Host "web"` as the block of `web`, quotes removed.
+        let named = |written: &str| {
+            written == alias || crate::ssh_config::pattern::unquote_pattern_token(written) == alias
+        };
+        for entry in entries.into_iter().filter(|e| named(&e.alias)) {
+            found = true;
+            for tag in entry.limit_tags() {
+                if !tags.certain.contains(&tag) {
+                    tags.certain.push(tag);
+                }
+            }
+            for tag in &entry.possible_tags {
+                if !tags.possible.contains(tag) {
+                    tags.possible.push(tag.clone());
+                }
+            }
+        }
+        tags.possible.retain(|tag| !tags.certain.contains(tag));
+        found.then_some(tags)
+    }
+
+    /// True when the host carries or may carry `tag`.
+    pub fn carries(&self, tag: &str) -> bool {
+        self.certain
+            .iter()
+            .chain(self.possible.iter())
+            .any(|own| own == tag)
+    }
+}
+
+/// What happens to a call of `severity` on a host with `limit`. A read
+/// always runs. How severe a change is plays no part: the limit decides.
 pub fn decide(
     limit: Limit,
     severity: Severity,
@@ -159,16 +199,11 @@ pub fn decide(
     if paused {
         return Outcome::Deny(DenyReason::Paused);
     }
-    if severity <= limit.free_up_to() {
-        return Outcome::Run;
-    }
-    if limit == Limit::ReadOnly {
-        return Outcome::Deny(DenyReason::ReadOnlyLimit);
-    }
-    if client_can_ask {
-        Outcome::Ask
-    } else {
-        Outcome::Deny(DenyReason::CannotAsk)
+    match limit {
+        Limit::NeverAsk => Outcome::Run,
+        Limit::ReadOnly => Outcome::Deny(DenyReason::ReadOnlyLimit),
+        Limit::AskAlways if client_can_ask => Outcome::Ask,
+        Limit::AskAlways => Outcome::Deny(DenyReason::CannotAsk),
     }
 }
 

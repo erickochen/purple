@@ -1134,6 +1134,36 @@ mod top_bar {
         }
     }
 
+    #[test]
+    fn a_narrow_bar_keeps_the_marks_and_drops_the_brand_first() {
+        // 60 and 50 columns leave 57 and 47 inside the border and the inset.
+        const INNER_AT_60: u16 = 57;
+        const INNER_AT_50: u16 = 47;
+        let mut app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
+        let text = |app: &App, width: u16| -> String {
+            top_bar_spans_for(app, width)
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+        assert!(text(&app, INNER_AT_60).starts_with(" purple "));
+
+        app.ai.set_requests(vec![waiting_request("a")]);
+        app.ai.policy_mut().paused = true;
+        for width in [INNER_AT_60, INNER_AT_50] {
+            let bar = text(&app, width);
+            assert!(bar_width(&app, width) <= width as usize, "{width}: {bar}");
+            assert!(bar.starts_with("hosts"), "{width}: {bar}");
+            assert!(bar.contains("ai (1)"), "{width}: {bar}");
+            assert!(
+                bar.ends_with(crate::ui::design::ICON_PAUSED),
+                "{width}: {bar}"
+            );
+        }
+        assert!(text(&app, INNER_AT_60).contains("hosts  tunnels"));
+        assert!(text(&app, INNER_AT_50).contains("hosts tunnels"));
+    }
+
     fn waiting_request(alias: &str) -> crate::mcp_approvals::Request {
         crate::mcp_approvals::Request::open(
             "run_command",

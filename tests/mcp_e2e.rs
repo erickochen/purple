@@ -162,12 +162,8 @@ fn mcp_e2e_full_session() {
     assert!(status.success());
 }
 
-// Regression for the .mcpb-on-Claude-Desktop bug: Claude Desktop did not
-// substitute `${HOME}` in mcp_config.args before spawning purple, so purple
-// got `${HOME}/.ssh/config` literally and silently returned an empty host
-// list. The unit tests for `expand_user_path` cover the function in isolation;
-// this test covers the full subprocess chain that mirrors how the .mcpb
-// bundle launches in production.
+// A client can start purple with a literal `${HOME}` in its arguments. The
+// server expands it and reads the config at that path.
 #[test]
 fn mcp_subprocess_expands_literal_home_in_args() {
     use tempfile::TempDir;

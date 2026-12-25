@@ -440,6 +440,32 @@ pub(crate) fn top_bar_gap(width: u16, extra: usize) -> usize {
     room.clamp(TOP_BAR_GAP_MIN, TOP_BAR_GAP)
 }
 
+/// The gap on a terminal too narrow for `TOP_BAR_GAP_MIN`, where the tabs
+/// still have to read as separate words.
+const TOP_BAR_GAP_TIGHT: usize = 1;
+
+/// Columns the page tabs take with `gap` between them and `extra` behind the
+/// last label.
+fn top_bar_tabs_width(gap: usize, extra: usize) -> usize {
+    let labels: usize = TOP_BAR_PAGES.iter().map(|(_, label)| label.len()).sum();
+    labels + extra + gap * (TOP_BAR_PAGES.len() - 1)
+}
+
+/// Whether the brand badge shows and the gap between the tabs. The marks
+/// behind `ai` carry state, so on a narrow terminal the badge gives way
+/// first and the gap after it.
+fn top_bar_layout(width: u16, extra: usize) -> (bool, usize) {
+    let gap = top_bar_gap(width, extra);
+    let width = width as usize;
+    if TOP_BAR_BRAND.len() + gap + top_bar_tabs_width(gap, extra) <= width {
+        (true, gap)
+    } else if top_bar_tabs_width(TOP_BAR_GAP_MIN, extra) <= width {
+        (false, TOP_BAR_GAP_MIN)
+    } else {
+        (false, TOP_BAR_GAP_TIGHT)
+    }
+}
+
 /// What follows the `ai` label on every page: how many calls wait for an
 /// answer, then the paused glyph. Both read without color.
 fn ai_tab_marks(app: &App) -> Vec<Span<'static>> {
@@ -469,10 +495,16 @@ fn ai_tab_marks(app: &App) -> Vec<Span<'static>> {
 pub(crate) fn top_bar_spans_for(app: &App, width: u16) -> Vec<Span<'static>> {
     let marks = ai_tab_marks(app);
     let marks_width: usize = marks.iter().map(|mark| mark.content.chars().count()).sum();
-    let gap = " ".repeat(top_bar_gap(width, marks_width));
-    let mut spans = vec![Span::styled(TOP_BAR_BRAND, theme::brand_badge())];
+    let (brand, gap) = top_bar_layout(width, marks_width);
+    let gap = " ".repeat(gap);
+    let mut spans = Vec::new();
+    if brand {
+        spans.push(Span::styled(TOP_BAR_BRAND, theme::brand_badge()));
+    }
     for (page, label) in TOP_BAR_PAGES {
-        spans.push(Span::raw(gap.clone()));
+        if brand || page != TOP_BAR_PAGES[0].0 {
+            spans.push(Span::raw(gap.clone()));
+        }
         let style = if app.top_page == page {
             theme::nav_active()
         } else {

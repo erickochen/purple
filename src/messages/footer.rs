@@ -23,6 +23,7 @@ pub const ESC_CANCEL: &str = " cancel";
 
 /// Close a self-contained info overlay (help, what's-new, jump, key_detail).
 pub const ESC_CLOSE: &str = " close";
+pub const ESC_LATER: &str = " later";
 
 /// Clear the active filter inside a search/tag-input mode (host_list).
 pub const ESC_CLEAR: &str = " clear";
@@ -43,6 +44,7 @@ pub const ENTER_APPLY: &str = " apply ";
 
 /// Edit the selected row (provider list).
 pub const ENTER_EDIT: &str = " edit ";
+pub const ENTER_SET_LIMIT: &str = " set limit ";
 
 /// Toggle: tunnel start.
 pub const ENTER_START: &str = " start ";
@@ -92,8 +94,8 @@ pub const ACTION_CONNECT: &str = " connect ";
 pub const ACTION_COPY: &str = " copy ";
 pub const ACTION_DECLINE: &str = " decline ";
 pub const ACTION_EDIT_LIMIT: &str = " edit limit ";
-pub const ACTION_PAUSE: &str = " pause ";
-pub const ACTION_RESUME: &str = " resume ";
+pub const ACTION_PAUSE_ALL: &str = " pause all ";
+pub const ACTION_RESUME_ALL: &str = " resume all ";
 pub const ACTION_HELP: &str = " help ";
 pub const ACTION_BULK_TAG: &str = " bulk tag ";
 pub const ACTION_RUN: &str = " run ";

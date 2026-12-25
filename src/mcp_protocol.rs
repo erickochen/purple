@@ -53,10 +53,27 @@ pub(crate) enum MetaCheck {
     Unsupported(String),
 }
 
+/// The names two command line clients give themselves, with the label
+/// purple uses for them everywhere else.
+const KNOWN_CLIENT_NAMES: [(&str, &str); 2] = [
+    ("claude-code", crate::messages::ai::CLIENT_LABEL_CLAUDE_CLI),
+    ("codex-mcp-client", crate::messages::ai::CLIENT_LABEL_CODEX),
+];
+
+/// The client as purple shows it: its own label for a client it knows, then
+/// the display title the client sent, then its plain name.
 fn client_name(info: Option<&Value>) -> Option<String> {
-    info.and_then(|i| i.get("name"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
+    let field = |key: &str| {
+        info.and_then(|i| i.get(key))
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+    };
+    let name = field("name");
+    let known = KNOWN_CLIENT_NAMES
+        .iter()
+        .find(|(id, _)| Some(*id) == name)
+        .map(|(_, label)| *label);
+    known.or(field("title")).or(name).map(str::to_string)
 }
 
 /// True when the client can show a form. An empty object means form mode.
@@ -132,7 +149,11 @@ pub(crate) fn discover_result() -> Value {
 pub(crate) enum Answer {
     Accept,
     Decline,
+    /// No yes and no no: the question was dismissed, never shown or answered
+    /// with an error.
     Cancel,
+    /// The client gave up the call itself, or went away.
+    Gone,
 }
 
 /// The way the server puts a yes or no question to the client.
@@ -289,7 +310,8 @@ impl<W: Write> Peer for LinePeer<W> {
 
     /// Sends `elicitation/create` and waits for its response. Requests that
     /// arrive in between wait in the queue. A cancellation of the request
-    /// being answered counts as cancel. Other notifications are dropped.
+    /// being answered means the client is gone. Other notifications are
+    /// dropped.
     fn ask(&mut self, message: &str) -> Answer {
         self.asked += 1;
         let id = format!("purple-ask-{}", self.asked);
@@ -303,23 +325,27 @@ impl<W: Write> Peer for LinePeer<W> {
             }
         });
         if self.send(&request.to_string()).is_err() {
-            return Answer::Cancel;
+            return Answer::Gone;
         }
         debug!("[purple] MCP question sent: id={id}");
         loop {
             let Some(line) = self.read_line() else {
-                return Answer::Cancel;
+                return Answer::Gone;
             };
             let value = match self.receive(line) {
                 Arrival::Response(value) => value,
                 Arrival::Cancel => {
                     debug!("[purple] MCP question canceled by the client: id={id}");
-                    return Answer::Cancel;
+                    return Answer::Gone;
                 }
                 Arrival::Request | Arrival::Other => continue,
             };
             if value.get("id").and_then(Value::as_str) != Some(id.as_str()) {
                 continue;
+            }
+            if value.get("error").is_some() {
+                debug!("[purple] MCP question failed at the client: id={id}");
+                return Answer::Cancel;
             }
             let action = value.pointer("/result/action").and_then(Value::as_str);
             return match action {
@@ -333,4 +359,4 @@ impl<W: Write> Peer for LinePeer<W> {
 
 #[cfg(test)]
 #[path = "mcp_protocol_tests.rs"]
-mod tests;
+pub(crate) mod tests;

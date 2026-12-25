@@ -1574,9 +1574,16 @@ pub fn handle_mcp_approve(env: &crate::runtime::env::Env) -> Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let clock = crate::mcp_approvals::unix_now;
-    let answered =
-        crate::mcp_approvals::review(&dir, &mut stdin.lock(), &mut stdout.lock(), &clock)
-            .context("Could not answer the waiting requests")?;
+    // Rows of a command are cut to the terminal, so it wraps none itself.
+    let columns = crossterm::terminal::size().ok().map(|(columns, _)| columns);
+    let answered = crate::mcp_approvals::review(
+        &dir,
+        &mut stdin.lock(),
+        &mut stdout.lock(),
+        &clock,
+        crate::mcp_approvals::plain_row_width(columns),
+    )
+    .context("Could not answer the waiting requests")?;
     log::debug!("[purple] MCP approval review answered {answered} request(s)");
     Ok(())
 }

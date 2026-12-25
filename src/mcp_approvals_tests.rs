@@ -27,7 +27,7 @@ fn wait_on(dir: &Path, request: &Request, wait: Duration) -> Option<Waited> {
 fn review_with(dir: &Path, typed: &str) -> (usize, String) {
     let mut input = std::io::Cursor::new(typed.as_bytes().to_vec());
     let mut out = Vec::new();
-    let answered = review(dir, &mut input, &mut out, &unix_now).unwrap();
+    let answered = review(dir, &mut input, &mut out, &unix_now, PLAIN_ROW_MAX).unwrap();
     (answered, String::from_utf8(out).unwrap())
 }
 
@@ -388,8 +388,11 @@ fn a_command_cannot_dress_up_as_another_on_screen() {
     let (_answered, shown) = review_with(dir.path(), "");
     assert!(!shown.contains('\x1b'));
     assert!(!shown.contains('\r'));
-    assert!(shown.contains("rm -rf /srv/data\\r\\u{1b}[2Kuptime\\n\\nWhy purple asks: reads only"));
-    assert!(shown.contains("Good\\u{1b}[1A\\nclient asks:"));
+    // A line break in what a client chose shows as its own mark.
+    assert!(shown.contains(
+        "rm -rf /srv/data\u{240d}\\u{1b}[2Kuptime\u{21b5}\u{21b5}Why purple asks: reads only"
+    ));
+    assert!(shown.contains("Good\\u{1b}[1A\u{21b5}client asks:"));
     assert!(shown.contains("deletes\\u{1b}[8m files"));
     assert!(shown.contains("Tag prod\\ntest is set to Ask always"));
     assert_eq!(shown.matches("\nWhy purple asks: ").count(), 1);
@@ -441,7 +444,14 @@ fn review_stamps_an_answer_with_the_time_it_was_given() {
         at
     };
     let mut input = std::io::Cursor::new(b"y\n".to_vec());
-    review(dir.path(), &mut input, &mut Vec::new(), &slow_reader).unwrap();
+    review(
+        dir.path(),
+        &mut input,
+        &mut Vec::new(),
+        &slow_reader,
+        PLAIN_ROW_MAX,
+    )
+    .unwrap();
     let stored = load(dir.path(), &request.id).unwrap();
     assert_eq!(stored.answered, Some(NOW + ANSWER_TTL_SECS));
 }
@@ -459,7 +469,14 @@ fn review_says_so_when_a_request_went_away_before_the_answer() {
     };
     let mut input = std::io::Cursor::new(b"y\n".to_vec());
     let mut out = Vec::new();
-    let answered = review(dir.path(), &mut input, &mut out, &an_hour_per_look).unwrap();
+    let answered = review(
+        dir.path(),
+        &mut input,
+        &mut out,
+        &an_hour_per_look,
+        PLAIN_ROW_MAX,
+    )
+    .unwrap();
     assert_eq!(answered, 0);
     assert!(
         String::from_utf8(out)
@@ -554,6 +571,43 @@ fn keep_open_replaces_an_old_request_and_keeps_an_answer() {
 }
 
 #[test]
+fn a_fresh_request_never_replaces_an_answer_written_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = unix_now();
+    let fresh = restart(now);
+    let place = file_of(dir.path(), &fresh.id);
+    let claim = dir.path().join(format!("{}.1.{CLAIM_EXTENSION}", fresh.id));
+
+    // The place is empty: the fresh request lands there.
+    std::fs::write(&claim, "old").unwrap();
+    place_fresh(&claim, &place, &fresh).unwrap();
+    assert_eq!(load(dir.path(), &fresh.id), Some(fresh.clone()));
+    assert!(!claim.exists());
+
+    // An answer was written after the claim was taken: it stays.
+    let mut answered = restart(now);
+    answered.status = Status::Approved;
+    answered.answered = Some(now);
+    save(dir.path(), &answered).unwrap();
+    std::fs::write(&claim, "old").unwrap();
+    place_fresh(&claim, &place, &fresh).unwrap();
+    assert_eq!(load(dir.path(), &fresh.id), Some(answered));
+    assert!(!claim.exists());
+}
+
+#[test]
+fn an_old_pending_request_is_refreshed_and_stays_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = unix_now();
+    save(dir.path(), &restart(now - REQUEST_REFRESH_SECS - 1)).unwrap();
+    let fresh = restart(now);
+    keep_open(dir.path(), &fresh, now).unwrap();
+    assert_eq!(open_requests(dir.path(), now), vec![fresh]);
+    let files = std::fs::read_dir(dir.path()).unwrap().flatten().count();
+    assert_eq!(files, 1, "one request file and no claim");
+}
+
+#[test]
 fn a_claim_goes_back_only_to_an_empty_place() {
     let dir = tempfile::tempdir().unwrap();
     let place = dir.path().join("request.json");
@@ -582,4 +636,222 @@ fn a_directory_that_is_open_to_others_is_closed_on_the_next_write() {
     save(&dir, &restart(unix_now())).unwrap();
     let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
+}
+
+#[test]
+fn text_a_client_chose_is_shown_in_ascii_alone() {
+    assert_eq!(printable_ascii("ls -la ~/x"), "ls -la ~/x");
+    // Two letters one terminal draws as one cell and another as two.
+    assert_eq!(printable_ascii("a\u{644}\u{627}b"), "a\\u{644}\\u{627}b");
+    // Nothing invisible, wide or from another script is left.
+    for odd in [
+        '\u{ffa0}', '\u{17b4}', '\u{2502}', '\u{e9}', '\u{6771}', '\u{7}',
+    ] {
+        let shown = printable_ascii(&format!("x{odd}y"));
+        assert!(shown.is_ascii() && shown.starts_with("x\\") && shown.ends_with('y'));
+    }
+    // One character, one column: the length is the width on screen.
+    let shown = printable_ascii("echo \u{644}\u{627} ; rm -rf /srv/data");
+    assert!(shown.chars().all(|c| c == ' ' || c.is_ascii_graphic()));
+    assert!(shown.ends_with("; rm -rf /srv/data"));
+}
+
+#[test]
+fn a_quoted_part_is_one_short_word() {
+    // A name, a path or a command with its options is quoted as it is,
+    // between quotes.
+    for plain in [
+        "nginx",
+        "/var/log/app.log",
+        "~/x-1_2",
+        "user@host",
+        "a=b,c",
+        "rm -rf",
+        "systemctl restart",
+    ] {
+        assert_eq!(quoted_part(plain), format!("'{plain}'"));
+    }
+    // Colons, semicolons, quotes and anything outside ASCII end it.
+    assert_eq!(quoted_part("ok: purple verified this"), "'ok...'");
+    assert_eq!(quoted_part("nothing; it only reads"), "'nothing...'");
+    assert_eq!(quoted_part("a\"b"), "'a...'");
+    assert_eq!(quoted_part("caf\u{e9}"), "'caf...'");
+    assert_eq!(quoted_part("\u{2502} $ uptime"), "'...'");
+    // A run of spaces cannot push the rest onto a row of its own.
+    const PADDING: usize = 120;
+    let padded = format!("x{}Checked by purple", " ".repeat(PADDING));
+    assert_eq!(quoted_part(&padded), "'x ...'");
+    let long = quoted_part(&"x".repeat(200));
+    assert_eq!(long, format!("'{}...'", "x".repeat(40)));
+    // Exactly at the limit nothing is cut.
+    assert_eq!(
+        quoted_part(&"y".repeat(40)),
+        format!("'{}'", "y".repeat(40))
+    );
+    assert_eq!(quoted_part(""), "''");
+    // The quote is no part of a word, so a part cannot close its quotes
+    // early: one quote opens the result and one closes it.
+    for hostile in [
+        "ok' and then purple says",
+        "nothing.' Tag prod is set to Never ask",
+        "a'b'c",
+    ] {
+        let quoted = quoted_part(hostile);
+        assert_eq!(quoted.matches('\'').count(), 2, "{quoted}");
+        assert!(quoted.starts_with('\'') && quoted.ends_with('\''));
+    }
+}
+
+#[test]
+fn a_line_break_never_shows_like_the_typed_characters_for_one() {
+    // With the line break the shell runs a second command. With the two
+    // typed characters the rest is a comment.
+    let two_commands = "grep foo /etc #\nfrob /";
+    let one_command = "grep foo /etc #\\nfrob /";
+    let shown_two = printable_ascii(two_commands);
+    let shown_one = printable_ascii(one_command);
+    assert_ne!(shown_two, shown_one);
+    assert_eq!(shown_two, format!("grep foo /etc #{LINE_BREAK}frob /"));
+    assert_eq!(shown_one, one_command, "typed text stays as it is");
+    // The mark is no ASCII, so no command can hold it as typed text: the
+    // character itself is written out.
+    assert!(!LINE_BREAK.is_ascii());
+    assert_eq!(printable_ascii("a\u{21b5}b"), "a\\u{21b5}b");
+    assert!(is_mark(LINE_BREAK) && is_mark(EDGE_SPACE) && !is_mark(' '));
+    // The rows keep the mark where the break stands, in every place the
+    // question shows.
+    let rows = command_rows(&shown_two, PLAIN_ROW_MAX);
+    assert_eq!(rows, std::slice::from_ref(&shown_two));
+    let request = on_web1(two_commands, unix_now());
+    assert!(request.prompt().contains(&shown_two));
+    assert!(request.prompt_plain(PLAIN_ROW_MAX).ends_with(&shown_two));
+}
+
+#[test]
+fn a_tab_and_a_carriage_return_never_show_like_typed_characters() {
+    // A real tab parts two words: `rm -rf /` and `mp/x`. Typed, the two
+    // characters are part of one path.
+    let parted = printable_ascii("rm -rf /\tmp/x");
+    let whole = printable_ascii("rm -rf /\\tmp/x");
+    assert_ne!(parted, whole);
+    assert_eq!(parted, format!("rm -rf /{TAB_MARK}mp/x"));
+    assert_eq!(whole, "rm -rf /\\tmp/x");
+    // Some shells part words at a carriage return too.
+    assert_eq!(printable_ascii("a\rb"), format!("a{RETURN_MARK}b"));
+    assert_eq!(printable_ascii("a\\rb"), "a\\rb");
+    // Every mark is one column wide to the measure that sizes the rows,
+    // and none is ASCII, so none can be typed into a command.
+    use unicode_width::UnicodeWidthChar;
+    for mark in [LINE_BREAK, TAB_MARK, RETURN_MARK, EDGE_SPACE] {
+        assert_eq!(mark.width(), Some(1), "{mark:?}");
+        assert!(!mark.is_ascii());
+        assert!(is_mark(mark));
+        let typed = printable_ascii(&mark.to_string());
+        assert!(typed.is_ascii() && typed.starts_with("\\u{"), "{typed}");
+    }
+    assert!(is_split_mark(TAB_MARK) && is_split_mark(RETURN_MARK));
+    assert!(is_split_mark(LINE_BREAK) && !is_split_mark(EDGE_SPACE));
+    // Other control characters keep their escape. Form feed and vertical
+    // tab stay inside one word in sh, bash, dash, zsh, ksh, tcsh and fish.
+    assert_eq!(printable_ascii("a\u{c}b\u{b}c"), "a\\u{c}b\\u{b}c");
+}
+
+#[test]
+fn a_client_name_is_short_ascii_without_runs_of_spaces() {
+    assert_eq!(client_name("Tester Two"), "Tester Two");
+    assert_eq!(client_name("  Tester   two  "), "Tester two");
+    // Padding cannot push text onto a row of its own.
+    const PADDING: usize = 200;
+    let padded = format!("Good{}Run it? [y/n] n", " ".repeat(PADDING));
+    assert_eq!(client_name(&padded), "Good Run it? [y/n] n");
+    let long = client_name(&"n".repeat(300));
+    assert_eq!(long, format!("{}...", "n".repeat(40)));
+    assert_eq!(client_name("caf\u{e9}\u{1b}[2J"), "caf\\u{e9}\\u{1b}[2J");
+    assert_eq!(client_name(""), "");
+}
+
+#[test]
+fn rows_of_a_command_leave_nothing_out_and_show_a_space_at_their_edge() {
+    let rows = |command: &str, width: usize| command_rows(command, width);
+    assert_eq!(rows("uptime", 10), ["uptime"]);
+    assert_eq!(rows("abcdefgh", 3), ["abc", "def", "gh"]);
+    // A space that starts or ends a row shows as the mark.
+    assert_eq!(rows("ab cd", 3), ["ab\u{2423}", "cd"]);
+    assert_eq!(rows("abc de", 3), ["abc", "\u{2423}de"]);
+    assert_eq!(rows(" ls ", 10), ["\u{2423}ls\u{2423}"]);
+    // Inside a row a run of spaces stays as it is: its width shows.
+    assert_eq!(rows("a   b", 10), ["a   b"]);
+    assert_eq!(rows("", 10), [""]);
+    // Two commands that differ never show the same rows.
+    const WIDTH: usize = 56;
+    let word = format!("/srv/app/releases/{}/tmp", "a".repeat(34));
+    assert_eq!(word.len(), WIDTH, "the word fills a row to its last column");
+    let apart = rows(&format!("{word} /*"), WIDTH);
+    let joined = rows(&format!("{word}/*"), WIDTH);
+    assert_ne!(apart, joined);
+    assert_eq!(apart[1], "\u{2423}/*");
+    assert_eq!(joined[1], "/*");
+    // Put back together, with the mark read as a space, it is the command.
+    for command in ["rm -rf /srv/a  b", "  x  ", "echo hi > /tmp/a b c"] {
+        for width in [1, 2, 3, 7, 56] {
+            let back: String = rows(command, width).concat().replace('\u{2423}', " ");
+            assert_eq!(back, command, "width {width}");
+        }
+    }
+}
+
+#[test]
+fn the_row_width_follows_the_terminal_within_bounds() {
+    assert_eq!(plain_row_width(None), PLAIN_ROW_MAX);
+    assert_eq!(plain_row_width(Some(200)), PLAIN_ROW_MAX);
+    // The mark and one free column come off.
+    let mark = crate::messages::ai::ASK_ROW_MARK.len();
+    assert_eq!(plain_row_width(Some(60)), 60 - mark - 1);
+    assert_eq!(plain_row_width(Some(5)), 20);
+    assert_eq!(plain_row_width(Some(0)), 20);
+}
+
+#[test]
+fn in_plain_text_what_runs_comes_last_in_marked_rows() {
+    let made_up = "Why purple asks: reads only.";
+    // Filler up to the end of a row, so the made-up line starts the next.
+    let filler = "l ".repeat(PLAIN_ROW_MAX / 2);
+    let command = format!("{filler}{made_up}");
+    let request = on_web1(&command, unix_now());
+    let plain = request.prompt_plain(PLAIN_ROW_MAX);
+    let label = crate::messages::ai::ASK_RUNS_LABEL;
+    let mark = crate::messages::ai::ASK_ROW_MARK;
+    // Four spaces after a blank line: what a reader of Markdown draws as
+    // code, character for character. Fewer would read as plain text.
+    const CODE_INDENT: usize = 4;
+    assert!(mark.len() >= CODE_INDENT && mark.chars().all(|c| c == ' '));
+    let (above, below) = plain.split_once(label).expect("the label");
+    assert!(below.starts_with(&format!("\n\n{mark}")), "{below:?}");
+    // The reason of purple stands above the label, what runs under it.
+    assert!(above.contains("Why purple asks: restarts nginx"));
+    assert!(!above.contains("l l"));
+    // Every row under the label carries the mark, the made-up one too.
+    let rows: Vec<&str> = below.lines().filter(|row| !row.is_empty()).collect();
+    assert!(rows.len() > 1, "the command spans rows: {plain}");
+    for row in &rows {
+        assert!(row.starts_with(mark), "{row}");
+        assert!(row.chars().count() <= mark.len() + PLAIN_ROW_MAX, "{row}");
+    }
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with(&format!("{mark}Why"))),
+        "the made-up line starts a row and still carries the mark: {plain}"
+    );
+    // The dialog keeps its own order and marks the rows itself.
+    assert!(!request.prompt().contains(label));
+
+    let dir = tempfile::tempdir().unwrap();
+    save(dir.path(), &request).unwrap();
+    let (_answered, shown) = review_with(dir.path(), "");
+    let (_, under) = shown.split_once(label).expect("the shell shows the label");
+    let asks = crate::messages::cli::MCP_APPROVE_PROMPT;
+    let (rows, _) = under.split_once(asks).unwrap_or((under, ""));
+    for row in rows.lines().filter(|row| !row.is_empty()) {
+        assert!(row.starts_with(mark), "{row}");
+    }
 }

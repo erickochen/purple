@@ -1256,7 +1256,7 @@ fn render_pattern_detail(
     render_pat_header(&mut lines, &pattern.pattern, box_width);
     render_pat_directives(&mut lines, &pattern.directives, box_width);
     render_pat_tags(&mut lines, &pattern.tags, box_width);
-    render_pat_matches(&mut lines, &pattern.pattern, app, box_width);
+    render_pat_matches(&mut lines, pattern, app, box_width);
     render_pat_source(&mut lines, &pattern.source_file, max_value_width, box_width);
 
     // Stretch: give all remaining vertical space to the last section card.
@@ -1380,14 +1380,17 @@ fn render_pat_tags(lines: &mut Vec<Line<'static>>, tags: &[String], box_width: u
 }
 
 /// Renders the MATCHES card listing aliases that match the pattern; skipped when empty.
-fn render_pat_matches(lines: &mut Vec<Line<'static>>, pattern: &str, app: &App, box_width: usize) {
-    let matching_aliases: Vec<String> = app
+fn render_pat_matches(
+    lines: &mut Vec<Line<'static>>,
+    pattern: &crate::ssh_config::model::PatternEntry,
+    app: &App,
+    box_width: usize,
+) {
+    let hosts = app.hosts_state.list();
+    let matching_aliases = app
         .hosts_state
-        .list()
-        .iter()
-        .filter(|h| crate::ssh_config::model::host_pattern_matches(pattern, &h.alias))
-        .map(|h| h.alias.clone())
-        .collect();
+        .ssh_config()
+        .hosts_under_pattern(pattern, hosts.iter().map(|h| h.alias.as_str()));
     render_alias_card(lines, "MATCHES", &matching_aliases, box_width);
 }
 

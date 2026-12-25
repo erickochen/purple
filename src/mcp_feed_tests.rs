@@ -63,6 +63,16 @@ fn a_record_without_a_decision_takes_one_from_its_outcome() {
 }
 
 #[test]
+fn a_container_call_is_summed_up_by_its_action_and_container() {
+    let call = r#"{"ts":"2026-11-09T14:40:00Z","tool":"container_action","args":{"alias":"web-1","container_id":"nginx","action":"restart"},"outcome":"allowed","reason":null,"decision":"ran","client":"Cursor","severity":"WritesState"}"#;
+    let list = r#"{"ts":"2026-11-09T14:41:00Z","tool":"list_containers","args":{"alias":"web-1"},"outcome":"allowed","reason":null,"decision":"ran","client":"Cursor","severity":"ReadOnly"}"#;
+    let (_dir, path) = log_with(&[call, list]);
+    let feed = read(&path);
+    assert_eq!(feed.rows[1].summary(), "restart nginx");
+    assert_eq!(feed.rows[0].summary(), "list_containers");
+}
+
+#[test]
 fn a_record_without_a_command_is_summed_up_by_its_tool() {
     let (_dir, path) = log_with(&[OLD]);
     let row = &read(&path).rows[0];

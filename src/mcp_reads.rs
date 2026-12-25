@@ -13,8 +13,11 @@ pub(crate) enum NotRead {
     Redirect,
     Quote,
     Empty,
-    /// An unquoted `!` or `^`, which some shells rewrite.
+    /// A `!` or an unquoted `^`, which some shells rewrite.
     History,
+    /// A character outside ASCII outside quotes. fish reads some of them
+    /// as a space between words.
+    NonAscii,
     /// The command is not on the list.
     Command(String),
     /// The command is on the list, this use of it is not.
@@ -30,6 +33,25 @@ struct Stage {
     /// True when an argument holds an unquoted `*`, `?` or `[`. The shell
     /// turns that into words the rules never see.
     wildcard: bool,
+    /// Indexes of the words made of digits that stand right before a
+    /// redirect. sh drops such a word as a descriptor, tcsh keeps it as an
+    /// argument, so the rules judge the stage both ways.
+    descriptors: Vec<usize>,
+}
+
+impl Stage {
+    /// The stage as sh runs it: without the words it reads as descriptors.
+    fn without_descriptors(&self) -> Stage {
+        let words = self.words.iter().enumerate();
+        Stage {
+            words: words
+                .filter(|(index, _)| !self.descriptors.contains(index))
+                .map(|(_, word)| word.clone())
+                .collect(),
+            wildcard: self.wildcard,
+            descriptors: Vec::new(),
+        }
+    }
 }
 
 /// Splits a command into its stages. Fails when the command uses syntax
@@ -45,8 +67,19 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
     let mut word = String::new();
     let mut in_word = false;
     let mut wildcard = false;
+    let mut descriptors: Vec<usize> = Vec::new();
     let mut i = 0;
 
+    // Ends the word in front of a redirect and notes it when sh would read
+    // it as a descriptor.
+    macro_rules! end_word_before_redirect {
+        () => {
+            if in_word && !word.is_empty() && word.chars().all(|c| c.is_ascii_digit()) {
+                descriptors.push(words.len());
+            }
+            end_word!();
+        };
+    }
     macro_rules! end_word {
         () => {
             if in_word {
@@ -64,6 +97,7 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
             done.push(Stage {
                 words: std::mem::take(&mut words),
                 wildcard: std::mem::take(&mut wildcard),
+                descriptors: std::mem::take(&mut descriptors),
             });
         }};
     }
@@ -83,6 +117,14 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
                 // Some shells read a backslash before the quote as an escape.
                 if inner.last() == Some(&'\\') {
                     return Err(NotRead::Backslash);
+                }
+                // fish reads two backslashes inside single quotes as one.
+                if inner.windows(2).any(|pair| pair == ['\\', '\\']) {
+                    return Err(NotRead::Backslash);
+                }
+                // csh and tcsh expand history inside single quotes too.
+                if inner.contains(&'!') {
+                    return Err(NotRead::History);
                 }
                 word.extend(inner);
                 in_word = true;
@@ -118,14 +160,12 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
                 end_stage!();
                 i += 2;
             }
-            // A number before a redirect stays an argument. Shells differ on
-            // when it names a descriptor, so the rules judge it as a word.
             '>' => {
-                end_word!();
+                end_word_before_redirect!();
                 i = skip_output(&chars, i).unwrap_or_else(|| refuse_redirect(&chars, i, problems));
             }
             '<' => {
-                end_word!();
+                end_word_before_redirect!();
                 i = skip_input(&chars, i).unwrap_or_else(|| refuse_redirect(&chars, i, problems));
             }
             // tcsh starts a comment at a `#` inside a word too.
@@ -145,6 +185,7 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
                 i = refuse_redirect(&chars, i + 1, problems);
             }
             '&' => return Err(NotRead::Background),
+            _ if !c.is_ascii() => return Err(NotRead::NonAscii),
             _ => {
                 word.push(c);
                 in_word = true;
@@ -158,7 +199,11 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
     if words.is_empty() {
         return Err(NotRead::Empty);
     }
-    done.push(Stage { words, wildcard });
+    done.push(Stage {
+        words,
+        wildcard,
+        descriptors,
+    });
     Ok(done)
 }
 
@@ -209,10 +254,17 @@ fn skip_input(chars: &[char], at: usize) -> Option<usize> {
         return None;
     }
     let (target, end) = plain_word(chars, at + 1);
+    // zsh reads `<1-9>` as a pattern for file names made of digits.
+    if chars.get(end) == Some(&'>') {
+        return None;
+    }
     let plain = !target.is_empty()
-        && !target
-            .chars()
-            .any(|c| matches!(c, '\'' | '"' | '$' | '`' | '\\' | '(' | ')'));
+        && !target.chars().any(|c| {
+            matches!(
+                c,
+                '\'' | '"' | '$' | '`' | '\\' | '(' | ')' | '!' | '^' | '#'
+            )
+        });
     plain.then_some(end)
 }
 
@@ -228,7 +280,6 @@ const FREE: &[&str] = &[
     "grep",
     "egrep",
     "fgrep",
-    "zgrep",
     "zcat",
     "bzcat",
     "xzcat",
@@ -261,24 +312,19 @@ const FREE: &[&str] = &[
     "printenv",
     "locale",
     "ps",
-    "pgrep",
     "pstree",
-    "top",
     "lscpu",
     "lsblk",
     "lsusb",
     "lsmod",
-    "netstat",
     "traceroute",
     "tracepath",
     "dig",
-    "nslookup",
     "host",
     "getent",
     "md5sum",
     "sha256sum",
     "sha1sum",
-    "cksum",
     "nl",
     "tac",
     "rev",
@@ -296,7 +342,6 @@ const FREE: &[&str] = &[
     "iostat",
     "mpstat",
     "nproc",
-    "arch",
     "findmnt",
     "lsattr",
     "getfacl",
@@ -331,32 +376,39 @@ fn has_long(args: &[&str], prefixes: &[&str]) -> bool {
         .any(|a| prefixes.iter().any(|p| a.starts_with(p)))
 }
 
-/// Like `has_long`, for programs that accept a long option cut short:
-/// `--out` also counts as `--output`.
-fn has_long_or_short_form(args: &[&str], names: &[&str]) -> bool {
-    args.iter()
-        .filter_map(|a| long_name(a))
-        .filter(|name| *name != "--")
-        .any(|name| {
-            names
-                .iter()
-                .any(|full| full.starts_with(name) || name.starts_with(full))
-        })
-}
-
 /// True when every option is a known one. Digits pass in a short cluster.
 fn options_within(args: &[&str], shorts: &str, longs: &[&str]) -> bool {
+    options_known(args, shorts, "", longs)
+}
+
+/// Like `options_within`, with short options that take a value. The rest
+/// of the word after a `valued` letter is that value. A long option has to
+/// match in full, so one cut short fails.
+fn options_known(args: &[&str], flags: &str, valued: &str, longs: &[&str]) -> bool {
     args.iter().all(|arg| {
         if let Some(name) = long_name(arg) {
             return longs.contains(&name);
         }
-        match cluster(arg) {
-            Some(letters) => letters
-                .chars()
-                .all(|l| l.is_ascii_digit() || shorts.contains(l)),
-            None => true,
+        let Some(letters) = cluster(arg) else {
+            return true;
+        };
+        for letter in letters.chars() {
+            if valued.contains(letter) {
+                return true;
+            }
+            if !letter.is_ascii_digit() && !flags.contains(letter) {
+                return false;
+            }
         }
+        true
     })
+}
+
+/// True when no word follows the first operand. `uniq` takes a second
+/// operand as the file to write, a word with a leading dash too.
+fn nothing_after_first_operand(args: &[&str]) -> bool {
+    let first = args.iter().position(|a| *a == "-" || !a.starts_with('-'));
+    first.is_none_or(|at| at + 1 == args.len())
 }
 
 /// The arguments that are not options. A lone `-` is one, and so is every
@@ -381,14 +433,6 @@ fn only_options(args: &[&str], allowed: &[&str]) -> bool {
         .all(|a| allowed.contains(a) || (*a != "-" && !a.starts_with('-')))
 }
 
-const REMOTE_SHORTS: &str = "HM";
-const REMOTE_LONGS: &[&str] = &["--host", "--machine"];
-
-/// True when a systemd tool stays on this host.
-fn stays_local(args: &[&str]) -> bool {
-    !has_short(args, REMOTE_SHORTS) && !has_long(args, REMOTE_LONGS)
-}
-
 /// True when the first argument is one of `words`.
 fn first_in(args: &[&str], words: &[&str]) -> bool {
     args.first().is_some_and(|a| words.contains(a))
@@ -405,135 +449,114 @@ fn after_leading<'a, 'b>(args: &'a [&'b str], skip: &[&str]) -> &'a [&'b str] {
     &args[lead..]
 }
 
-const FIND_ACTIONS: &[&str] = &[
-    "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
+// Each tool below passes with its listed options alone. An option that
+// names an output file, a program or another host is on none of the lists.
+const SORT_FLAGS: &str = "bdfghiMnRrVcCmsuz";
+const SORT_VALUED: &str = "kt";
+const SORT_LONGS: &[&str] = &[
+    "--ignore-leading-blanks",
+    "--dictionary-order",
+    "--ignore-case",
+    "--general-numeric-sort",
+    "--human-numeric-sort",
+    "--ignore-nonprinting",
+    "--month-sort",
+    "--numeric-sort",
+    "--random-sort",
+    "--reverse",
+    "--version-sort",
+    "--check",
+    "--merge",
+    "--stable",
+    "--unique",
+    "--zero-terminated",
+    "--key",
+    "--field-separator",
+    "--sort",
 ];
 
-const AWK_ACTIONS: &[&str] = &["system", "getline", "|", ">", "@"];
+const UNIQ_FLAGS: &str = "cdDiuz";
+const UNIQ_VALUED: &str = "fsw";
+const UNIQ_LONGS: &[&str] = &[
+    "--count",
+    "--repeated",
+    "--ignore-case",
+    "--unique",
+    "--zero-terminated",
+    "--skip-fields",
+    "--skip-chars",
+    "--check-chars",
+];
 
-fn awk_reads(args: &[&str]) -> bool {
-    let mut programs = 0;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i];
-        if arg == "-F" || arg == "-v" {
-            i += 2;
-            continue;
-        }
-        if arg.starts_with("-F") {
-            i += 1;
-            continue;
-        }
-        if arg.starts_with('-') || AWK_ACTIONS.iter().any(|a| arg.contains(a)) {
-            return false;
-        }
-        programs += 1;
-        i += 1;
-    }
-    programs > 0
-}
+const FILE_FLAGS: &str = "bLhiIkNnprs0";
+const FILE_LONGS: &[&str] = &[
+    "--brief",
+    "--dereference",
+    "--no-dereference",
+    "--mime",
+    "--mime-type",
+    "--mime-encoding",
+    "--keep-going",
+    "--no-pad",
+    "--raw",
+    "--special-files",
+    "--print0",
+];
 
-const SED_OPTIONS: &[&str] = &["-n", "-E", "-r", "--quiet", "--silent", "--regexp-extended"];
-const SED_SUBSTITUTE_FLAGS: &str = "gpiI0123456789";
-/// A substitute command splits into pattern, replacement and flags.
-const SED_SUBSTITUTE_PARTS: usize = 3;
+/// No `-L`: on some systems it sends a signal to each match.
+const PGREP_FLAGS: &str = "aclfnovxiw";
+const PGREP_VALUED: &str = "dGgPstUu";
 
-/// Drops one leading address: a line number, `$` or `/regex/`.
-fn strip_sed_address(script: &str) -> Option<&str> {
-    if let Some(rest) = script.strip_prefix('$') {
-        return Some(rest);
-    }
-    if let Some(rest) = script.strip_prefix('/') {
-        let close = split_unescaped(rest, '/').first()?.len();
-        return rest.get(close + 1..);
-    }
-    Some(script.trim_start_matches(|c: char| c.is_ascii_digit()))
-}
+const SENSORS_FLAGS: &str = "Afuj";
+const SENSORS_LONGS: &[&str] = &["--no-adapter", "--fahrenheit"];
 
-/// Splits on `delimiter` where no backslash stands before it.
-fn split_unescaped(text: &str, delimiter: char) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut escaped = false;
-    for (i, c) in text.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if c == '\\' {
-            escaped = true;
-        } else if c == delimiter {
-            parts.push(&text[start..i]);
-            start = i + c.len_utf8();
-        }
-    }
-    parts.push(&text[start..]);
-    parts
-}
+const SS_FLAGS: &str = "HOnraloempTistudwxS46";
+const SS_VALUED: &str = "fA";
+const SS_LONGS: &[&str] = &[
+    "--no-header",
+    "--oneline",
+    "--numeric",
+    "--resolve",
+    "--all",
+    "--listening",
+    "--options",
+    "--extended",
+    "--memory",
+    "--processes",
+    "--threads",
+    "--info",
+    "--summary",
+    "--tcp",
+    "--udp",
+    "--dccp",
+    "--raw",
+    "--unix",
+    "--sctp",
+    "--ipv4",
+    "--ipv6",
+    "--family",
+    "--query",
+];
 
-/// True for one print, delete, quit or substitute command with an optional
-/// address. A script with a write, an execute or a second command fails.
-fn sed_script_reads(script: &str) -> bool {
-    let Some(mut rest) = strip_sed_address(script) else {
-        return false;
-    };
-    if let Some(second) = rest.strip_prefix(',') {
-        match strip_sed_address(second) {
-            Some(after) => rest = after,
-            None => return false,
-        }
-    }
-    let rest = rest.strip_prefix('!').unwrap_or(rest);
-    if matches!(rest, "p" | "d" | "q" | "=") {
-        return true;
-    }
-    let Some(body) = rest.strip_prefix('s') else {
-        return false;
-    };
-    let Some(delimiter) = body.chars().next() else {
-        return false;
-    };
-    if delimiter.is_alphanumeric() || matches!(delimiter, ' ' | '\\') {
-        return false;
-    }
-    let parts = split_unescaped(&body[delimiter.len_utf8()..], delimiter);
-    parts.len() == SED_SUBSTITUTE_PARTS
-        && parts[SED_SUBSTITUTE_PARTS - 1]
-            .chars()
-            .all(|c| SED_SUBSTITUTE_FLAGS.contains(c))
-}
+const LSOF_FLAGS: &str = "nPtlRbwUNa";
+const LSOF_VALUED: &str = "ipucdgsF";
 
-fn sed_reads(args: &[&str]) -> bool {
-    let mut scripts: Vec<&str> = Vec::new();
-    let mut explicit = false;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i];
-        if arg == "-e" {
-            let Some(script) = args.get(i + 1) else {
-                return false;
-            };
-            scripts.push(script);
-            explicit = true;
-            i += 2;
-            continue;
-        }
-        if arg.starts_with('-') {
-            if !SED_OPTIONS.contains(&arg) {
-                return false;
-            }
-        } else if !explicit && scripts.is_empty() {
-            scripts.push(arg);
-        }
-        i += 1;
-    }
-    !scripts.is_empty() && scripts.iter().all(|s| sed_script_reads(s))
-}
+const LSPCI_FLAGS: &str = "vknmtD";
+const LSPCI_VALUED: &str = "ds";
+
+const PING_FLAGS: &str = "46nqDav";
+const PING_VALUED: &str = "cWwtI";
 
 const DATE_OPTIONS: &[&str] = &["-u", "--utc", "--universal", "-R", "--rfc-email"];
 const DATE_PREFIXES: &[&str] = &["+", "-I", "--iso-8601", "--rfc-3339"];
 
+/// busybox takes a second `+` word as the time to set, so one is the most.
 fn date_reads(args: &[&str]) -> bool {
-    args.iter()
-        .all(|a| DATE_OPTIONS.contains(a) || DATE_PREFIXES.iter().any(|p| a.starts_with(p)))
+    let formats = args.iter().filter(|a| a.starts_with('+')).count();
+    formats <= 1
+        && args
+            .iter()
+            .all(|a| DATE_OPTIONS.contains(a) || DATE_PREFIXES.iter().any(|p| a.starts_with(p)))
 }
 
 const HOSTNAME_OPTIONS: &[&str] = &[
@@ -574,7 +597,7 @@ const IP_OPTIONS: &[&str] = &[
 ];
 const IP_OBJECTS: &[&str] = &[
     "addr", "address", "a", "link", "l", "route", "r", "neigh", "neighbor", "n", "rule", "maddr",
-    "maddress", "tunnel", "netns",
+    "maddress", "netns",
 ];
 const IP_READ_VERBS: &[&str] = &["show", "list", "ls", "lst", "get"];
 
@@ -583,53 +606,6 @@ fn ip_reads(args: &[&str]) -> bool {
         [object] => IP_OBJECTS.contains(object),
         [object, verb, ..] => IP_OBJECTS.contains(object) && IP_READ_VERBS.contains(verb),
         [] => false,
-    }
-}
-
-const GIT_OUTPUT_OPTIONS: &[&str] = &["--output", "--ext-diff"];
-const GIT_READ_SUBCOMMANDS: &[&str] = &[
-    "status",
-    "log",
-    "diff",
-    "show",
-    "rev-parse",
-    "rev-list",
-    "describe",
-    "ls-files",
-    "ls-tree",
-    "cat-file",
-    "blame",
-    "shortlog",
-];
-const GIT_BRANCH_OPTIONS: &[&str] = &[
-    "-a",
-    "-r",
-    "-v",
-    "-vv",
-    "--list",
-    "--all",
-    "--remotes",
-    "--show-current",
-];
-const GIT_CONFIG_READS: &[&str] = &["--get", "--get-all", "--list", "-l"];
-
-fn git_reads(args: &[&str]) -> bool {
-    let args = match args {
-        ["-C", _, rest @ ..] => rest,
-        other => other,
-    };
-    let args = after_leading(args, &["--no-pager"]);
-    let Some((sub, rest)) = args.split_first() else {
-        return false;
-    };
-    match *sub {
-        s if GIT_READ_SUBCOMMANDS.contains(&s) => !has_long(rest, GIT_OUTPUT_OPTIONS),
-        "branch" => rest.iter().all(|a| GIT_BRANCH_OPTIONS.contains(a)),
-        "remote" => matches!(rest, [] | ["-v"]),
-        "tag" => rest.iter().all(|a| matches!(*a, "-l" | "--list")),
-        "stash" => matches!(rest, ["list"]),
-        "config" => first_in(rest, GIT_CONFIG_READS),
-        _ => false,
     }
 }
 
@@ -652,51 +628,43 @@ const CONTAINER_GROUP_READS: &[(&str, &[&str])] = &[
 ];
 const COMPOSE_READS: &[&str] = &["ps", "logs", "ls", "images", "top", "version"];
 
-/// Options that write a profile to a file of the caller's choice.
-const CONTAINER_PROFILE_OPTIONS: &[&str] = &["--cpu-profile", "--memory-profile"];
+/// The options a container read may carry. Any other option fails: podman
+/// takes its global ones, such as `--root` and `--runtime`, behind the
+/// subcommand too.
+const CONTAINER_SHORT_OPTIONS: &str = "aqnlsft";
+const CONTAINER_LONG_OPTIONS: &[&str] = &[
+    "--all",
+    "--quiet",
+    "--last",
+    "--latest",
+    "--size",
+    "--no-trunc",
+    "--format",
+    "--filter",
+    "--follow",
+    "--tail",
+    "--timestamps",
+    "--since",
+    "--until",
+    "--details",
+    "--digests",
+    "--type",
+    "--no-stream",
+    "--human",
+    "--services",
+    "--status",
+    "--no-color",
+    "--no-log-prefix",
+];
 
 fn container_tool_reads(args: &[&str]) -> bool {
     match args {
-        _ if has_long(args, CONTAINER_PROFILE_OPTIONS) => false,
+        _ if !options_within(args, CONTAINER_SHORT_OPTIONS, CONTAINER_LONG_OPTIONS) => false,
         [sub, ..] if CONTAINER_READS.contains(sub) => true,
         [group, sub, ..] => CONTAINER_GROUP_READS
             .iter()
             .any(|(name, subs)| name == group && subs.contains(sub)),
         _ => false,
-    }
-}
-
-const KUBECTL_READS: &[&str] = &[
-    "get",
-    "describe",
-    "logs",
-    "top",
-    "version",
-    "cluster-info",
-    "api-resources",
-    "api-versions",
-    "explain",
-];
-const KUBECTL_CONFIG_READS: &[&str] = &[
-    "view",
-    "current-context",
-    "get-contexts",
-    "get-clusters",
-    "get-users",
-];
-
-/// Options that write a file, plus `--raw`, which can reach any API path.
-const KUBECTL_WRITING_OPTIONS: &[&str] =
-    &["--output-directory", "--profile", "--cache-dir", "--raw"];
-
-fn kubectl_reads(args: &[&str]) -> bool {
-    if has_long(args, KUBECTL_WRITING_OPTIONS) {
-        return false;
-    }
-    match args {
-        ["config", sub, ..] => KUBECTL_CONFIG_READS.contains(sub),
-        [sub, ..] => KUBECTL_READS.contains(sub),
-        [] => false,
     }
 }
 
@@ -712,6 +680,41 @@ const SYSTEMCTL_OPTIONS: &[&str] = &[
     "--plain",
     "--failed",
 ];
+
+/// The options a read with a systemd tool may carry. `-H` and `-M` are
+/// left out: they reach another host or a container.
+const SYSTEMD_FLAGS: &str = "alqr";
+const SYSTEMD_VALUED: &str = "pPtno";
+const SYSTEMD_LONGS: &[&str] = &[
+    "--no-pager",
+    "--user",
+    "--system",
+    "--full",
+    "--all",
+    "--no-legend",
+    "--legend",
+    "--plain",
+    "--failed",
+    "--property",
+    "--value",
+    "--type",
+    "--state",
+    "--lines",
+    "--output",
+    "--quiet",
+    "--reverse",
+    "--after",
+    "--before",
+    "--recursive",
+    "--with-dependencies",
+    "--show-types",
+    "--timestamp",
+];
+
+/// True when a systemd tool carries only the options of a read.
+fn systemd_options(args: &[&str]) -> bool {
+    options_known(args, SYSTEMD_FLAGS, SYSTEMD_VALUED, SYSTEMD_LONGS)
+}
 const SYSTEMCTL_READS: &[&str] = &[
     "status",
     "is-active",
@@ -726,9 +729,11 @@ const SYSTEMCTL_READS: &[&str] = &[
     "show",
     "cat",
     "get-default",
+    "is-system-running",
 ];
 
-const JOURNALCTL_SHORTS: &str = "unferxbkpSUoaqtgmlN";
+const JOURNALCTL_FLAGS: &str = "ferxbkaqmlN";
+const JOURNALCTL_VALUED: &str = "unpSUotg";
 const JOURNALCTL_LONGS: &[&str] = &[
     "--unit",
     "--user-unit",
@@ -762,7 +767,35 @@ const JOURNALCTL_LONGS: &[&str] = &[
     "--no-tail",
 ];
 
-const DMESG_SHORTS: &str = "THhkuxLwWrJeltfd";
+/// The journalctl options whose value is a time and stands in the next word.
+const JOURNALCTL_TIME_OPTIONS: &[&str] = &["--since", "--until", "-S", "-U"];
+
+/// True for a time counted back from now, such as `-1h` or `-30min`.
+fn is_relative_time(word: &str) -> bool {
+    let Some(rest) = word.strip_prefix('-') else {
+        return false;
+    };
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    let unit = &rest[digits..];
+    digits > 0 && unit.chars().all(|c| c.is_ascii_lowercase())
+}
+
+/// The arguments without a relative time behind a time option. journalctl
+/// takes that word as the value, so it is no option cluster.
+fn without_relative_times<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut kept = Vec::with_capacity(args.len());
+    let mut after_time_option = false;
+    for arg in args {
+        if !(after_time_option && is_relative_time(arg)) {
+            kept.push(*arg);
+        }
+        after_time_option = JOURNALCTL_TIME_OPTIONS.contains(arg);
+    }
+    kept
+}
+
+const DMESG_FLAGS: &str = "THhkuxLwWrJetd";
+const DMESG_VALUED: &str = "lf";
 const DMESG_LONGS: &[&str] = &[
     "--human",
     "--ctime",
@@ -782,11 +815,6 @@ const DMESG_LONGS: &[&str] = &[
     "--since",
     "--until",
     "--raw",
-];
-
-const TAR_LISTS: &[&str] = &[
-    "tf", "tvf", "tzf", "tzvf", "tvzf", "tjf", "tjvf", "tJf", "tJvf", "-tf", "-tvf", "-tzf",
-    "-tzvf", "-tvzf", "-tjf", "-tjvf", "-tJf", "-tJvf",
 ];
 
 const PACKAGE_READS: &[&str] = &["list", "show", "info", "search", "policy"];
@@ -819,24 +847,42 @@ const PACKAGE_LIST_OPTIONS: &[&str] = &[
 /// The letters of an `rpm -q` query. `D` and `E` are left out: they
 /// evaluate a macro.
 const RPM_QUERY: &str = "qailcdfRsv";
+/// What starts an rpm macro.
+const RPM_MACRO_SIGN: char = '%';
+/// The letters of a `pacman -Q` query.
+const PACMAN_QUERY: &str = "Qcdegiklmnoqstu";
 
 fn package_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
     Some(match head {
         "apt" => first_in(args, PACKAGE_READS) && only_options(args, PACKAGE_LIST_OPTIONS),
         "apt-cache" => first_in(args, APT_CACHE_READS) && no_options(args),
-        "dpkg" => first_in(args, DPKG_READS),
+        "dpkg" => match args.split_first() {
+            Some((mode, rest)) => DPKG_READS.contains(mode) && no_options(rest),
+            None => false,
+        },
         "rpm" => match args.split_first() {
             Some((mode, rest)) => {
                 let query = cluster(mode).is_some_and(|letters| {
                     letters.starts_with('q') && letters.chars().all(|l| RPM_QUERY.contains(l))
                 });
-                query && no_options(rest)
+                // rpm expands a macro in an operand, and `%(...)` runs a
+                // shell command.
+                let macro_free = !rest.iter().any(|a| a.contains(RPM_MACRO_SIGN));
+                query && no_options(rest) && macro_free
             }
             None => false,
         },
         "yum" | "dnf" => first_in(args, YUM_READS) && only_options(args, PACKAGE_LIST_OPTIONS),
         "snap" | "apk" => first_in(args, SNAP_READS) && no_options(args),
-        "pacman" => args.first().is_some_and(|a| a.starts_with("-Q")),
+        "pacman" => match args.split_first() {
+            Some((mode, rest)) => {
+                let query = cluster(mode).is_some_and(|letters| {
+                    letters.starts_with('Q') && letters.chars().all(|l| PACMAN_QUERY.contains(l))
+                });
+                query && no_options(rest)
+            }
+            None => false,
+        },
         _ => return None,
     })
 }
@@ -875,10 +921,32 @@ const CHRONYC_READS: &[&str] = &[
     "ntpdata",
     "serverstats",
 ];
+/// What may follow a chronyc report: more detail or every source.
+const CHRONYC_OPTIONS: &[&str] = &["-v", "-a"];
 const SYSCTL_SHORTS: &str = "anNe";
 const SYSCTL_LONGS: &[&str] = &["--all", "--values", "--names", "--ignore"];
-const ETHTOOL_READS: &[&str] = &["-i", "-S", "-k", "-g", "-a", "-c", "-T", "-m", "-P"];
 const IFCONFIG_OPTIONS: &[&str] = &["-a", "-s", "-v"];
+
+/// No `-i`: on some systems it makes top take kill commands from its input.
+const TOP_FLAGS: &str = "bnHcSdpuow";
+/// No `-z`: on some systems it resets the counters it shows.
+const NETSTAT_FLAGS: &str = "antulprisegWvwx46CbdmhfIL";
+const NETSTAT_LONGS: &[&str] = &[
+    "--route",
+    "--interfaces",
+    "--groups",
+    "--statistics",
+    "--numeric",
+    "--listening",
+    "--all",
+    "--tcp",
+    "--udp",
+    "--raw",
+    "--unix",
+    "--programs",
+    "--extend",
+    "--wide",
+];
 
 /// True for a plain unit name. A path would name a program to run.
 fn is_service_name(name: &str) -> bool {
@@ -889,20 +957,32 @@ fn is_service_name(name: &str) -> bool {
 fn system_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
     Some(match head {
         "systemctl" => {
-            first_in(after_leading(args, SYSTEMCTL_OPTIONS), SYSTEMCTL_READS) && stays_local(args)
+            none_or_first_in(after_leading(args, SYSTEMCTL_OPTIONS), SYSTEMCTL_READS)
+                && systemd_options(args)
         }
         "service" => match args {
             [name, "status"] => is_service_name(name),
             other => matches!(other, ["--status-all"]),
         },
-        "journalctl" => options_within(args, JOURNALCTL_SHORTS, JOURNALCTL_LONGS),
-        "dmesg" => options_within(args, DMESG_SHORTS, DMESG_LONGS),
+        "journalctl" => options_known(
+            &without_relative_times(args),
+            JOURNALCTL_FLAGS,
+            JOURNALCTL_VALUED,
+            JOURNALCTL_LONGS,
+        ),
+        "dmesg" => options_known(args, DMESG_FLAGS, DMESG_VALUED, DMESG_LONGS),
+        "sensors" => options_within(args, SENSORS_FLAGS, SENSORS_LONGS),
         "crontab" => matches!(args, ["-l"] | ["-l", "-u", _] | ["-u", _, "-l"]),
-        "timedatectl" => none_or_first_in(args, TIMEDATECTL_READS) && stays_local(args),
-        "hostnamectl" => none_or_first_in(args, &["status"]) && stays_local(args),
-        "loginctl" => none_or_first_in(args, LOGINCTL_READS) && stays_local(args),
-        "resolvectl" => none_or_first_in(args, RESOLVECTL_READS) && stays_local(args),
-        "chronyc" => first_in(args, CHRONYC_READS),
+        "timedatectl" => none_or_first_in(args, TIMEDATECTL_READS) && systemd_options(args),
+        "hostnamectl" => none_or_first_in(args, &["status"]) && systemd_options(args),
+        "loginctl" => none_or_first_in(args, LOGINCTL_READS) && systemd_options(args),
+        "resolvectl" => none_or_first_in(args, RESOLVECTL_READS) && systemd_options(args),
+        // chronyc joins its arguments into one command, so every word counts.
+        "chronyc" => match args {
+            [verb] => CHRONYC_READS.contains(verb),
+            [verb, option] => CHRONYC_READS.contains(verb) && CHRONYC_OPTIONS.contains(option),
+            _ => false,
+        },
         "ntpq" => matches!(args, ["-p" | "-pn" | "-np"]),
         "sysctl" => {
             options_within(args, SYSCTL_SHORTS, SYSCTL_LONGS)
@@ -920,66 +1000,41 @@ fn system_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
 fn network_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
     Some(match head {
         "ip" => ip_reads(args),
-        "ifconfig" => {
-            let names = positionals(args);
-            names.len() <= 1
-                && args
-                    .iter()
-                    .all(|a| names.contains(a) || IFCONFIG_OPTIONS.contains(a))
-        }
-        "ss" => !has_short(args, "KD") && !has_long_or_short_form(args, &["--kill", "--diag"]),
+        // No interface name: asking for one by name can load a kernel module.
+        "ifconfig" => args.iter().all(|a| IFCONFIG_OPTIONS.contains(a)),
+        "netstat" => options_within(args, NETSTAT_FLAGS, NETSTAT_LONGS),
+        "top" => options_within(args, TOP_FLAGS, &[]),
+        "ss" => options_known(args, SS_FLAGS, SS_VALUED, SS_LONGS),
         "hostname" => args.iter().all(|a| HOSTNAME_OPTIONS.contains(a)),
-        "lsof" => !has_short(args, "D"),
-        "lspci" => !has_short(args, "x"),
-        "ping" | "ping6" => !has_short(args, "f"),
-        "ethtool" => match args {
-            [device] => !device.starts_with('-'),
-            [option, device] => ETHTOOL_READS.contains(option) && !device.starts_with('-'),
-            _ => false,
-        },
+        "lsof" => options_known(args, LSOF_FLAGS, LSOF_VALUED, &[]),
+        "lspci" => options_known(args, LSPCI_FLAGS, LSPCI_VALUED, &[]),
+        "ping" | "ping6" => options_known(args, PING_FLAGS, PING_VALUED, &[]),
         "ufw" => first_in(args, &["status"]),
         "iptables" | "ip6tables" => {
             options_within(args, IPTABLES_SHORTS, IPTABLES_LONGS)
                 && (has_short(args, "LS") || has_long(args, &["--list"]))
         }
         // nft joins its arguments and splits them again at each `;`.
-        "nft" => {
-            first_in(after_leading(args, NFT_OPTIONS), &["list"])
-                && !args.iter().any(|a| a.contains(';'))
-        }
+        "nft" => match after_leading(args, NFT_OPTIONS) {
+            ["list", rest @ ..] => no_options(rest) && !args.iter().any(|a| a.contains(';')),
+            _ => false,
+        },
         _ => return None,
     })
 }
 
 fn text_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
     Some(match head {
-        "sort" => {
-            !has_short(args, "o")
-                && !has_long_or_short_form(args, &["--output", "--compress-program"])
+        "sort" => options_known(args, SORT_FLAGS, SORT_VALUED, SORT_LONGS),
+        "uniq" => {
+            options_known(args, UNIQ_FLAGS, UNIQ_VALUED, UNIQ_LONGS)
+                && nothing_after_first_operand(args)
         }
-        "uniq" => positionals(args).len() <= 1,
-        // Any option with an `r` in it can turn on revert mode.
-        "xxd" => {
-            !args.iter().any(|a| a.starts_with('-') && a.contains('r'))
-                && positionals(args).len() <= 1
-        }
-        "tree" => !has_short(args, "oR") && !has_long_or_short_form(args, &["--output"]),
-        "file" => !has_short(args, "C") && !has_long_or_short_form(args, &["--compile"]),
-        "rg" => !has_long(args, &["--pre", "--hostname-bin"]),
-        "sensors" => !has_short(args, "s") && !has_long_or_short_form(args, &["--set"]),
-        "find" => !args.iter().any(|a| FIND_ACTIONS.contains(a)),
-        "awk" => awk_reads(args),
-        "sed" => sed_reads(args),
+        "file" => options_within(args, FILE_FLAGS, FILE_LONGS),
+        "pgrep" => options_known(args, PGREP_FLAGS, PGREP_VALUED, &[]),
+        // No options: on some systems one names a file for the checksum.
+        "cksum" => no_options(args),
         "date" => date_reads(args),
-        "tar" => match args.split_first() {
-            // A colon in the archive name makes tar reach for another host.
-            Some((mode, rest)) => {
-                TAR_LISTS.contains(mode)
-                    && no_options(rest)
-                    && !rest.iter().any(|a| a.contains(':'))
-            }
-            None => false,
-        },
         _ => return None,
     })
 }
@@ -991,10 +1046,11 @@ fn listed_form_reads(head: &str, args: &[&str]) -> Option<bool> {
         return Some(true);
     }
     match head {
-        "git" => return Some(git_reads(args)),
         "docker" | "podman" => return Some(container_tool_reads(args)),
-        "docker-compose" => return Some(first_in(args, COMPOSE_READS)),
-        "kubectl" => return Some(kubectl_reads(args)),
+        "docker-compose" => {
+            let known = options_within(args, CONTAINER_SHORT_OPTIONS, CONTAINER_LONG_OPTIONS);
+            return Some(known && first_in(args, COMPOSE_READS));
+        }
         _ => {}
     }
     text_tool_reads(head, args)
@@ -1003,8 +1059,18 @@ fn listed_form_reads(head: &str, args: &[&str]) -> Option<bool> {
         .or_else(|| package_tool_reads(head, args))
 }
 
-/// Passes when one stage is a known reading form.
+/// Passes when one stage is a known reading form, both as tcsh runs it
+/// and as sh runs it.
 fn check_stage(stage: &Stage) -> Result<(), NotRead> {
+    check_words(stage)?;
+    if stage.descriptors.is_empty() {
+        return Ok(());
+    }
+    check_words(&stage.without_descriptors())
+}
+
+/// Passes when the words of one stage are a known reading form.
+fn check_words(stage: &Stage) -> Result<(), NotRead> {
     let (head, args) = stage.words.split_first().ok_or(NotRead::Empty)?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match listed_form_reads(head, &args) {

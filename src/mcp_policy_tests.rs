@@ -23,9 +23,14 @@ fn owned(list: &[&str]) -> Vec<String> {
 #[test]
 fn limits_order_from_strictest() {
     assert!(Limit::ReadOnly < Limit::AskAlways);
-    assert!(Limit::AskAlways < Limit::AskIfRisky);
-    assert!(Limit::AskIfRisky < Limit::AskIfDestructive);
-    assert!(Limit::AskIfDestructive < Limit::NeverAsk);
+    assert!(Limit::AskAlways < Limit::NeverAsk);
+}
+
+#[test]
+fn a_limit_name_from_an_older_file_is_not_a_limit() {
+    assert_eq!(Limit::parse("ask-if-risky"), None);
+    assert_eq!(Limit::parse("ask-if-destructive"), None);
+    assert!(parse("default = \"ask-if-risky\"\n").is_err());
 }
 
 #[test]
@@ -36,15 +41,6 @@ fn limit_round_trips_through_its_file_value() {
     assert_eq!(Limit::parse("ASK-ALWAYS"), None);
     assert_eq!(Limit::parse("look"), None);
     assert_eq!(Limit::parse(""), None);
-}
-
-#[test]
-fn free_range_per_limit() {
-    assert_eq!(Limit::ReadOnly.free_up_to(), Severity::ReadOnly);
-    assert_eq!(Limit::AskAlways.free_up_to(), Severity::ReadOnly);
-    assert_eq!(Limit::AskIfRisky.free_up_to(), Severity::WritesState);
-    assert_eq!(Limit::AskIfDestructive.free_up_to(), Severity::Elevated);
-    assert_eq!(Limit::NeverAsk.free_up_to(), Severity::Critical);
 }
 
 #[test]
@@ -64,6 +60,34 @@ fn host_without_matching_tag_takes_the_default() {
         (Limit::AskAlways, None)
     );
     assert_eq!(policy.limit_for(&[]), (Limit::AskAlways, None));
+}
+
+#[test]
+fn a_possible_tag_counts_only_when_it_is_stricter() {
+    let policy = tags(&[
+        ("web", Limit::AskAlways),
+        ("prod", Limit::ReadOnly),
+        ("lab", Limit::NeverAsk),
+    ]);
+    let host = |certain: &[&str], possible: &[&str]| HostTags {
+        certain: owned(certain),
+        possible: owned(possible),
+    };
+    assert_eq!(
+        policy.limit_for_host(&host(&["web"], &["prod"])),
+        (Limit::ReadOnly, Some("prod".to_string()))
+    );
+    assert_eq!(
+        policy.limit_for_host(&host(&["web"], &["lab"])),
+        (Limit::AskAlways, Some("web".to_string()))
+    );
+    // A looser possible tag never replaces the default.
+    assert_eq!(
+        policy.limit_for_host(&host(&[], &["lab"])),
+        (Limit::AskAlways, None)
+    );
+    assert!(host(&["web"], &["lab"]).carries("lab"));
+    assert!(!host(&["web"], &["lab"]).carries("we"));
 }
 
 #[test]
@@ -103,18 +127,27 @@ fn reading_always_runs() {
 }
 
 #[test]
-fn every_limit_against_every_severity() {
+fn a_change_of_any_severity_follows_the_limit_alone() {
     for limit in Limit::ALL {
         for severity in SEVERITIES {
+            if severity == Severity::ReadOnly {
+                continue;
+            }
             let got = decide(limit, severity, false, false, true);
-            let want = if severity <= limit.free_up_to() {
-                Outcome::Run
-            } else if limit == Limit::ReadOnly {
-                Outcome::Deny(DenyReason::ReadOnlyLimit)
-            } else {
-                Outcome::Ask
+            let want = match limit {
+                Limit::NeverAsk => Outcome::Run,
+                Limit::ReadOnly => Outcome::Deny(DenyReason::ReadOnlyLimit),
+                Limit::AskAlways => Outcome::Ask,
             };
             assert_eq!(got, want, "{limit:?} against {severity:?}");
+            assert_eq!(
+                decide(limit, severity, false, false, false),
+                match want {
+                    Outcome::Ask => Outcome::Deny(DenyReason::CannotAsk),
+                    other => other,
+                },
+                "{limit:?} against {severity:?} without a client question"
+            );
         }
     }
 }
@@ -154,7 +187,7 @@ fn deny_reasons_have_stable_audit_values() {
 #[test]
 fn parses_a_full_file() {
     let content = "# comment\n\
-        default = \"ask-if-risky\"\n\
+        default = \"never-ask\"\n\
         paused = true\n\
         log_commands = false\n\
         \n\
@@ -162,7 +195,7 @@ fn parses_a_full_file() {
         prod = \"read-only\"\n\
         \"my tag\" = \"never-ask\"  # trailing comment\n";
     let policy = parse(content).unwrap();
-    assert_eq!(policy.default, Limit::AskIfRisky);
+    assert_eq!(policy.default, Limit::NeverAsk);
     assert!(policy.paused);
     assert!(!policy.log_commands);
     assert_eq!(policy.tags.get("prod"), Some(&Limit::ReadOnly));
@@ -188,10 +221,7 @@ fn rejects_what_it_cannot_read() {
 
 #[test]
 fn serialize_then_parse_is_identity() {
-    let mut policy = tags(&[
-        ("prod", Limit::ReadOnly),
-        ("a \"b\" \\c", Limit::AskIfDestructive),
-    ]);
+    let mut policy = tags(&[("prod", Limit::ReadOnly), ("a \"b\" \\c", Limit::AskAlways)]);
     policy.default = Limit::NeverAsk;
     policy.paused = true;
     policy.log_commands = false;
@@ -238,7 +268,7 @@ fn a_path_that_is_not_a_file_locks_every_host() {
 fn save_then_load_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested").join("mcp-policy.toml");
-    let policy = tags(&[("staging", Limit::AskIfRisky)]);
+    let policy = tags(&[("staging", Limit::NeverAsk)]);
     save(&path, &policy).unwrap();
     let loaded = load(&path);
     assert_eq!(loaded.policy, policy);
@@ -257,8 +287,25 @@ fn a_tag_listed_twice_keeps_its_strictest_limit() {
 fn top_level_keys_listed_twice_keep_the_strictest_value() {
     let policy = parse("default = \"read-only\"\ndefault = \"never-ask\"\n").unwrap();
     assert_eq!(policy.default, Limit::ReadOnly);
-    let policy = parse("default = \"never-ask\"\ndefault = \"ask-if-risky\"\n").unwrap();
-    assert_eq!(policy.default, Limit::AskIfRisky);
+    let policy = parse("default = \"never-ask\"\ndefault = \"ask-always\"\n").unwrap();
+    assert_eq!(policy.default, Limit::AskAlways);
     let policy = parse("paused = true\npaused = false\n").unwrap();
     assert!(policy.paused);
+}
+
+#[test]
+fn the_tags_of_an_alias_count_under_every_way_to_quote_it() {
+    for written in ["web", "\"web\"", "'web'", "w\"e\"b"] {
+        let content =
+            format!("Host {written}\n  # purple:tags edge\n\nHost web\n  HostName 10.0.0.7\n");
+        let config = crate::ssh_config::model::SshConfigFile {
+            elements: crate::ssh_config::model::SshConfigFile::parse_content(&content),
+            path: std::path::PathBuf::from("/nonexistent/purple/config"),
+            crlf: false,
+            bom: false,
+        };
+        let entries = config.host_entries();
+        let tags = HostTags::of_alias(&entries, "web").expect("the host");
+        assert!(tags.certain.contains(&"edge".to_string()), "{written}");
+    }
 }

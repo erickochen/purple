@@ -1627,12 +1627,12 @@ fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> A
     }
     app.keys.set_activity(demo_key_activity());
 
-    // AI tab: four tags, each on another limit.
+    // AI tab: four tags that cover every limit.
     let policy = app.ai.policy_mut();
     for (tag, limit) in [
         ("production", Limit::ReadOnly),
-        ("staging", Limit::AskIfRisky),
-        ("internal", Limit::AskIfDestructive),
+        ("staging", Limit::AskAlways),
+        ("internal", Limit::AskAlways),
         ("personal", Limit::NeverAsk),
     ] {
         policy.tags.insert(tag.to_string(), limit);

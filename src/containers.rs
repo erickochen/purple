@@ -277,6 +277,10 @@ pub fn validate_container_id(id: &str) -> Result<(), String> {
     if id.is_empty() {
         return Err(crate::messages::CONTAINER_ID_EMPTY.to_string());
     }
+    // A leading dash would reach docker or podman as an option.
+    if id.starts_with('-') {
+        return Err(crate::messages::CONTAINER_ID_LEADING_DASH.to_string());
+    }
     for c in id.chars() {
         if !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.' {
             return Err(crate::messages::container_id_invalid_char(c));

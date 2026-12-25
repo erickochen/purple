@@ -1,25 +1,25 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  pur╭ AI ──────────────────────────────────────────────────────────────────────────────────╮     │
 ╰─────│                                                                                      │─────╯
- Conne│                                             ╮                                        │ctive 
-╭ Limi│                                ╭─╮╷ ╷╭─ ╭─╮ │ ╭─╮                                    │─────╮
-│  TAG│                                │ ││ ││  │ │ │ ├─╯                                    │     │
-│ ────│                                ├─╯╰─╯╵  ├─╯╶┴╴╰─╴ ▪                                  │──── │
-│ ▌All│                                ╵        ╵                                            │     │
-│  int│                                                                                      │ked  │
-│  per│                                                                                      │oved │
-│  pro│          NAVIGATE                                CLIENTS                             │     │
-│  sta│                                                                                      │ined │
-│     │              j/k ↑↓  up / down                         c  connect client             │     │
-│     │           PgDn/PgUp  page down / up                    W  answer a call              │     │
-│     │                 g/G  first / last                                                    │     │
+╭ AI ─│                                             ╮                                        │─────╮
+│  35 │                                ╭─╮╷ ╷╭─ ╭─╮ │ ╭─╮                                    │k    │
+╰─────│                                │ ││ ││  │ │ │ ├─╯                                    │─────╯
+╭ Limi│                                ├─╯╰─╯╵  ├─╯╶┴╴╰─╴ ▪                                  │─────╮
+│  LIM│                                ╵        ╵                                            │     │
+│ ────│                                                                                      │     │
+│ ▌Rea│                                                                                      │─────╯
+│  Ask│          NAVIGATE                                CLIENTS                             │─────╮
+│  Ask│                                                                                      │ring │
+│  Nev│              j/k ↑↓  up / down                         c  connect client             │     │
+│  Ask│           PgDn/PgUp  page down / up                    W  answer a call              │─────╯
+│     │                 g/G  first / last                                                    │─────╮
 │     │                   /  search tags                 ACTIVITY                            │     │
-│     │                 Esc  clear filter                                                    │     │
+│     │                 Esc  clear filter                                                    │──── │
 │     │                                                        l  calls of a row             │     │
-│     │          LIMITS                                        v  toggle panel               │     │
-│     │                                                                                      │     │
+│     │          LIMITS                                        v  toggle panel               │ked  │
+│     │                                                                                      │oved │
 │     │             Enter/e  set the limit               TABS                                │     │
-│     │                   a  add a limit for a tag                                           │     │
+│     │                   a  add a limit for a tag                                           │ined │
 │     │                                                                                      │     │
 │     │                                                                                      │     │
 │     │          All commands and docs:  github.com/erickochen/purple/wiki                   │     │
@@ -27,7 +27,7 @@
 │     │                                                                                      │     │
 │     ╰────────────────────────────────────────────────────── v0.0.0-test (built 1 Jan 2000) ╯     │
 ╰───── j/k  scroll  [1/3]   Esc  close                                                        ─────╯
- Enter  edit    /  search    a  add    d  del    l  activity    c  connect    p  pause       ?  more
+ Enter  set limit    a  add    l  activity    p  pause all    c  connect    /  search        ?  more
 ---STYLES---
 (0,0) fg=DarkGray bg=Reset mod=DIM
 (1,0) fg=DarkGray bg=Reset mod=DIM
@@ -245,8 +245,8 @@
 (99,2) fg=DarkGray bg=Reset mod=DIM
 (0,3) fg=DarkGray bg=Reset mod=DIM
 (1,3) fg=DarkGray bg=Reset mod=DIM
-(2,3) fg=DarkGray bg=Reset mod=DIM
-(3,3) fg=DarkGray bg=Reset mod=DIM
+(2,3) fg=DarkGray bg=Reset mod=BOLD|DIM
+(3,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (4,3) fg=DarkGray bg=Reset mod=DIM
 (5,3) fg=DarkGray bg=Reset mod=DIM
 (6,3) fg=Reset bg=Reset mod=DIM
@@ -278,8 +278,8 @@
 (98,3) fg=DarkGray bg=Reset mod=DIM
 (99,3) fg=DarkGray bg=Reset mod=DIM
 (0,4) fg=DarkGray bg=Reset mod=DIM
-(1,4) fg=DarkGray bg=Reset mod=BOLD|DIM
-(2,4) fg=DarkGray bg=Reset mod=BOLD|DIM
+(1,4) fg=DarkGray bg=Reset mod=DIM
+(2,4) fg=DarkGray bg=Reset mod=DIM
 (3,4) fg=DarkGray bg=Reset mod=BOLD|DIM
 (4,4) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,4) fg=DarkGray bg=Reset mod=BOLD|DIM
@@ -305,7 +305,7 @@
 (57,4) fg=Magenta bg=Reset mod=BOLD
 (58,4) fg=Cyan bg=Reset mod=BOLD
 (93,4) fg=Reset bg=Reset mod=DIM
-(94,4) fg=DarkGray bg=Reset mod=DIM
+(94,4) fg=DarkGray bg=Reset mod=BOLD|DIM
 (95,4) fg=DarkGray bg=Reset mod=DIM
 (96,4) fg=DarkGray bg=Reset mod=DIM
 (97,4) fg=DarkGray bg=Reset mod=DIM
@@ -313,10 +313,10 @@
 (99,4) fg=DarkGray bg=Reset mod=DIM
 (0,5) fg=DarkGray bg=Reset mod=DIM
 (1,5) fg=DarkGray bg=Reset mod=DIM
-(2,5) fg=DarkGray bg=Reset mod=BOLD|DIM
-(3,5) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,5) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,5) fg=DarkGray bg=Reset mod=BOLD|DIM
+(2,5) fg=DarkGray bg=Reset mod=DIM
+(3,5) fg=DarkGray bg=Reset mod=DIM
+(4,5) fg=DarkGray bg=Reset mod=DIM
+(5,5) fg=DarkGray bg=Reset mod=DIM
 (6,5) fg=Reset bg=Reset mod=DIM
 (39,5) fg=Magenta bg=Reset mod=BOLD
 (40,5) fg=Magenta bg=Reset mod=BOLD
@@ -346,11 +346,11 @@
 (98,5) fg=DarkGray bg=Reset mod=DIM
 (99,5) fg=DarkGray bg=Reset mod=DIM
 (0,6) fg=DarkGray bg=Reset mod=DIM
-(1,6) fg=DarkGray bg=Reset mod=DIM
-(2,6) fg=DarkGray bg=Reset mod=DIM
-(3,6) fg=DarkGray bg=Reset mod=DIM
-(4,6) fg=DarkGray bg=Reset mod=DIM
-(5,6) fg=DarkGray bg=Reset mod=DIM
+(1,6) fg=DarkGray bg=Reset mod=BOLD|DIM
+(2,6) fg=DarkGray bg=Reset mod=BOLD|DIM
+(3,6) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,6) fg=DarkGray bg=Reset mod=BOLD|DIM
+(5,6) fg=DarkGray bg=Reset mod=BOLD|DIM
 (6,6) fg=Reset bg=Reset mod=DIM
 (39,6) fg=Magenta bg=Reset mod=BOLD
 (40,6) fg=Magenta bg=Reset mod=BOLD
@@ -381,10 +381,10 @@
 (99,6) fg=DarkGray bg=Reset mod=DIM
 (0,7) fg=DarkGray bg=Reset mod=DIM
 (1,7) fg=DarkGray bg=Reset mod=DIM
-(2,7) fg=White bg=Magenta mod=BOLD|DIM
-(3,7) fg=White bg=Magenta mod=BOLD|DIM
-(4,7) fg=White bg=Magenta mod=BOLD|DIM
-(5,7) fg=White bg=Magenta mod=BOLD|DIM
+(2,7) fg=DarkGray bg=Reset mod=BOLD|DIM
+(3,7) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,7) fg=DarkGray bg=Reset mod=BOLD|DIM
+(5,7) fg=DarkGray bg=Reset mod=BOLD|DIM
 (6,7) fg=Reset bg=Reset mod=DIM
 (39,7) fg=Magenta bg=Reset mod=BOLD
 (40,7) fg=Magenta bg=Reset mod=BOLD
@@ -416,37 +416,37 @@
 (0,8) fg=DarkGray bg=Reset mod=DIM
 (1,8) fg=DarkGray bg=Reset mod=DIM
 (2,8) fg=DarkGray bg=Reset mod=DIM
-(3,8) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,8) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(3,8) fg=DarkGray bg=Reset mod=DIM
+(4,8) fg=DarkGray bg=Reset mod=DIM
+(5,8) fg=DarkGray bg=Reset mod=DIM
 (6,8) fg=Reset bg=Reset mod=DIM
 (93,8) fg=Reset bg=Reset mod=DIM
-(94,8) fg=DarkGray bg=Reset mod=BOLD|DIM
-(95,8) fg=DarkGray bg=Reset mod=BOLD|DIM
-(96,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(94,8) fg=DarkGray bg=Reset mod=DIM
+(95,8) fg=DarkGray bg=Reset mod=DIM
+(96,8) fg=DarkGray bg=Reset mod=DIM
 (97,8) fg=DarkGray bg=Reset mod=DIM
 (98,8) fg=DarkGray bg=Reset mod=DIM
 (99,8) fg=DarkGray bg=Reset mod=DIM
 (0,9) fg=DarkGray bg=Reset mod=DIM
 (1,9) fg=DarkGray bg=Reset mod=DIM
-(2,9) fg=DarkGray bg=Reset mod=DIM
-(3,9) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,9) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,9) fg=DarkGray bg=Reset mod=BOLD|DIM
+(2,9) fg=White bg=Magenta mod=BOLD|DIM
+(3,9) fg=White bg=Magenta mod=BOLD|DIM
+(4,9) fg=White bg=Magenta mod=BOLD|DIM
+(5,9) fg=White bg=Magenta mod=BOLD|DIM
 (6,9) fg=Reset bg=Reset mod=DIM
 (93,9) fg=Reset bg=Reset mod=DIM
-(94,9) fg=DarkGray bg=Reset mod=BOLD|DIM
-(95,9) fg=DarkGray bg=Reset mod=BOLD|DIM
-(96,9) fg=DarkGray bg=Reset mod=BOLD|DIM
-(97,9) fg=DarkGray bg=Reset mod=BOLD|DIM
+(94,9) fg=DarkGray bg=Reset mod=DIM
+(95,9) fg=DarkGray bg=Reset mod=DIM
+(96,9) fg=DarkGray bg=Reset mod=DIM
+(97,9) fg=DarkGray bg=Reset mod=DIM
 (98,9) fg=DarkGray bg=Reset mod=DIM
 (99,9) fg=DarkGray bg=Reset mod=DIM
 (0,10) fg=DarkGray bg=Reset mod=DIM
 (1,10) fg=DarkGray bg=Reset mod=DIM
 (2,10) fg=DarkGray bg=Reset mod=DIM
-(3,10) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,10) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,10) fg=DarkGray bg=Reset mod=BOLD|DIM
+(3,10) fg=DarkGray bg=Reset mod=DIM
+(4,10) fg=DarkGray bg=Reset mod=DIM
+(5,10) fg=DarkGray bg=Reset mod=DIM
 (6,10) fg=Reset bg=Reset mod=DIM
 (17,10) fg=Reset bg=Reset mod=BOLD
 (18,10) fg=Reset bg=Reset mod=BOLD
@@ -473,9 +473,9 @@
 (0,11) fg=DarkGray bg=Reset mod=DIM
 (1,11) fg=DarkGray bg=Reset mod=DIM
 (2,11) fg=DarkGray bg=Reset mod=DIM
-(3,11) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,11) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,11) fg=DarkGray bg=Reset mod=BOLD|DIM
+(3,11) fg=DarkGray bg=Reset mod=DIM
+(4,11) fg=DarkGray bg=Reset mod=DIM
+(5,11) fg=DarkGray bg=Reset mod=DIM
 (6,11) fg=Reset bg=Reset mod=DIM
 (93,11) fg=Reset bg=Reset mod=DIM
 (94,11) fg=DarkGray bg=Reset mod=DIM
@@ -487,9 +487,9 @@
 (0,12) fg=DarkGray bg=Reset mod=DIM
 (1,12) fg=DarkGray bg=Reset mod=DIM
 (2,12) fg=DarkGray bg=Reset mod=DIM
-(3,12) fg=DarkGray bg=Reset mod=DIM
-(4,12) fg=DarkGray bg=Reset mod=DIM
-(5,12) fg=DarkGray bg=Reset mod=DIM
+(3,12) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,12) fg=DarkGray bg=Reset mod=BOLD|DIM
+(5,12) fg=DarkGray bg=Reset mod=BOLD|DIM
 (6,12) fg=Reset bg=Reset mod=DIM
 (17,12) fg=Magenta bg=Reset mod=BOLD
 (18,12) fg=Magenta bg=Reset mod=BOLD
@@ -797,9 +797,9 @@
 (76,18) fg=Reset bg=Reset mod=DIM
 (77,18) fg=Reset bg=Reset mod=DIM
 (93,18) fg=Reset bg=Reset mod=DIM
-(94,18) fg=DarkGray bg=Reset mod=DIM
-(95,18) fg=DarkGray bg=Reset mod=DIM
-(96,18) fg=DarkGray bg=Reset mod=DIM
+(94,18) fg=DarkGray bg=Reset mod=BOLD|DIM
+(95,18) fg=DarkGray bg=Reset mod=BOLD|DIM
+(96,18) fg=DarkGray bg=Reset mod=BOLD|DIM
 (97,18) fg=DarkGray bg=Reset mod=DIM
 (98,18) fg=DarkGray bg=Reset mod=DIM
 (99,18) fg=DarkGray bg=Reset mod=DIM
@@ -811,10 +811,10 @@
 (5,19) fg=DarkGray bg=Reset mod=DIM
 (6,19) fg=Reset bg=Reset mod=DIM
 (93,19) fg=Reset bg=Reset mod=DIM
-(94,19) fg=DarkGray bg=Reset mod=DIM
-(95,19) fg=DarkGray bg=Reset mod=DIM
-(96,19) fg=DarkGray bg=Reset mod=DIM
-(97,19) fg=DarkGray bg=Reset mod=DIM
+(94,19) fg=DarkGray bg=Reset mod=BOLD|DIM
+(95,19) fg=DarkGray bg=Reset mod=BOLD|DIM
+(96,19) fg=DarkGray bg=Reset mod=BOLD|DIM
+(97,19) fg=DarkGray bg=Reset mod=BOLD|DIM
 (98,19) fg=DarkGray bg=Reset mod=DIM
 (99,19) fg=DarkGray bg=Reset mod=DIM
 (0,20) fg=DarkGray bg=Reset mod=DIM
@@ -1250,42 +1250,42 @@
 (12,29) fg=DarkGray bg=Reset mod=DIM
 (13,29) fg=DarkGray bg=Reset mod=DIM
 (14,29) fg=DarkGray bg=Reset mod=DIM
-(15,29) fg=White bg=DarkGray mod=DIM
-(16,29) fg=White bg=DarkGray mod=DIM
-(17,29) fg=White bg=DarkGray mod=DIM
+(15,29) fg=DarkGray bg=Reset mod=DIM
+(16,29) fg=DarkGray bg=Reset mod=DIM
+(17,29) fg=DarkGray bg=Reset mod=DIM
 (18,29) fg=DarkGray bg=Reset mod=DIM
 (19,29) fg=DarkGray bg=Reset mod=DIM
-(20,29) fg=DarkGray bg=Reset mod=DIM
-(21,29) fg=DarkGray bg=Reset mod=DIM
-(22,29) fg=DarkGray bg=Reset mod=DIM
+(20,29) fg=White bg=DarkGray mod=DIM
+(21,29) fg=White bg=DarkGray mod=DIM
+(22,29) fg=White bg=DarkGray mod=DIM
 (23,29) fg=DarkGray bg=Reset mod=DIM
 (24,29) fg=DarkGray bg=Reset mod=DIM
 (25,29) fg=DarkGray bg=Reset mod=DIM
 (26,29) fg=DarkGray bg=Reset mod=DIM
 (27,29) fg=DarkGray bg=Reset mod=DIM
-(28,29) fg=White bg=DarkGray mod=DIM
-(29,29) fg=White bg=DarkGray mod=DIM
+(28,29) fg=DarkGray bg=Reset mod=DIM
+(29,29) fg=DarkGray bg=Reset mod=DIM
 (30,29) fg=White bg=DarkGray mod=DIM
-(31,29) fg=DarkGray bg=Reset mod=DIM
-(32,29) fg=DarkGray bg=Reset mod=DIM
+(31,29) fg=White bg=DarkGray mod=DIM
+(32,29) fg=White bg=DarkGray mod=DIM
 (33,29) fg=DarkGray bg=Reset mod=DIM
 (34,29) fg=DarkGray bg=Reset mod=DIM
 (35,29) fg=DarkGray bg=Reset mod=DIM
 (36,29) fg=DarkGray bg=Reset mod=DIM
 (37,29) fg=DarkGray bg=Reset mod=DIM
-(38,29) fg=White bg=DarkGray mod=DIM
-(39,29) fg=White bg=DarkGray mod=DIM
-(40,29) fg=White bg=DarkGray mod=DIM
+(38,29) fg=DarkGray bg=Reset mod=DIM
+(39,29) fg=DarkGray bg=Reset mod=DIM
+(40,29) fg=DarkGray bg=Reset mod=DIM
 (41,29) fg=DarkGray bg=Reset mod=DIM
 (42,29) fg=DarkGray bg=Reset mod=DIM
 (43,29) fg=DarkGray bg=Reset mod=DIM
 (44,29) fg=DarkGray bg=Reset mod=DIM
-(45,29) fg=DarkGray bg=Reset mod=DIM
-(46,29) fg=DarkGray bg=Reset mod=DIM
-(47,29) fg=DarkGray bg=Reset mod=DIM
-(48,29) fg=White bg=DarkGray mod=DIM
-(49,29) fg=White bg=DarkGray mod=DIM
-(50,29) fg=White bg=DarkGray mod=DIM
+(45,29) fg=White bg=DarkGray mod=DIM
+(46,29) fg=White bg=DarkGray mod=DIM
+(47,29) fg=White bg=DarkGray mod=DIM
+(48,29) fg=DarkGray bg=Reset mod=DIM
+(49,29) fg=DarkGray bg=Reset mod=DIM
+(50,29) fg=DarkGray bg=Reset mod=DIM
 (51,29) fg=DarkGray bg=Reset mod=DIM
 (52,29) fg=DarkGray bg=Reset mod=DIM
 (53,29) fg=DarkGray bg=Reset mod=DIM
@@ -1296,11 +1296,11 @@
 (58,29) fg=DarkGray bg=Reset mod=DIM
 (59,29) fg=DarkGray bg=Reset mod=DIM
 (60,29) fg=DarkGray bg=Reset mod=DIM
-(61,29) fg=DarkGray bg=Reset mod=DIM
-(62,29) fg=DarkGray bg=Reset mod=DIM
+(61,29) fg=White bg=DarkGray mod=DIM
+(62,29) fg=White bg=DarkGray mod=DIM
 (63,29) fg=White bg=DarkGray mod=DIM
-(64,29) fg=White bg=DarkGray mod=DIM
-(65,29) fg=White bg=DarkGray mod=DIM
+(64,29) fg=DarkGray bg=Reset mod=DIM
+(65,29) fg=DarkGray bg=Reset mod=DIM
 (66,29) fg=DarkGray bg=Reset mod=DIM
 (67,29) fg=DarkGray bg=Reset mod=DIM
 (68,29) fg=DarkGray bg=Reset mod=DIM
@@ -1310,11 +1310,11 @@
 (72,29) fg=DarkGray bg=Reset mod=DIM
 (73,29) fg=DarkGray bg=Reset mod=DIM
 (74,29) fg=DarkGray bg=Reset mod=DIM
-(75,29) fg=DarkGray bg=Reset mod=DIM
-(76,29) fg=DarkGray bg=Reset mod=DIM
+(75,29) fg=White bg=DarkGray mod=DIM
+(76,29) fg=White bg=DarkGray mod=DIM
 (77,29) fg=White bg=DarkGray mod=DIM
-(78,29) fg=White bg=DarkGray mod=DIM
-(79,29) fg=White bg=DarkGray mod=DIM
+(78,29) fg=DarkGray bg=Reset mod=DIM
+(79,29) fg=DarkGray bg=Reset mod=DIM
 (80,29) fg=DarkGray bg=Reset mod=DIM
 (81,29) fg=DarkGray bg=Reset mod=DIM
 (82,29) fg=DarkGray bg=Reset mod=DIM
@@ -1324,7 +1324,7 @@
 (86,29) fg=DarkGray bg=Reset mod=DIM
 (87,29) fg=DarkGray bg=Reset mod=DIM
 (88,29) fg=DarkGray bg=Reset mod=DIM
-(89,29) fg=White bg=DarkGray mod=DIM
+(89,29) fg=DarkGray bg=Reset mod=DIM
 (90,29) fg=DarkGray bg=Reset mod=DIM
 (91,29) fg=DarkGray bg=Reset mod=DIM
 (92,29) fg=White bg=DarkGray mod=DIM

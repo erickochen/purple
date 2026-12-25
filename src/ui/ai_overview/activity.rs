@@ -1,4 +1,4 @@
-//! The activity panel: the newest calls for the selected row of the limits
+//! The activity card: the newest calls for the selected row of the limits
 //! list. It shows and takes no focus.
 
 use ratatui::Frame;
@@ -58,21 +58,32 @@ pub(in crate::ui) fn header_line(width: usize) -> Line<'static> {
     ))
 }
 
-pub(super) fn render(frame: &mut Frame, area: Rect, title: &str, calls: &[&FeedRow]) {
-    let block = design::main_block_line(Line::from(Span::styled(
-        format!(" {title} "),
-        theme::bold(),
-    )));
-    let block_inner = block.inner(area);
+/// The activity card. `scope` names whose calls it shows. `lookups` counts
+/// the calls left out because they touched no host.
+pub(super) fn render(
+    frame: &mut Frame,
+    area: Rect,
+    scope: &str,
+    calls: &[&FeedRow],
+    lookups: usize,
+) {
+    let block = design::main_block_line(crate::ui::keys_overview::card_title(
+        crate::messages::ai::CARD_ACTIVITY,
+        Some(scope),
+    ));
     frame.render_widget(block, area);
-    // One column in on each side, as in the list beside it.
-    let inner = Rect {
-        x: block_inner.x.saturating_add(1),
-        y: block_inner.y,
-        width: block_inner.width.saturating_sub(2),
-        height: block_inner.height,
-    };
-    let lines: Vec<Line> = if calls.is_empty() {
+    let inner = super::panel::card_inner(area);
+    if !calls.is_empty() {
+        // A call is cut to fit its line, so nothing wraps.
+        frame.render_widget(Paragraph::new(call_lines(calls, inner)), inner);
+        return;
+    }
+    let lines: Vec<Line> = if lookups > 0 {
+        vec![Line::from(Span::styled(
+            crate::messages::ai::ACTIVITY_ONLY_LOOKUPS,
+            theme::muted(),
+        ))]
+    } else {
         let mut lines = vec![
             Line::from(Span::styled(
                 crate::messages::ai::ACTIVITY_EMPTY,
@@ -84,17 +95,20 @@ pub(super) fn render(frame: &mut Frame, area: Rect, title: &str, calls: &[&FeedR
             lines.push(Line::from(Span::raw(example)));
         }
         lines
-    } else {
-        let width = inner.width as usize;
-        let mut lines = vec![
-            header_line(width),
-            Line::from(Span::styled(design::BOX_H.repeat(width), theme::muted())),
-        ];
-        let room = (inner.height as usize).saturating_sub(lines.len());
-        lines.extend(calls.iter().take(room).map(|call| call_line(call, width)));
-        lines
     };
-    // Only the invitation is prose. A call is cut to fit its line already.
+    // The invitation is prose, so it wraps.
     let body = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true });
     frame.render_widget(body, inner);
+}
+
+/// The calls under their header, as many as the card holds.
+fn call_lines(calls: &[&FeedRow], inner: Rect) -> Vec<Line<'static>> {
+    let width = inner.width as usize;
+    let mut lines = vec![
+        header_line(width),
+        Line::from(Span::styled(design::BOX_H.repeat(width), theme::muted())),
+    ];
+    let room = (inner.height as usize).saturating_sub(lines.len());
+    lines.extend(calls.iter().take(room).map(|call| call_line(call, width)));
+    lines
 }

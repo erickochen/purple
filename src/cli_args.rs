@@ -128,8 +128,8 @@ pub enum Commands {
     /// Start MCP server (Model Context Protocol) for AI agent integration
     #[command(args_conflicts_with_subcommands = true)]
     Mcp {
-        /// Restrict tools to read-only operations. Denies run_command and container_action,
-        /// and removes them from tools/list. Recommended when exposing purple to autonomous agents.
+        /// Make every host Read only for this server, whatever the limits say. Denies
+        /// run_command and container_action and removes them from tools/list. inspect stays.
         #[arg(long)]
         read_only: bool,
 

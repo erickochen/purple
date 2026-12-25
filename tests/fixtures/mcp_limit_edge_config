@@ -1,0 +1,20 @@
+Host twice
+    HostName 10.0.7.1
+
+Host twice
+    # purple:tags prod
+
+Host maybe
+    HostName 10.0.7.2
+
+Host plain
+    HostName 10.0.7.3
+
+Match host 10.0.7.2 exec "true"
+    # purple:tags guarded
+
+Host "quoted"
+    # purple:tags q
+
+Host quoted
+    HostName 10.0.7.4
