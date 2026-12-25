@@ -277,12 +277,14 @@ Save frequently used commands and run them on remote hosts via SSH. Snippets are
 
 purple mcp starts a Model Context Protocol (MCP) server over stdio. An AI client connects via JSON-RPC 2.0 and gets six tools:
 
-- list_hosts: list all SSH hosts, optionally filtered by tag
+- list_hosts: list the SSH hosts, optionally filtered by tag. Returns an object with hosts and the total that matched. limit (200 by default, 1000 at most) and offset fetch a long list in parts, with next_offset naming the next part. compact returns only alias, hostname, tags and inherited_tags
 - get_host: get detailed info for a host (provider, tags, metadata, tunnels)
 - inspect: run a command that only reads. purple estimates the effect first and refuses anything that would change the host. The estimate is not a sandbox
 - run_command: execute a command on a remote host via SSH with configurable timeout
 - list_containers: list Docker/Podman containers on a remote host
 - container_action: start, stop or restart a container
+
+A command returns its exit code, stdout and stderr. Each stream holds at most 32 KB: longer output keeps its start and its end, loses the middle and sets stdout_truncated or stderr_truncated. An alias that is not in the config comes back with the closest host names. Every tool declares an output schema and returns structured content next to the text, for clients on protocol version 2025-06-18 or later. The server gives its name, a description, its website and an icon to clients that show them.
 
 purple asks you before a command changes a host. You connect clients, set limits, follow every call and answer questions from the AI tab, the sixth top page of the TUI.
 

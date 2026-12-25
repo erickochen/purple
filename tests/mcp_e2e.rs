@@ -116,9 +116,13 @@ fn mcp_e2e_full_session() {
     );
     assert_eq!(resp["id"], 3);
     let text = resp["result"]["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<serde_json::Value> = serde_json::from_str(text).unwrap();
+    let listing: serde_json::Value = serde_json::from_str(text).unwrap();
+    let hosts = listing["hosts"].as_array().unwrap();
     assert_eq!(hosts.len(), 2);
     assert_eq!(hosts[0]["alias"], "web-1");
+    assert_eq!(listing["total"], 2);
+    // The handshake above asked for a revision without structured results.
+    assert!(resp["result"].get("structuredContent").is_none());
 
     // 5. Call get_host
     let resp = send_and_receive(
@@ -233,7 +237,8 @@ fn mcp_subprocess_expands_literal_home_in_args() {
         "literal ${{HOME}} arg must expand to real home; got error: {result}"
     );
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<serde_json::Value> = serde_json::from_str(text).unwrap();
+    let listing: serde_json::Value = serde_json::from_str(text).unwrap();
+    let hosts = listing["hosts"].as_array().unwrap();
     assert_eq!(
         hosts.len(),
         1,

@@ -5,6 +5,7 @@
 - feat: Set a limit per tag and approve a change with W.
 - feat: Include files, Match final and Host brackets read the way ssh does.
 - feat: Follow every call your agents make in a live activity feed.
+- feat: Long output is cut to fit and a mistyped host gets a hint.
 - change: Changes ask first. Commands land in the audit log, secrets masked.
 - How it works: see the MCP Server page on the wiki.
 

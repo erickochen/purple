@@ -26,9 +26,50 @@ const META_CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
 const META_CLIENT_CAPS: &str = "io.modelcontextprotocol/clientCapabilities";
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 
-const DISCOVER_INSTRUCTIONS: &str = "purple runs commands on the SSH hosts in \
-your SSH config. Use inspect for commands that only read. Use run_command for \
-anything that changes a host.";
+/// What the server tells a model about itself, on both generations.
+pub(crate) const INSTRUCTIONS: &str = "purple runs commands on the SSH hosts in \
+your SSH config. Call list_hosts first to learn the host names. Use inspect \
+for commands that only read. Use run_command for anything that changes a \
+host. The user sets a limit per host, so a change can ask for approval or be \
+refused.";
+
+/// The first revision with a display title, tool titles and structured
+/// tool results.
+const TITLES_SINCE: &str = "2025-06-18";
+/// The first revision with a description, a website and icons.
+const ICONS_SINCE: &str = "2025-11-25";
+
+const SERVER_NAME: &str = "purple";
+const SERVER_TITLE: &str = "purple";
+const SERVER_DESCRIPTION: &str = "Terminal SSH manager. Runs commands on the \
+hosts in your SSH config, within the limits you set.";
+const SERVER_WEBSITE: &str = "https://getpurple.sh";
+/// The icon as it sits in the repository, 512 by 512 pixels.
+const SERVER_ICON_URL: &str =
+    "https://raw.githubusercontent.com/erickochen/purple/master/mcpb/icon.png";
+const SERVER_ICON_SIZE: &str = "512x512";
+
+/// How the server names itself to a client on `version`. Revisions are
+/// dates, so they compare as text.
+pub(crate) fn server_info(version: &str) -> Value {
+    let mut info = json!({
+        "name": SERVER_NAME,
+        "version": env!("CARGO_PKG_VERSION")
+    });
+    if version >= TITLES_SINCE {
+        info["title"] = json!(SERVER_TITLE);
+    }
+    if version >= ICONS_SINCE {
+        info["description"] = json!(SERVER_DESCRIPTION);
+        info["websiteUrl"] = json!(SERVER_WEBSITE);
+        info["icons"] = json!([{
+            "src": SERVER_ICON_URL,
+            "mimeType": "image/png",
+            "sizes": [SERVER_ICON_SIZE]
+        }]);
+    }
+    info
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum Generation {
@@ -88,6 +129,16 @@ fn declares_form(caps: Option<&Value>) -> bool {
 }
 
 impl Session {
+    /// True when the client's revision knows tool titles, output schemas
+    /// and structured results.
+    pub(crate) fn structured(&self) -> bool {
+        match &self.generation {
+            Generation::Stateless => true,
+            Generation::Handshake(version) => version.as_str() >= TITLES_SINCE,
+            Generation::Unknown => false,
+        }
+    }
+
     /// Reads the `_meta` of one request. A session that opened with
     /// `initialize` stays on the handshake generation.
     pub(crate) fn read_meta(&mut self, params: Option<&Value>) -> MetaCheck {
@@ -134,12 +185,9 @@ pub(crate) fn discover_result() -> Value {
         "supportedVersions": [MODERN_VERSION],
         "capabilities": {"tools": {}},
         "_meta": {
-            META_SERVER_INFO: {
-                "name": "purple",
-                "version": env!("CARGO_PKG_VERSION")
-            }
+            META_SERVER_INFO: server_info(MODERN_VERSION)
         },
-        "instructions": DISCOVER_INSTRUCTIONS,
+        "instructions": INSTRUCTIONS,
         "ttlMs": DISCOVER_TTL_MS,
         "cacheScope": "private"
     })

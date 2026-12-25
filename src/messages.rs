@@ -335,6 +335,29 @@ pub fn mcp_config_file_not_found(path: &impl std::fmt::Display) -> String {
     format!("SSH config file not found: {}", path)
 }
 
+/// MCP tool error for an alias that is not in the SSH config. `closest`
+/// holds the names that look most like it.
+pub fn mcp_host_not_found(alias: &str, closest: &[String]) -> String {
+    if closest.is_empty() {
+        return format!("Host not found: {alias}. Call list_hosts to see every host.");
+    }
+    format!(
+        "Host not found: {alias}. Closest names: {}. Call list_hosts to see every host.",
+        closest.join(", ")
+    )
+}
+
+/// MCP tool error for a container listing too long to keep whole.
+pub const MCP_CONTAINER_LISTING_TOO_LONG: &str = "The container listing is too long to return whole. Use inspect with a filter, such as docker ps --filter name=web.";
+
+/// What `run_command` and `inspect` say about long output, with the size
+/// of one stream in kilobytes.
+pub fn mcp_output_limit_note(kilobytes: usize) -> String {
+    format!(
+        "Output over {kilobytes} KB per stream is cut in the middle. Narrow the command with grep, head or tail."
+    )
+}
+
 /// Startup notice when `--config`, `PURPLE_SSH_CONFIG` or the `ssh_config`
 /// preference names a file that does not exist. purple creates it on the
 /// first save, so this is a hint for typos. Distinct from the MCP variant

@@ -120,6 +120,12 @@ fn test_handle_unknown_method() {
 
 // --- list_hosts and get_host ---
 
+/// The hosts in the text of a `list_hosts` result.
+fn hosts_in(text: &str) -> Vec<Value> {
+    let listing: Value = serde_json::from_str(text).unwrap();
+    listing["hosts"].as_array().unwrap().clone()
+}
+
 #[test]
 fn tool_list_hosts_returns_all_concrete_hosts() {
     let config_path = std::path::PathBuf::from("tests/fixtures/mcp_test_config");
@@ -131,7 +137,7 @@ fn tool_list_hosts_returns_all_concrete_hosts() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     assert_eq!(hosts.len(), 2);
     assert_eq!(hosts[0]["alias"], "web-1");
     assert_eq!(hosts[1]["alias"], "db-1");
@@ -148,7 +154,7 @@ fn tool_list_hosts_filter_by_tag() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0]["alias"], "db-1");
 }
@@ -424,7 +430,7 @@ fn tools_call_no_arguments_field() {
     // Should succeed - list_hosts with no args returns all hosts
     assert!(result.get("isError").is_none());
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     assert_eq!(hosts.len(), 2);
 }
 
@@ -440,7 +446,7 @@ fn tool_list_hosts_empty_config() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     assert!(hosts.is_empty());
 }
 
@@ -455,7 +461,7 @@ fn tool_list_hosts_filter_by_provider_name() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0]["alias"], "web-1");
 }
@@ -471,7 +477,7 @@ fn tool_list_hosts_filter_case_insensitive() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     assert_eq!(hosts.len(), 2); // both web-1 and db-1 have "prod" tag
 }
 
@@ -486,7 +492,7 @@ fn tool_list_hosts_filter_no_match() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     assert!(hosts.is_empty());
 }
 
@@ -539,7 +545,7 @@ fn tool_list_hosts_filter_by_provider_tags() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0]["alias"], "tagged-1");
 }
@@ -556,7 +562,7 @@ fn tool_list_hosts_filters_on_and_reports_inherited_tags() {
         );
         let result = resp.result.unwrap();
         let text = result["content"][0]["text"].as_str().unwrap();
-        let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+        let hosts = hosts_in(text);
         assert_eq!(hosts.len(), 1, "{tag}");
         assert_eq!(hosts[0]["alias"], "web.example");
         assert_eq!(hosts[0]["tags"], serde_json::json!(["own"]));
@@ -596,7 +602,7 @@ fn tool_list_hosts_stale_field_is_boolean() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     let stale_host = hosts.iter().find(|h| h["alias"] == "stale-1").unwrap();
     let active_host = hosts.iter().find(|h| h["alias"] == "active-1").unwrap();
     assert_eq!(stale_host["stale"], true);
@@ -613,7 +619,7 @@ fn tool_list_hosts_output_fields() {
     );
     let result = resp.result.unwrap();
     let text = result["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<Value> = serde_json::from_str(text).unwrap();
+    let hosts = hosts_in(text);
     let host = &hosts[0];
     // Verify all expected fields are present
     assert!(host.get("alias").is_some());
@@ -3674,4 +3680,573 @@ fn ssh_exec_reports_a_program_that_does_not_start() {
     )
     .unwrap_err();
     assert!(text_of(&error).starts_with("Failed to spawn ssh: "));
+}
+
+// --- output limit ---
+
+const LONG_START: &str = "first line\n";
+const LONG_END: &str = "last line\n";
+
+/// A host whose command prints twice what one result stream carries.
+fn chatty_host(_alias: &str, _config: &std::path::Path, _command: &str, _t: u64) -> RunnerResult {
+    let filler = "x".repeat(mcp_output::RESULT_MAX_BYTES * 2);
+    Ok((
+        0,
+        format!("{LONG_START}{filler}{LONG_END}"),
+        "warn\n".to_string(),
+    ))
+}
+
+#[test]
+fn long_output_is_cut_in_the_middle_and_says_so() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = chatty_host;
+    let result = call(&ctx, "inspect", on_web1("cat /var/log/syslog"));
+    let output: Value = serde_json::from_str(text_of(&result)).unwrap();
+    let stdout = output["stdout"].as_str().unwrap();
+    assert_eq!(output["stdout_truncated"], true);
+    assert_eq!(output["stderr_truncated"], false);
+    assert_eq!(output["stderr"], "warn\n");
+    assert!(stdout.starts_with(LONG_START));
+    assert!(stdout.ends_with(LONG_END));
+    assert!(stdout.contains(mcp_output::CUT_MARKER));
+    assert_eq!(
+        stdout.len(),
+        mcp_output::RESULT_MAX_BYTES + mcp_output::CUT_MARKER.len()
+    );
+}
+
+#[test]
+fn short_output_comes_back_whole() {
+    let (_dir, ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    let result = call(&ctx, "inspect", on_web1("uptime"));
+    let output: Value = serde_json::from_str(text_of(&result)).unwrap();
+    assert_eq!(output["stdout"], "ran: uptime");
+    assert_eq!(output["stdout_truncated"], false);
+    assert_eq!(output["stderr_truncated"], false);
+}
+
+#[test]
+fn the_command_tools_name_the_output_limit() {
+    let kilobytes = mcp_output::RESULT_MAX_BYTES / 1024;
+    let note = format!("Output over {kilobytes} KB per stream is cut in the middle.");
+    for tool in all_tools_descriptor().as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let described = tool["description"].as_str().unwrap().contains(&note);
+        assert_eq!(
+            described,
+            name == "run_command" || name == "inspect",
+            "{name}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_floods_both_streams_is_held_to_the_capture_limit() {
+    let flood = mcp_output::CAPTURE_MAX_BYTES * 3;
+    let script = format!(
+        "head -c {flood} /dev/zero | tr '\\0' e >&2 & head -c {flood} /dev/zero | tr '\\0' o; wait"
+    );
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", &script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (status, stdout, stderr) = wait_with_capped_output(&mut child).unwrap();
+    let held = mcp_output::CAPTURE_MAX_BYTES + mcp_output::CUT_MARKER.len();
+    assert!(status.success());
+    assert_eq!(stdout.len(), held);
+    assert_eq!(stderr.len(), held);
+    assert!(stdout.starts_with('o') && stdout.ends_with('o'));
+    assert!(stderr.starts_with('e') && stderr.ends_with('e'));
+}
+
+// --- an alias that is not in the config ---
+
+fn get_host_error(alias: &str) -> String {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let result = call(&ctx, "get_host", serde_json::json!({"alias": alias}));
+    assert_eq!(result["isError"], true);
+    text_of(&result).to_string()
+}
+
+#[test]
+fn an_unknown_alias_gets_the_closest_names() {
+    assert_eq!(
+        get_host_error("web1"),
+        "Host not found: web1. Closest names: web-1. Call list_hosts to see every host."
+    );
+}
+
+#[test]
+fn a_hostname_given_as_alias_points_to_its_host() {
+    assert!(get_host_error("10.0.2.10").contains("Closest names: db-1."));
+}
+
+#[test]
+fn an_alias_like_no_host_gets_no_names() {
+    assert_eq!(
+        get_host_error("zzz"),
+        "Host not found: zzz. Call list_hosts to see every host."
+    );
+}
+
+#[test]
+fn a_command_on_an_unknown_alias_gets_the_closest_names_and_runs_nothing() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = docker_host;
+    let args = serde_json::json!({"alias": "db1", "command": "uptime"});
+    let result = call(&ctx, "inspect", args);
+    assert_eq!(result["isError"], true);
+    assert!(text_of(&result).contains("Closest names: db-1."));
+    assert!(seen_by_the_runner().is_empty());
+}
+
+#[test]
+fn a_pattern_is_never_offered_as_a_close_name() {
+    assert!(!get_host_error("dev").contains("dev-*"));
+}
+
+// --- list_hosts in parts ---
+
+fn list_hosts(args: Value) -> Value {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let result = call(&ctx, "list_hosts", args);
+    serde_json::from_str(text_of(&result)).unwrap()
+}
+
+#[test]
+fn list_hosts_reports_how_many_matched() {
+    let listing = list_hosts(serde_json::json!({}));
+    assert_eq!(listing["total"], 2);
+    assert_eq!(listing["returned"], 2);
+    assert_eq!(listing["offset"], 0);
+    assert!(listing.get("next_offset").is_none());
+}
+
+#[test]
+fn list_hosts_with_a_limit_says_where_the_next_part_starts() {
+    let first = list_hosts(serde_json::json!({"limit": 1}));
+    assert_eq!(first["hosts"].as_array().unwrap().len(), 1);
+    assert_eq!(first["hosts"][0]["alias"], "web-1");
+    assert_eq!(first["total"], 2);
+    assert_eq!(first["next_offset"], 1);
+
+    let second = list_hosts(serde_json::json!({"limit": 1, "offset": first["next_offset"]}));
+    assert_eq!(second["hosts"][0]["alias"], "db-1");
+    assert_eq!(second["offset"], 1);
+    assert!(second.get("next_offset").is_none());
+}
+
+#[test]
+fn list_hosts_past_the_end_returns_no_hosts() {
+    let listing = list_hosts(serde_json::json!({"offset": 9}));
+    assert_eq!(listing["returned"], 0);
+    assert_eq!(listing["total"], 2);
+    assert!(listing.get("next_offset").is_none());
+}
+
+#[test]
+fn list_hosts_holds_a_limit_to_its_bounds() {
+    let none = list_hosts(serde_json::json!({"limit": 0}));
+    assert_eq!(none["returned"], 1);
+    let huge = list_hosts(serde_json::json!({"limit": u64::MAX}));
+    assert_eq!(huge["returned"], 2);
+    let text = list_hosts(serde_json::json!({"limit": "1"}));
+    assert_eq!(text["returned"], 2);
+}
+
+#[test]
+fn list_hosts_counts_only_the_hosts_a_tag_matched() {
+    let listing = list_hosts(serde_json::json!({"tag": "database", "limit": 1}));
+    assert_eq!(listing["total"], 1);
+    assert!(listing.get("next_offset").is_none());
+}
+
+#[test]
+fn compact_list_hosts_keeps_the_name_the_address_and_the_tags() {
+    let listing = list_hosts(serde_json::json!({"compact": true}));
+    let host = listing["hosts"][0].as_object().unwrap();
+    let mut keys: Vec<&str> = host.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["alias", "hostname", "inherited_tags", "tags"]);
+    assert_eq!(host["alias"], "web-1");
+    assert_eq!(host["hostname"], "10.0.1.5");
+}
+
+// --- structured results ---
+
+/// A session that opened with `initialize` on `version`.
+fn session_on(ctx: &McpContext, version: &str) -> Session {
+    let mut session = Session::default();
+    let params = serde_json::json!({"protocolVersion": version, "capabilities": {}});
+    dispatch_in("initialize", Some(params), ctx, &mut session, &mut NoPeer);
+    session
+}
+
+fn call_on(ctx: &McpContext, version: &str, tool: &str, args: Value) -> Value {
+    let mut session = session_on(ctx, version);
+    let params = serde_json::json!({"name": tool, "arguments": args});
+    dispatch_in("tools/call", Some(params), ctx, &mut session, &mut NoPeer)
+        .result
+        .unwrap()
+}
+
+fn tools_on(version: &str) -> Vec<Value> {
+    let ctx = plain_ctx();
+    let mut session = session_on(&ctx, version);
+    let result = dispatch_in("tools/list", None, &ctx, &mut session, &mut NoPeer)
+        .result
+        .unwrap();
+    result["tools"].as_array().unwrap().clone()
+}
+
+/// True when `value` has the JSON type a schema names, as one name or a list.
+fn has_type(value: &Value, named: &Value) -> bool {
+    let is = |name: &str| match name {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "boolean" => value.is_boolean(),
+        "null" => value.is_null(),
+        other => panic!("a type the check does not know: {other}"),
+    };
+    match named {
+        Value::String(name) => is(name),
+        Value::Array(names) => names.iter().any(|n| is(n.as_str().unwrap())),
+        other => panic!("a type that is no name and no list: {other}"),
+    }
+}
+
+/// Checks `value` against the parts of JSON Schema the tools use: type,
+/// properties, required, items and additionalProperties.
+fn assert_conforms(value: &Value, schema: &Value, at: &str) {
+    assert!(
+        has_type(value, &schema["type"]),
+        "{at}: wrong type: {value}"
+    );
+    if let Some(object) = value.as_object() {
+        let known = schema["properties"].as_object();
+        let rest = schema.get("additionalProperties");
+        for name in schema["required"].as_array().into_iter().flatten() {
+            let name = name.as_str().unwrap();
+            assert!(object.contains_key(name), "{at}: {name} is missing");
+        }
+        for (name, field) in object {
+            let place = format!("{at}.{name}");
+            match (known.and_then(|k| k.get(name)), rest) {
+                (Some(schema), _) => assert_conforms(field, schema, &place),
+                (None, Some(schema)) => assert_conforms(field, schema, &place),
+                (None, None) => panic!("{place}: not in the schema"),
+            }
+        }
+    }
+    if let Some(items) = value.as_array() {
+        for (index, item) in items.iter().enumerate() {
+            assert_conforms(item, &schema["items"], &format!("{at}[{index}]"));
+        }
+    }
+}
+
+fn output_schema(tool: &str) -> Value {
+    let tools = all_tools_descriptor().as_array().unwrap();
+    let found = tools.iter().find(|t| t["name"] == tool).unwrap();
+    found["outputSchema"].clone()
+}
+
+/// Calls `tool` on a revision with structured results and checks that the
+/// structured content is the text and fits the schema the tool declares.
+fn assert_structured(ctx: &McpContext, tool: &str, args: Value) -> Value {
+    let result = call_on(ctx, "2025-11-25", tool, args);
+    assert!(result.get("isError").is_none(), "{tool}: {result}");
+    let structured = result["structuredContent"].clone();
+    let text: Value = serde_json::from_str(text_of(&result)).unwrap();
+    assert_eq!(structured, text, "{tool}");
+    assert_conforms(&structured, &output_schema(tool), tool);
+    structured
+}
+
+#[test]
+fn every_tool_returns_structured_content_that_fits_its_schema() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    assert_structured(&ctx, "list_hosts", serde_json::json!({}));
+    assert_structured(
+        &ctx,
+        "list_hosts",
+        serde_json::json!({"compact": true, "limit": 1}),
+    );
+    assert_structured(&ctx, "get_host", serde_json::json!({"alias": "web-1"}));
+    assert_structured(&ctx, "get_host", serde_json::json!({"alias": "db-1"}));
+    assert_structured(&ctx, "inspect", on_web1("uptime"));
+    assert_structured(&ctx, "run_command", on_web1(RESTART));
+    ctx.runner = chatty_host;
+    assert_structured(&ctx, "inspect", on_web1("dmesg"));
+    ctx.runner = podman_host;
+    let listing = assert_structured(
+        &ctx,
+        "list_containers",
+        serde_json::json!({"alias": "web-1"}),
+    );
+    assert_eq!(listing["containers"].as_array().unwrap().len(), 2);
+    ctx.runner = docker_host;
+    assert_structured(
+        &ctx,
+        "list_containers",
+        serde_json::json!({"alias": "web-1"}),
+    );
+    let action = serde_json::json!({"alias": "web-1", "container_id": "web", "action": "restart"});
+    assert_structured(&ctx, "container_action", action);
+}
+
+#[test]
+fn every_tool_declares_an_object_as_its_output() {
+    let tools = tools_on("2025-11-25");
+    assert_eq!(tools.len(), 6);
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap();
+        assert_eq!(tool["outputSchema"]["type"], "object", "{name}");
+        assert_eq!(tool["title"], tool["annotations"]["title"], "{name}");
+    }
+}
+
+#[test]
+fn an_error_result_carries_no_structured_content() {
+    let ctx = plain_ctx();
+    let result = call_on(
+        &ctx,
+        "2025-11-25",
+        "get_host",
+        serde_json::json!({"alias": "nope"}),
+    );
+    assert_eq!(result["isError"], true);
+    assert!(result.get("structuredContent").is_none());
+}
+
+#[test]
+fn a_client_on_an_older_revision_gets_text_only() {
+    for version in ["2025-03-26", "2024-11-05"] {
+        for tool in tools_on(version) {
+            assert!(tool.get("outputSchema").is_none(), "{version}");
+            assert!(tool.get("title").is_none(), "{version}");
+            assert!(tool["annotations"]["title"].is_string(), "{version}");
+        }
+        let ctx = plain_ctx();
+        let result = call_on(&ctx, version, "list_hosts", serde_json::json!({}));
+        assert!(result.get("structuredContent").is_none(), "{version}");
+        assert_eq!(hosts_in(text_of(&result)).len(), 2, "{version}");
+    }
+}
+
+#[test]
+fn a_client_that_never_said_its_revision_gets_text_only() {
+    let ctx = plain_ctx();
+    let result = call(&ctx, "list_hosts", serde_json::json!({}));
+    assert!(result.get("structuredContent").is_none());
+    let tools = dispatch("tools/list", None, &ctx).result.unwrap();
+    assert!(tools["tools"][0].get("outputSchema").is_none());
+}
+
+#[test]
+fn the_first_revision_with_structured_results_gets_them() {
+    let ctx = plain_ctx();
+    let result = call_on(&ctx, "2025-06-18", "list_hosts", serde_json::json!({}));
+    assert_eq!(result["structuredContent"]["total"], 2);
+    assert!(tools_on("2025-06-18")[0]["outputSchema"].is_object());
+}
+
+#[test]
+fn a_stateless_client_gets_structured_results() {
+    let ctx = plain_ctx();
+    let mut session = Session::default();
+    let mut params = modern_params();
+    params["name"] = serde_json::json!("list_hosts");
+    let result = dispatch_in("tools/call", Some(params), &ctx, &mut session, &mut NoPeer)
+        .result
+        .unwrap();
+    assert_eq!(result["structuredContent"]["total"], 2);
+    assert_eq!(result["resultType"], "complete");
+    let tools = in_session("tools/list", modern_params()).result.unwrap();
+    assert!(tools["tools"][0]["outputSchema"].is_object());
+}
+
+// --- how the server names itself ---
+
+fn server_info_on(version: &str) -> Value {
+    let params = serde_json::json!({"protocolVersion": version, "capabilities": {}});
+    let result = in_session("initialize", params).result.unwrap();
+    assert_eq!(result["protocolVersion"], version);
+    result["serverInfo"].clone()
+}
+
+#[test]
+fn the_newest_handshake_gets_a_title_a_description_a_website_and_an_icon() {
+    let info = server_info_on("2025-11-25");
+    assert_eq!(info["name"], "purple");
+    assert_eq!(info["title"], "purple");
+    assert_eq!(info["websiteUrl"], "https://getpurple.sh");
+    assert!(info["description"].as_str().unwrap().contains("SSH"));
+    let icon = &info["icons"][0];
+    assert!(icon["src"].as_str().unwrap().starts_with("https://"));
+    assert!(icon["src"].as_str().unwrap().ends_with("/mcpb/icon.png"));
+    assert_eq!(icon["mimeType"], "image/png");
+    assert_eq!(icon["sizes"][0], "512x512");
+}
+
+#[test]
+fn an_older_handshake_gets_only_the_fields_its_revision_knows() {
+    let titled = server_info_on("2025-06-18");
+    assert_eq!(titled["title"], "purple");
+    assert!(titled.get("icons").is_none());
+    assert!(titled.get("description").is_none());
+    assert!(titled.get("websiteUrl").is_none());
+    for version in ["2025-03-26", "2024-11-05"] {
+        let plain = server_info_on(version);
+        let mut keys: Vec<&str> = plain
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["name", "version"], "{version}");
+    }
+}
+
+#[test]
+fn the_icon_the_server_names_is_the_file_in_the_repository() {
+    let icon = std::fs::read("mcpb/icon.png").unwrap();
+    // Width and height sit in the header as two big-endian numbers.
+    let side = |at: usize| u32::from_be_bytes(icon[at..at + 4].try_into().unwrap());
+    assert_eq!((side(16), side(20)), (512, 512));
+}
+
+#[test]
+fn both_generations_give_the_model_the_same_instructions() {
+    let params = serde_json::json!({"protocolVersion": "2024-11-05", "capabilities": {}});
+    let handshake = in_session("initialize", params).result.unwrap();
+    let discover = in_session("server/discover", modern_params())
+        .result
+        .unwrap();
+    assert_eq!(handshake["instructions"], discover["instructions"]);
+    assert!(
+        handshake["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("list_hosts")
+    );
+    let info = &discover["_meta"]["io.modelcontextprotocol/serverInfo"];
+    assert_eq!(info["title"], "purple");
+    assert!(info["icons"][0]["src"].is_string());
+}
+
+// --- limits at their edges ---
+
+/// A host whose command fills stderr with twice what a result carries.
+fn failing_chatty_host(_alias: &str, _config: &std::path::Path, _c: &str, _t: u64) -> RunnerResult {
+    let noise = "e".repeat(mcp_output::RESULT_MAX_BYTES * 2);
+    Ok((1, "out\n".to_string(), noise))
+}
+
+#[test]
+fn long_error_output_is_cut_as_well() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = failing_chatty_host;
+    let result = call(&ctx, "inspect", on_web1("journalctl -u nginx"));
+    let output: Value = serde_json::from_str(text_of(&result)).unwrap();
+    assert_eq!(output["stderr_truncated"], true);
+    assert_eq!(output["stdout_truncated"], false);
+    assert_eq!(output["stdout"], "out\n");
+    assert_eq!(
+        output["stderr"].as_str().unwrap().len(),
+        mcp_output::RESULT_MAX_BYTES + mcp_output::CUT_MARKER.len()
+    );
+}
+
+/// A context over a config with `count` hosts named `node-0` and up.
+fn ctx_with_hosts(count: usize) -> Gated {
+    let (dir, mut ctx, log) = gated_ctx("");
+    let config: String = (0..count)
+        .map(|n| format!("Host node-{n}\n    HostName 10.1.0.{n}\n\n"))
+        .collect();
+    let path = dir.path().join("config");
+    std::fs::write(&path, config).unwrap();
+    ctx.config_path = path;
+    (dir, ctx, log)
+}
+
+fn listing_of(ctx: &McpContext, args: Value) -> Value {
+    serde_json::from_str(text_of(&call(ctx, "list_hosts", args))).unwrap()
+}
+
+#[test]
+fn a_long_host_list_comes_in_parts_of_the_default_size() {
+    let hosts = LIST_HOSTS_MAX_LIMIT + 1;
+    let (_dir, ctx, _log) = ctx_with_hosts(hosts);
+    let first = listing_of(&ctx, serde_json::json!({}));
+    assert_eq!(first["total"], hosts);
+    assert_eq!(first["returned"], LIST_HOSTS_DEFAULT_LIMIT);
+    assert_eq!(first["next_offset"], LIST_HOSTS_DEFAULT_LIMIT);
+    assert_eq!(first["hosts"][0]["alias"], "node-0");
+}
+
+#[test]
+fn no_limit_returns_more_than_the_most_hosts_of_one_call() {
+    let hosts = LIST_HOSTS_MAX_LIMIT + 1;
+    let (_dir, ctx, _log) = ctx_with_hosts(hosts);
+    let most = listing_of(&ctx, serde_json::json!({"limit": u64::MAX}));
+    assert_eq!(most["returned"], LIST_HOSTS_MAX_LIMIT);
+    assert_eq!(most["next_offset"], LIST_HOSTS_MAX_LIMIT);
+
+    let rest = listing_of(&ctx, serde_json::json!({"offset": most["next_offset"]}));
+    assert_eq!(rest["returned"], 1);
+    assert_eq!(
+        rest["hosts"][0]["alias"],
+        format!("node-{LIST_HOSTS_MAX_LIMIT}")
+    );
+    assert!(rest.get("next_offset").is_none());
+}
+
+#[test]
+fn an_unknown_alias_among_many_hosts_gets_three_names() {
+    let (_dir, ctx, _log) = ctx_with_hosts(9);
+    let result = call(&ctx, "get_host", serde_json::json!({"alias": "node-x"}));
+    assert_eq!(
+        text_of(&result),
+        "Host not found: node-x. Closest names: node-0, node-1, node-2. Call list_hosts to see every host."
+    );
+}
+
+/// A docker host whose listing lost its middle on the way in.
+fn overfull_host(_alias: &str, _config: &std::path::Path, command: &str, t: u64) -> RunnerResult {
+    note(command, t);
+    let listing = format!(
+        "##purple:docker##\n{}##purple:engine##\n25.0.3\n",
+        mcp_output::CUT_MARKER
+    );
+    Ok((0, listing, String::new()))
+}
+
+#[test]
+fn a_container_listing_with_its_middle_left_out_is_an_error() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = overfull_host;
+    let result = call(
+        &ctx,
+        "list_containers",
+        serde_json::json!({"alias": "web-1"}),
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(text_of(&result), messages::MCP_CONTAINER_LISTING_TOO_LONG);
+}
+
+#[test]
+fn the_command_the_long_listing_error_names_passes_as_a_read() {
+    let example = "docker ps --filter name=web";
+    assert!(messages::MCP_CONTAINER_LISTING_TOO_LONG.contains(example));
+    let verdict = mcp_gate::verdict_for("inspect", &on_web1(example)).unwrap();
+    assert_eq!(verdict.severity, Severity::ReadOnly);
 }

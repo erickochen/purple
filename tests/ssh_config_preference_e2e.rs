@@ -298,7 +298,8 @@ fn e2e_mcp_server_reads_the_preference() {
         }),
     );
     let text = resp["result"]["content"][0]["text"].as_str().unwrap();
-    let hosts: Vec<serde_json::Value> = serde_json::from_str(text).unwrap();
+    let listing: serde_json::Value = serde_json::from_str(text).unwrap();
+    let hosts = listing["hosts"].as_array().unwrap();
     assert_eq!(hosts.len(), 1, "{text}");
     assert_eq!(hosts[0]["alias"], "from-pref");
 

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::mcp_approvals::{self, Waited};
 use crate::mcp_gate;
+use crate::mcp_output;
 use crate::mcp_policy::{self, DenyReason, Limit, Outcome, Policy};
 use crate::mcp_protocol::{self, Answer, Generation, LinePeer, MetaCheck, Peer, Session};
 use crate::messages;
@@ -495,10 +496,13 @@ impl JsonRpcResponse {
     }
 }
 
-/// Helper to build an MCP tool result (success).
-fn mcp_tool_result(text: &str) -> Value {
+/// A tool result that carries `value` as structured content and as text.
+fn mcp_tool_json(value: Value) -> Value {
+    let text = serde_json::to_string_pretty(&value)
+        .expect("serde_json::json! values are always serialisable");
     serde_json::json!({
-        "content": [{"type": "text", "text": text}]
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": value
     })
 }
 
@@ -533,15 +537,25 @@ fn verify_alias_exists(
         Ok(c) => c,
         Err(e) => return Err(mcp_tool_error(&format!("Failed to parse SSH config: {e}"))),
     };
-    let exists = config.host_entries().iter().any(|h| h.alias == alias);
-    if !exists {
-        return Err(host_not_found(alias));
+    let entries = config.host_entries();
+    if !entries.iter().any(|h| h.alias == alias) {
+        return Err(host_not_found_among(alias, &entries));
     }
     Ok(())
 }
 
+/// The error for an alias that is not in `entries`, with the names closest
+/// to it by alias or hostname.
+fn host_not_found_among(alias: &str, entries: &[crate::ssh_config::model::HostEntry]) -> Value {
+    let hosts = entries
+        .iter()
+        .map(|h| (h.alias.as_str(), [h.alias.as_str(), h.hostname.as_str()]));
+    let closest = crate::mcp_suggest::closest(alias, hosts);
+    mcp_tool_error(&messages::mcp_host_not_found(alias, &closest))
+}
+
 fn host_not_found(alias: &str) -> Value {
-    mcp_tool_error(&format!("Host not found: {alias}"))
+    mcp_tool_error(&messages::mcp_host_not_found(alias, &[]))
 }
 
 /// The runner for a call whose host the gate could not find. It never
@@ -603,7 +617,7 @@ fn ssh_exec_with(
     timeout_secs: u64,
 ) -> Result<(i32, String, String), Value> {
     let config_str = config_path.to_string_lossy();
-    let child = match std::process::Command::new(program)
+    let mut child = match std::process::Command::new(program)
         .args([
             "-F",
             &config_str,
@@ -625,22 +639,20 @@ fn ssh_exec_with(
     };
 
     // Wait with timeout via mpsc instead of busy-polling. The waiter thread
-    // owns the child and reads its stdout/stderr to completion via
-    // `wait_with_output`. The main thread blocks on `recv_timeout`. On
+    // owns the child and reads both streams to their end, keeping a fixed
+    // number of bytes of each. The main thread blocks on `recv_timeout`. On
     // timeout we kill the orphan process by PID via `kill(1)` since we no
     // longer hold a `Child` handle here. POSIX-only path is acceptable: the
     // project runs on macOS and Linux.
     let pid = child.id();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
+        let _ = tx.send(wait_with_capped_output(&mut child));
     });
 
     match rx.recv_timeout(std::time::Duration::from_secs(timeout_secs)) {
-        Ok(Ok(out)) => {
-            let exit = out.status.code().unwrap_or(-1);
-            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        Ok(Ok((status, stdout, stderr))) => {
+            let exit = status.code().unwrap_or(-1);
             Ok((exit, stdout, stderr))
         }
         Ok(Err(e)) => Err(mcp_tool_error(&format!("Failed to wait for ssh: {e}"))),
@@ -661,6 +673,27 @@ fn ssh_exec_with(
             Err(mcp_tool_error("ssh waiter thread disconnected"))
         }
     }
+}
+
+/// Waits for `child` and returns its status with what it wrote. Each stream
+/// is read on its own thread so a full pipe never holds the child up.
+fn wait_with_capped_output(
+    child: &mut std::process::Child,
+) -> std::io::Result<(std::process::ExitStatus, String, String)> {
+    let max = mcp_output::CAPTURE_MAX_BYTES;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || stderr.map(|s| mcp_output::read_capped(s, max)));
+    let output = stdout.map(|s| mcp_output::read_capped(s, max));
+    // Both streams end before the wait, so the child keeps its process id
+    // for as long as a timeout can still signal it.
+    let errors = errors.join().ok().flatten();
+    let status = child.wait()?;
+    Ok((
+        status,
+        output.unwrap_or_default(),
+        errors.unwrap_or_default(),
+    ))
 }
 
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -707,10 +740,33 @@ pub(crate) fn dispatch_in(
             JsonRpcResponse::error(None, METHOD_NOT_FOUND, message)
         }
     };
+    if !session.structured() {
+        strip_structured(&mut response);
+    }
     if modern {
         mark_complete(&mut response);
     }
     response
+}
+
+/// The tool fields a client on an older revision does not know.
+const NEWER_TOOL_FIELDS: [&str; 2] = ["title", "outputSchema"];
+
+/// Takes the structured content and the newer tool fields out of a result
+/// for a client whose revision does not know them. The text stays.
+fn strip_structured(response: &mut JsonRpcResponse) {
+    let Some(result) = response.result.as_mut().and_then(Value::as_object_mut) else {
+        return;
+    };
+    result.remove("structuredContent");
+    let tools = result.get_mut("tools").and_then(Value::as_array_mut);
+    for tool in tools.into_iter().flatten() {
+        if let Some(tool) = tool.as_object_mut() {
+            for field in NEWER_TOOL_FIELDS {
+                tool.remove(field);
+            }
+        }
+    }
 }
 
 /// Stateless results name their type. A result that set one keeps it.
@@ -749,10 +805,8 @@ fn handle_initialize(params: Option<&Value>, session: &mut Session) -> JsonRpcRe
             "capabilities": {
                 "tools": {}
             },
-            "serverInfo": {
-                "name": "purple",
-                "version": env!("CARGO_PKG_VERSION")
-            }
+            "serverInfo": mcp_protocol::server_info(&version),
+            "instructions": mcp_protocol::INSTRUCTIONS
         }),
     )
 }
@@ -789,11 +843,35 @@ fn all_tools_descriptor() -> &'static Value {
     DESCRIPTOR.get_or_init(build_all_tools_descriptor)
 }
 
+/// The shape of what `run_command` and `inspect` return.
+fn command_output_schema() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "exit_code": {"type": "integer"},
+            "stdout": {"type": "string"},
+            "stderr": {"type": "string"},
+            "stdout_truncated": {"type": "boolean"},
+            "stderr_truncated": {"type": "boolean"}
+        },
+        "required": ["exit_code", "stdout", "stderr", "stdout_truncated", "stderr_truncated"]
+    })
+}
+
 fn build_all_tools_descriptor() -> Value {
+    const BYTES_PER_KILOBYTE: usize = 1024;
+    let limit_note =
+        messages::mcp_output_limit_note(mcp_output::RESULT_MAX_BYTES / BYTES_PER_KILOBYTE);
+    let run_description = format!(
+        "Run a shell command on a remote host via SSH. Non-interactive (BatchMode). Returns exit code, stdout and stderr. Suitable for diagnostic commands, not interactive programs. {limit_note}"
+    );
+    let inspect_description = format!("{INSPECT_DESCRIPTION} {limit_note}");
+    let string_list = serde_json::json!({"type": "array", "items": {"type": "string"}});
     serde_json::json!([
         {
             "name": "list_hosts",
-            "description": "List all SSH hosts available to connect to. Returns alias, hostname, user, port, tags and provider for each host. Use the tag parameter to filter by tag, provider tag or provider name (fuzzy match). Call this first to discover available hosts.",
+            "title": "List SSH hosts",
+            "description": "List the SSH hosts available to connect to. Returns alias, hostname, user, port, tags and provider for each host, plus the total that matched. Use the tag parameter to filter by tag, provider tag or provider name (fuzzy match). Set compact for alias, hostname and the two tag lists only. A long list comes in parts: pass next_offset as offset for the next part. Call this first to discover available hosts.",
             "annotations": {
                 "title": "List SSH hosts",
                 "readOnlyHint": true,
@@ -807,12 +885,61 @@ fn build_all_tools_descriptor() -> Value {
                     "tag": {
                         "type": "string",
                         "description": "Filter hosts by tag (fuzzy match against tags, provider_tags, inherited_tags and provider name)"
+                    },
+                    "compact": {
+                        "type": "boolean",
+                        "description": "Return only alias, hostname, tags and inherited_tags for each host",
+                        "default": false
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "The most hosts to return",
+                        "default": LIST_HOSTS_DEFAULT_LIMIT,
+                        "minimum": 1,
+                        "maximum": LIST_HOSTS_MAX_LIMIT
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Hosts to skip. Use next_offset from the call before",
+                        "default": 0,
+                        "minimum": 0
                     }
                 }
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "hosts": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "alias": {"type": "string"},
+                                "hostname": {"type": "string"},
+                                "user": {"type": "string"},
+                                "port": {"type": "integer"},
+                                "tags": string_list,
+                                "inherited_tags": string_list,
+                                "provider": {"type": ["string", "null"]},
+                                "stale": {"type": "boolean"}
+                            },
+                            "required": ["alias", "hostname", "tags", "inherited_tags"]
+                        }
+                    },
+                    "total": {"type": "integer", "description": "Hosts that matched"},
+                    "offset": {"type": "integer"},
+                    "returned": {"type": "integer"},
+                    "next_offset": {
+                        "type": "integer",
+                        "description": "Present while more hosts remain"
+                    }
+                },
+                "required": ["hosts", "total", "offset", "returned"]
             }
         },
         {
             "name": "get_host",
+            "title": "Get SSH host details",
             "description": "Get detailed information for a single SSH host including identity file, proxy jump, provider metadata, password source and tunnel count.",
             "annotations": {
                 "title": "Get SSH host details",
@@ -830,11 +957,35 @@ fn build_all_tools_descriptor() -> Value {
                     }
                 },
                 "required": ["alias"]
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "alias": {"type": "string"},
+                    "hostname": {"type": "string"},
+                    "user": {"type": "string"},
+                    "port": {"type": "integer"},
+                    "identity_file": {"type": "string"},
+                    "proxy_jump": {"type": "string"},
+                    "tags": string_list,
+                    "provider_tags": string_list,
+                    "inherited_tags": string_list,
+                    "provider": {"type": ["string", "null"]},
+                    "provider_meta": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"}
+                    },
+                    "askpass": {"type": ["string", "null"]},
+                    "tunnel_count": {"type": "integer"},
+                    "stale": {"type": "boolean"}
+                },
+                "required": ["alias", "hostname", "user", "port", "tags"]
             }
         },
         {
             "name": "run_command",
-            "description": "Run a shell command on a remote host via SSH. Non-interactive (BatchMode). Returns exit code, stdout and stderr. Suitable for diagnostic commands, not interactive programs.",
+            "title": "Run shell command on SSH host",
+            "description": run_description,
             "annotations": {
                 "title": "Run shell command on SSH host",
                 "readOnlyHint": false,
@@ -862,11 +1013,13 @@ fn build_all_tools_descriptor() -> Value {
                     }
                 },
                 "required": ["alias", "command"]
-            }
+            },
+            "outputSchema": command_output_schema()
         },
         {
             "name": "inspect",
-            "description": INSPECT_DESCRIPTION,
+            "title": "Run read-only command on SSH host",
+            "description": inspect_description,
             "annotations": {
                 "title": "Run read-only command on SSH host",
                 "readOnlyHint": true,
@@ -894,10 +1047,12 @@ fn build_all_tools_descriptor() -> Value {
                     }
                 },
                 "required": ["alias", "command"]
-            }
+            },
+            "outputSchema": command_output_schema()
         },
         {
             "name": "list_containers",
+            "title": "List containers on SSH host",
             "description": "List all Docker or Podman containers on a remote host via SSH. Auto-detects the container runtime. Returns container ID, name, image, state, status and ports.",
             "annotations": {
                 "title": "List containers on SSH host",
@@ -915,10 +1070,34 @@ fn build_all_tools_descriptor() -> Value {
                     }
                 },
                 "required": ["alias"]
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "runtime": {"type": "string"},
+                    "engine_version": {"type": "string"},
+                    "containers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string"},
+                                "name": {"type": "string"},
+                                "image": {"type": "string"},
+                                "state": {"type": "string"},
+                                "status": {"type": "string"},
+                                "ports": {"type": "string"}
+                            },
+                            "required": ["id", "name", "image", "state"]
+                        }
+                    }
+                },
+                "required": ["runtime", "containers"]
             }
         },
         {
             "name": "container_action",
+            "title": "Start, stop or restart container",
             "description": "Start, stop or restart a Docker or Podman container on a remote host via SSH. Auto-detects the container runtime.",
             "annotations": {
                 "title": "Start, stop or restart container",
@@ -945,6 +1124,14 @@ fn build_all_tools_descriptor() -> Value {
                     }
                 },
                 "required": ["alias", "container_id", "action"]
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "success": {"type": "boolean"},
+                    "message": {"type": "string"}
+                },
+                "required": ["success", "message"]
             }
         }
     ])
@@ -1358,8 +1545,18 @@ fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::
 
     let entries = config.host_entries();
     let tag_filter = args.get("tag").and_then(|t| t.as_str());
+    let compact = args.get("compact").and_then(Value::as_bool) == Some(true);
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(LIST_HOSTS_DEFAULT_LIMIT, |n| n as usize)
+        .clamp(1, LIST_HOSTS_MAX_LIMIT);
+    let offset = args
+        .get("offset")
+        .and_then(Value::as_u64)
+        .map_or(0, |n| n as usize);
 
-    let hosts: Vec<Value> = entries
+    let matching: Vec<&crate::ssh_config::model::HostEntry> = entries
         .iter()
         .filter(|entry| {
             // Skip host patterns (already filtered by host_entries, but be safe)
@@ -1391,7 +1588,22 @@ fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::
 
             true
         })
+        .collect();
+
+    let total = matching.len();
+    let hosts: Vec<Value> = matching
+        .into_iter()
+        .skip(offset)
+        .take(limit)
         .map(|entry| {
+            if compact {
+                return serde_json::json!({
+                    "alias": entry.alias,
+                    "hostname": entry.hostname,
+                    "tags": entry.tags,
+                    "inherited_tags": entry.inherited_tags,
+                });
+            }
             serde_json::json!({
                 "alias": entry.alias,
                 "hostname": entry.hostname,
@@ -1405,10 +1617,25 @@ fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::
         })
         .collect();
 
-    let json_str = serde_json::to_string_pretty(&hosts)
-        .expect("serde_json::json! values are always serialisable");
-    mcp_tool_result(&json_str)
+    let returned = hosts.len();
+    let mut result = serde_json::json!({
+        "hosts": hosts,
+        "total": total,
+        "offset": offset,
+        "returned": returned,
+    });
+    // Present only while hosts remain, so a client knows when to stop.
+    let next = offset.saturating_add(returned);
+    if next < total {
+        result["next_offset"] = serde_json::json!(next);
+    }
+    mcp_tool_json(result)
 }
+
+/// Hosts one `list_hosts` call returns when the client names no limit.
+const LIST_HOSTS_DEFAULT_LIMIT: usize = 200;
+/// The most hosts one `list_hosts` call returns.
+const LIST_HOSTS_MAX_LIMIT: usize = 1000;
 
 fn tool_get_host(args: &Value, config_path: &Path, env: &crate::runtime::env::Env) -> Value {
     let alias = match args.get("alias").and_then(|a| a.as_str()) {
@@ -1451,12 +1678,9 @@ fn tool_get_host(args: &Value, config_path: &Path, env: &crate::runtime::env::En
                 "tunnel_count": entry.tunnel_count,
                 "stale": entry.stale.is_some(),
             });
-
-            let json_str = serde_json::to_string_pretty(&host)
-                .expect("serde_json::json! values are always serialisable");
-            mcp_tool_result(&json_str)
+            mcp_tool_json(host)
         }
-        None => mcp_tool_error(&format!("Host not found: {alias}")),
+        None => host_not_found_among(alias, &entries),
     }
 }
 
@@ -1500,14 +1724,20 @@ fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
                 }
                 crate::connection::SshExitClass::Success => {}
             }
-            let result = serde_json::json!({
+            let (stdout, stdout_cut) = mcp_output::cap(&stdout, mcp_output::RESULT_MAX_BYTES);
+            let (stderr, stderr_cut) = mcp_output::cap(&stderr, mcp_output::RESULT_MAX_BYTES);
+            if stdout_cut || stderr_cut {
+                debug!(
+                    "[purple] MCP output cut: alias={alias} stdout={stdout_cut} stderr={stderr_cut}"
+                );
+            }
+            mcp_tool_json(serde_json::json!({
                 "exit_code": exit_code,
                 "stdout": stdout,
-                "stderr": stderr
-            });
-            let json_str = serde_json::to_string_pretty(&result)
-                .expect("serde_json::json! values are always serialisable");
-            mcp_tool_result(&json_str)
+                "stderr": stderr,
+                "stdout_truncated": stdout_cut,
+                "stderr_truncated": stderr_cut
+            }))
         }
         Err(e) => e,
     }
@@ -1534,6 +1764,11 @@ fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value
     if exit_code != 0 {
         return mcp_tool_error(&format!("SSH command failed: {}", stderr.trim()));
     }
+    // A listing with its middle left out would pass for a complete one.
+    if stdout.contains(mcp_output::CUT_MARKER) {
+        warn!("[external] MCP container listing over the capture limit: alias={alias}");
+        return mcp_tool_error(messages::MCP_CONTAINER_LISTING_TOO_LONG);
+    }
 
     match crate::containers::parse_container_output(&stdout, None) {
         Ok(listing) => {
@@ -1558,9 +1793,7 @@ fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value
             if let Some(v) = listing.engine_version {
                 result["engine_version"] = serde_json::Value::String(v);
             }
-            let json_str = serde_json::to_string_pretty(&result)
-                .expect("serde_json::json! values are always serialisable");
-            mcp_tool_result(&json_str)
+            mcp_tool_json(result)
         }
         Err(e) => mcp_tool_error(&e),
     }
@@ -1636,13 +1869,10 @@ fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Valu
             "restart" => "restarted",
             other => other,
         };
-        let result = serde_json::json!({
+        mcp_tool_json(serde_json::json!({
             "success": true,
             "message": format!("Container {container_id} {past}"),
-        });
-        let json_str = serde_json::to_string_pretty(&result)
-            .expect("serde_json::json! values are always serialisable");
-        mcp_tool_result(&json_str)
+        }))
     } else {
         mcp_tool_error(&format!(
             "Container action failed: {}",
