@@ -46,9 +46,9 @@ impl SshConfigFile {
         // producing N copies of every host (verified: A→B→A produces 17 host
         // duplicates). Insert the canonical top-level path before recursing
         // so Include directives that loop back to the main config are caught.
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = std::collections::HashMap::new();
         if let Ok(canonical) = std::fs::canonicalize(path) {
-            visited.insert(canonical);
+            visited.insert(canonical, path.to_path_buf());
         }
         Self::parse_with_depth_visited(path, depth, &mut visited, lookup)
     }
@@ -56,7 +56,7 @@ impl SshConfigFile {
     fn parse_with_depth_visited(
         path: &Path,
         depth: usize,
-        visited: &mut std::collections::HashSet<PathBuf>,
+        visited: &mut std::collections::HashMap<PathBuf, PathBuf>,
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self> {
         let content = if path.exists() {
@@ -158,7 +158,7 @@ impl SshConfigFile {
         config_dir: Option<&Path>,
         depth: usize,
         config_path: Option<&Path>,
-        mut visited: Option<&mut std::collections::HashSet<PathBuf>>,
+        mut visited: Option<&mut std::collections::HashMap<PathBuf, PathBuf>>,
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Vec<ConfigElement> {
         let mut elements = Vec::new();
@@ -293,6 +293,9 @@ impl SshConfigFile {
     /// Handles space, tab and `=` between keyword and value (SSH allows all three).
     /// Matches OpenSSH behavior: skip whitespace, optional `=`, more whitespace.
     fn parse_include_line(trimmed: &str) -> Option<&str> {
+        if let Some((keyword, rest)) = split_quoted_keyword(trimmed) {
+            return (keyword.eq_ignore_ascii_case("include") && !rest.is_empty()).then_some(rest);
+        }
         let bytes = trimmed.as_bytes();
         // "include" is 7 ASCII bytes; byte 7 must be whitespace or '='
         if bytes.len() > 7 && bytes[..7].eq_ignore_ascii_case(b"include") {
@@ -362,7 +365,7 @@ impl SshConfigFile {
         pattern: &str,
         config_dir: Option<&Path>,
         depth: usize,
-        mut visited: Option<&mut std::collections::HashSet<PathBuf>>,
+        mut visited: Option<&mut std::collections::HashMap<PathBuf, PathBuf>>,
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Vec<IncludedFile> {
         let mut files = Vec::new();
@@ -391,14 +394,22 @@ impl SshConfigFile {
                         // canonicalize fails (e.g. permission denied).
                         let canonical =
                             std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                        if let Some(ref mut v) = visited
-                            && !v.insert(canonical)
-                        {
-                            log::warn!(
-                                "[config] Include cycle detected, skipping {} (already visited up the chain)",
-                                path.display()
-                            );
-                            continue;
+                        if let Some(ref mut v) = visited {
+                            if let Some(first) = v.get(&canonical) {
+                                log::warn!(
+                                    "[config] Include cycle detected, skipping {} (already visited up the chain)",
+                                    path.display()
+                                );
+                                // The file is read once. This entry without
+                                // elements points at that reading, so the
+                                // section walk can follow the second Include.
+                                files.push(IncludedFile {
+                                    path: first.clone(),
+                                    elements: Vec::new(),
+                                });
+                                continue;
+                            }
+                            v.insert(canonical, path.clone());
                         }
                         match std::fs::read_to_string(&path) {
                             Ok(content) => {
@@ -503,7 +514,7 @@ impl SshConfigFile {
     /// the alias. Strips inline comments (`# ...` preceded by a space or tab).
     pub(super) fn parse_host_line(line: &str) -> Option<String> {
         let (_, rest) = split_host_keyword(line)?;
-        let rest = match inline_comment_start(rest) {
+        let rest = match host_line_comment_start(rest) {
             Some(start) => &rest[..start],
             None => rest,
         };
@@ -512,9 +523,12 @@ impl SshConfigFile {
     }
 
     /// Check if a line is a `Match ...` line (block boundary).
-    /// Recognizes `Match foo`, `Match=foo` and `Match = foo` per OpenSSH's
-    /// strdelim() rule that any keyword can use `=` as separator.
+    /// Recognizes `Match foo`, `Match=foo`, `Match = foo` and `"Match" foo`
+    /// per OpenSSH's strdelim() rule that any keyword can use `=` as separator.
     pub(crate) fn is_match_line(trimmed: &str) -> bool {
+        if let Some((keyword, rest)) = split_quoted_keyword(trimmed) {
+            return keyword.eq_ignore_ascii_case("match") && !rest.is_empty();
+        }
         let bytes = trimmed.as_bytes();
         // "match" is 5 ASCII bytes; byte 5 must be whitespace or '=' (or absent
         // for the bare `Match` keyword, which OpenSSH itself doesn't accept,
@@ -527,10 +541,18 @@ impl SshConfigFile {
     }
 
     /// Parse a "Key Value" directive line.
-    /// Matches OpenSSH behavior: keyword ends at first whitespace or `=`.
+    /// Matches OpenSSH behavior: keyword ends at first whitespace or `=`, and
+    /// one in double quotes at its closing quote.
     /// An `=` in the value portion (e.g. `IdentityFile ~/.ssh/id=prod`) is
     /// NOT treated as a separator.
     pub(crate) fn parse_directive(trimmed: &str) -> Option<(String, String)> {
+        if let Some((key, rest)) = split_quoted_keyword(trimmed) {
+            if key.is_empty() {
+                return None;
+            }
+            let value = strip_surrounding_quotes(strip_inline_comment(rest));
+            return Some((key.to_string(), value.to_string()));
+        }
         // Find end of keyword: first whitespace or '='
         let key_end = trimmed.find(|c: char| c.is_whitespace() || c == '=')?;
         let key = &trimmed[..key_end];
@@ -620,8 +642,14 @@ pub(crate) fn strip_inline_comment(value: &str) -> &str {
 
 /// Split a `Host` line into its keyword with separator, and the rest. The
 /// keyword ends at a space, tab, CR or `=`, as in OpenSSH, so `Hostname` and a
-/// keyword glued to another character are not Host lines.
+/// keyword glued to another character are not Host lines. A keyword in double
+/// quotes ends at its closing quote.
 pub(super) fn split_host_keyword(line: &str) -> Option<(&str, &str)> {
+    if let Some((keyword, rest)) = split_quoted_keyword(line) {
+        return keyword
+            .eq_ignore_ascii_case("host")
+            .then(|| (&line[..line.len() - rest.len()], rest));
+    }
     let bytes = line.as_bytes();
     if bytes.len() <= 4 || !bytes[..4].eq_ignore_ascii_case(b"host") {
         return None;
@@ -635,6 +663,47 @@ pub(super) fn split_host_keyword(line: &str) -> Option<(&str, &str)> {
         .unwrap_or(rest)
         .trim_start_matches(HOST_KEYWORD_SEPARATORS);
     Some((&line[..line.len() - rest.len()], rest))
+}
+
+/// Split a line that opens with a keyword in double quotes into the keyword
+/// and what follows it. OpenSSH reads `"Host" web` as `Host web`. After such
+/// a keyword an `=` belongs to the argument. Single quotes do not count.
+pub(super) fn split_quoted_keyword(line: &str) -> Option<(&str, &str)> {
+    let inner = line.strip_prefix('"')?;
+    let end = inner.find('"')?;
+    let rest = inner[end + 1..].trim_start_matches(HOST_KEYWORD_SEPARATORS);
+    Some((&inner[..end], rest))
+}
+
+/// What follows the keyword on a `Match` line, for a line `is_match_line`
+/// accepts.
+pub(super) fn match_line_rest(trimmed: &str) -> &str {
+    if let Some((_, rest)) = split_quoted_keyword(trimmed) {
+        return rest;
+    }
+    let rest = trimmed.get("match".len()..).unwrap_or("").trim_start();
+    rest.strip_prefix('=').unwrap_or(rest)
+}
+
+/// Byte index of an inline comment on a `Host` line: a `#` after a space or
+/// tab, outside single and double quotes.
+pub(super) fn host_line_comment_start(value: &str) -> Option<usize> {
+    let bytes = value.as_bytes();
+    let mut open: Option<u8> = None;
+    for i in 0..bytes.len() {
+        match open {
+            Some(quote) if bytes[i] == quote => open = None,
+            None if bytes[i] == b'"' || bytes[i] == b'\'' => open = Some(bytes[i]),
+            None if bytes[i] == b'#'
+                && i > 0
+                && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') =>
+            {
+                return Some(i);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Byte index of an inline comment: a `#` after a space or tab, outside
@@ -1455,6 +1524,86 @@ Host myserver
 
         let config = SshConfigFile::parse_with_env(&config_path, &no_home).expect("parse");
         assert_eq!(IncludeFixture::aliases(&config), vec!["from-config-dir"]);
+    }
+
+    #[test]
+    fn a_keyword_in_double_quotes_is_read_as_the_keyword() {
+        for (line, pattern) in [
+            ("\"Host\" db.*", "db.*"),
+            ("\"HOST\"\tdb.*", "db.*"),
+            ("\"host\"db.*", "db.*"),
+            // After a quoted keyword the equals sign is part of the pattern.
+            ("\"Host\"=db.*", "=db.*"),
+            ("\"Host\" db.* # note", "db.*"),
+        ] {
+            assert_eq!(
+                SshConfigFile::parse_host_line(line).as_deref(),
+                Some(pattern),
+                "{line:?}"
+            );
+        }
+        for line in [
+            "'Host' db.*",
+            "H\"os\"t db.*",
+            "\"Host db.*\"",
+            "\"Hostname\" db",
+            "\"Host\"",
+            "\"Host",
+        ] {
+            assert_eq!(SshConfigFile::parse_host_line(line), None, "{line:?}");
+        }
+
+        assert!(SshConfigFile::is_match_line("\"Match\" all"));
+        assert!(!SshConfigFile::is_match_line("\"Match\""));
+        assert!(SshConfigFile::is_match_line("\"match\"host x"));
+        assert!(!SshConfigFile::is_match_line("'Match' all"));
+        assert!(!SshConfigFile::is_match_line("\"Matches\" all"));
+        assert_eq!(match_line_rest("\"Match\" host a"), "host a");
+        assert_eq!(match_line_rest("Match = host a"), " host a");
+
+        assert_eq!(
+            SshConfigFile::parse_include_line("\"Include\" conf.d/*"),
+            Some("conf.d/*")
+        );
+        assert_eq!(SshConfigFile::parse_include_line("\"Include\""), None);
+        assert_eq!(SshConfigFile::parse_include_line("'Include' x"), None);
+    }
+
+    #[test]
+    fn a_directive_keyword_in_double_quotes_gives_the_plain_key() {
+        let parsed = |line| SshConfigFile::parse_directive(line);
+        let pair = |k: &str, v: &str| Some((k.to_string(), v.to_string()));
+        assert_eq!(parsed("\"User\" admin"), pair("User", "admin"));
+        assert_eq!(parsed("\"User\"admin"), pair("User", "admin"));
+        assert_eq!(parsed("\"User\"=admin"), pair("User", "=admin"));
+        assert_eq!(parsed("\"User\" admin # note"), pair("User", "admin"));
+        assert_eq!(
+            parsed("\"IdentityFile\" \"/a b/key\""),
+            pair("IdentityFile", "/a b/key")
+        );
+        assert_eq!(parsed("\"\" admin"), None);
+        // Single quotes are no keyword quotes.
+        assert_eq!(parsed("'User' admin"), pair("'User'", "admin"));
+    }
+
+    #[test]
+    fn a_quoted_keyword_ends_the_block_above_it() {
+        let content = "Host a\n  User one\n\"Host\" b\n  \"User\" two\n\"Match\" all\n  User m\n";
+        let elements = SshConfigFile::parse_content(content);
+        let blocks: Vec<(&str, usize)> = elements
+            .iter()
+            .filter_map(|e| match e {
+                ConfigElement::HostBlock(b) => Some((b.host_pattern.as_str(), b.directives.len())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(blocks, [("a", 1), ("b", 1)]);
+        let ConfigElement::HostBlock(b) = &elements[1] else {
+            panic!("the second element is the block of b");
+        };
+        assert_eq!(b.directives[0].key, "User");
+        assert_eq!(b.directives[0].value, "two");
+        assert_eq!(b.directives[0].raw_line, "  \"User\" two");
     }
 
     #[test]

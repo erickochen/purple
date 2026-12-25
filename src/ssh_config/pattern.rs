@@ -1,10 +1,11 @@
 //! OpenSSH host-pattern matching.
 //!
-//! Implements `Host` keyword wildcard semantics: `*`, `?`, `[charset]`,
-//! `[!charset]`/`[^charset]`, `[a-z]` ranges and `!pattern` negation.
+//! Implements `Host` keyword wildcard semantics: `*`, `?` and `!pattern`
+//! negation. Brackets are plain characters, as in OpenSSH.
 //! All functions here are pure and own no state.
 
-/// Does this pattern contain any SSH wildcard metacharacters?
+/// Is this a pattern line and not one concrete host? A bracket counts too,
+/// although it matches as a plain character.
 pub fn is_host_pattern(pattern: &str) -> bool {
     pattern.contains('*')
         || pattern.contains('?')
@@ -15,16 +16,25 @@ pub fn is_host_pattern(pattern: &str) -> bool {
 }
 
 /// The patterns on a `Host` line. OpenSSH separates them with spaces and
-/// tabs only, so any other whitespace stays inside a pattern.
+/// tabs only, so any other whitespace stays inside a pattern. A space or tab
+/// inside single or double quotes does not separate.
 pub fn host_pattern_tokens(host_pattern: &str) -> impl Iterator<Item = &str> {
+    let mut open: Option<char> = None;
     host_pattern
-        .split([' ', '\t'])
+        .split(move |c: char| {
+            match open {
+                Some(quote) if c == quote => open = None,
+                None if c == '"' || c == '\'' => open = Some(c),
+                _ => {}
+            }
+            open.is_none() && (c == ' ' || c == '\t')
+        })
         .filter(|token| !token.is_empty())
 }
 
 /// Match a text string against an SSH host pattern.
-/// Supports `*` (any sequence), `?` (single char), `[charset]` (character class),
-/// `[!charset]`/`[^charset]` (negated class), `[a-z]` (ranges) and `!pattern` (negation).
+/// Supports `*` (any sequence), `?` (single char) and `!pattern` (negation).
+/// Brackets match themselves.
 pub fn ssh_pattern_match(pattern: &str, text: &str) -> bool {
     if let Some(rest) = pattern.strip_prefix('!') {
         return !match_glob(rest, text);
@@ -32,7 +42,7 @@ pub fn ssh_pattern_match(pattern: &str, text: &str) -> bool {
     match_glob(pattern, text)
 }
 
-/// Core glob matcher without negation prefix handling.
+/// Core matcher without negation prefix handling.
 /// Empty text only matches empty pattern.
 fn match_glob(pattern: &str, text: &str) -> bool {
     if text.is_empty() {
@@ -41,112 +51,26 @@ fn match_glob(pattern: &str, text: &str) -> bool {
     if pattern.is_empty() {
         return false;
     }
-    let pat: Vec<char> = pattern.chars().collect();
-    let txt: Vec<char> = text.chars().collect();
-    glob_match(&pat, &txt)
+    wildcard_match(pattern, text)
 }
 
-/// Iterative glob matching with star-backtracking.
-fn glob_match(pat: &[char], txt: &[char]) -> bool {
-    let mut pi = 0;
-    let mut ti = 0;
-    let mut star: Option<(usize, usize)> = None; // (pattern_pos, text_pos)
-
-    while ti < txt.len() {
-        if pi < pat.len() && pat[pi] == '?' {
-            pi += 1;
-            ti += 1;
-        } else if pi < pat.len() && pat[pi] == '*' {
-            star = Some((pi + 1, ti));
-            pi += 1;
-        } else if pi < pat.len() && pat[pi] == '[' {
-            if let Some((matches, end)) = match_char_class(pat, pi, txt[ti]) {
-                if matches {
-                    pi = end;
-                    ti += 1;
-                } else if let Some((spi, sti)) = star {
-                    let sti = sti + 1;
-                    star = Some((spi, sti));
-                    pi = spi;
-                    ti = sti;
-                } else {
-                    return false;
-                }
-            } else if let Some((spi, sti)) = star {
-                // Malformed class: backtrack
-                let sti = sti + 1;
-                star = Some((spi, sti));
-                pi = spi;
-                ti = sti;
-            } else {
-                return false;
-            }
-        } else if pi < pat.len() && pat[pi] == txt[ti] {
-            pi += 1;
-            ti += 1;
-        } else if let Some((spi, sti)) = star {
-            let sti = sti + 1;
-            star = Some((spi, sti));
-            pi = spi;
-            ti = sti;
-        } else {
-            return false;
+/// A Host pattern token without its quotes. OpenSSH reads `Host "alpha"`,
+/// `Host 'alpha'` and `Host al"ph"a` all as `alpha`. A quote of one kind is
+/// plain text inside quotes of the other kind.
+pub fn unquote_pattern_token(token: &str) -> std::borrow::Cow<'_, str> {
+    if !token.contains(['"', '\'']) {
+        return std::borrow::Cow::Borrowed(token);
+    }
+    let mut plain = String::with_capacity(token.len());
+    let mut open: Option<char> = None;
+    for c in token.chars() {
+        match open {
+            Some(quote) if c == quote => open = None,
+            None if c == '"' || c == '\'' => open = Some(c),
+            _ => plain.push(c),
         }
     }
-
-    while pi < pat.len() && pat[pi] == '*' {
-        pi += 1;
-    }
-    pi == pat.len()
-}
-
-/// Parse and match a `[...]` character class starting at `pat[start]`.
-/// Returns `Some((matched, end_index))` where `end_index` is past `]`.
-/// Returns `None` if no closing `]` is found.
-fn match_char_class(pat: &[char], start: usize, ch: char) -> Option<(bool, usize)> {
-    let mut i = start + 1;
-    if i >= pat.len() {
-        return None;
-    }
-
-    let negate = pat[i] == '!' || pat[i] == '^';
-    if negate {
-        i += 1;
-    }
-
-    let mut matched = false;
-    while i < pat.len() && pat[i] != ']' {
-        if i + 2 < pat.len() && pat[i + 1] == '-' && pat[i + 2] != ']' {
-            let lo = pat[i];
-            let hi = pat[i + 2];
-            if ch >= lo && ch <= hi {
-                matched = true;
-            }
-            i += 3;
-        } else {
-            matched |= pat[i] == ch;
-            i += 1;
-        }
-    }
-
-    if i >= pat.len() {
-        return None;
-    }
-
-    let result = if negate { !matched } else { matched };
-    Some((result, i + 1))
-}
-
-/// Strip a single pair of surrounding double quotes from a Host pattern
-/// token. OpenSSH accepts `Host "alpha"` as equivalent to `Host alpha`; without
-/// this strip purple's stored pattern would contain literal quote characters
-/// and never match the user-typed alias.
-fn unquote_pattern_token(token: &str) -> &str {
-    if token.len() >= 2 && token.starts_with('"') && token.ends_with('"') {
-        &token[1..token.len() - 1]
-    } else {
-        token
-    }
+    std::borrow::Cow::Owned(plain)
 }
 
 /// Check whether a `Host` pattern matches a given alias.
@@ -165,7 +89,7 @@ pub fn host_pattern_matches(host_pattern: &str, alias: &str) -> bool {
             if match_glob(neg, alias) {
                 return false;
             }
-        } else if ssh_pattern_match(pat, alias) {
+        } else if ssh_pattern_match(&pat, alias) {
             any_positive_match = true;
         }
     }
@@ -201,7 +125,7 @@ pub fn pattern_list_matches(list: &str, text: &str, fold_case: bool) -> bool {
     any_positive
 }
 
-/// `*` and `?` matching with star backtracking. No character classes.
+/// `*` and `?` matching with star backtracking. Brackets match themselves.
 fn wildcard_match(pattern: &str, text: &str) -> bool {
     let pat: Vec<char> = pattern.chars().collect();
     let txt: Vec<char> = text.chars().collect();

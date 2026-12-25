@@ -6,12 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::model::{ConfigElement, HostBlock, SshConfigFile};
+use super::model::{ConfigElement, HostBlock, IncludedFile, SshConfigFile};
 use super::parser::strip_inline_comment;
 use super::pattern::pattern_list_matches;
 
-/// Length of the `Match` keyword, the prefix `is_match_line` verified.
-const MATCH_KEYWORD_LEN: usize = "match".len();
 /// Comment prefix `HostBlock::tags` reads; a Match block uses the same spelling.
 const TAGS_COMMENT_PREFIX: &str = "# purple:tags ";
 
@@ -51,6 +49,9 @@ pub struct EvalContext<'a> {
     pub user: Option<&'a str>,
     /// The `Tag` in effect at this line, empty when none is set.
     pub tag: Option<&'a str>,
+    /// True on the second pass ssh makes for `Match final` and for a
+    /// canonical host name. `final` holds only there.
+    pub final_pass: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +78,8 @@ pub struct MatchBlockEntry {
     pub source_file: Option<PathBuf>,
     /// Position among all Host and Match sections in reading order.
     pub order: usize,
-    /// `order` of the Match block whose Include brought this block in. ssh
-    /// never reads it while that block does not apply.
+    /// `order` of the Host or Match block whose Include brought this block
+    /// in. ssh never reads it while that block does not apply.
     pub parent: Option<usize>,
 }
 
@@ -113,17 +114,43 @@ impl MatchBlockEntry {
 pub enum Section<'a> {
     Host {
         order: usize,
+        /// `order` this block had the first time it was read. Differs from
+        /// `order` only when its file is included a second time.
+        first: usize,
         block: &'a HostBlock,
+        /// Lines ssh still reads as part of this block and the parser keeps
+        /// outside it: those after an Include in the block, plus the top
+        /// lines of the files that Include brings in.
+        extra: Vec<&'a str>,
         source_file: Option<&'a Path>,
+        /// `order` of the Host or Match block whose Include brought this
+        /// block in. ssh never reads it while that block does not apply.
+        parent: Option<usize>,
     },
     Match {
         order: usize,
+        /// As `first` on a Host section.
+        first: usize,
         raw_line: &'a str,
+        /// Every line of the block, those after an Include in it included.
         body: Vec<&'a str>,
+        /// How many lines of `body` come before the first Include.
+        head: usize,
         source_file: Option<&'a Path>,
-        /// `order` of the enclosing Match block when this one comes from an
-        /// Include inside it.
+        /// `order` of the enclosing Host or Match block when this one comes
+        /// from an Include inside it.
         parent: Option<usize>,
+    },
+    /// Lines outside a section's own start, at the place ssh reads them:
+    /// above the first section of a file, or after an Include in a block.
+    /// The same lines are also in `extra` or `body` of the block they
+    /// belong to. Here they keep their position among the included sections.
+    Lines {
+        order: usize,
+        lines: Vec<&'a str>,
+        /// `order` of the block the lines belong to. `None` above the first
+        /// section of a file that no block includes.
+        of: Option<usize>,
     },
 }
 
@@ -152,8 +179,7 @@ fn is_argumentless(keyword: &str) -> bool {
 /// double-quoted argument keeps its spaces and a `#` token ends the line.
 pub fn parse_match_line(line: &str) -> (String, Vec<MatchCriterion>) {
     let trimmed = line.trim();
-    let rest = trimmed.get(MATCH_KEYWORD_LEN..).unwrap_or("").trim_start();
-    let rest = rest.strip_prefix('=').unwrap_or(rest).trim();
+    let rest = super::parser::match_line_rest(trimmed).trim();
     let rest = if rest.starts_with('#') {
         ""
     } else {
@@ -270,6 +296,7 @@ pub fn evaluate(
     for c in criteria {
         let raw = match (c.keyword.as_str(), c.argument.as_deref()) {
             ("all", _) => Verdict::Yes,
+            ("final", _) if ctx.final_pass => Verdict::Yes,
             ("tagged", Some(list)) => match ctx.tag {
                 Some(tag) => yes_no(tag_matches(list, tag)),
                 None => Verdict::Unknown,
@@ -286,8 +313,8 @@ pub fn evaluate(
                 Some(u) => yes_no(pattern_list_matches(list, u, false)),
                 None => Verdict::Unknown,
             },
-            // `final` and `canonical` only hold on a later pass, after every
-            // value from the first pass is fixed, so they fall through here.
+            // `final` on the first pass and `canonical` on any pass depend on
+            // what ssh does after reading the file, so they fall through here.
             _ => Verdict::Unknown,
         };
         let verdict = if c.negated { negate(raw) } else { raw };
@@ -390,108 +417,271 @@ impl MatchBlockEntry {
     }
 }
 
-/// Push the global lines a file starts with, up to its first Host or Match
-/// line. ssh reads on past a nested Include, so its lines count too.
-pub(super) fn push_leading_lines<'a>(elements: &'a [ConfigElement], body: &mut Vec<&'a str>) {
-    for e in elements {
-        match e {
-            ConfigElement::GlobalLine(line) if !SshConfigFile::is_match_line(line.trim()) => {
-                body.push(line.as_str());
-            }
-            ConfigElement::Include(include) => {
-                for file in &include.resolved_files {
-                    push_leading_lines(&file.elements, body);
-                }
-            }
-            _ => return,
-        }
-    }
-}
-
 /// Visit every Host and Match section in reading order, includes expanded in
 /// place. `order` counts both kinds so callers can compare positions. A
 /// section in a nested include reports the innermost file, as patterns do.
+/// Returns false when the walk gave up on files that include each other
+/// over and over, so the sections it visited are not all there are.
 pub fn walk_sections<'a>(
     elements: &'a [ConfigElement],
     source_file: Option<&'a Path>,
     order: &mut usize,
     visit: &mut dyn FnMut(Section<'a>),
-) {
-    walk_sections_under(elements, source_file, None, order, visit);
+) -> bool {
+    let mut files = std::collections::HashMap::new();
+    collect_read_files(elements, &mut files);
+    let mut walker = Walker {
+        files,
+        first: std::collections::HashMap::new(),
+        chain: Vec::new(),
+        repeats_left: REPEAT_WALK_LIMIT,
+        cut_short: false,
+    };
+    walker.walk(elements, source_file, None, order, visit);
+    !walker.cut_short
 }
 
-/// `walk_sections` inside the Include of the Match block at `parent`.
-fn walk_sections_under<'a>(
+/// The elements of every included file, by the path it was read under.
+fn collect_read_files<'a>(
     elements: &'a [ConfigElement],
-    source_file: Option<&'a Path>,
-    parent: Option<usize>,
+    files: &mut std::collections::HashMap<&'a Path, &'a [ConfigElement]>,
+) {
+    for e in elements {
+        let ConfigElement::Include(include) = e else {
+            continue;
+        };
+        for file in &include.resolved_files {
+            if !file.elements.is_empty() {
+                files.entry(file.path.as_path()).or_insert(&file.elements);
+                collect_read_files(&file.elements, files);
+            }
+        }
+    }
+}
+
+/// State of one `walk_sections` run.
+struct Walker<'a> {
+    /// What each included file holds, for an Include that names a file a
+    /// second time.
+    files: std::collections::HashMap<&'a Path, &'a [ConfigElement]>,
+    /// The `order` each section got the first time it was read.
+    first: std::collections::HashMap<*const ConfigElement, usize>,
+    /// The included files being read right now, outermost first.
+    chain: Vec<&'a Path>,
+    /// How many more times a file may be read a second time.
+    repeats_left: usize,
+    /// True once that budget ran out and a reading was left out.
+    cut_short: bool,
+}
+
+/// Second readings of included files one walk follows. A file every host
+/// block includes stays far below this. Files that include each other twice
+/// at every level reach it.
+const REPEAT_WALK_LIMIT: usize = 50_000;
+
+impl<'a> Walker<'a> {
+    /// What an Include reads from `file`. A file that includes itself, also
+    /// through others, reads nothing the second time.
+    fn elements_of(&self, file: &'a IncludedFile) -> &'a [ConfigElement] {
+        let path = file.path.as_path();
+        if self.chain.contains(&path) {
+            return &[];
+        }
+        if file.elements.is_empty() {
+            self.files.get(path).copied().unwrap_or(&[])
+        } else {
+            &file.elements
+        }
+    }
+
+    /// The lines a file starts with, up to its first Host or Match line.
+    /// ssh reads on past a nested Include, so its lines count too.
+    fn leading_lines(&self, file: &'a IncludedFile, body: &mut Vec<&'a str>) {
+        for e in self.elements_of(file) {
+            match e {
+                ConfigElement::GlobalLine(line) if !SshConfigFile::is_match_line(line.trim()) => {
+                    body.push(line.as_str());
+                }
+                ConfigElement::Include(include) => {
+                    for nested in &include.resolved_files {
+                        self.leading_lines(nested, body);
+                    }
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn walk_file(
+        &mut self,
+        file: &'a IncludedFile,
+        parent: Option<usize>,
+        order: &mut usize,
+        visit: &mut dyn FnMut(Section<'a>),
+    ) {
+        let elements = self.elements_of(file);
+        if elements.is_empty() {
+            return;
+        }
+        // Files that include each other twice double the work at every
+        // level, so second readings have a budget.
+        if file.elements.is_empty() {
+            if self.repeats_left == 0 {
+                if !self.cut_short {
+                    log::warn!(
+                        "[config] Includes read the same files too often, the rest is left out"
+                    );
+                }
+                self.cut_short = true;
+                return;
+            }
+            self.repeats_left -= 1;
+        }
+        let path = file.path.as_path();
+        self.chain.push(path);
+        self.walk(elements, Some(path), parent, order, visit);
+        self.chain.pop();
+    }
+
+    /// Walks one file. `parent` is the block whose Include brought it in.
+    fn walk(
+        &mut self,
+        elements: &'a [ConfigElement],
+        source_file: Option<&'a Path>,
+        parent: Option<usize>,
+        order: &mut usize,
+        visit: &mut dyn FnMut(Section<'a>),
+    ) {
+        let mut i = 0;
+        // Lines above the first section sit in the block that included this
+        // file. An Include up there does too.
+        let mut top = Vec::new();
+        while i < elements.len() {
+            let element = &elements[i];
+            let is_match = matches!(
+                element,
+                ConfigElement::GlobalLine(line) if SshConfigFile::is_match_line(line.trim())
+            );
+            match element {
+                ConfigElement::Include(include) => {
+                    emit_lines(&mut top, parent, order, visit);
+                    for file in &include.resolved_files {
+                        self.walk_file(file, parent, order, visit);
+                    }
+                    i += 1;
+                    continue;
+                }
+                ConfigElement::GlobalLine(line) if !is_match => {
+                    top.push(line.as_str());
+                    i += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            emit_lines(&mut top, parent, order, visit);
+            // ssh resumes a block after an Include inside it, so its body
+            // runs on past the Include. The parser ends a Host block at an
+            // Include. Only the lines after one are missing from that block.
+            let mut body = Vec::new();
+            let mut head = 0;
+            let mut past_include = false;
+            let mut j = i + 1;
+            loop {
+                match elements.get(j) {
+                    Some(ConfigElement::GlobalLine(next))
+                        if !SshConfigFile::is_match_line(next.trim()) =>
+                    {
+                        if is_match || past_include {
+                            body.push(next.as_str());
+                        }
+                        if !past_include {
+                            head = body.len();
+                        }
+                    }
+                    Some(ConfigElement::Include(include)) => {
+                        // Lines at the top of an included file, before its
+                        // first section, still belong to this block.
+                        for file in &include.resolved_files {
+                            self.leading_lines(file, &mut body);
+                        }
+                        past_include = true;
+                    }
+                    _ => break,
+                }
+                j += 1;
+            }
+            let this = *order;
+            let first = *self
+                .first
+                .entry(std::ptr::from_ref(element))
+                .or_insert(this);
+            match element {
+                ConfigElement::HostBlock(block) => visit(Section::Host {
+                    order: this,
+                    first,
+                    block,
+                    extra: body,
+                    source_file,
+                    parent,
+                }),
+                ConfigElement::GlobalLine(line) => visit(Section::Match {
+                    order: this,
+                    first,
+                    raw_line: line,
+                    body,
+                    head,
+                    source_file,
+                    parent,
+                }),
+                ConfigElement::Include(_) => {}
+            }
+            *order += 1;
+            // The same stretch once more in reading order. Each included
+            // file comes where its Include stands.
+            let mut tail = Vec::new();
+            let mut past_include = false;
+            for inner in &elements[i + 1..j] {
+                match inner {
+                    ConfigElement::Include(include) => {
+                        emit_lines(&mut tail, Some(this), order, visit);
+                        for file in &include.resolved_files {
+                            self.walk_file(file, Some(this), order, visit);
+                        }
+                        past_include = true;
+                    }
+                    ConfigElement::GlobalLine(line) if past_include => tail.push(line.as_str()),
+                    _ => {}
+                }
+            }
+            emit_lines(&mut tail, Some(this), order, visit);
+            i = j;
+        }
+        emit_lines(&mut top, parent, order, visit);
+    }
+}
+
+/// Hands `lines` to `visit` as one `Section::Lines`. The list is empty
+/// afterwards. A run of only blank lines or comments makes no section.
+fn emit_lines<'a>(
+    lines: &mut Vec<&'a str>,
+    of: Option<usize>,
     order: &mut usize,
     visit: &mut dyn FnMut(Section<'a>),
 ) {
-    let mut i = 0;
-    while i < elements.len() {
-        match &elements[i] {
-            ConfigElement::HostBlock(block) => {
-                visit(Section::Host {
-                    order: *order,
-                    block,
-                    source_file,
-                });
-                *order += 1;
-                i += 1;
-            }
-            ConfigElement::Include(include) => {
-                for file in &include.resolved_files {
-                    let path = Some(file.path.as_path());
-                    walk_sections_under(&file.elements, path, parent, order, visit);
-                }
-                i += 1;
-            }
-            ConfigElement::GlobalLine(line) if SshConfigFile::is_match_line(line.trim()) => {
-                // ssh resumes a Match block after an Include inside it, so the
-                // body runs on past it. The included sections follow the block.
-                let mut body = Vec::new();
-                let mut nested = Vec::new();
-                let mut j = i + 1;
-                loop {
-                    match elements.get(j) {
-                        Some(ConfigElement::GlobalLine(next))
-                            if !SshConfigFile::is_match_line(next.trim()) =>
-                        {
-                            body.push(next.as_str());
-                        }
-                        Some(ConfigElement::Include(include)) => {
-                            // Lines at the top of an included file, before its
-                            // first section, still belong to this block.
-                            for file in &include.resolved_files {
-                                push_leading_lines(&file.elements, &mut body);
-                            }
-                            nested.push(include);
-                        }
-                        _ => break,
-                    }
-                    j += 1;
-                }
-                let this = *order;
-                visit(Section::Match {
-                    order: this,
-                    raw_line: line,
-                    body,
-                    source_file,
-                    parent,
-                });
-                *order += 1;
-                for include in nested {
-                    for file in &include.resolved_files {
-                        let path = Some(file.path.as_path());
-                        walk_sections_under(&file.elements, path, Some(this), order, visit);
-                    }
-                }
-                i = j;
-            }
-            ConfigElement::GlobalLine(_) => i += 1,
-        }
+    let run = std::mem::take(lines);
+    let says_something = run.iter().any(|line| {
+        let line = line.trim();
+        !line.is_empty() && !line.starts_with('#')
+    });
+    if !says_something {
+        return;
     }
+    visit(Section::Lines {
+        order: *order,
+        lines: run,
+        of,
+    });
+    *order += 1;
 }
 
 #[cfg(test)]
@@ -508,6 +698,7 @@ mod tests {
             hostname,
             user,
             tag: Some(""),
+            final_pass: false,
         }
     }
 
@@ -776,6 +967,65 @@ mod tests {
     }
 
     #[test]
+    fn evaluate_final_holds_on_the_second_pass() {
+        let second = EvalContext {
+            final_pass: true,
+            ..ctx("a", Some("a"), None)
+        };
+        assert_eq!(
+            status(&[crit("final", None, false)], &second),
+            BlockStatus::Applies
+        );
+        assert_eq!(
+            status(&[crit("final", None, true)], &second),
+            BlockStatus::Skipped
+        );
+        assert_eq!(
+            status(&[crit("canonical", None, false)], &second),
+            BlockStatus::Undecided
+        );
+    }
+
+    #[test]
+    fn walk_sections_names_the_block_an_include_sits_in() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inc = dir.path().join("extra");
+        std::fs::write(&inc, "Host inner\nMatch all\n").expect("write include");
+        let top = dir.path().join("top");
+        std::fs::write(&top, "Host first\nMatch all\n").expect("write include");
+        let main = dir.path().join("config");
+        let text = format!(
+            "Include {}\nHost outer\n  Include {}\nHost last\n",
+            top.display(),
+            inc.display()
+        );
+        std::fs::write(&main, text).expect("write config");
+        let env = crate::runtime::env::Env::for_test(dir.path());
+        let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+        let mut seen = Vec::new();
+        let mut order = 0;
+        walk_sections(&cfg.elements, None, &mut order, &mut |s| match s {
+            Section::Host { order, parent, .. } | Section::Match { order, parent, .. } => {
+                seen.push((order, parent));
+            }
+            Section::Lines { .. } => {}
+        });
+        // Above the first section the include has no block around it. Under
+        // `Host outer` both of its sections name that block.
+        assert_eq!(
+            seen,
+            vec![
+                (0, None),
+                (1, None),
+                (2, None),
+                (3, Some(2)),
+                (4, Some(2)),
+                (5, None),
+            ]
+        );
+    }
+
+    #[test]
     fn evaluate_missing_argument_is_unknown() {
         let c = [crit("originalhost", None, false)];
         assert_eq!(
@@ -867,6 +1117,7 @@ mod tests {
                 body,
                 ..
             } => seen.push((order, format!("{raw_line} +{}", body.len()))),
+            Section::Lines { order, .. } => seen.push((order, "lines".to_string())),
         });
         assert_eq!(
             seen,
@@ -898,13 +1149,17 @@ mod tests {
         walk_sections(&cfg.elements, None, &mut order, &mut |s| match s {
             Section::Host { order, block, .. } => seen.push((order, block.host_pattern.clone())),
             Section::Match { order, body, .. } => seen.push((order, body.join("|"))),
+            // The lines after the Include, at the place ssh reads them.
+            Section::Lines { order, lines, .. } => seen.push((order, lines.join("|"))),
         });
         assert_eq!(
             seen,
             vec![
                 (0, "  Port 1|Port 7|  User root".to_string()),
-                (1, "inner".to_string()),
-                (2, "after".to_string()),
+                (1, "Port 7".to_string()),
+                (2, "inner".to_string()),
+                (3, "  User root".to_string()),
+                (4, "after".to_string()),
             ]
         );
     }
@@ -928,6 +1183,7 @@ mod tests {
             Section::Host { source_file, .. } | Section::Match { source_file, .. } => {
                 sources.push(source_file.map(Path::to_path_buf));
             }
+            Section::Lines { .. } => {}
         });
         assert_eq!(sources, vec![Some(inner), Some(outer)]);
     }

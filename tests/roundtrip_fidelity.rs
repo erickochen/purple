@@ -12831,3 +12831,152 @@ fn malformed_labeled_marker_round_trips_with_no_provider_claim() {
         assert_eq!(entries[0].provider_label, None);
     }
 }
+
+const QUOTED_KEYWORDS: &str = "\
+\"Include\" conf.d/*
+
+\"Host\" db.*
+    # purple:tags prod
+    \"User\" admin # owner
+    \"Port\" 2222
+
+\"HOST\"web
+    \"HostName\" 10.0.0.7
+
+Host 'app.*' d\"b\".prod \"!old\" * !web[12] 'x # y' # note
+    # purple:tags quoted
+
+\"Match\" host \"10.0.0.*\"
+    # purple:tags net
+
+Host plain
+    HostName 10.0.0.9
+";
+
+#[test]
+fn roundtrip_quoted_keywords_and_patterns() {
+    let config = parse_str(QUOTED_KEYWORDS);
+    assert_eq_visible(QUOTED_KEYWORDS, &config.serialize());
+    let aliases: Vec<String> = config
+        .host_entries()
+        .iter()
+        .map(|h| h.alias.clone())
+        .collect();
+    assert_eq!(aliases, ["web", "plain"]);
+}
+
+#[test]
+fn a_quoted_host_keyword_starts_its_own_block() {
+    let config = parse_str(QUOTED_KEYWORDS);
+    let patterns: Vec<&str> = config
+        .elements
+        .iter()
+        .filter_map(|e| match e {
+            ConfigElement::HostBlock(block) => Some(block.host_pattern.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        patterns,
+        [
+            "db.*",
+            "web",
+            "'app.*' d\"b\".prod \"!old\" * !web[12] 'x # y'",
+            "plain"
+        ]
+    );
+    let web = &config.host_entries()[0];
+    assert_eq!(web.hostname, "10.0.0.7");
+}
+
+#[test]
+fn update_host_under_a_quoted_keyword_changes_only_its_value() {
+    let mut config = parse_str(QUOTED_KEYWORDS);
+    let mut updated = config.host_entries()[0].clone();
+    updated.hostname = "10.0.0.99".to_string();
+    config.update_host("web", &updated);
+    let serialized = config.serialize();
+    assert!(serialized.contains("\"HOST\"web\n"), "{serialized}");
+    assert!(!serialized.contains("10.0.0.7"), "{serialized}");
+    assert_eq!(serialized.matches("10.0.0.99").count(), 1, "{serialized}");
+    let reparsed = parse_str(&serialized);
+    assert_eq!(reparsed.host_entries()[0].hostname, "10.0.0.99");
+    // Every other line stays as it was.
+    let before: Vec<&str> = QUOTED_KEYWORDS.lines().collect();
+    let after: Vec<&str> = serialized.lines().collect();
+    assert_eq!(before.len(), after.len(), "{serialized}");
+    let changed: Vec<&str> = before
+        .iter()
+        .zip(&after)
+        .filter(|(a, b)| a != b)
+        .map(|(_, b)| *b)
+        .collect();
+    assert_eq!(changed, ["    \"HostName\" 10.0.0.99"], "{serialized}");
+}
+
+#[test]
+fn a_new_value_under_a_quoted_keyword_keeps_the_comment() {
+    let input = "\
+Host web
+  \"HostName\" 10.0.0.7 # rack 4
+  \"User\" admin # owner
+  \"IdentityFile\" \"/a b/key\" # spaced
+  User=second
+";
+    let mut config = parse_str(input);
+    let mut updated = config.host_entries()[0].clone();
+    assert_eq!(updated.user, "admin");
+    assert_eq!(updated.identity_file, "/a b/key");
+    updated.hostname = "10.0.0.99".to_string();
+    updated.user = "bob".to_string();
+    updated.identity_file = "/c d/key".to_string();
+    config.update_host("web", &updated);
+    let expected = "\
+Host web
+  \"HostName\" 10.0.0.99 # rack 4
+  \"User\" bob # owner
+  \"IdentityFile\" \"/c d/key\" # spaced
+  User=second
+";
+    assert_eq_visible(expected, &config.serialize());
+}
+
+#[test]
+fn renaming_a_host_under_a_quoted_keyword_keeps_the_keyword() {
+    let input = "\"Host\" web # edge\n  HostName 10.0.0.7\n";
+    let mut config = parse_str(input);
+    let mut updated = config.host_entries()[0].clone();
+    updated.alias = "www".to_string();
+    config.update_host("web", &updated);
+    assert_eq_visible(
+        "\"Host\" www # edge\n  HostName 10.0.0.7\n",
+        &config.serialize(),
+    );
+}
+
+#[test]
+fn quoted_keywords_read_the_same_with_tabs_and_crlf() {
+    let input = "\t\"Host\"\tweb\r\n\t\t\"HostName\"\t10.0.0.7\r\n\"Host\" other\r\n  User x\r\n";
+    let config = parse_str(input);
+    assert_eq_visible(input, &config.serialize());
+    let entries = config.host_entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].alias, "web");
+    assert_eq!(entries[0].hostname, "10.0.0.7");
+    assert_eq!(entries[1].alias, "other");
+}
+
+#[test]
+fn set_host_tags_under_a_quoted_keyword_keeps_the_block() {
+    let mut config = parse_str(QUOTED_KEYWORDS);
+    assert!(config.set_host_tags("web", &["edge".to_string()]));
+    let serialized = config.serialize();
+    assert!(serialized.contains("\"HOST\"web\n"), "{serialized}");
+    assert!(
+        serialized.contains("\"HostName\" 10.0.0.7\n"),
+        "{serialized}"
+    );
+    let reparsed = parse_str(&serialized);
+    assert_eq!(reparsed.host_entries()[0].tags, ["edge"]);
+    assert_eq!(reparsed.host_entries().len(), 2);
+}

@@ -141,8 +141,7 @@ pub const LOOKS_LIKE_ADDRESS: &str = "Looks like an address. Suggested as Host."
 
 pub const HOST_ALIAS_EMPTY: &str = "Alias can't be empty. Every host needs a name!";
 pub const HOST_PATTERN_EMPTY: &str = "Pattern can't be empty.";
-pub const HOST_PATTERN_NEEDS_WILDCARD: &str =
-    "Pattern needs a wildcard (*, ?, [) or multiple hosts.";
+pub const HOST_PATTERN_NEEDS_WILDCARD: &str = "Pattern needs a wildcard (*, ?) or multiple hosts.";
 pub const HOST_ALIAS_WHITESPACE: &str = "Alias can't contain whitespace. Keep it simple.";
 pub const HOST_ALIAS_HASH: &str =
     "Alias can't contain '#'. That's a comment character in SSH config.";

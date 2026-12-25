@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn test_parse_known_hosts_bracket_pattern_skipped() {
-        // OpenSSH character class pattern [12] should be skipped
+        // A name with brackets is skipped.
         assert!(matches!(
             parse_known_hosts_line("web[12].example.com ssh-rsa AAAA..."),
             KnownHostResult::Skipped

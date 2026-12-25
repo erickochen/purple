@@ -408,7 +408,7 @@ impl HostForm {
                     None // Don't nag while empty (user may not have typed yet)
                 } else if self.is_pattern {
                     if !crate::ssh_config::model::is_host_pattern(v) {
-                        Some("Pattern needs a wildcard (*, ?, [) or multiple hosts".into())
+                        Some("Pattern needs a wildcard (*, ?) or multiple hosts".into())
                     } else {
                         None
                     }

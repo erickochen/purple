@@ -20,7 +20,8 @@ pub struct IncludeDirective {
     pub resolved_files: Vec<IncludedFile>,
 }
 
-/// A file resolved from an Include directive.
+/// A file resolved from an Include directive. A file is read once: a later
+/// Include of the same file gives an entry with its path and no elements.
 #[derive(Debug, Clone)]
 pub struct IncludedFile {
     pub path: PathBuf,
@@ -88,6 +89,9 @@ pub struct HostEntry {
     /// Tags from pattern and Match blocks that apply to this host. Read-only:
     /// they live in those blocks, never in the host's own block.
     pub inherited_tags: Vec<String>,
+    /// Tags from Match blocks that may apply. Shown nowhere as a tag. An MCP
+    /// limit counts them only when that makes the limit stricter.
+    pub possible_tags: Vec<String>,
     /// Cloud provider label from purple:provider comment (e.g. "do", "vultr").
     pub provider: Option<String>,
     /// Provider config label from a 3-segment purple:provider marker
@@ -139,6 +143,7 @@ impl Default for HostEntry {
             provider_tags: Vec::new(),
             has_provider_tags: false,
             inherited_tags: Vec::new(),
+            possible_tags: Vec::new(),
             provider: None,
             provider_label: None,
             tunnel_count: 0,
@@ -156,6 +161,17 @@ impl Default for HostEntry {
 }
 
 impl HostEntry {
+    /// Every tag the host carries for certain: its own, its provider tags
+    /// and the ones it inherits. An MCP limit on any of them applies.
+    pub fn limit_tags(&self) -> Vec<String> {
+        self.tags
+            .iter()
+            .chain(self.provider_tags.iter())
+            .chain(self.inherited_tags.iter())
+            .cloned()
+            .collect()
+    }
+
     /// Build the SSH command string for this host.
     /// Includes `-F <config_path>` when the config is non-default so the alias
     /// resolves correctly when pasted into a terminal.
@@ -227,8 +243,8 @@ pub struct InheritedHints {
 }
 
 use super::pattern::apply_first_match_values;
-/// Returns true if the host pattern contains wildcards, character classes,
-/// negation or space- or tab-separated multi-patterns (*, ?, [], !, space/tab).
+/// Returns true if the host pattern contains wildcards, brackets, negation
+/// or space- or tab-separated multi-patterns (*, ?, [], !, space/tab).
 /// These are SSH match patterns, not concrete hosts.
 // Pattern-matching lives in `ssh_config::pattern`. These re-exports preserve
 // the old `ssh_config::model::*` import paths used across the codebase and in
@@ -312,6 +328,13 @@ pub struct AliasResolution {
     /// The `Tag` ssh ends up with, empty when none is set. None when a block
     /// that may apply sets it first.
     pub tag: Option<String>,
+    /// Purple tags from pattern blocks that may apply and from blocks ssh
+    /// reaches on its second pass. Match blocks that may apply are in
+    /// `match_blocks`.
+    pub maybe_tags: Vec<String>,
+    /// Purple tags from a tags line after an Include in the host's own
+    /// block, when the block has no tags line before it.
+    pub own_tags: Vec<String>,
 }
 
 impl AliasResolution {
@@ -324,6 +347,24 @@ impl AliasResolution {
                 if !out.iter().any(|(seen, _)| seen == tag) {
                     out.push((tag.clone(), source.label()));
                 }
+            }
+        }
+        out
+    }
+
+    /// The purple tags of every block that may apply, each once.
+    pub fn possible_tags(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let undecided = self
+            .match_blocks
+            .iter()
+            .filter(|block| block.status == BlockStatus::Undecided);
+        let tags = undecided
+            .flat_map(|block| block.entry.tags.iter())
+            .chain(self.maybe_tags.iter());
+        for tag in tags {
+            if !out.contains(tag) {
+                out.push(tag.clone());
             }
         }
         out
@@ -365,23 +406,44 @@ fn loads_pkcs11(key: &str, value: &str) -> bool {
 
 /// A value ssh resolves top to bottom: the first setter wins. Once an
 /// undecided block may have set it, nothing below can be trusted.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Tracked {
     value: Option<String>,
     uncertain: bool,
+    /// Values blocks that may apply would set, in reading order.
+    maybe: Vec<String>,
+    /// The first certain value below those blocks: what ssh uses when none
+    /// of them applies.
+    fallback: Option<String>,
 }
 
 impl Tracked {
     fn offer(&mut self, v: &str) {
-        if self.value.is_none() && !self.uncertain && !v.is_empty() {
+        if v.is_empty() || self.value.is_some() {
+            return;
+        }
+        if !self.uncertain {
             self.value = Some(v.to_string());
+        } else if self.fallback.is_none() {
+            self.fallback = Some(v.to_string());
         }
     }
 
     fn mark_uncertain(&mut self, v: &str) {
-        if self.value.is_none() && !v.is_empty() {
+        if self.value.is_none() && self.fallback.is_none() && !v.is_empty() {
             self.uncertain = true;
+            self.maybe.push(v.to_string());
         }
+    }
+
+    /// Every value ssh may end up with. `unset` stands for no value at all.
+    fn candidates<'t>(&'t self, unset: &'t str) -> Vec<&'t str> {
+        if !self.uncertain {
+            return vec![self.value.as_deref().unwrap_or(unset)];
+        }
+        let mut out: Vec<&str> = self.maybe.iter().map(String::as_str).collect();
+        out.push(self.fallback.as_deref().unwrap_or(unset));
+        out
     }
 
     fn known(&self) -> Option<&str> {
@@ -411,19 +473,226 @@ fn first_pair<'b>(directives: &'b [(String, String)], key: &str) -> &'b str {
 }
 
 /// What one section contributes when an alias is resolved.
+#[derive(Clone)]
 enum IndexedKind<'a> {
     /// A `Host` line with wildcards, negation or several names.
     Pattern(PatternEntry),
     /// A `Host` line naming exactly one host.
     Concrete(&'a HostBlock),
     Match(MatchBlockEntry),
+    /// Directives outside a section's own start, see `Section::Lines`.
+    /// `parent` names the block they belong to.
+    Lines(Vec<(String, String)>),
 }
 
+/// What a block sets before the first Include in it. The entry of a pattern
+/// or Match block holds every line of the block, for display. ssh reads the
+/// lines after an Include later, which the `Lines` sections stand for.
+#[derive(Default, Clone)]
+struct Head {
+    hostname: String,
+    user: String,
+    tag: String,
+}
+
+#[derive(Clone)]
 struct IndexedSection<'a> {
     order: usize,
+    /// `order` of the first reading of this section. Differs from `order`
+    /// when its file is included a second time.
+    first: usize,
+    /// `order` of the block whose Include brought this section in.
+    parent: Option<usize>,
     kind: IndexedKind<'a>,
-    /// `Some(reaches)` when the section states a `ProxyCommand`.
+    /// `Some(reaches)` when the section's head states a `ProxyCommand`.
     proxy_command: Option<bool>,
+    head: Head,
+    /// What a host inherits from this section at this place in the file:
+    /// the head of a pattern or Match block, or the lines of a `Lines`
+    /// section. The entry in `kind` holds the whole block, for display.
+    source: Option<InheritSource>,
+    /// For a concrete block: its purple tags.
+    tags: Vec<String>,
+    /// For a concrete block: the tags from a tags line after an Include in
+    /// it that its own tags line does not carry.
+    late_tags: Vec<String>,
+}
+
+/// What a `Lines` section needs to know about the block it belongs to.
+enum Parent<'a> {
+    Host {
+        pattern: &'a str,
+        source_file: Option<PathBuf>,
+    },
+    Match {
+        raw_line: &'a str,
+        first: usize,
+        source_file: Option<PathBuf>,
+    },
+}
+
+/// The port a pattern entry shows when its lines set none, as
+/// `to_pattern_entry` fills it.
+const DEFAULT_SSH_PORT: u16 = 22;
+
+/// Adds the tags of `more` that `tags` does not carry yet.
+fn add_tags(tags: &mut Vec<String>, more: Vec<String>) {
+    for tag in more {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+}
+
+/// How much one walk records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// Statuses only.
+    Nothing,
+    /// Also the purple tags of every block that applies or may apply.
+    Tags,
+    /// Also the blocks themselves, for display and inheritance.
+    All,
+}
+
+/// Above this many host names a second pass counts every tagged block
+/// instead of walking the file once per name.
+const SECOND_PASS_NAME_LIMIT: usize = 16;
+
+/// `Some(reaches)` for the first `ProxyCommand` among `(key, value)` pairs.
+fn pairs_proxy_command(directives: &[(String, String)]) -> Option<bool> {
+    Some(first_pair(directives, "ProxyCommand"))
+        .filter(|value| !value.is_empty())
+        .map(|value| !value.trim().eq_ignore_ascii_case("none"))
+}
+
+/// The forms ssh may compare a host name in on the second pass, with
+/// whether it is an address. A name is lowercased. An address is rewritten
+/// to its usual form unless it already reads that way apart from case, so
+/// the written form counts beside every way to read it.
+fn second_pass_names(host: &str) -> (Vec<String>, bool) {
+    let (address, scope) = match host.split_once('%') {
+        Some((address, scope)) => (address, Some(scope)),
+        None => (host, None),
+    };
+    let mut usual: Vec<String> = Vec::new();
+    if let Ok(ip) = address.parse::<std::net::IpAddr>() {
+        usual.push(ip.to_string());
+        // ssh writes an IPv6 address that holds only an IPv4 one with dots.
+        if let std::net::IpAddr::V6(v6) = ip
+            && let [0, 0, 0, 0, 0, 0, high, low] = v6.segments()
+        {
+            let [a, b] = high.to_be_bytes();
+            let [c, d] = low.to_be_bytes();
+            usual.push(format!("::{a}.{b}.{c}.{d}"));
+        }
+    } else if scope.is_none() {
+        // Four parts of digits are decimal to ssh, leading zeros included.
+        // The octal reading counts as well.
+        usual.extend(decimal_ipv4(address).map(|ip| ip.to_string()));
+        usual.extend(short_ipv4(address).map(|ip| ip.to_string()));
+        // One number too large for an address wraps around in ssh.
+        if usual.is_empty()
+            && !address.is_empty()
+            && address.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(number) = address.parse::<u128>()
+        {
+            usual.push(std::net::Ipv4Addr::from(number as u32).to_string());
+        }
+    }
+    if usual.is_empty() {
+        return (vec![host.to_lowercase()], false);
+    }
+    let mut names = vec![host.to_string()];
+    for form in usual {
+        // ssh drops a scope that names no interface it knows.
+        let scoped = scope.map(|scope| format!("{form}%{scope}"));
+        for name in scoped.into_iter().chain(std::iter::once(form)) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    (names, true)
+}
+
+/// Highest value of one part of a dotted IPv4 address.
+const IPV4_PART_MAX: u32 = 255;
+
+/// A dotted IPv4 address of four decimal parts, leading zeros allowed.
+fn decimal_ipv4(text: &str) -> Option<std::net::Ipv4Addr> {
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.len() != IPV4_PARTS {
+        return None;
+    }
+    let mut bytes = [0u8; IPV4_PARTS];
+    for (byte, part) in bytes.iter_mut().zip(&parts) {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let number = part.parse::<u32>().ok().filter(|n| *n <= IPV4_PART_MAX)?;
+        *byte = number as u8;
+    }
+    Some(std::net::Ipv4Addr::from(bytes))
+}
+
+/// Bits in one part of a dotted IPv4 address.
+const IPV4_PART_BITS: u32 = 8;
+/// Parts of a full dotted IPv4 address.
+const IPV4_PARTS: usize = 4;
+
+/// An IPv4 address in the short forms `inet_aton` reads: one to four parts
+/// in decimal, octal with a leading `0` or hex with `0x`. The last part
+/// fills the bytes the others leave.
+fn short_ipv4(text: &str) -> Option<std::net::Ipv4Addr> {
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.is_empty() || parts.len() > IPV4_PARTS {
+        return None;
+    }
+    let mut value: u32 = 0;
+    for (index, part) in parts.iter().enumerate() {
+        let lower = part.to_ascii_lowercase();
+        let number = if let Some(hex) = lower.strip_prefix("0x") {
+            u32::from_str_radix(hex, 16).ok()?
+        } else if lower.len() > 1 && lower.starts_with('0') {
+            u32::from_str_radix(&lower, 8).ok()?
+        } else {
+            lower.parse::<u32>().ok()?
+        };
+        let last = index + 1 == parts.len();
+        // Every part but the last is one byte. The last takes the rest.
+        let bits = if last {
+            IPV4_PART_BITS * (IPV4_PARTS - index) as u32
+        } else {
+            IPV4_PART_BITS
+        };
+        if bits < u32::BITS && number >> bits != 0 {
+            return None;
+        }
+        value = if bits == u32::BITS {
+            number
+        } else {
+            (value << bits) | number
+        };
+    }
+    Some(std::net::Ipv4Addr::from(value))
+}
+
+/// The directives and the purple tags in raw lines. The lines may span
+/// several stretches of a block, each with a tags line, so every tags line
+/// counts.
+fn read_extra_lines(lines: &[&str]) -> (Vec<(String, String)>, Vec<String>) {
+    let entry = MatchBlockEntry::from_section("", lines, 0, None);
+    let mut tags = Vec::new();
+    for line in lines {
+        add_tags(&mut tags, read_extra_lines_tags(line));
+    }
+    (entry.directives, tags)
+}
+
+/// The tags of one raw line when it is a tags line.
+fn read_extra_lines_tags(line: &str) -> Vec<String> {
+    MatchBlockEntry::from_section("", &[line], 0, None).tags
 }
 
 /// Host and Match sections indexed once, so resolving every alias in a large
@@ -432,12 +701,62 @@ pub struct SectionIndex<'a> {
     /// Pattern and Match sections in reading order.
     shared: Vec<IndexedSection<'a>>,
     /// Concrete host blocks by alias, each list in reading order.
-    concrete: std::collections::HashMap<&'a str, Vec<IndexedSection<'a>>>,
-    /// True when a line above the first section loads a PKCS#11 token.
-    /// Those lines apply to every host.
-    leading_pkcs11: bool,
-    /// The first `Tag` above the first section, empty when there is none.
-    leading_tag: String,
+    concrete: std::collections::HashMap<std::borrow::Cow<'a, str>, Vec<IndexedSection<'a>>>,
+    /// True when some section sits in an Include inside a block, or lines
+    /// follow such an Include. Without that a pattern applies to exactly
+    /// the hosts its `Host` line matches.
+    nested: bool,
+    /// False when the section walk was cut short. Blocks are missing then,
+    /// so every tag in the file counts as possible for every host.
+    complete: bool,
+    /// True when ssh may read the file a second time: a `Match final`
+    /// anywhere, or a `CanonicalizeHostname` that is not `no`.
+    second_pass: bool,
+    /// Every `CanonicalDomains` value in the file.
+    canonical_domains: Vec<String>,
+}
+
+/// One reading of the file for an alias.
+struct Pass<'p> {
+    /// The name the user typed. `originalhost` compares with it.
+    alias: &'p str,
+    /// The name `Host` lines compare with: the alias on the first pass, the
+    /// resolved host name on the second.
+    host: &'p str,
+    /// Values the first pass left, which the second pass starts with.
+    start: Option<(Tracked, Tracked)>,
+}
+
+/// What one pass leaves behind.
+struct PassResult {
+    res: AliasResolution,
+    statuses: Vec<(usize, BlockStatus)>,
+    /// `order` of every pattern block that applies.
+    patterns: Vec<usize>,
+    hostname: Tracked,
+    user: Tracked,
+    tag: Tracked,
+}
+
+/// Notes what a directive means for a second pass.
+fn note_second_pass(key: &str, value: &str, second_pass: &mut bool, domains: &mut Vec<String>) {
+    if key.eq_ignore_ascii_case("CanonicalizeHostname") {
+        *second_pass |= !value.trim().eq_ignore_ascii_case("no");
+    } else if key.eq_ignore_ascii_case("CanonicalDomains") {
+        domains.extend(value.split_whitespace().map(str::to_string));
+    }
+}
+
+/// What a section that sits in an Include does, given the block around
+/// that Include. Without one the section is read as usual.
+fn status_under(
+    seen: &std::collections::HashMap<usize, BlockStatus>,
+    parent: Option<usize>,
+) -> BlockStatus {
+    match parent {
+        None => BlockStatus::Applies,
+        Some(p) => seen.get(&p).copied().unwrap_or(BlockStatus::Skipped),
+    }
 }
 
 /// First value of `key` in a block, empty when it is not set.
@@ -460,78 +779,242 @@ fn block_proxy_command(block: &HostBlock) -> Option<bool> {
 
 /// The alias a concrete `Host` line names, quotes removed as OpenSSH does.
 /// Only spaces and tabs are trimmed; other whitespace is part of the alias.
-fn unquoted_alias(host_pattern: &str) -> &str {
-    let t = host_pattern.trim_matches([' ', '\t']);
-    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
-        &t[1..t.len() - 1]
-    } else {
-        t
-    }
+fn unquoted_alias(host_pattern: &str) -> std::borrow::Cow<'_, str> {
+    super::pattern::unquote_pattern_token(host_pattern.trim_matches([' ', '\t']))
 }
 
 impl<'a> SectionIndex<'a> {
     fn build(elements: &'a [ConfigElement]) -> Self {
-        let mut leading = Vec::new();
-        super::match_block::push_leading_lines(elements, &mut leading);
-        let leading: Vec<(String, String)> = leading
-            .iter()
-            .filter_map(|line| SshConfigFile::parse_directive(line.trim()))
-            .collect();
+        let mut second_pass = false;
+        let mut canonical_domains = Vec::new();
+        let mut nested = false;
         let mut index = SectionIndex {
             shared: Vec::new(),
             concrete: std::collections::HashMap::new(),
-            leading_pkcs11: leading.iter().any(|(key, value)| loads_pkcs11(key, value)),
-            leading_tag: first_pair(&leading, "Tag").to_string(),
+            nested: false,
+            complete: true,
+            second_pass: false,
+            canonical_domains: Vec::new(),
         };
+        // The aliases of the concrete block a section sits under, through
+        // any depth of Includes. Only those hosts can ever read it.
+        let mut owners: std::collections::HashMap<usize, Vec<std::borrow::Cow<'a, str>>> =
+            std::collections::HashMap::new();
+        let mut blocks: std::collections::HashMap<usize, Parent<'a>> =
+            std::collections::HashMap::new();
         let mut order = 0;
-        walk_sections(elements, None, &mut order, &mut |s| match s {
+        let complete = walk_sections(elements, None, &mut order, &mut |s| match s {
             Section::Host {
                 order,
+                first,
                 block,
-                source_file,
-            } => {
-                let proxy_command = block_proxy_command(block);
-                if is_host_pattern(&block.host_pattern) {
-                    let mut p = block.to_pattern_entry();
-                    p.source_file = source_file.map(std::path::Path::to_path_buf);
-                    index.shared.push(IndexedSection {
-                        order,
-                        kind: IndexedKind::Pattern(p),
-                        proxy_command,
-                    });
-                    return;
-                }
-                let raw = block.host_pattern.as_str();
-                let unquoted = unquoted_alias(raw);
-                let keys = if unquoted == raw {
-                    vec![raw]
-                } else {
-                    vec![raw, unquoted]
-                };
-                for key in keys {
-                    index.concrete.entry(key).or_default().push(IndexedSection {
-                        order,
-                        kind: IndexedKind::Concrete(block),
-                        proxy_command,
-                    });
-                }
-            }
-            Section::Match {
-                order,
-                raw_line,
-                body,
+                extra,
                 source_file,
                 parent,
             } => {
-                let entry = MatchBlockEntry::from_section(raw_line, &body, order, source_file)
-                    .with_parent(parent);
-                index.shared.push(IndexedSection {
+                nested |= parent.is_some();
+                let (extra, extra_tags) = read_extra_lines(&extra);
+                for d in block.directives.iter().filter(|d| !d.is_non_directive) {
+                    note_second_pass(&d.key, &d.value, &mut second_pass, &mut canonical_domains);
+                }
+                let proxy_command = block_proxy_command(block);
+                let head = Head {
+                    hostname: first_value(block, "HostName").to_string(),
+                    user: first_value(block, "User").to_string(),
+                    tag: first_value(block, "Tag").to_string(),
+                };
+                let source_file = source_file.map(std::path::Path::to_path_buf);
+                blocks.insert(
                     order,
-                    proxy_command: entry.proxy_command_reaches,
-                    kind: IndexedKind::Match(entry),
+                    Parent::Host {
+                        pattern: block.host_pattern.as_str(),
+                        source_file: source_file.clone(),
+                    },
+                );
+                let tags = block.tags();
+                if is_host_pattern(&block.host_pattern) {
+                    // What a host inherits at this place: the block as the
+                    // parser holds it, up to the first Include.
+                    let mut start = block.to_pattern_entry();
+                    start.source_file = source_file;
+                    add_tags(&mut start.tags, extra_tags);
+                    // The card shows the whole block. Its own lines come
+                    // first, so they win over the ones after an Include.
+                    let mut whole = start.clone();
+                    let fill = |field: &mut String, key: &str| {
+                        if field.is_empty() {
+                            *field = first_pair(&extra, key).to_string();
+                        }
+                    };
+                    fill(&mut whole.hostname, "HostName");
+                    fill(&mut whole.user, "User");
+                    fill(&mut whole.proxy_jump, "ProxyJump");
+                    fill(&mut whole.identity_file, "IdentityFile");
+                    whole.directives.extend(extra);
+                    let section = IndexedSection {
+                        order,
+                        first,
+                        parent,
+                        kind: IndexedKind::Pattern(whole),
+                        proxy_command,
+                        head,
+                        source: Some(InheritSource::Pattern(start)),
+                        tags: Vec::new(),
+                        late_tags: Vec::new(),
+                    };
+                    index.place(&mut owners, section);
+                    return;
+                }
+                let mut late_tags = extra_tags;
+                late_tags.retain(|tag| !tags.contains(tag));
+                // A block of the alias that an Include brings in is read
+                // before the lines after that Include, so it gives its
+                // values in that order. Its tags stay its own.
+                let source = parent.map(|_| {
+                    let mut read = block.to_pattern_entry();
+                    read.source_file.clone_from(&source_file);
+                    read.tags.clear();
+                    InheritSource::Pattern(read)
                 });
+                let raw = block.host_pattern.as_str();
+                let unquoted = unquoted_alias(raw);
+                let keys = if unquoted == raw {
+                    vec![std::borrow::Cow::Borrowed(raw)]
+                } else {
+                    vec![std::borrow::Cow::Borrowed(raw), unquoted]
+                };
+                for key in &keys {
+                    let list = index.concrete.entry(key.clone()).or_default();
+                    list.push(IndexedSection {
+                        order,
+                        first,
+                        parent,
+                        kind: IndexedKind::Concrete(block),
+                        proxy_command,
+                        head: head.clone(),
+                        source: source.clone(),
+                        tags: tags.clone(),
+                        late_tags: late_tags.clone(),
+                    });
+                }
+                owners.insert(order, keys);
+            }
+            Section::Match {
+                order,
+                first,
+                raw_line,
+                body,
+                head,
+                source_file,
+                parent,
+            } => {
+                nested |= parent.is_some();
+                // The entry keeps the number of its first reading, so a file
+                // included twice still shows as one block.
+                let mut entry = MatchBlockEntry::from_section(raw_line, &body, first, source_file)
+                    .with_parent(parent);
+                add_tags(&mut entry.tags, read_extra_lines(&body[head..]).1);
+                let mut start =
+                    MatchBlockEntry::from_section(raw_line, &body[..head], first, source_file)
+                        .with_parent(parent);
+                start.tags.clone_from(&entry.tags);
+                second_pass |= entry.criteria.iter().any(|c| c.keyword == "final");
+                for (key, value) in &start.directives {
+                    note_second_pass(key, value, &mut second_pass, &mut canonical_domains);
+                }
+                blocks.insert(
+                    order,
+                    Parent::Match {
+                        raw_line,
+                        first,
+                        source_file: source_file.map(std::path::Path::to_path_buf),
+                    },
+                );
+                let section = IndexedSection {
+                    order,
+                    first,
+                    parent,
+                    proxy_command: start.proxy_command_reaches,
+                    head: Head {
+                        tag: first_pair(&start.directives, "Tag").to_string(),
+                        hostname: start.hostname.clone(),
+                        user: start.user.clone(),
+                    },
+                    kind: IndexedKind::Match(entry),
+                    source: Some(InheritSource::Match(start)),
+                    tags: Vec::new(),
+                    late_tags: Vec::new(),
+                };
+                index.place(&mut owners, section);
+            }
+            Section::Lines {
+                of: block,
+                order,
+                lines: raw,
+            } => {
+                nested |= block.is_some();
+                let (directives, _) = read_extra_lines(&raw);
+                if directives.is_empty() {
+                    return;
+                }
+                for (key, value) in &directives {
+                    note_second_pass(key, value, &mut second_pass, &mut canonical_domains);
+                }
+                // The lines as a block of their own, under the name of the
+                // block they belong to, so a host inherits them in order.
+                let source = block.and_then(|of| blocks.get(&of)).map(|of| match of {
+                    Parent::Host {
+                        pattern,
+                        source_file,
+                    } => {
+                        let read = MatchBlockEntry::from_section("", &raw, 0, None);
+                        InheritSource::Pattern(PatternEntry {
+                            pattern: (*pattern).to_string(),
+                            hostname: read.hostname,
+                            user: read.user,
+                            port: parse_port(first_pair(&directives, "Port"))
+                                .unwrap_or(DEFAULT_SSH_PORT),
+                            identity_file: read.identity_file,
+                            proxy_jump: read.proxy_jump,
+                            tags: Vec::new(),
+                            askpass: None,
+                            source_file: source_file.clone(),
+                            directives: directives.clone(),
+                        })
+                    }
+                    Parent::Match {
+                        raw_line,
+                        first,
+                        source_file,
+                    } => {
+                        let mut read = MatchBlockEntry::from_section(
+                            raw_line,
+                            &raw,
+                            *first,
+                            source_file.as_deref(),
+                        );
+                        read.tags.clear();
+                        InheritSource::Match(read)
+                    }
+                });
+                let section = IndexedSection {
+                    order,
+                    first: order,
+                    parent: block,
+                    proxy_command: pairs_proxy_command(&directives),
+                    head: Head::default(),
+                    kind: IndexedKind::Lines(directives),
+                    source,
+                    tags: Vec::new(),
+                    late_tags: Vec::new(),
+                };
+                index.place(&mut owners, section);
             }
         });
+        index.complete = complete;
+        index.nested = nested;
+        index.second_pass = second_pass;
+        index.canonical_domains = canonical_domains;
         index
     }
 
@@ -539,33 +1022,211 @@ impl<'a> SectionIndex<'a> {
     /// which Match blocks apply or may apply and what HostName and User ssh
     /// would have resolved at each Match line.
     pub fn resolve(&self, alias: &str) -> AliasResolution {
-        self.walk_alias(alias, true).0
+        let first = self.walk(&Pass::first(alias), Keep::All);
+        let maybe_tags = if !self.complete {
+            self.every_tag()
+        } else if self.second_pass {
+            self.second_pass_tags(alias, &first)
+        } else {
+            Vec::new()
+        };
+        let mut res = first.res;
+        // Each tag once, in the order it was found.
+        let mut seen = std::collections::HashSet::new();
+        res.maybe_tags.retain(|tag| seen.insert(tag.clone()));
+        for tag in maybe_tags {
+            if seen.insert(tag.clone()) {
+                res.maybe_tags.push(tag);
+            }
+        }
+        res
+    }
+
+    /// Puts a pattern, Match or `Lines` section where a walk finds it. One
+    /// that sits under a concrete host block, through any depth of
+    /// Includes, goes with that host: no other host ever reads it.
+    fn place(
+        &mut self,
+        owners: &mut std::collections::HashMap<usize, Vec<std::borrow::Cow<'a, str>>>,
+        section: IndexedSection<'a>,
+    ) {
+        let Some(keys) = section.parent.and_then(|p| owners.get(&p)).cloned() else {
+            self.shared.push(section);
+            return;
+        };
+        for key in &keys {
+            let list = self.concrete.entry(key.clone()).or_default();
+            list.push(section.clone());
+        }
+        owners.insert(section.order, keys);
+    }
+
+    /// Every pattern block that applies to `alias`, in reading order. A
+    /// block from a file included twice is listed once.
+    pub fn matching_patterns(&self, alias: &str) -> Vec<PatternEntry> {
+        let applied: std::collections::HashSet<usize> = self
+            .walk(&Pass::first(alias), Keep::Nothing)
+            .patterns
+            .into_iter()
+            .collect();
+        let own = self.concrete.get(alias).map_or(&[][..], Vec::as_slice);
+        let mut found: Vec<&IndexedSection<'a>> = self
+            .shared
+            .iter()
+            .chain(own)
+            .filter(|section| applied.contains(&section.order))
+            .collect();
+        found.sort_by_key(|section| section.order);
+        let mut shown = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for section in found {
+            if let IndexedKind::Pattern(whole) = &section.kind
+                && shown.insert(section.first)
+            {
+                out.push(whole.clone());
+            }
+        }
+        out
+    }
+
+    /// The purple tags of blocks ssh may reach when it reads the file again
+    /// with the resolved host name. Every HostName the first pass may have
+    /// ended with is tried. A name is also tried completed with each
+    /// `CanonicalDomains` value, which ssh never does for an address.
+    fn second_pass_tags(&self, alias: &str, first: &PassResult) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for raw in first.hostname.candidates(alias) {
+            let (forms, is_address) = second_pass_names(&expand_hostname_tokens(raw, alias));
+            let domains: &[String] = if is_address {
+                &[]
+            } else {
+                &self.canonical_domains
+            };
+            let host = forms[0].clone();
+            let completed = domains
+                .iter()
+                .map(|domain| format!("{host}.{}", domain.to_lowercase()));
+            for name in forms.into_iter().chain(completed) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            if names.len() > SECOND_PASS_NAME_LIMIT {
+                return self.every_tag();
+            }
+        }
+        let mut tags = Vec::new();
+        for name in &names {
+            let pass = Pass {
+                alias,
+                host: name,
+                start: Some((first.user.clone(), first.tag.clone())),
+            };
+            tags.extend(self.walk(&pass, Keep::Tags).res.maybe_tags);
+        }
+        tags
+    }
+
+    /// The purple tags of every block in the file.
+    fn every_tag(&self) -> Vec<String> {
+        let own = self.concrete.values().flatten();
+        let own_late = self
+            .concrete
+            .values()
+            .flatten()
+            .flat_map(|section| section.late_tags.iter());
+        let mut tags: Vec<String> = self
+            .shared
+            .iter()
+            .chain(own)
+            .flat_map(|section| match &section.kind {
+                IndexedKind::Pattern(p) => p.tags.as_slice(),
+                IndexedKind::Match(entry) => entry.tags.as_slice(),
+                IndexedKind::Concrete(_) => section.tags.as_slice(),
+                IndexedKind::Lines(_) => &[],
+            })
+            .chain(own_late)
+            .cloned()
+            .collect();
+        // Sorted so the list reads the same on every run. Each tag once.
+        tags.sort();
+        tags.dedup();
+        tags
     }
 
     /// `(order, status)` for every Match block that applies or may apply to
     /// `alias`. Cheaper than `resolve` because nothing is cloned.
     pub fn match_statuses(&self, alias: &str) -> Vec<(usize, BlockStatus)> {
-        self.walk_alias(alias, false).1
+        self.walk(&Pass::first(alias), Keep::Nothing).statuses
+    }
+
+    /// The aliases among `aliases` the pattern block applies to. `source`
+    /// tells two blocks with the same `Host` line apart.
+    pub fn hosts_under_pattern<'h>(
+        &self,
+        pattern: &str,
+        source: Option<&std::path::Path>,
+        aliases: impl IntoIterator<Item = &'h str>,
+    ) -> Vec<String> {
+        let blocks: Vec<&IndexedSection<'a>> = self
+            .shared
+            .iter()
+            .chain(self.concrete.values().flatten())
+            .filter(|section| {
+                matches!(&section.kind, IndexedKind::Pattern(p)
+                    if p.pattern == pattern && p.source_file.as_deref() == source)
+            })
+            .collect();
+        // Only a block in an Include can be skipped for a host its line
+        // matches. A block outside any Include needs no walk.
+        let always = !self.nested || blocks.iter().any(|block| block.parent.is_none());
+        aliases
+            .into_iter()
+            .filter(|alias| host_pattern_matches(pattern, alias))
+            .filter(|alias| {
+                always || {
+                    let applied = self.walk(&Pass::first(alias), Keep::Nothing).patterns;
+                    applied
+                        .iter()
+                        .any(|order| blocks.iter().any(|block| block.order == *order))
+                }
+            })
+            .map(str::to_string)
+            .collect()
     }
 
     /// Whether ssh may load a PKCS#11 token for `alias`. A Match block that
     /// may apply counts and the order of a `PKCS11Provider none` is not
     /// weighed, so an unsure answer is yes.
     pub fn uses_pkcs11(&self, alias: &str) -> bool {
-        self.walk_alias(alias, false).0.uses_pkcs11
+        self.walk(&Pass::first(alias), Keep::Nothing)
+            .res
+            .uses_pkcs11
     }
 
-    fn walk_alias(&self, alias: &str, keep: bool) -> (AliasResolution, Vec<(usize, BlockStatus)>) {
-        let own: &[IndexedSection<'a>] = self.concrete.get(alias).map_or(&[], Vec::as_slice);
-        let mut res = AliasResolution {
-            uses_pkcs11: self.leading_pkcs11,
-            ..AliasResolution::default()
-        };
+    fn walk(&self, pass: &Pass<'_>, keep: Keep) -> PassResult {
+        let alias = pass.alias;
+        let own: &[IndexedSection<'a>] = self.concrete.get(pass.host).map_or(&[], Vec::as_slice);
+        let mut res = AliasResolution::default();
         let mut statuses = Vec::new();
-        let mut hostname = Tracked::default();
-        let mut user = Tracked::default();
-        let mut tag = Tracked::default();
-        tag.offer(&self.leading_tag);
+        let mut patterns = Vec::new();
+        let full = keep == Keep::All;
+        let tags_only = keep == Keep::Tags;
+        // Every section that applies or may apply, Host blocks included, so
+        // a section in an Include can look up the block around it.
+        let mut seen = std::collections::HashMap::new();
+        // The second pass starts with what the first one left. Its host name
+        // is fixed from the first line on.
+        let (mut hostname, mut user, mut tag) = match &pass.start {
+            Some((user, tag)) => {
+                let hostname = Tracked {
+                    value: Some(pass.host.to_string()),
+                    ..Tracked::default()
+                };
+                (hostname, user.clone(), tag.clone())
+            }
+            None => Default::default(),
+        };
         let mut proxy_command: Option<bool> = None;
         let mut seen_host = false;
         let (mut si, mut oi) = (0, 0);
@@ -588,31 +1249,124 @@ impl<'a> SectionIndex<'a> {
             let applies = match &section.kind {
                 IndexedKind::Concrete(block) => {
                     seen_host = true;
-                    hostname.offer(first_value(block, "HostName"));
-                    user.offer(first_value(block, "User"));
-                    tag.offer(first_value(block, "Tag"));
+                    // The port shows as the host's own wherever its block
+                    // sits.
                     let port = first_value(block, "Port");
                     if res.own_port.is_none() && !port.is_empty() {
                         res.own_port = Some(port.to_string());
                     }
+                    // A block in an Include is read only while the block
+                    // around that Include applies.
+                    let status = status_under(&seen, section.parent);
+                    let Head {
+                        hostname: name,
+                        user: login,
+                        tag: label,
+                    } = &section.head;
+                    match status {
+                        BlockStatus::Applies => {
+                            hostname.offer(name);
+                            user.offer(login);
+                            tag.offer(label);
+                        }
+                        BlockStatus::Undecided => {
+                            hostname.mark_uncertain(name);
+                            user.mark_uncertain(login);
+                            tag.mark_uncertain(label);
+                        }
+                        BlockStatus::Skipped => continue,
+                    }
+                    seen.insert(section.order, status);
                     res.uses_pkcs11 |= block
                         .directives
                         .iter()
                         .any(|d| !d.is_non_directive && loads_pkcs11(&d.key, &d.value));
+                    if pass.start.is_some() {
+                        // On the second pass this is the block of another
+                        // alias that names the resolved host. ssh applies it.
+                        if keep != Keep::Nothing {
+                            res.maybe_tags.extend(section.tags.iter().cloned());
+                            res.maybe_tags.extend(section.late_tags.iter().cloned());
+                        }
+                    } else if full {
+                        add_tags(&mut res.own_tags, section.late_tags.clone());
+                        if status == BlockStatus::Applies {
+                            res.sources.extend(section.source.clone());
+                        }
+                    }
+                    // A host's own ProxyCommand counts while its block may
+                    // be read: an unsure answer is yes.
                     true
                 }
+                IndexedKind::Lines(directives) => {
+                    let status = status_under(&seen, section.parent);
+                    let (name, login, label) = (
+                        first_pair(directives, "HostName"),
+                        first_pair(directives, "User"),
+                        first_pair(directives, "Tag"),
+                    );
+                    match status {
+                        BlockStatus::Applies => {
+                            hostname.offer(name);
+                            user.offer(login);
+                            tag.offer(label);
+                        }
+                        BlockStatus::Undecided => {
+                            hostname.mark_uncertain(name);
+                            user.mark_uncertain(login);
+                            tag.mark_uncertain(label);
+                        }
+                        BlockStatus::Skipped => continue,
+                    }
+                    // Lines of the host's own block count as that block.
+                    let own_block = section.parent.is_some_and(|parent| {
+                        own.iter().any(|block| {
+                            block.order == parent && matches!(block.kind, IndexedKind::Concrete(_))
+                        })
+                    });
+                    if full && status == BlockStatus::Applies {
+                        res.sources.extend(section.source.clone());
+                    }
+                    // A Port here is inherited in reading order through the
+                    // source above. Only a Port in the block itself is own.
+                    res.uses_pkcs11 |= directives.iter().any(|(k, v)| loads_pkcs11(k, v));
+                    status == BlockStatus::Applies || own_block
+                }
                 IndexedKind::Pattern(p) => {
-                    if !host_pattern_matches(&p.pattern, alias) {
+                    if !host_pattern_matches(&p.pattern, pass.host) {
                         continue;
                     }
-                    hostname.offer(&p.hostname);
-                    user.offer(&p.user);
-                    tag.offer(first_pair(&p.directives, "Tag"));
-                    res.uses_pkcs11 |= p.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
-                    if keep {
-                        res.sources.push(InheritSource::Pattern(p.clone()));
+                    let status = status_under(&seen, section.parent);
+                    let Head {
+                        hostname: name,
+                        user: login,
+                        tag: label,
+                    } = &section.head;
+                    match status {
+                        BlockStatus::Applies => {
+                            hostname.offer(name);
+                            user.offer(login);
+                            tag.offer(label);
+                            patterns.push(section.order);
+                            if full {
+                                res.sources.extend(section.source.clone());
+                            }
+                        }
+                        // As an undecided Match block: nothing is inherited
+                        // and later criteria lose certainty.
+                        BlockStatus::Undecided => {
+                            hostname.mark_uncertain(name);
+                            user.mark_uncertain(login);
+                            tag.mark_uncertain(label);
+                        }
+                        BlockStatus::Skipped => continue,
                     }
-                    true
+                    if tags_only || (full && status == BlockStatus::Undecided) {
+                        res.maybe_tags.extend(p.tags.iter().cloned());
+                    }
+                    seen.insert(section.order, status);
+                    res.uses_pkcs11 |= p.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
+                    status == BlockStatus::Applies
                 }
                 IndexedKind::Match(entry) => {
                     let host_now = if hostname.uncertain {
@@ -626,66 +1380,87 @@ impl<'a> SectionIndex<'a> {
                         hostname: host_now.as_deref(),
                         user: user.known(),
                         tag: tag.known_or_empty(),
+                        final_pass: pass.start.is_some(),
                     };
-                    let block_tag = first_pair(&entry.directives, "Tag");
+                    let Head {
+                        hostname: name,
+                        user: login,
+                        tag: block_tag,
+                    } = &section.head;
                     let (verdicts, own_status) = evaluate(&entry.criteria, &ctx);
-                    // A block brought in by an Include inside another Match
-                    // block is read only while that block applies.
-                    let status = match entry.parent {
-                        None => own_status,
-                        Some(p) => {
-                            let parent = statuses.iter().find(|(o, _)| *o == p).map(|(_, s)| *s);
-                            match (parent, own_status) {
-                                (None | Some(BlockStatus::Skipped), _) => BlockStatus::Skipped,
-                                (Some(BlockStatus::Undecided), BlockStatus::Applies) => {
-                                    BlockStatus::Undecided
-                                }
-                                (_, own) => own,
-                            }
-                        }
+                    // A block brought in by an Include inside another block
+                    // is read only while that block applies.
+                    let status = match (status_under(&seen, section.parent), own_status) {
+                        (BlockStatus::Skipped, _) => BlockStatus::Skipped,
+                        (BlockStatus::Undecided, BlockStatus::Applies) => BlockStatus::Undecided,
+                        (_, own) => own,
                     };
                     match status {
                         BlockStatus::Applies => {
-                            hostname.offer(&entry.hostname);
-                            user.offer(&entry.user);
+                            hostname.offer(name);
+                            user.offer(login);
                             tag.offer(block_tag);
-                            if keep {
-                                res.sources.push(InheritSource::Match(entry.clone()));
+                            if full {
+                                res.sources.extend(section.source.clone());
                             }
                         }
                         // An undecided block never feeds inheritance. Blocks
                         // below it still do: that is the value ssh uses when
                         // the condition fails. Later criteria lose certainty.
                         BlockStatus::Undecided => {
-                            hostname.mark_uncertain(&entry.hostname);
-                            user.mark_uncertain(&entry.user);
+                            hostname.mark_uncertain(name);
+                            user.mark_uncertain(login);
                             tag.mark_uncertain(block_tag);
                         }
                         BlockStatus::Skipped => continue,
                     }
-                    res.uses_pkcs11 |= entry.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
-                    statuses.push((entry.order, status));
-                    if !keep {
-                        continue;
+                    if tags_only {
+                        res.maybe_tags.extend(entry.tags.iter().cloned());
                     }
-                    let overrides_own = match own.first() {
-                        Some(IndexedSection {
-                            kind: IndexedKind::Concrete(block),
-                            ..
-                        }) if status == BlockStatus::Applies && !seen_host => FIRST_WINS_KEYS
-                            .into_iter()
-                            .filter(|key| entry.sets(key) && !first_value(block, key).is_empty())
-                            .collect(),
-                        _ => Vec::new(),
-                    };
-                    res.match_blocks.push(MatchBlockMatch {
-                        entry: entry.clone(),
-                        verdicts,
-                        status,
-                        before_host: !seen_host,
-                        overrides_own,
-                    });
-                    status == BlockStatus::Applies
+                    res.uses_pkcs11 |= entry.directives.iter().any(|(k, v)| loads_pkcs11(k, v));
+                    seen.insert(section.order, status);
+                    let applies = status == BlockStatus::Applies;
+                    // A block from a file included twice is listed once,
+                    // with the stronger of its two results.
+                    let again = statuses.iter_mut().find(|(id, _)| *id == entry.order);
+                    if let Some(known) = again {
+                        if applies {
+                            known.1 = status;
+                            if let Some(shown) = res
+                                .match_blocks
+                                .iter_mut()
+                                .find(|shown| shown.entry.order == entry.order)
+                            {
+                                shown.status = status;
+                                shown.verdicts = verdicts;
+                            }
+                        }
+                    } else {
+                        statuses.push((entry.order, status));
+                        if full {
+                            let own_block = own.iter().find_map(|section| match section.kind {
+                                IndexedKind::Concrete(block) => Some(block),
+                                _ => None,
+                            });
+                            let overrides_own = match own_block {
+                                Some(block) if applies && !seen_host => FIRST_WINS_KEYS
+                                    .into_iter()
+                                    .filter(|key| {
+                                        entry.sets(key) && !first_value(block, key).is_empty()
+                                    })
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
+                            res.match_blocks.push(MatchBlockMatch {
+                                entry: entry.clone(),
+                                verdicts,
+                                status,
+                                before_host: !seen_host,
+                                overrides_own,
+                            });
+                        }
+                    }
+                    applies
                 }
             };
             if applies && proxy_command.is_none() {
@@ -694,7 +1469,25 @@ impl<'a> SectionIndex<'a> {
         }
         res.has_proxy_command = proxy_command.unwrap_or(false);
         res.tag = tag.known_or_empty().map(str::to_string);
-        (res, statuses)
+        PassResult {
+            res,
+            statuses,
+            patterns,
+            hostname,
+            user,
+            tag,
+        }
+    }
+}
+
+impl<'p> Pass<'p> {
+    /// The first pass: `Host` lines compare with the alias.
+    fn first(alias: &'p str) -> Self {
+        Pass {
+            alias,
+            host: alias,
+            start: None,
+        }
     }
 }
 
@@ -789,11 +1582,23 @@ impl SshConfigFile {
             if let Some(port) = port {
                 entry.port = port;
             }
-            entry.inherited_tags = resolution
-                .inherited_tags()
+            // A tags line after an Include in the host's own block sits
+            // outside what the tag editor writes, so it shows as inherited.
+            let mut inherited = resolution.own_tags.clone();
+            for (tag, _) in resolution.inherited_tags() {
+                if !inherited.contains(&tag) {
+                    inherited.push(tag);
+                }
+            }
+            entry.inherited_tags = inherited
                 .into_iter()
-                .map(|(tag, _)| tag)
                 .filter(|tag| !entry.tags.contains(tag) && !entry.provider_tags.contains(tag))
+                .collect();
+            let certain = entry.limit_tags();
+            entry.possible_tags = resolution
+                .possible_tags()
+                .into_iter()
+                .filter(|tag| !certain.contains(tag))
                 .collect();
             for source in &resolution.sources {
                 let (_, pj, u, idf) = source.inherited_fields();
@@ -858,13 +1663,17 @@ impl SshConfigFile {
         let mut out = Vec::new();
         let mut order = 0;
         walk_sections(&self.elements, None, &mut order, &mut |s| {
+            // A file included twice lists its blocks once.
             if let Section::Match {
                 order,
+                first,
                 raw_line,
                 body,
+                head: _,
                 source_file,
                 parent,
             } = s
+                && first == order
             {
                 let entry = MatchBlockEntry::from_section(raw_line, &body, order, source_file);
                 out.push(entry.with_parent(parent));
@@ -922,40 +1731,21 @@ impl SshConfigFile {
     /// Find all pattern blocks that match a given host alias and hostname.
     /// Returns entries in config order (first match first).
     pub fn matching_patterns(&self, alias: &str) -> Vec<PatternEntry> {
-        let mut matches = Vec::new();
-        Self::collect_matching_patterns(&self.elements, alias, &mut matches);
-        matches
+        self.section_index().matching_patterns(alias)
     }
 
-    fn collect_matching_patterns(
-        elements: &[ConfigElement],
-        alias: &str,
-        matches: &mut Vec<PatternEntry>,
-    ) {
-        for e in elements {
-            match e {
-                ConfigElement::HostBlock(block) => {
-                    if !is_host_pattern(&block.host_pattern) {
-                        continue;
-                    }
-                    if host_pattern_matches(&block.host_pattern, alias) {
-                        matches.push(block.to_pattern_entry());
-                    }
-                }
-                ConfigElement::Include(include) => {
-                    for file in &include.resolved_files {
-                        let start = matches.len();
-                        Self::collect_matching_patterns(&file.elements, alias, matches);
-                        for entry in &mut matches[start..] {
-                            if entry.source_file.is_none() {
-                                entry.source_file = Some(file.path.clone());
-                            }
-                        }
-                    }
-                }
-                ConfigElement::GlobalLine(_) => {}
-            }
-        }
+    /// The aliases among `aliases` that the pattern block `pattern` applies
+    /// to, as ssh reads the file.
+    pub fn hosts_under_pattern<'h>(
+        &self,
+        pattern: &PatternEntry,
+        aliases: impl IntoIterator<Item = &'h str>,
+    ) -> Vec<String> {
+        self.section_index().hosts_under_pattern(
+            &pattern.pattern,
+            pattern.source_file.as_deref(),
+            aliases,
+        )
     }
 
     /// Collect all resolved Include file paths (recursively).
@@ -1462,16 +2252,7 @@ impl SshConfigFile {
                     // Only considers '=' as separator if it appears before any
                     // non-whitespace content (avoids matching '=' inside values
                     // like "IdentityFile ~/.ssh/id=prod").
-                    let trimmed = d.raw_line.trim_start();
-                    let after_key = &trimmed[d.key.len()..];
-                    let sep = if after_key.trim_start().starts_with('=') {
-                        let eq_pos = after_key.find('=').unwrap();
-                        let after_eq = &after_key[eq_pos + 1..];
-                        let trailing_ws = after_eq.len() - after_eq.trim_start().len();
-                        after_key[..eq_pos + 1 + trailing_ws].to_string()
-                    } else {
-                        " ".to_string()
-                    };
+                    let (written_key, sep) = written_key_and_separator(&d.raw_line, &d.key);
                     // Preserve inline comment from original raw_line (e.g. "# production")
                     let comment_suffix = Self::extract_inline_comment(&d.raw_line, &d.key);
                     let rendered = if quote {
@@ -1479,8 +2260,7 @@ impl SshConfigFile {
                     } else {
                         std::borrow::Cow::Borrowed(value)
                     };
-                    d.raw_line =
-                        format!("{}{}{}{}{}", indent, d.key, sep, rendered, comment_suffix);
+                    d.raw_line = format!("{indent}{written_key}{sep}{rendered}{comment_suffix}");
                 }
                 return;
             }
@@ -1520,13 +2300,18 @@ impl SshConfigFile {
     /// Respects double-quoted strings so that `#` inside quotes is not a comment.
     fn extract_inline_comment(raw_line: &str, key: &str) -> String {
         let trimmed = raw_line.trim_start();
-        if trimmed.len() <= key.len() {
+        let key_len = written_key_len(trimmed, key);
+        if trimmed.len() <= key_len {
             return String::new();
         }
-        // Skip past key and separator to reach the value portion
-        let after_key = &trimmed[key.len()..];
-        let rest = after_key.trim_start();
-        let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+        // Skip past key and separator to reach the value portion. After a
+        // quoted keyword an `=` is part of the value.
+        let rest = trimmed[key_len..].trim_start();
+        let rest = if key_len == key.len() {
+            rest.strip_prefix('=').unwrap_or(rest).trim_start()
+        } else {
+            rest
+        };
         // Scan for inline comment (# preceded by whitespace, outside quotes)
         let bytes = rest.as_bytes();
         let mut in_quote = false;
@@ -2158,19 +2943,10 @@ impl SshConfigFile {
                 d.value = sanitized.to_string();
                 // Preserve separator style + inline comment in the same way
                 // upsert_directive does for the single-line case.
-                let trimmed = d.raw_line.trim_start();
-                let after_key = &trimmed[d.key.len()..];
-                let sep = if after_key.trim_start().starts_with('=') {
-                    let eq_pos = after_key.find('=').unwrap();
-                    let after_eq = &after_key[eq_pos + 1..];
-                    let trailing_ws = after_eq.len() - after_eq.trim_start().len();
-                    after_key[..eq_pos + 1 + trailing_ws].to_string()
-                } else {
-                    " ".to_string()
-                };
+                let (written_key, sep) = written_key_and_separator(&d.raw_line, &d.key);
                 let comment_suffix = Self::extract_inline_comment(&d.raw_line, &d.key);
                 let rendered = HostBlock::render_value(&sanitized);
-                d.raw_line = format!("{}{}{}{}{}", indent, d.key, sep, rendered, comment_suffix);
+                d.raw_line = format!("{indent}{written_key}{sep}{rendered}{comment_suffix}");
             }
         } else if is_purple(sanitized.as_ref()) {
             // Defensive gate: only insert a NEW CertificateFile line when
@@ -2622,14 +3398,7 @@ impl SshConfigFile {
 /// `"alpha"` (with literal quote characters) would never match the typed
 /// alias `alpha`, leaving the block unreachable to the mutation API.
 pub(super) fn pattern_contains_token(host_pattern: &str, alias: &str) -> bool {
-    host_pattern_tokens(host_pattern).any(|t| {
-        let unquoted = if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
-            &t[1..t.len() - 1]
-        } else {
-            t
-        };
-        unquoted == alias
-    })
+    host_pattern_tokens(host_pattern).any(|t| super::pattern::unquote_pattern_token(t) == alias)
 }
 
 /// True when a `Host` line lists `alias`: as the whole line for `own`, as
@@ -2640,6 +3409,36 @@ fn block_lists_alias(host_pattern: &str, alias: &str, own: bool) -> bool {
     } else {
         host_pattern != alias && pattern_contains_token(host_pattern, alias)
     }
+}
+
+/// Length of the keyword as written at the start of `trimmed`: with its
+/// double quotes when it has them.
+fn written_key_len(trimmed: &str, key: &str) -> usize {
+    const QUOTES: usize = 2;
+    match super::parser::split_quoted_keyword(trimmed) {
+        Some((quoted, _)) if quoted == key => key.len() + QUOTES,
+        _ => key.len(),
+    }
+}
+
+/// The keyword of a directive line as written and the separator after it,
+/// both kept when the value is replaced: `Key value`, `Key=value`,
+/// `Key = value` and `"Key" value`. An `=` counts as separator only right
+/// after a keyword without quotes.
+fn written_key_and_separator(raw_line: &str, key: &str) -> (String, String) {
+    let trimmed = raw_line.trim_start();
+    let key_len = written_key_len(trimmed, key);
+    let after_key = &trimmed[key_len..];
+    let quoted = key_len != key.len();
+    let sep = if !quoted && after_key.trim_start().starts_with('=') {
+        let eq_pos = after_key.find('=').unwrap_or(0);
+        let after_eq = &after_key[eq_pos + 1..];
+        let trailing_ws = after_eq.len() - after_eq.trim_start().len();
+        after_key[..eq_pos + 1 + trailing_ws].to_string()
+    } else {
+        " ".to_string()
+    };
+    (trimmed[..key_len].to_string(), sep)
 }
 
 /// Rebuild a `Host` line with a new pattern, preserving the original line's
@@ -2655,21 +3454,8 @@ pub(super) fn rebuild_host_line(original: &str, new_pattern: &str) -> String {
     // SSH config lines start with a `#` preceded by whitespace, OUTSIDE any
     // quoted string. This mirrors `strip_inline_comment` in parser.rs.
     let (body, suffix) = {
-        let bytes = original.as_bytes();
-        let mut in_quote = false;
-        let mut comment_start: Option<usize> = None;
-        for i in 0..bytes.len() {
-            if bytes[i] == b'"' {
-                in_quote = !in_quote;
-            } else if !in_quote
-                && bytes[i] == b'#'
-                && i > 0
-                && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t')
-            {
-                comment_start = Some(i - 1); // include the leading whitespace
-                break;
-            }
-        }
+        // The suffix includes the space or tab before the `#`.
+        let comment_start = super::parser::host_line_comment_start(original).map(|i| i - 1);
         match comment_start {
             Some(idx) => (
                 original[..idx].trim_end_matches([' ', '\t']),

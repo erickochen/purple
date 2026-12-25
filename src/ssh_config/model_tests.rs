@@ -2342,16 +2342,21 @@ fn pattern_match_question_mark() {
 }
 
 #[test]
-fn pattern_match_character_class() {
-    assert!(ssh_pattern_match("server-[abc]", "server-a"));
-    assert!(ssh_pattern_match("server-[abc]", "server-c"));
-    assert!(!ssh_pattern_match("server-[abc]", "server-d"));
-    assert!(ssh_pattern_match("server-[0-9]", "server-5"));
-    assert!(!ssh_pattern_match("server-[0-9]", "server-a"));
-    assert!(ssh_pattern_match("server-[!abc]", "server-d"));
-    assert!(!ssh_pattern_match("server-[!abc]", "server-a"));
-    assert!(ssh_pattern_match("server-[^abc]", "server-d"));
-    assert!(!ssh_pattern_match("server-[^abc]", "server-a"));
+fn pattern_match_brackets_are_plain_characters() {
+    assert!(ssh_pattern_match("server-[abc]", "server-[abc]"));
+    assert!(!ssh_pattern_match("server-[abc]", "server-a"));
+    assert!(!ssh_pattern_match("server-[0-9]", "server-5"));
+    assert!(!ssh_pattern_match("server-[!abc]", "server-d"));
+    assert!(!ssh_pattern_match("server-[^abc]", "server-d"));
+    assert!(ssh_pattern_match("server-[*]", "server-[12]"));
+    assert!(ssh_pattern_match("server-[?]", "server-[1]"));
+}
+
+#[test]
+fn host_pattern_negated_bracket_does_not_exclude() {
+    assert!(host_pattern_matches("* !db.pro[d]", "db.prod"));
+    assert!(host_pattern_matches("!d[a-z].prod *", "db.prod"));
+    assert!(!host_pattern_matches("* !db.pro[d]", "db.pro[d]"));
 }
 
 #[test]
@@ -3370,6 +3375,42 @@ fn host_pattern_matches_all_negative_returns_false() {
 }
 
 #[test]
+fn host_pattern_quotes_are_read_the_way_ssh_reads_them() {
+    assert!(host_pattern_matches("\"db.*\"", "db.prod"));
+    assert!(host_pattern_matches("'db.*'", "db.prod"));
+    assert!(host_pattern_matches("d\"b\".*", "db.prod"));
+    assert!(host_pattern_matches("d'b'.prod", "db.prod"));
+    assert!(host_pattern_matches("\"d'b\"", "d'b"));
+    assert!(!host_pattern_matches("'db.*'", "'db.prod'"));
+    // The quotes go first, then the negation.
+    assert!(!host_pattern_matches("!\"db.prod\" *", "db.prod"));
+    assert!(!host_pattern_matches("* !'db.prod'", "db.prod"));
+    assert!(!host_pattern_matches("\"!db.prod\" *", "db.prod"));
+    assert!(host_pattern_matches("* !'web'", "db.prod"));
+}
+
+#[test]
+fn a_quoted_span_with_a_space_is_one_pattern() {
+    assert_eq!(
+        host_pattern_tokens("a \"b c\"\t'd e' f\"g h\"").collect::<Vec<_>>(),
+        ["a", "\"b c\"", "'d e'", "f\"g h\""]
+    );
+    // One pattern with a space in it, which no host name matches.
+    assert!(host_pattern_matches("* !\"a b\"", "a"));
+    assert!(host_pattern_matches("* \"!a b\"", "a"));
+    assert!(!host_pattern_matches("\"web db\"", "web"));
+    assert!(!host_pattern_matches("\"web *\"", "web"));
+    assert!(!pattern_contains_token("\"a b\"", "a"));
+}
+
+#[test]
+fn an_alias_is_found_under_every_way_to_quote_it() {
+    for written in ["web", "\"web\"", "'web'", "w\"e\"b"] {
+        assert!(pattern_contains_token(written, "web"), "{written}");
+    }
+}
+
+#[test]
 fn host_pattern_matches_negation_only_checks_alias() {
     // Negation matches against alias only
     assert!(host_pattern_matches("* !10.0.0.1", "myserver"));
@@ -3377,11 +3418,11 @@ fn host_pattern_matches_negation_only_checks_alias() {
 }
 
 #[test]
-fn pattern_match_malformed_char_class() {
-    // Unmatched bracket: should not panic, treat as no-match
+fn pattern_match_lone_brackets() {
     assert!(!ssh_pattern_match("[abc", "a"));
+    assert!(ssh_pattern_match("[abc", "[abc"));
     assert!(!ssh_pattern_match("[", "a"));
-    // Empty class body before ]
+    assert!(ssh_pattern_match("[", "["));
     assert!(!ssh_pattern_match("[]", "a"));
 }
 
@@ -7123,4 +7164,1119 @@ fn replace_forward_reports_a_missing_original() {
         config.serialize(),
         "Host web\n  LocalForward 8080 localhost:80\n"
     );
+}
+
+/// `(inherited, possible)` tags of `alias`. The first file is the main
+/// config. `{name}` in a text stands for the path of the file `name`.
+fn tags_across_files(files: &[(&str, &str)], alias: &str) -> (Vec<String>, Vec<String>) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, text) in files {
+        let mut text = (*text).to_string();
+        for (other, _) in files {
+            let path = dir.path().join(other);
+            text = text.replace(&format!("{{{other}}}"), &path.display().to_string());
+        }
+        std::fs::write(dir.path().join(name), text).expect("write config");
+    }
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let host = SshConfigFile::parse_with_env(&dir.path().join(files[0].0), &env)
+        .expect("parse")
+        .host_entries()
+        .into_iter()
+        .find(|h| h.alias == alias)
+        .expect("host present");
+    (host.inherited_tags, host.possible_tags)
+}
+
+fn owned_tags(tags: &[&str]) -> Vec<String> {
+    tags.iter().map(|tag| (*tag).to_string()).collect()
+}
+
+// The cases below mirror `ssh -G` on OpenSSH 10.6: a block in an Include is
+// read only while the block around that Include applies.
+
+#[test]
+fn a_host_block_under_a_skipped_include_sets_no_hostname() {
+    let main = "Match originalhost other\n  Include {inc}\n\
+                Match host h\n  # purple:tags strict\n\
+                Host h\n  Port 22\n";
+    let files = [("config", main), ("inc", "Host h\n  HostName 10.9.9.9\n")];
+    let (inherited, possible) = tags_across_files(&files, "h");
+    assert_eq!(inherited, owned_tags(&["strict"]));
+    assert!(possible.is_empty());
+}
+
+#[test]
+fn a_host_block_under_an_include_that_may_apply_leaves_the_hostname_open() {
+    let main = "Match exec \"false\"\n  Include {inc}\n\
+                Match host h\n  # purple:tags strict\n\
+                Host h\n  Port 22\n";
+    let files = [("config", main), ("inc", "Host *\n  HostName 10.9.9.9\n")];
+    let (inherited, possible) = tags_across_files(&files, "h");
+    assert!(inherited.is_empty());
+    assert_eq!(possible, owned_tags(&["strict"]));
+}
+
+#[test]
+fn a_tag_directive_under_a_skipped_include_is_not_read() {
+    let main = "Match originalhost other\n  Include {inc}\n\
+                Match tagged \"\"\n  # purple:tags strict\n\
+                Host h\n  HostName 10.0.0.1\n";
+    let files = [("config", main), ("inc", "Host *\n  Tag x\n")];
+    assert_eq!(tags_across_files(&files, "h").0, owned_tags(&["strict"]));
+}
+
+#[test]
+fn a_pattern_under_an_include_gives_tags_as_the_block_around_it_allows() {
+    let inc = ("inc", "Host *\n  # purple:tags loose\n");
+    let may = "Host h\n  HostName 10.0.0.1\nMatch exec \"false\"\n  Include {inc}\n";
+    let (inherited, possible) = tags_across_files(&[("config", may), inc], "h");
+    assert!(inherited.is_empty());
+    assert_eq!(possible, owned_tags(&["loose"]));
+
+    let skipped = "Host h\n  HostName 10.0.0.1\nMatch originalhost other\n  Include {inc}\n";
+    let (inherited, possible) = tags_across_files(&[("config", skipped), inc], "h");
+    assert!(inherited.is_empty() && possible.is_empty());
+
+    let applies = "Host h\n  HostName 10.0.0.1\nMatch originalhost h\n  Include {inc}\n";
+    let (inherited, possible) = tags_across_files(&[("config", applies), inc], "h");
+    assert_eq!(inherited, owned_tags(&["loose"]));
+    assert!(possible.is_empty());
+}
+
+#[test]
+fn an_include_in_a_host_block_counts_for_that_host_only() {
+    let main = "Host other\n  HostName 10.0.0.2\n  Include {inc}\n\
+                Host h\n  HostName 10.0.0.1\n";
+    let files = [
+        ("config", main),
+        ("inc", "Match all\n  # purple:tags loose\n"),
+    ];
+    let (inherited, possible) = tags_across_files(&files, "h");
+    assert!(inherited.is_empty() && possible.is_empty());
+    assert_eq!(tags_across_files(&files, "other").0, owned_tags(&["loose"]));
+}
+
+#[test]
+fn an_include_below_a_host_block_still_sits_in_that_block() {
+    let main = "Host h\n  HostName 10.0.0.1\n\nInclude {inc}\n\
+                Host z\n  HostName 10.0.0.3\n";
+    let files = [("config", main), ("inc", "Host *\n  # purple:tags t\n")];
+    assert_eq!(tags_across_files(&files, "h").0, owned_tags(&["t"]));
+    assert!(tags_across_files(&files, "z").0.is_empty());
+}
+
+#[test]
+fn an_include_in_a_pattern_block_follows_the_pattern() {
+    let main = "Host *.lab\n  Include {inc}\n\
+                Host a.lab\n  HostName 10.0.0.1\n\
+                Host b.prod\n  HostName 10.0.0.2\n";
+    let files = [("config", main), ("inc", "Host *\n  # purple:tags lab\n")];
+    assert_eq!(tags_across_files(&files, "a.lab").0, owned_tags(&["lab"]));
+    let (inherited, possible) = tags_across_files(&files, "b.prod");
+    assert!(inherited.is_empty() && possible.is_empty());
+}
+
+// ssh reads the file a second time with the resolved host name when a
+// `Match final` exists or `CanonicalizeHostname` is on.
+
+#[test]
+fn a_second_pass_reaches_blocks_that_match_the_hostname() {
+    let by_match = "Match host 10.0.0.5\n  # purple:tags strict\n\
+                    Host h\n  HostName 10.0.0.5\n";
+    let by_pattern = "Host 10.0.0.*\n  # purple:tags strict\n\
+                      Host h\n  HostName 10.0.0.5\n";
+    for base in [by_match, by_pattern] {
+        // One pass: the block compares with the alias and is skipped.
+        let (inherited, possible) = tags_across_files(&[("config", base)], "h");
+        assert!(inherited.is_empty() && possible.is_empty(), "{base}");
+        for trigger in [
+            format!("{base}Match final all\n  Compression yes\n"),
+            format!("CanonicalizeHostname yes\n{base}"),
+            format!("{base}Match exec \"x\" final\n  Compression yes\n"),
+        ] {
+            let (inherited, possible) = tags_across_files(&[("config", &trigger)], "h");
+            assert!(inherited.is_empty(), "{trigger}");
+            assert_eq!(possible, owned_tags(&["strict"]), "{trigger}");
+        }
+        let off = format!("CanonicalizeHostname no\n{base}");
+        assert!(tags_across_files(&[("config", &off)], "h").1.is_empty());
+    }
+}
+
+#[test]
+fn a_second_pass_leaves_other_hosts_alone() {
+    let cfg = "Host 10.0.0.*\n  # purple:tags strict\n\
+               Host h\n  HostName 10.0.0.5\n\
+               Host far\n  HostName 192.168.1.1\n\
+               Match final all\n  Compression yes\n";
+    let (inherited, possible) = tags_across_files(&[("config", cfg)], "far");
+    assert!(inherited.is_empty() && possible.is_empty());
+}
+
+#[test]
+fn a_second_pass_tries_each_canonical_domain() {
+    let cfg = "CanonicalizeHostname yes\nCanonicalDomains lab.test example.com\n\
+               Host *.example.com\n  # purple:tags strict\n\
+               Host web\n  User deploy\n\
+               Host web.other\n  User deploy\n";
+    assert_eq!(
+        tags_across_files(&[("config", cfg)], "web").1,
+        owned_tags(&["strict"])
+    );
+}
+
+#[test]
+fn a_second_pass_tries_every_hostname_the_first_pass_may_end_with() {
+    // The name is 10.0.0.9 when the exec block applies, else 10.0.0.5.
+    let cfg = "Match exec \"x\"\n  HostName 10.0.0.9\n\
+               Host h\n  HostName 10.0.0.5\n\
+               Host *.prod\n  # purple:tags prod\n\
+               Host 10.0.0.9 nine\n  # purple:tags nine\n\
+               Host 10.0.0.5 five\n  # purple:tags five\n\
+               Host 10.0.0.7 seven\n  # purple:tags seven\n\
+               Match final all\n  Compression yes\n";
+    let (_, mut possible) = tags_across_files(&[("config", cfg)], "h");
+    possible.sort();
+    assert_eq!(possible, owned_tags(&["five", "nine"]));
+}
+
+#[test]
+fn a_second_pass_compares_the_hostname_in_lowercase() {
+    let cfg = "Host *.example.com\n  # purple:tags strict\n\
+               Host h\n  HostName WEB.Example.COM\n\
+               Match final all\n  Compression yes\n";
+    assert_eq!(
+        tags_across_files(&[("config", cfg)], "h").1,
+        owned_tags(&["strict"])
+    );
+    // An alias without a HostName is its own host name.
+    let upper = "Host H\n  User deploy\nHost h*\n  # purple:tags lower\n\
+                 Match final all\n  Compression yes\n";
+    assert_eq!(
+        tags_across_files(&[("config", upper)], "H").1,
+        owned_tags(&["lower"])
+    );
+}
+
+#[test]
+fn a_second_pass_reaches_the_block_of_the_resolved_name() {
+    let cfg = "Host h\n  HostName 10.0.0.5\n\
+               Host 10.0.0.5\n  # purple:tags readonly\n  User admin\n\
+               Match final all\n  Compression yes\n";
+    let (inherited, possible) = tags_across_files(&[("config", cfg)], "h");
+    assert!(inherited.is_empty());
+    assert_eq!(possible, owned_tags(&["readonly"]));
+    // Its Include counts too.
+    let main = "Host h\n  HostName WEB.example.com\n\
+                Host web.example.com\n  Include {inc}\n\
+                Match final all\n  Compression yes\n";
+    let files = [
+        ("config", main),
+        ("inc", "Match all\n  # purple:tags strict\n"),
+    ];
+    assert_eq!(tags_across_files(&files, "h").1, owned_tags(&["strict"]));
+}
+
+#[test]
+fn a_second_pass_starts_with_the_user_of_the_first() {
+    let cfg = "Host h\n  HostName 10.0.0.5\n  User root\n\
+               Match final user root\n  # purple:tags asroot\n\
+               Match final user other\n  # purple:tags asother\n";
+    assert_eq!(
+        tags_across_files(&[("config", cfg)], "h").1,
+        owned_tags(&["asroot"])
+    );
+}
+
+#[test]
+fn a_second_pass_expands_the_hostname_token() {
+    let cfg = "Host *.example.com\n  # purple:tags strict\n\
+               Host web\n  HostName %h.example.com\n\
+               Match final all\n  Compression yes\n";
+    assert_eq!(
+        tags_across_files(&[("config", cfg)], "web").1,
+        owned_tags(&["strict"])
+    );
+}
+
+#[test]
+fn a_second_pass_is_seen_in_a_host_block_and_in_a_match_body() {
+    let base = "Host 10.0.0.*\n  # purple:tags strict\nHost h\n  HostName 10.0.0.5\n";
+    for trigger in [
+        "Host *\n  CanonicalizeHostname yes\n",
+        "Match all\n  CanonicalizeHostname always\n",
+    ] {
+        let cfg = format!("{base}{trigger}");
+        assert_eq!(
+            tags_across_files(&[("config", &cfg)], "h").1,
+            owned_tags(&["strict"]),
+            "{trigger}"
+        );
+    }
+    // Below an Include in a Host block, and at the top of the file that
+    // Include brings in.
+    let below = format!("{base}Host *\n  Include {{inc}}\n  CanonicalizeHostname yes\n");
+    let files = [("config", below.as_str()), ("inc", "Host nomatch\n")];
+    assert_eq!(tags_across_files(&files, "h").1, owned_tags(&["strict"]));
+    let inside = format!("{base}Host *\n  Include {{inc}}\n");
+    let files = [
+        ("config", inside.as_str()),
+        ("inc", "CanonicalizeHostname yes\n"),
+    ];
+    assert_eq!(tags_across_files(&files, "h").1, owned_tags(&["strict"]));
+}
+
+// A file is read once. A second Include of it is followed all the same.
+
+#[test]
+fn a_file_included_from_two_blocks_counts_under_each() {
+    let inc = ("inc", "Host *\n  # purple:tags strict\n");
+    let patterns = "Host *.stage\n  Include {inc}\nHost *.prod\n  Include {inc}\n\
+                    Host a.stage\n  User x\nHost b.prod\n  User x\nHost c.dev\n  User x\n";
+    let files = [("config", patterns), inc];
+    assert_eq!(
+        tags_across_files(&files, "a.stage").0,
+        owned_tags(&["strict"])
+    );
+    assert_eq!(
+        tags_across_files(&files, "b.prod").0,
+        owned_tags(&["strict"])
+    );
+    assert!(tags_across_files(&files, "c.dev").0.is_empty());
+
+    let matches = "Match originalhost a\n  Include {inc}\n\
+                   Match originalhost b\n  Include {inc}\n\
+                   Host a\n  User x\nHost b\n  User x\nHost c\n  User x\n";
+    let files = [("config", matches), inc];
+    assert_eq!(tags_across_files(&files, "a").0, owned_tags(&["strict"]));
+    assert_eq!(tags_across_files(&files, "b").0, owned_tags(&["strict"]));
+    assert!(tags_across_files(&files, "c").0.is_empty());
+}
+
+#[test]
+fn a_match_block_in_a_file_included_twice_shows_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("inc");
+    std::fs::write(&inc, "Match all\n  # purple:tags t\n").expect("write include");
+    let main = dir.path().join("config");
+    let text = format!(
+        "Host a\n  Include {0}\nHost b\n  Include {0}\n",
+        inc.display()
+    );
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    let blocks = cfg.match_block_entries();
+    assert_eq!(blocks.len(), 1);
+    let index = cfg.section_index();
+    for alias in ["a", "b"] {
+        let statuses = index.match_statuses(alias);
+        assert_eq!(
+            statuses,
+            vec![(blocks[0].order, BlockStatus::Applies)],
+            "{alias}"
+        );
+        assert_eq!(cfg.matching_match_blocks(alias).len(), 1, "{alias}");
+    }
+    // The hosts themselves are listed once.
+    assert_eq!(cfg.host_entries().len(), 2);
+}
+
+#[test]
+fn a_file_that_includes_itself_is_read_once() {
+    let main = "Include {loop}\nHost h\n  User x\n";
+    let files = [
+        ("config", main),
+        ("loop", "Host *\n  # purple:tags t\n  Include {loop}\n"),
+    ];
+    assert_eq!(tags_across_files(&files, "h").0, owned_tags(&["t"]));
+}
+
+// ssh reads the lines after an Include as part of the block the Include
+// sits in. The same holds for the top lines of the included file.
+
+#[test]
+fn lines_after_an_include_still_belong_to_the_host_block() {
+    let main = "Host h\n  Include {inc}\n  HostName 10.0.0.5\n  Tag red\n\
+                Match host 10.0.0.5\n  # purple:tags byname\n\
+                Match tagged red\n  # purple:tags bytag\n";
+    let files = [("config", main), ("inc", "Host nomatch\n")];
+    assert_eq!(
+        tags_across_files(&files, "h").0,
+        owned_tags(&["byname", "bytag"])
+    );
+    // The top lines of the included file count the same way.
+    let main = "Host h\n  Include {inc}\n\
+                Match host 10.0.0.5\n  # purple:tags byname\n\
+                Match user bob\n  # purple:tags byuser\n";
+    let files = [("config", main), ("inc", "HostName 10.0.0.5\nUser bob\n")];
+    assert_eq!(
+        tags_across_files(&files, "h").0,
+        owned_tags(&["byname", "byuser"])
+    );
+}
+
+#[test]
+fn a_tags_line_after_an_include_tags_the_pattern() {
+    let main = "Host *\n  Include {inc}\n  # purple:tags strict\nHost h\n  User x\n";
+    let files = [("config", main), ("inc", "Host nomatch\n")];
+    assert_eq!(tags_across_files(&files, "h").0, owned_tags(&["strict"]));
+}
+
+#[test]
+fn a_hostname_above_the_first_section_counts_for_every_host() {
+    let cfg = "HostName 10.0.0.5\nUser bob\n\
+               Host h\n  Port 22\n\
+               Match host 10.0.0.5 user bob\n  # purple:tags top\n";
+    assert_eq!(
+        tags_across_files(&[("config", cfg)], "h").0,
+        owned_tags(&["top"])
+    );
+}
+
+#[test]
+fn a_host_block_that_may_be_read_keeps_its_proxy_command_and_opens_the_hostname() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("inc");
+    let text = "Host h\n  HostName 10.0.0.5\n  ProxyCommand nc %h %p\n";
+    std::fs::write(&inc, text).expect("write include");
+    let main = dir.path().join("config");
+    let text = format!(
+        "Match exec \"true\"\n  Include {}\nMatch host h\n  # purple:tags byalias\n",
+        inc.display()
+    );
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    let host = cfg.host_entries().remove(0);
+    assert!(host.has_proxy_command);
+    // The block may set the HostName, so `Match host h` is open.
+    assert!(host.inherited_tags.is_empty());
+    assert_eq!(host.possible_tags, owned_tags(&["byalias"]));
+}
+
+#[test]
+fn a_host_block_under_a_skipped_include_gives_no_proxy_command() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("inc");
+    let text = "Host h\n  HostName 10.0.0.5\n  ProxyCommand nc %h %p\n  PKCS11Provider /x.so\n";
+    std::fs::write(&inc, text).expect("write include");
+    let main = dir.path().join("config");
+    let text = format!("Match originalhost other\n  Include {}\n", inc.display());
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    assert!(!cfg.host_entries().remove(0).has_proxy_command);
+    assert!(!cfg.uses_pkcs11("h"));
+}
+
+#[test]
+fn a_possible_tag_the_host_already_has_is_not_listed_twice() {
+    let cfg = "Host h\n  HostName 10.0.0.5\n  # purple:tags own\n\
+               Host *\n  # purple:tags wide\n\
+               Match exec \"x\"\n  # purple:tags own,wide,extra\n";
+    let (inherited, possible) = tags_across_files(&[("config", cfg)], "h");
+    assert_eq!(inherited, owned_tags(&["wide"]));
+    assert_eq!(possible, owned_tags(&["extra"]));
+}
+
+#[test]
+fn the_pattern_card_follows_the_block_an_include_sits_in() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("inc");
+    std::fs::write(&inc, "Host *\n  # purple:tags lab\n").expect("write include");
+    let main = dir.path().join("config");
+    let text = format!(
+        "Host *.lab\n  Include {}\nHost a.lab\n  User x\nHost b.prod\n  User x\n",
+        inc.display()
+    );
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    let names = |alias: &str| -> Vec<String> {
+        cfg.matching_patterns(alias)
+            .into_iter()
+            .map(|p| p.pattern)
+            .collect()
+    };
+    assert_eq!(names("a.lab"), owned_tags(&["*.lab", "*"]));
+    assert!(names("b.prod").is_empty());
+    let star = cfg
+        .pattern_entries()
+        .into_iter()
+        .find(|p| p.pattern == "*")
+        .expect("the included pattern");
+    assert_eq!(
+        cfg.hosts_under_pattern(&star, ["a.lab", "b.prod"]),
+        owned_tags(&["a.lab"])
+    );
+}
+
+#[test]
+fn the_matches_card_tells_two_blocks_with_the_same_host_line_apart() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("inc");
+    std::fs::write(&inc, "Host *\n  User dead\n").expect("write include");
+    let main = dir.path().join("config");
+    let text = format!(
+        "Host *\n  User live\nHost a\n  Port 22\nMatch originalhost other\n  Include {}\n",
+        inc.display()
+    );
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    let patterns = cfg.pattern_entries();
+    let live = patterns.iter().find(|p| p.source_file.is_none()).unwrap();
+    let dead = patterns.iter().find(|p| p.source_file.is_some()).unwrap();
+    assert_eq!(cfg.hosts_under_pattern(live, ["a"]), owned_tags(&["a"]));
+    assert!(cfg.hosts_under_pattern(dead, ["a"]).is_empty());
+}
+
+#[test]
+fn the_matches_card_of_a_plain_config_follows_the_host_line() {
+    let cfg = parse_str("Host *.lab\n  User x\nHost a.lab\n  Port 22\nHost b.prod\n  Port 22\n");
+    let lab = cfg.pattern_entries().remove(0);
+    assert_eq!(
+        cfg.hosts_under_pattern(&lab, ["a.lab", "b.prod"]),
+        owned_tags(&["a.lab"])
+    );
+}
+
+#[test]
+fn a_tag_on_a_final_block_counts_as_possible() {
+    let cfg = "Host h\n  HostName 10.0.0.5\n\
+               Match final host 10.0.0.5\n  # purple:tags late\n";
+    let (inherited, possible) = tags_across_files(&[("config", cfg)], "h");
+    assert!(inherited.is_empty());
+    assert_eq!(possible, owned_tags(&["late"]));
+}
+
+/// The first host of a config made of `files`, as `tags_across_files`
+/// builds it, with the config itself.
+fn first_host_across_files(files: &[(&str, &str)]) -> (HostEntry, SshConfigFile) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, text) in files {
+        let mut text = (*text).to_string();
+        for (other, _) in files {
+            let path = dir.path().join(other);
+            text = text.replace(&format!("{{{other}}}"), &path.display().to_string());
+        }
+        std::fs::write(dir.path().join(name), text).expect("write config");
+    }
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&dir.path().join(files[0].0), &env).expect("parse");
+    let host = cfg.host_entries().remove(0);
+    (host, cfg)
+}
+
+// ssh reads an included file where its Include stands. A line after the
+// Include comes later, so a value from the file wins over it.
+
+#[test]
+fn an_included_section_is_read_before_the_lines_after_its_include() {
+    let main = "Host h\n  Include {inc}\n  HostName late.x\n  User late\n  Tag late\n\
+                Match host early.x\n  # purple:tags name-early\n\
+                Match host late.x\n  # purple:tags name-late\n\
+                Match user early\n  # purple:tags user-early\n\
+                Match user late\n  # purple:tags user-late\n\
+                Match tagged early\n  # purple:tags tag-early\n\
+                Match tagged late\n  # purple:tags tag-late\n";
+    let inc = "Host h\n  HostName early.x\n  User early\n  Tag early\n";
+    let (inherited, possible) = tags_across_files(&[("config", main), ("inc", inc)], "h");
+    assert_eq!(
+        inherited,
+        owned_tags(&["name-early", "user-early", "tag-early"])
+    );
+    assert!(possible.is_empty());
+}
+
+#[test]
+fn a_line_above_the_first_section_waits_for_an_include_before_it() {
+    let main = "Include {inc}\nUser top\nHostName top.x\n\
+                Match user x\n  # purple:tags from-file\n\
+                Match user top\n  # purple:tags from-top\n\
+                Match host 10.0.0.5\n  # purple:tags name-file\n";
+    let inc = "Host h\n  HostName 10.0.0.5\n  User x\n";
+    let (inherited, _) = tags_across_files(&[("config", main), ("inc", inc)], "h");
+    assert_eq!(inherited, owned_tags(&["from-file", "name-file"]));
+}
+
+#[test]
+fn a_match_body_after_an_include_is_read_after_the_included_file() {
+    let main = "Host h\n  Port 22\n\
+                Match originalhost h\n  Include {inc}\n  HostName late.x\n\
+                Match host early.x\n  # purple:tags early\n\
+                Match host late.x\n  # purple:tags late\n";
+    let inc = "Host h\n  HostName early.x\n";
+    let (inherited, _) = tags_across_files(&[("config", main), ("inc", inc)], "h");
+    assert_eq!(inherited, owned_tags(&["early"]));
+}
+
+#[test]
+fn a_second_pass_starts_with_the_user_ssh_ended_the_first_with() {
+    let main = "Host srv\n  Include {inc}\n  User late\n\
+                Match final user early\n  # purple:tags early\n\
+                Match final user late\n  # purple:tags late\n";
+    let files = [("config", main), ("inc", "Host *\n  User early\n")];
+    assert_eq!(tags_across_files(&files, "srv").1, owned_tags(&["early"]));
+}
+
+#[test]
+fn port_and_proxy_command_follow_the_reading_order_across_an_include() {
+    let main = "Host h\n  Include {inc}\n  Port 2222\n  ProxyCommand none\n";
+    let inc = "Host h\n  Port 9\n  ProxyCommand nc %h %p\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", inc)]);
+    assert_eq!(host.port, 9);
+    assert!(host.has_proxy_command);
+
+    // Without a value in the file the lines after the Include count.
+    let main = "Host h\n  Include {inc}\n  Port 2222\n  ProxyCommand nc %h %p\n";
+    let files = [("config", main), ("inc", "Host other\n  Port 9\n")];
+    let (host, cfg) = first_host_across_files(&files);
+    assert_eq!(host.port, 2222);
+    assert!(host.has_proxy_command);
+    assert!(!cfg.uses_pkcs11("h"));
+    let main = "Host h\n  Include {inc}\n  PKCS11Provider /usr/lib/x.so\n";
+    let (_, cfg) = first_host_across_files(&[("config", main), ("inc", "Host other\n")]);
+    assert!(cfg.uses_pkcs11("h"));
+}
+
+#[test]
+fn a_tags_line_after_an_include_in_the_hosts_own_block_counts() {
+    let main = "Host h\n  HostName 10.0.0.5\n  Include {inc}\n  # purple:tags late\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", "Host nomatch\n")]);
+    assert!(host.tags.is_empty());
+    assert_eq!(host.inherited_tags, owned_tags(&["late"]));
+    assert_eq!(host.limit_tags(), owned_tags(&["late"]));
+
+    // With a tags line in the block itself both count, each once.
+    let main = "Host h\n  # purple:tags own\n  Include {inc}\n  # purple:tags late,own\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", "Host nomatch\n")]);
+    assert_eq!(host.tags, owned_tags(&["own"]));
+    assert_eq!(host.limit_tags(), owned_tags(&["own", "late"]));
+
+    // The same holds for a pattern and for a Match block.
+    let main = "Host h\n  HostName 10.0.0.5\n\
+                Host *\n  # purple:tags p1\n  Include {inc}\n  # purple:tags p2\n\
+                Match all\n  # purple:tags m1\n  Include {inc2}\n  # purple:tags m2\n";
+    let files = [
+        ("config", main),
+        ("inc", "Host nomatch\n"),
+        ("inc2", "Host nomatch2\n"),
+    ];
+    assert_eq!(
+        tags_across_files(&files, "h").0,
+        owned_tags(&["p1", "p2", "m1", "m2"])
+    );
+}
+
+#[test]
+fn a_late_tag_shows_once_when_the_hosts_block_is_read_twice() {
+    let main = "Host *\n  Include {inc}\nHost h*\n  Include {inc}\n";
+    let inc = "Host h\n  HostName 10.0.0.5\n  Include {none}\n  # purple:tags late\n";
+    let files = [("config", main), ("inc", inc), ("none", "Host nomatch\n")];
+    let (host, _) = first_host_across_files(&files);
+    assert_eq!(host.inherited_tags, owned_tags(&["late"]));
+}
+
+#[test]
+fn a_file_every_host_block_includes_counts_for_each_of_them() {
+    let hosts = 400;
+    let mut main = String::new();
+    for n in 0..hosts {
+        main.push_str(&format!(
+            "Host a{n}\n  HostName 10.0.0.1\n  Include {{common}}\n"
+        ));
+    }
+    let common = "Match all\n  # purple:tags strict\nHost *\n  # purple:tags p\n";
+    let files = [("config", main.as_str()), ("common", common)];
+    for alias in ["a0", "a257", "a399"] {
+        assert_eq!(
+            tags_across_files(&files, alias).0,
+            owned_tags(&["strict", "p"]),
+            "{alias}"
+        );
+    }
+}
+
+#[test]
+fn a_pattern_after_its_include_gives_way_to_the_included_blocks() {
+    let main = "Host a.x\n  HostName 10.0.0.1\n\
+                Host *.x\n  Include {inc}\n  ProxyJump late\n  Port 2200\n  User lateu\n";
+    let inc = "Host *\n  ProxyJump early\n  Port 2100\n  User earlyu\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", inc)]);
+    assert_eq!(host.user, "earlyu");
+    assert_eq!(host.port, 2100);
+    assert_eq!(host.proxy_jump, "early");
+}
+
+#[test]
+fn two_blocks_with_the_same_host_line_both_show_as_matching() {
+    let cfg = parse_str(
+        "Host *\n  User a\n  # purple:tags t1\nHost h\n  Port 22\nHost *\n  Port 2222\n  # purple:tags t2\n",
+    );
+    assert_eq!(cfg.matching_patterns("h").len(), 2);
+}
+
+#[test]
+fn a_host_inherits_the_lines_after_an_include_in_its_own_block() {
+    let main = "Host h\n  HostName 10.0.0.5\n  Include {inc}\n  User late\n  ProxyJump bastion\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", "Host nomatch\n")]);
+    assert_eq!(host.user, "late");
+    assert_eq!(host.proxy_jump, "bastion");
+}
+
+#[test]
+fn a_pattern_gives_what_its_lines_after_an_include_set() {
+    let main = "Host a.x\n  HostName 10.0.0.1\n\
+                Host *.x\n  Include {inc}\n  ProxyJump bastion\n  IdentityFile ~/.ssh/late\n  User deploy\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", "Host nomatch\n")]);
+    assert_eq!(host.proxy_jump, "bastion");
+    assert_eq!(host.identity_file, "~/.ssh/late");
+    assert_eq!(host.user, "deploy");
+}
+
+#[test]
+fn a_second_reading_that_applies_wins_over_a_first_that_may() {
+    let main = "Host h\n  HostName 10.0.0.5\n\
+                Match exec \"false\"\n  Include {inc}\n\
+                Host *\n  Include {inc}\n";
+    let inc = "Match all\n  ProxyCommand nc %h %p\n  # purple:tags t\n";
+    let (host, cfg) = first_host_across_files(&[("config", main), ("inc", inc)]);
+    assert!(host.has_proxy_command);
+    assert_eq!(host.inherited_tags, owned_tags(&["t"]));
+    let blocks = cfg.matching_match_blocks("h");
+    let all: Vec<_> = blocks
+        .iter()
+        .filter(|m| m.entry.criteria_text == "all")
+        .collect();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].status, BlockStatus::Applies);
+    let id = all[0].entry.order;
+    let statuses = cfg.section_index().match_statuses("h");
+    let of_all: Vec<_> = statuses.iter().filter(|(order, _)| *order == id).collect();
+    assert_eq!(of_all, vec![&(id, BlockStatus::Applies)]);
+}
+
+#[test]
+fn a_pattern_from_a_file_included_twice_shows_once() {
+    let main = "Host *\n  Include {inc}\nMatch all\n  Include {inc}\nHost h\n  Port 22\n";
+    let (_, cfg) = first_host_across_files(&[("config", main), ("inc", "Host h*\n  User x\n")]);
+    let twice: Vec<_> = cfg
+        .matching_patterns("h")
+        .into_iter()
+        .filter(|p| p.pattern == "h*")
+        .collect();
+    assert_eq!(twice.len(), 1);
+}
+
+#[test]
+fn a_second_pass_leaves_an_address_as_written() {
+    let cfg = "Host h\n  HostName FE80::1\n\
+               Host FE80::1\n  # purple:tags upper\n\
+               Host fe80::1\n  # purple:tags lower\n\
+               Host FE*\n  # purple:tags wide\n\
+               Match final all\n  Compression yes\n";
+    // ssh keeps the address as written here. Its usual form counts too.
+    let (_, mut possible) = tags_across_files(&[("config", cfg)], "h");
+    possible.sort();
+    assert_eq!(possible, owned_tags(&["lower", "upper", "wide"]));
+}
+
+#[test]
+fn a_second_pass_also_tries_the_usual_form_of_an_address() {
+    for (written, usual) in [
+        ("2001:0DB8:0000::0001", "2001:db8::1"),
+        ("fd00:0:0:1::0a", "fd00:0:0:1::a"),
+        ("10.1", "10.0.0.1"),
+        ("0x7f.1", "127.0.0.1"),
+        ("FE80::0001%lo0", "fe80::1%lo0"),
+    ] {
+        let cfg = format!(
+            "Host h\n  HostName {written}\n\
+             Host {usual} dummy\n  # purple:tags usual\n\
+             Match final all\n  Compression yes\n"
+        );
+        assert_eq!(
+            tags_across_files(&[("config", &cfg)], "h").1,
+            owned_tags(&["usual"]),
+            "{written}"
+        );
+    }
+    // A name that only looks like a number stays a name.
+    assert!(short_ipv4("web").is_none());
+    assert!(short_ipv4("1.2.3.4.5").is_none());
+    assert!(short_ipv4("256.1.1.1").is_none());
+    assert_eq!(short_ipv4("1.2.3.4"), Some("1.2.3.4".parse().unwrap()));
+    assert_eq!(short_ipv4("1.2.772"), Some("1.2.3.4".parse().unwrap()));
+}
+
+#[test]
+fn a_canonical_domain_is_compared_in_lowercase() {
+    let cfg = "CanonicalizeHostname yes\nCanonicalDomains EXAMPLE.com\n\
+               Host *.example.com\n  # purple:tags strict\n\
+               Host web\n  User deploy\n";
+    assert_eq!(
+        tags_across_files(&[("config", cfg)], "web").1,
+        owned_tags(&["strict"])
+    );
+}
+
+#[test]
+fn a_certain_value_below_a_block_that_may_apply_ends_the_guessing() {
+    // The name is 10.0.0.9 or 10.0.0.5. The later exec block cannot change
+    // it, so 10.0.0.7 is no candidate.
+    let cfg = "Match exec \"x\"\n  HostName 10.0.0.9\n\
+               Host h\n  HostName 10.0.0.5\n\
+               Match exec \"y\"\n  HostName 10.0.0.7\n\
+               Host 10.0.0.7 seven\n  # purple:tags seven\n\
+               Host 10.0.0.9 nine\n  # purple:tags nine\n\
+               Match final all\n  Compression yes\n";
+    assert_eq!(
+        tags_across_files(&[("config", cfg)], "h").1,
+        owned_tags(&["nine"])
+    );
+}
+
+#[test]
+fn a_second_pass_with_too_many_names_counts_every_tagged_block() {
+    let mut cfg = String::new();
+    for n in 0..=SECOND_PASS_NAME_LIMIT {
+        cfg.push_str(&format!("Match exec \"e{n}\"\n  HostName 10.1.0.{n}\n"));
+    }
+    cfg.push_str(
+        "Host h\n  HostName 10.0.0.5\n\
+         Host far\n  HostName 192.168.1.1\n  # purple:tags far-own\n\
+         Host *.prod\n  # purple:tags prod\n\
+         Match final all\n  Compression yes\n",
+    );
+    let (_, mut possible) = tags_across_files(&[("config", &cfg)], "h");
+    possible.sort();
+    assert_eq!(possible, owned_tags(&["far-own", "prod"]));
+}
+
+#[test]
+fn files_that_include_each_other_twice_are_cut_short_on_the_strict_side() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Three readings at each of sixteen levels make millions without a stop.
+    let depth = 16;
+    for n in 0..depth {
+        let next = dir.path().join(format!("f{}", n + 1));
+        let text = format!(
+            "Include {0}\nInclude {0}\nInclude {0}\nHost p{n}*\n  # purple:tags t{n}\n",
+            next.display()
+        );
+        std::fs::write(dir.path().join(format!("f{n}")), text).expect("write include");
+    }
+    std::fs::write(dir.path().join(format!("f{depth}")), "Host last\n").expect("write include");
+    let main = dir.path().join("config");
+    let text = format!("Include {}\nHost p0\n", dir.path().join("f0").display());
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    let mut sections = 0;
+    let mut order = 0;
+    let complete =
+        crate::ssh_config::match_block::walk_sections(&cfg.elements, None, &mut order, &mut |_| {
+            sections += 1;
+        });
+    assert!(!complete);
+    assert!(sections < 250_000, "{sections} sections");
+    // Blocks are missing, so every tag in the file counts as possible.
+    let host = cfg.host_entries().into_iter().find(|h| h.alias == "p0");
+    let host = host.expect("host");
+    assert!(host.inherited_tags.contains(&"t0".to_string()));
+    assert!(host.possible_tags.contains(&"t15".to_string()));
+}
+
+#[test]
+fn the_top_lines_of_an_included_file_belong_to_the_block_that_includes_it() {
+    let main = "Host other\n  Port 22\n  Include {inc}\n\
+                Host h\n  Port 22\n\
+                Match host 9.9.9.9\n  # purple:tags named\n";
+    let files = [("config", main), ("inc", "HostName 9.9.9.9\n")];
+    assert!(tags_across_files(&files, "h").0.is_empty());
+    assert_eq!(tags_across_files(&files, "other").0, owned_tags(&["named"]));
+}
+
+#[test]
+fn a_port_after_an_include_in_a_pattern_is_not_the_hosts_own() {
+    let main = "Host *\n  Include {inc}\n  Port 2200\nHost h\n  Port 22\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", "Host no?match\n")]);
+    assert_eq!(host.alias, "h");
+    assert_eq!(host.port, 22);
+}
+
+#[test]
+fn a_second_pass_counts_a_late_tags_line_of_the_resolved_block() {
+    let main = "Host h\n  HostName 10.0.0.5\n\
+                Host 10.0.0.5\n  Include {inc}\n  # purple:tags late\n\
+                Match final all\n  Compression yes\n";
+    let files = [("config", main), ("inc", "Host nomatch\n")];
+    assert_eq!(tags_across_files(&files, "h").1, owned_tags(&["late"]));
+}
+
+#[test]
+fn a_second_pass_still_walks_at_the_name_limit() {
+    // One name per exec block plus the certain one: exactly the limit.
+    let mut cfg = String::new();
+    for n in 1..SECOND_PASS_NAME_LIMIT {
+        cfg.push_str(&format!("Match exec \"e{n}\"\n  HostName 10.1.0.{n}\n"));
+    }
+    cfg.push_str(
+        "Host h\n  HostName 10.0.0.5\n\
+         Host far\n  HostName 192.168.1.1\n  # purple:tags far-own\n\
+         Host 10.1.0.* x\n  # purple:tags reached\n\
+         Match final all\n  Compression yes\n",
+    );
+    assert_eq!(
+        tags_across_files(&[("config", &cfg)], "h").1,
+        owned_tags(&["reached"])
+    );
+}
+
+#[test]
+fn the_pattern_card_shows_the_lines_after_an_include() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("inc");
+    std::fs::write(&inc, "Host nomatch\n").expect("write include");
+    let main = dir.path().join("config");
+    let text = format!(
+        "Host *.x\n  User first\n  Include {}\n  HostName late.x\n  Compression yes\nHost a.x\n",
+        inc.display()
+    );
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    let card = cfg.matching_patterns("a.x").remove(0);
+    assert_eq!(card.hostname, "late.x");
+    let keys: Vec<&str> = card.directives.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, vec!["User", "HostName", "Compression"]);
+}
+
+#[test]
+fn an_own_block_that_may_be_read_keeps_the_proxy_command_after_its_include() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("inc");
+    let none = dir.path().join("none");
+    std::fs::write(&none, "Host nomatch\n").expect("write include");
+    let text = format!(
+        "Host h\n  HostName 10.0.0.5\n  Include {}\n  ProxyCommand nc %h %p\n",
+        none.display()
+    );
+    std::fs::write(&inc, text).expect("write include");
+    let main = dir.path().join("config");
+    let text = format!("Match exec \"true\"\n  Include {}\n", inc.display());
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    assert!(cfg.host_entries().remove(0).has_proxy_command);
+}
+
+#[test]
+fn a_zero_padded_address_is_read_as_decimal_on_the_second_pass() {
+    for written in ["192.168.001.010", "192.168.1.010"] {
+        let cfg = format!(
+            "Host h\n  HostName {written}\n\
+             Host 192.168.1.10 dummy\n  # purple:tags dec\n\
+             Host 192.168.1.8 dummy\n  # purple:tags oct\n\
+             Match final all\n  Compression yes\n"
+        );
+        let (_, mut possible) = tags_across_files(&[("config", &cfg)], "h");
+        possible.sort();
+        // ssh reads four parts as decimal. The octal reading counts too.
+        assert_eq!(possible, owned_tags(&["dec", "oct"]), "{written}");
+    }
+    let cfg = "Host h\n  HostName 10.0.0.08\n\
+               Host 10.0.0.8 dummy\n  # purple:tags dec\n\
+               Match final all\n  Compression yes\n";
+    assert_eq!(
+        tags_across_files(&[("config", cfg)], "h").1,
+        owned_tags(&["dec"])
+    );
+    // Two parts with a leading zero are octal: 010.1 is 8.0.0.1.
+    assert_eq!(short_ipv4("010.1"), Some("8.0.0.1".parse().unwrap()));
+    assert!(decimal_ipv4("1.2.3").is_none());
+    assert!(decimal_ipv4("1.2.3.256").is_none());
+}
+
+#[test]
+fn a_scope_ssh_may_drop_gives_both_forms_of_the_address() {
+    let cfg = "Host h\n  HostName fe80::1%eth9\n\
+               Host fe80::1 dummy\n  # purple:tags bare\n\
+               Host fe80::1%eth9 dummy\n  # purple:tags scoped\n\
+               Match final all\n  Compression yes\n";
+    let (_, mut possible) = tags_across_files(&[("config", cfg)], "h");
+    possible.sort();
+    assert_eq!(possible, owned_tags(&["bare", "scoped"]));
+}
+
+#[test]
+fn canonical_domains_are_not_added_to_an_address() {
+    for name in ["10.0.0.5", "10.5", "fe80::1%lo0"] {
+        let cfg = format!(
+            "CanonicalizeHostname yes\nCanonicalDomains example.com\n\
+             Host *.example.com\n  # purple:tags domain\n\
+             Host h\n  HostName {name}\n"
+        );
+        assert!(
+            tags_across_files(&[("config", &cfg)], "h").1.is_empty(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_port_after_an_include_in_the_hosts_own_block_follows_the_reading_order() {
+    let main = "Host h\n  HostName 10.0.0.5\n  Include {inc}\n  Port 2200\n  User lateu\n";
+    let inc = "Host *\n  Port 2100\n  User earlyu\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", inc)]);
+    assert_eq!(host.port, 2100);
+    assert_eq!(host.user, "earlyu");
+}
+
+#[test]
+fn a_block_of_the_alias_inside_its_own_include_is_read_first() {
+    let main = "Host h\n  Include {inc}\n  User late\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", "Host h\n  User early\n")]);
+    assert_eq!(host.user, "early");
+}
+
+#[test]
+fn every_tags_line_after_an_include_counts() {
+    let main = "Host h\n  HostName 10.0.0.5\n\
+                Host *\n  Include {n1}\n  # purple:tags x\n  Include {n2}\n  # purple:tags y\n\
+                Match all\n  Include {n3}\n  # purple:tags mx\n  Include {n4}\n  # purple:tags my\n";
+    let files = [
+        ("config", main),
+        ("n1", "Host no?1\n"),
+        ("n2", "# purple:tags top\nHost no?2\n"),
+        ("n3", "Host no?3\n"),
+        ("n4", "Host no?4\n"),
+    ];
+    assert_eq!(
+        tags_across_files(&files, "h").0,
+        owned_tags(&["x", "top", "y", "mx", "my"])
+    );
+    let own = "Host h\n  Include {n1}\n  # purple:tags a\n  Include {n3}\n  # purple:tags b\n";
+    let files = [
+        ("config", own),
+        ("n1", "Host no?1\n"),
+        ("n3", "Host no?3\n"),
+    ];
+    let (host, _) = first_host_across_files(&files);
+    assert_eq!(host.inherited_tags, owned_tags(&["a", "b"]));
+}
+
+#[test]
+fn sections_under_a_host_block_go_with_that_host_at_any_depth() {
+    let main = "Host \"a\"\n  Include {one}\nHost b\n  Port 22\n";
+    let one = "Host *\n  # purple:tags first\n  Include {two}\n";
+    let two = "Match all\n  # purple:tags second\nHost *\n  User deep\n  Port 2100\n";
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, text) in [("config", main), ("one", one), ("two", two)] {
+        let mut text = text.to_string();
+        for other in ["one", "two"] {
+            let path = dir.path().join(other);
+            text = text.replace(&format!("{{{other}}}"), &path.display().to_string());
+        }
+        std::fs::write(dir.path().join(name), text).expect("write config");
+    }
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&dir.path().join("config"), &env).expect("parse");
+    let index = cfg.section_index();
+    // The quoted alias reads its sections under both spellings.
+    for alias in ["a", "\"a\""] {
+        let res = index.resolve(alias);
+        let tags: Vec<String> = res.inherited_tags().into_iter().map(|(t, _)| t).collect();
+        assert_eq!(tags, owned_tags(&["first", "second"]), "{alias}");
+        assert_eq!(index.matching_patterns(alias).len(), 2, "{alias}");
+    }
+    assert!(index.resolve("b").inherited_tags().is_empty());
+    assert!(index.matching_patterns("b").is_empty());
+    // The MATCHES card of the deep pattern lists only the host above it.
+    let deep = cfg
+        .pattern_entries()
+        .into_iter()
+        .find(|p| p.user == "deep")
+        .expect("deep pattern");
+    assert_eq!(
+        cfg.hosts_under_pattern(&deep, ["a", "b"]),
+        owned_tags(&["a"])
+    );
+    let entries = cfg.host_entries();
+    let b = entries.iter().find(|h| h.alias == "b").expect("b");
+    assert_eq!(b.port, 22);
+    assert!(b.user.is_empty());
+}
+
+#[test]
+fn lines_under_a_block_that_may_apply_give_nothing_for_certain() {
+    let main = "Host h\n  HostName 10.0.0.5\n\
+                Match exec \"true\"\n  Include {inc}\n  User maybe\n  Port 2200\n  # purple:tags t\n";
+    let (host, _) = first_host_across_files(&[("config", main), ("inc", "Host no?match\n")]);
+    assert!(host.user.is_empty());
+    assert_eq!(host.port, 22);
+    assert!(host.inherited_tags.is_empty());
+    assert_eq!(host.possible_tags, owned_tags(&["t"]));
+}
+
+#[test]
+fn a_cut_short_walk_counts_late_tags_and_lists_tags_in_a_fixed_order() {
+    let cfg = parse_str(
+        "Host b\n  # purple:tags zed\nHost a\n  # purple:tags alpha\nHost *\n  # purple:tags mid\n",
+    );
+    let index = cfg.section_index();
+    assert_eq!(index.every_tag(), owned_tags(&["alpha", "mid", "zed"]));
+}
+
+#[test]
+fn a_second_pass_knows_more_ways_ssh_writes_an_address() {
+    for (written, usual) in [
+        ("::0102:0304", "::1.2.3.4"),
+        ("4294967296", "0.0.0.0"),
+        ("192.168.001.255", "192.168.1.255"),
+    ] {
+        let cfg = format!(
+            "Host h\n  HostName {written}\n\
+             Host {usual} dummy\n  # purple:tags usual\n\
+             Match final all\n  Compression yes\n"
+        );
+        assert_eq!(
+            tags_across_files(&[("config", &cfg)], "h").1,
+            owned_tags(&["usual"]),
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn two_plain_blocks_of_an_alias_give_each_other_no_values() {
+    let cfg = parse_str("Host h\n  HostName 10.0.0.5\nHost h\n  User second\n  ProxyJump gw\n");
+    let entries = cfg.host_entries();
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].user.is_empty() && entries[0].proxy_jump.is_empty());
+    assert!(entries.iter().all(|h| h.inherited_tags.is_empty()));
+}
+
+#[test]
+fn the_pattern_cards_keep_the_reading_order_across_an_own_include() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc = dir.path().join("inc");
+    std::fs::write(&inc, "Host h*\n  User inner\n").expect("write include");
+    let main = dir.path().join("config");
+    let text = format!(
+        "Host *\n  Compression yes\nHost h\n  Include {}\nHost h?\n  User late\nHost h*x h\n  User last\n",
+        inc.display()
+    );
+    std::fs::write(&main, text).expect("write config");
+    let env = crate::runtime::env::Env::for_test(dir.path());
+    let cfg = SshConfigFile::parse_with_env(&main, &env).expect("parse");
+    let names: Vec<String> = cfg
+        .matching_patterns("h")
+        .into_iter()
+        .map(|p| p.pattern)
+        .collect();
+    assert_eq!(names, owned_tags(&["*", "h*", "h*x h"]));
 }
