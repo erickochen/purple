@@ -38,15 +38,17 @@ jobs:
 
   build:
     name: Build ${{ matrix.target }}
-    needs: check
+    # Runs next to the checks. Nothing is published until both are green.
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         include:
           - target: aarch64-apple-darwin
             runner: macos-latest
+          # Intel runners are a pool of their own, so the two macOS builds
+          # do not wait for each other. GitHub offers them until August 2027.
           - target: x86_64-apple-darwin
-            runner: macos-latest
+            runner: macos-15-intel
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
           - target: aarch64-unknown-linux-gnu
@@ -136,12 +138,7 @@ jobs:
           fi
 
       - name: Smoke-test .mcpb bundle
-        # Skip when the bundle binary cannot run natively on this runner.
-        # x86_64-apple-darwin cross-compiles on the arm64 macos-latest, so
-        # there is no Intel host to execute the binary. The other 5 targets
-        # plus the cross-platform mcp_e2e integration test cover the same
-        # bug class.
-        if: matrix.target != 'x86_64-apple-darwin'
+        # Every target builds on its own architecture, so each binary runs here.
         shell: bash
         env:
           MCPB: ${{ env.MCPB }}
@@ -198,7 +195,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
