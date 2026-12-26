@@ -254,7 +254,10 @@ impl AiState {
         self.clients()
             .unwrap_or_default()
             .iter()
-            .filter(|state| matches!(state.connected, Connected::Yes | Connected::StalePath))
+            .filter(|state| {
+                use Connected::{StalePath, Twice, Yes};
+                matches!(state.connected, Yes | StalePath | Twice)
+            })
             .map(|state| state.id)
             .collect()
     }
@@ -778,10 +781,15 @@ impl App {
             .filter(|id| self.ai.connect_checked.contains(id))
             .collect();
         log::debug!("[purple] MCP connect queued: {} client(s)", ids.len());
+        let progress = if crate::mcp_install::may_ask_in_desktop(&ids) {
+            crate::messages::ai::CONNECTING_DESKTOP
+        } else {
+            crate::messages::ai::CONNECTING
+        };
         self.ai.pending_work.push_back(AiWork::Connect(ids));
         self.ai.connect_checked.clear();
         self.set_screen(crate::app::Screen::HostList);
-        self.notify_progress(crate::messages::ai::CONNECTING);
+        self.notify_progress(progress);
     }
 
     /// Takes what a connect run did and shows it in the connect overlay: one
@@ -790,10 +798,10 @@ impl App {
     pub fn ai_take_connect_report(&mut self, report: Result<InstallReport, NoStateDir>) {
         // Ends the progress line. A toast or the overlay tells the result.
         // A status something else put there stays.
-        let progress = self
-            .status_center
-            .status()
-            .is_some_and(|status| status.text == crate::messages::ai::CONNECTING);
+        let progress = self.status_center.status().is_some_and(|status| {
+            status.text == crate::messages::ai::CONNECTING
+                || status.text == crate::messages::ai::CONNECTING_DESKTOP
+        });
         if progress {
             self.clear_status();
         }
@@ -806,10 +814,15 @@ impl App {
         for (id, result) in results {
             match result {
                 Ok(done) => {
-                    connected.push(id.label());
-                    outcome.push(ConnectLine::Done(crate::messages::ai::connected(&[
-                        id.label()
-                    ])));
+                    if let crate::mcp_install::Change::Offered { connected } = done.change {
+                        let line = crate::messages::cli::mcp_install_offered(id.label(), connected);
+                        outcome.push(ConnectLine::Note(line));
+                    } else {
+                        connected.push(id.label());
+                        outcome.push(ConnectLine::Done(crate::messages::ai::connected(&[
+                            id.label()
+                        ])));
+                    }
                     if let Some(note) = done.note {
                         outcome.push(ConnectLine::Note(note.to_string()));
                     }

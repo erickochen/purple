@@ -1595,6 +1595,7 @@ fn mcp_connected_word(connected: crate::mcp_install::Connected) -> &'static str 
         Connected::Yes => text::MCP_CLIENT_CONNECTED,
         Connected::No => text::MCP_CLIENT_NOT_CONNECTED,
         Connected::StalePath => text::MCP_CLIENT_STALE,
+        Connected::Twice => text::MCP_CLIENT_TWICE,
         Connected::Unknown => text::MCP_CLIENT_UNKNOWN,
     }
 }
@@ -1654,6 +1655,7 @@ pub(crate) fn mcp_failure_line(
         InstallError::TimedOut => text::mcp_client_timed_out(label),
         InstallError::Io(error) => text::mcp_client_io(label, error),
         InstallError::Conflict => text::mcp_client_conflict(label, id.as_str()),
+        InstallError::OtherBundle => text::mcp_client_other_bundle(label, id.as_str()),
         InstallError::LedgerNotSaved(error) => text::mcp_ledger_not_saved(label, error),
         InstallError::Unreadable(file) => format!(
             "{}\n{}",
@@ -1688,7 +1690,11 @@ pub fn handle_mcp_install(
     use crate::mcp_install::{self, Change};
     use crate::messages::cli as text;
     let running = mcp_install::running_binary().context(text::MCP_NO_BINARY)?;
-    let ctx = mcp_install::Context::new(env, &running);
+    let mut ctx = mcp_install::Context::new(env, &running);
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        // Nobody is there to answer a dialog, so a script gets the config file.
+        ctx.desktop = None;
+    }
     let ids = if all {
         mcp_install::found_clients(&ctx)
     } else {
@@ -1706,27 +1712,40 @@ pub fn handle_mcp_install(
         println!("{}", mcp_install::fragment(&server.to_string_lossy()));
         return Ok(());
     }
-    let Ok((server, results)) = mcp_install::install(&ctx, &ids) else {
-        anyhow::bail!(text::MCP_NO_STATE_DIR);
-    };
+    // The desktop app can wait for the user, so the others are done and
+    // reported first.
+    let (desktop, others): (Vec<_>, Vec<_>) = ids
+        .into_iter()
+        .partition(|id| *id == mcp_install::ClientId::ClaudeDesktop);
     let mut failed = 0;
-    for (id, result) in results {
-        match result {
-            Ok(done) => {
-                let line = match done.change {
-                    Change::Unchanged => text::mcp_install_unchanged(id.label(), &server),
-                    Change::Added | Change::Updated => text::mcp_installed(id.label(), &server),
-                };
-                println!("{line}");
-                if let Some(note) = done.note
-                    && done.change != Change::Unchanged
-                {
-                    println!("{note}");
+    for batch in [others, desktop] {
+        if mcp_install::asks_in_desktop(&ctx, &batch) {
+            println!("{}", text::MCP_DESKTOP_CONFIRM);
+        }
+        let Ok((server, results)) = mcp_install::install(&ctx, &batch) else {
+            anyhow::bail!(text::MCP_NO_STATE_DIR);
+        };
+        for (id, result) in results {
+            match result {
+                Ok(done) => {
+                    let line = match done.change {
+                        Change::Unchanged => text::mcp_install_unchanged(id.label(), &server),
+                        Change::Added | Change::Updated => text::mcp_installed(id.label(), &server),
+                        Change::Offered { connected } => {
+                            text::mcp_install_offered(id.label(), connected)
+                        }
+                    };
+                    println!("{line}");
+                    if let Some(note) = done.note
+                        && done.change != Change::Unchanged
+                    {
+                        println!("{note}");
+                    }
                 }
-            }
-            Err(error) => {
-                failed += 1;
-                eprintln!("{}", mcp_failure_line(id, &error, &server));
+                Err(error) => {
+                    failed += 1;
+                    eprintln!("{}", mcp_failure_line(id, &error, &server));
+                }
             }
         }
     }

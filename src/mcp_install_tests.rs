@@ -65,6 +65,8 @@ fn ctx<'a>(env: &'a Env) -> Context<'a> {
         os: Os::MacOs,
         running: Path::new(SERVER),
         timeout: TEST_TIMEOUT,
+        // A test never opens the real desktop app.
+        desktop: None,
     }
 }
 
@@ -1039,4 +1041,441 @@ fn without_a_home_nothing_is_changed() {
             .iter()
             .all(|s| !s.found && s.connected == Connected::No)
     );
+}
+
+// ── The desktop app ─────────────────────────────────────────────
+
+/// A stand-in for the opener. It records its arguments and, when told to,
+/// puts the files in place that the app writes after the user agrees.
+const OPENER: &str = "#!/bin/sh\n\
+{ printf 'open\\n'; for a in \"$@\"; do printf '%s\\n' \"$a\"; done; \
+printf '%s\\n' '<end>'; } >>\"$MOCK_CAPTURE\"\n\
+[ -n \"$MOCK_INSTALLS_FROM\" ] && cp -R \"$MOCK_INSTALLS_FROM/.\" \"$MOCK_INSTALLS_TO\"\n\
+exit \"${MOCK_open_EXIT:-0}\"\n";
+
+fn opener() -> PathBuf {
+    static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
+    let root = ROOT.get_or_init(|| {
+        let root = tempfile::tempdir().expect("create opener dir");
+        let script = root.path().join("open");
+        std::fs::write(&script, OPENER).expect("write opener");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod opener");
+        root
+    });
+    root.path().join("open")
+}
+
+/// A home with the directory of the desktop app in it.
+fn desktop_home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(desktop_file(home.path()).parent().unwrap()).unwrap();
+    home
+}
+
+fn app_dir(home: &Path) -> PathBuf {
+    desktop_file(home).parent().unwrap().to_path_buf()
+}
+
+/// An environment in which the user agrees to the dialog.
+fn agreeing_env(home: &Path) -> Env {
+    let staged = home.join("staged");
+    let manifest = mcp_bundle::offered_manifest(SERVER);
+    mcp_bundle::place(&staged, "local.purple", &manifest, true);
+    env_with(home, &[])
+        .with_var("MOCK_INSTALLS_FROM", staged.display().to_string())
+        .with_var("MOCK_INSTALLS_TO", app_dir(home).display().to_string())
+}
+
+fn desktop_ctx<'a>(env: &'a Env, wait: Duration) -> Context<'a> {
+    let mut ctx = ctx(env);
+    ctx.desktop = Some(DesktopOpener {
+        program: opener(),
+        wait,
+    });
+    ctx
+}
+
+fn desktop_state(ctx: &Context) -> Connected {
+    status(ctx)[3].connected
+}
+
+const DESKTOP: [ClientId; 1] = [ClientId::ClaudeDesktop];
+
+#[test]
+fn the_desktop_app_connects_through_a_bundle() {
+    let home = desktop_home();
+    let env = agreeing_env(home.path());
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    assert!(asks_in_desktop(&ctx, &DESKTOP));
+    assert!(!asks_in_desktop(&ctx, &[ClientId::Cursor]));
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    // The app loads a bundle at once, so there is no restart note.
+    let expected = Installed {
+        change: Change::Added,
+        note: None,
+    };
+    assert_eq!(results[0].1, Ok(expected));
+    let bundle = bundle_file(&ctx).unwrap();
+    assert_eq!(
+        calls(home.path()),
+        vec![call(&["open", "-a", DESKTOP_APP, bundle.to_str().unwrap()])]
+    );
+    assert!(!bundle.exists(), "the bundle file is cleaned up");
+    assert!(!desktop_file(home.path()).exists(), "no config entry");
+    assert_eq!(desktop_state(&ctx), Connected::Yes);
+    assert!(
+        ledger_of(home.path())
+            .clients
+            .contains_key("claude-desktop")
+    );
+
+    // A second run finds the bundle in place and opens nothing.
+    assert!(!asks_in_desktop(&ctx, &DESKTOP));
+    let (_, again) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(again[0].1.as_ref().unwrap().change, Change::Unchanged);
+    assert_eq!(calls(home.path()).len(), 1);
+}
+
+#[test]
+fn a_bundle_takes_the_place_of_the_config_entry() {
+    let home = desktop_home();
+    let config = desktop_file(home.path());
+    std::fs::write(&config, r#"{"mcpServers": {"other": {}}, "kept": 1}"#).unwrap();
+    write_entry(&config, ClientId::ClaudeDesktop, SERVER).unwrap();
+    let env = agreeing_env(home.path());
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Updated);
+    assert_eq!(
+        read_json(&config),
+        json!({"mcpServers": {"other": {}}, "kept": 1})
+    );
+}
+
+#[test]
+fn an_unanswered_dialog_leaves_the_old_connection_in_place() {
+    let home = desktop_home();
+    let config = desktop_file(home.path());
+    write_entry(&config, ClientId::ClaudeDesktop, SERVER).unwrap();
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    let expected = Installed {
+        change: Change::Offered { connected: true },
+        note: Some(messages::ai::CLIENT_NOTE_DESKTOP_AGAIN),
+    };
+    assert_eq!(results[0].1, Ok(expected));
+    assert_eq!(check_entry(&config, SERVER), Connected::Yes);
+    assert!(
+        bundle_file(&ctx).unwrap().exists(),
+        "the app still has to read the bundle"
+    );
+
+    // The user agrees later. The state says so and the next run clears the
+    // entry.
+    let manifest = mcp_bundle::offered_manifest(SERVER);
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &manifest, true);
+    assert_eq!(desktop_state(&ctx), Connected::Twice);
+    let (_, later) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(later[0].1.as_ref().unwrap().change, Change::Updated);
+    assert_eq!(check_entry(&config, SERVER), Connected::No);
+    assert!(!bundle_file(&ctx).unwrap().exists());
+}
+
+#[test]
+fn a_bundle_that_does_not_open_falls_back_to_the_config_file() {
+    let home = desktop_home();
+    let env = env_with(home.path(), &[]).with_var("MOCK_open_EXIT", "1");
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    let expected = Installed {
+        change: Change::Added,
+        note: Some(messages::ai::CLIENT_NOTE_CLAUDE_DESKTOP),
+    };
+    assert_eq!(results[0].1, Ok(expected));
+    assert_eq!(
+        check_entry(&desktop_file(home.path()), SERVER),
+        Connected::Yes
+    );
+
+    // With an older bundle in the app an entry would start purple twice.
+    let home = desktop_home();
+    let env = env_with(home.path(), &[]).with_var("MOCK_open_EXIT", "1");
+    let old = mcp_bundle::offered_manifest("/old/purple");
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &old, true);
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    assert_eq!(desktop_state(&ctx), Connected::StalePath);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert!(matches!(results[0].1, Err(InstallError::Io(_))));
+    assert!(!desktop_file(home.path()).exists());
+}
+
+#[test]
+fn a_desktop_entry_of_another_shape_is_left_alone() {
+    let home = desktop_home();
+    let config = desktop_file(home.path());
+    let body =
+        r#"{"mcpServers": {"purple": {"command": "/x/purple", "args": ["mcp", "--read-only"]}}}"#;
+    std::fs::write(&config, body).unwrap();
+    let env = agreeing_env(home.path());
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1, Err(InstallError::Conflict));
+    assert!(calls(home.path()).is_empty(), "nothing was opened");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), body);
+}
+
+#[test]
+fn without_an_opener_a_bundle_in_the_app_decides() {
+    let home = desktop_home();
+    let env = env_with(home.path(), &[]);
+    let ctx = ctx(&env);
+    let dir = app_dir(home.path());
+    let change = |ctx: &Context| install(ctx, &DESKTOP).unwrap().1.remove(0).1;
+
+    mcp_bundle::place(
+        &dir,
+        "local.purple",
+        &mcp_bundle::offered_manifest(SERVER),
+        true,
+    );
+    assert_eq!(change(&ctx).unwrap().change, Change::Unchanged);
+    let other = mcp_bundle::offered_manifest("/other/purple");
+    mcp_bundle::place(&dir, "local.purple", &other, true);
+    assert_eq!(change(&ctx), Err(InstallError::OtherBundle));
+    // A bundle that is off starts nothing, so the entry goes in.
+    mcp_bundle::place(&dir, "local.purple", &other, false);
+    assert_eq!(desktop_state(&ctx), Connected::No);
+    assert_eq!(change(&ctx).unwrap().change, Change::Added);
+    assert_eq!(desktop_state(&ctx), Connected::Yes);
+}
+
+#[test]
+fn removing_a_bundle_takes_steps_in_the_app() {
+    let home = desktop_home();
+    let env = agreeing_env(home.path());
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    install(&ctx, &DESKTOP).unwrap();
+    let config = desktop_file(home.path());
+    write_entry(&config, ClientId::ClaudeDesktop, SERVER).unwrap();
+    let results = uninstall(&ctx, &DESKTOP).unwrap();
+    let steps = Removed::Manual(messages::ai::CLIENT_REMOVE_CLAUDE_DESKTOP);
+    assert_eq!(results[0].1, Ok(steps));
+    assert_eq!(check_entry(&config, SERVER), Connected::No);
+    // On the list until the user has followed the steps.
+    assert_eq!(ledger_clients(&ctx), DESKTOP);
+    std::fs::remove_dir_all(app_dir(home.path()).join("Claude Extensions")).unwrap();
+    assert_eq!(uninstall(&ctx, &DESKTOP).unwrap()[0].1, Ok(Removed::Absent));
+    assert!(ledger_clients(&ctx).is_empty());
+}
+
+#[test]
+fn the_wait_ends_when_the_user_agrees() {
+    let home = desktop_home();
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let bundle = bundle_file(&ctx).unwrap();
+    let app = app_dir(home.path());
+    let user = std::thread::spawn(move || {
+        while !bundle.exists() {
+            std::thread::sleep(CLIENT_POLL_INTERVAL);
+        }
+        // Past the first look, so the wait itself is what finds it.
+        std::thread::sleep(DESKTOP_POLL_INTERVAL * 2);
+        let manifest = mcp_bundle::offered_manifest(SERVER);
+        mcp_bundle::place(&app, "local.purple", &manifest, true);
+    });
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    user.join().unwrap();
+    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Added);
+}
+
+#[test]
+fn an_older_bundle_keeps_working_when_the_new_one_is_not_taken() {
+    let home = desktop_home();
+    let mut older = mcp_bundle::offered_manifest(SERVER);
+    older["version"] = json!("0.0.1");
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &older, true);
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    assert_eq!(desktop_state(&ctx), Connected::Yes);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    let change = results[0].1.as_ref().unwrap().change;
+    assert_eq!(change, Change::Offered { connected: true });
+
+    // The app does not open: nothing is lost and nothing is an error.
+    let env = env_with(home.path(), &[]).with_var("MOCK_open_EXIT", "1");
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Unchanged);
+    assert!(!desktop_file(home.path()).exists());
+}
+
+#[test]
+fn an_entry_with_keys_of_its_own_stays_in_the_config_file() {
+    let home = desktop_home();
+    let config = desktop_file(home.path());
+    let body = r#"{"mcpServers": {"purple": {"command": "/old/purple", "args": ["mcp"], "env": {"A": "b"}}}}"#;
+    std::fs::write(&config, body).unwrap();
+    let env = agreeing_env(home.path());
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    assert!(!asks_in_desktop(&ctx, &DESKTOP));
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Updated);
+    assert!(calls(home.path()).is_empty(), "nothing was opened");
+    let entry = &read_json(&config)["mcpServers"]["purple"];
+    assert_eq!(entry["command"], SERVER);
+    assert_eq!(entry["env"], json!({"A": "b"}));
+
+    // Beside a bundle that is on, purple does not choose between the two.
+    let manifest = mcp_bundle::offered_manifest(SERVER);
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &manifest, true);
+    let before = std::fs::read(&config).unwrap();
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1, Err(InstallError::Conflict));
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+}
+
+#[test]
+fn a_release_bundle_is_left_alone() {
+    let home = desktop_home();
+    let mut release = mcp_bundle::offered_manifest(SERVER);
+    release["server"]["mcp_config"]["command"] = json!("${__dirname}/server/purple");
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &release, true);
+    let env = agreeing_env(home.path());
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1, Err(InstallError::OtherBundle));
+    assert!(calls(home.path()).is_empty(), "nothing was opened");
+}
+
+#[test]
+fn a_bundle_that_is_off_blocks_nothing() {
+    let home = desktop_home();
+    let manifest = mcp_bundle::offered_manifest(SERVER);
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &manifest, false);
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    let expected = Installed {
+        change: Change::Offered { connected: false },
+        note: Some(messages::ai::CLIENT_NOTE_DESKTOP_OFF),
+    };
+    assert_eq!(results[0].1, Ok(expected));
+
+    let env = env_with(home.path(), &[]).with_var("MOCK_open_EXIT", "1");
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Added);
+
+    // A second bundle that is on is the one that counts.
+    remove_entry(&desktop_file(home.path())).unwrap();
+    mcp_bundle::place(&app_dir(home.path()), "z.purple", &manifest, true);
+    assert_eq!(desktop_state(&ctx), Connected::Yes);
+}
+
+#[test]
+fn the_desktop_app_is_connected_last() {
+    let home = desktop_home();
+    std::fs::create_dir_all(home.path().join(".cursor")).unwrap();
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    let (_, results) = install(&ctx, &[ClientId::ClaudeDesktop, ClientId::Cursor]).unwrap();
+    let order: Vec<ClientId> = results.iter().map(|(id, _)| *id).collect();
+    assert_eq!(order, [ClientId::Cursor, ClientId::ClaudeDesktop]);
+}
+
+#[test]
+fn an_older_bundle_beside_an_entry_still_counts_as_connected() {
+    let home = desktop_home();
+    let config = desktop_file(home.path());
+    write_entry(&config, ClientId::ClaudeDesktop, SERVER).unwrap();
+    let mut older = mcp_bundle::offered_manifest(SERVER);
+    older["version"] = json!("0.0.1");
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &older, true);
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    assert_eq!(desktop_state(&ctx), Connected::Twice);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    let change = results[0].1.as_ref().unwrap().change;
+    assert_eq!(change, Change::Offered { connected: true });
+
+    // The app does not open: the older bundle does the work by itself.
+    let env = env_with(home.path(), &[]).with_var("MOCK_open_EXIT", "1");
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Updated);
+    assert_eq!(desktop_state(&ctx), Connected::Yes);
+}
+
+#[test]
+fn a_run_during_the_wait_keeps_its_place_in_the_ledger() {
+    let home = desktop_home();
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let ledger = env.paths().unwrap().mcp_clients();
+    let app = app_dir(home.path());
+    let other = std::thread::spawn(move || {
+        // The offer is on record while the dialog is still open.
+        while !load_ledger(&ledger).clients.contains_key("claude-desktop") {
+            std::thread::sleep(CLIENT_POLL_INTERVAL);
+        }
+        let mut next = load_ledger(&ledger);
+        let entry = next.clients["claude-desktop"].clone();
+        next.clients.insert("vscode".to_string(), entry);
+        save_ledger(&ledger, &next).unwrap();
+        let manifest = mcp_bundle::offered_manifest(SERVER);
+        mcp_bundle::place(&app, "local.purple", &manifest, true);
+    });
+    install(&ctx, &DESKTOP).unwrap();
+    other.join().unwrap();
+    let clients = ledger_of(home.path()).clients;
+    let names: Vec<&str> = clients.keys().map(String::as_str).collect();
+    assert_eq!(names, ["claude-desktop", "vscode"]);
+}
+
+#[test]
+fn a_bundle_can_be_removed_beside_an_unreadable_config() {
+    let home = desktop_home();
+    std::fs::write(desktop_file(home.path()), "{ not json").unwrap();
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    let results = uninstall(&ctx, &DESKTOP).unwrap();
+    assert!(matches!(results[0].1, Err(InstallError::Unreadable(_))));
+    let manifest = mcp_bundle::offered_manifest(SERVER);
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &manifest, true);
+    let steps = Removed::Manual(messages::ai::CLIENT_REMOVE_CLAUDE_DESKTOP);
+    assert_eq!(uninstall(&ctx, &DESKTOP).unwrap()[0].1, Ok(steps));
+}
+
+#[test]
+fn an_unanswered_dialog_brings_an_old_path_up_to_date() {
+    let home = desktop_home();
+    let config = desktop_file(home.path());
+    write_entry(&config, ClientId::ClaudeDesktop, "/old/purple").unwrap();
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    assert_eq!(desktop_state(&ctx), Connected::StalePath);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    let change = results[0].1.as_ref().unwrap().change;
+    assert_eq!(change, Change::Offered { connected: true });
+    assert_eq!(desktop_state(&ctx), Connected::Yes);
+}
+
+#[test]
+fn an_old_path_stays_when_an_older_bundle_does_the_work() {
+    let home = desktop_home();
+    let config = desktop_file(home.path());
+    write_entry(&config, ClientId::ClaudeDesktop, "/old/purple").unwrap();
+    let before = std::fs::read(&config).unwrap();
+    let mut older = mcp_bundle::offered_manifest(SERVER);
+    older["version"] = json!("0.0.1");
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &older, true);
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    let change = results[0].1.as_ref().unwrap().change;
+    assert_eq!(change, Change::Offered { connected: true });
+    assert_eq!(std::fs::read(&config).unwrap(), before);
 }

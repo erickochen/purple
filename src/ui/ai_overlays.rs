@@ -309,6 +309,7 @@ pub fn render_connect(frame: &mut Frame, app: &mut App) {
                     Connected::Yes => Some(text::MCP_CLIENT_CONNECTED),
                     Connected::No => None,
                     Connected::StalePath => Some(text::MCP_CLIENT_STALE),
+                    Connected::Twice => Some(text::MCP_CLIENT_TWICE),
                     Connected::Unknown => Some(text::MCP_CLIENT_UNKNOWN),
                 },
             };

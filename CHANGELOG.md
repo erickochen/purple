@@ -1,3 +1,12 @@
+## 4.1.0 - 2026-12-26
+
+- feat: Claude Desktop shows purple with its icon and details.
+- feat: One install command, one click on Install in Claude Desktop.
+- feat: A failed connection tells your AI agent what to check.
+- feat: Your AI agent knows which purple version it talks to.
+- feat: An agent stuck in a loop is slowed down.
+- How it works: see the MCP Server page on the wiki.
+
 ## 4.0.0 - 2026-12-25
 
 - feat: An AI tab: you decide what your AI agents may do.

@@ -55,6 +55,8 @@
                  ]
               || relPath == "src"
               || pkgs.lib.hasPrefix "src/" relPath
+              || relPath == "mcpb"
+              || pkgs.lib.hasPrefix "mcpb/" relPath
               || relPath == "tests"
               || (pkgs.lib.hasPrefix "tests/" relPath
                   && !pkgs.lib.hasPrefix "tests/visual_golden" relPath)

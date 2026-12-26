@@ -27,11 +27,15 @@ const META_CLIENT_CAPS: &str = "io.modelcontextprotocol/clientCapabilities";
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 
 /// What the server tells a model about itself, on both generations.
-pub(crate) const INSTRUCTIONS: &str = "purple runs commands on the SSH hosts in \
-your SSH config. Call list_hosts first to learn the host names. Use inspect \
-for commands that only read. Use run_command for anything that changes a \
-host. The user sets a limit per host, so a change can ask for approval or be \
-refused.";
+pub(crate) const INSTRUCTIONS: &str = concat!(
+    "purple runs commands on the SSH hosts in your SSH config. Call \
+list_hosts first to learn the host names. Use inspect for commands that only \
+read. Use run_command for anything that changes a host. The user sets a \
+limit per host, so a change can ask for approval or be refused. A failed \
+connection can come back with a hint. This is purple ",
+    env!("CARGO_PKG_VERSION"),
+    "."
+);
 
 /// The first revision with a display title, tool titles and structured
 /// tool results.

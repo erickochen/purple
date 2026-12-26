@@ -284,7 +284,7 @@ purple mcp starts a Model Context Protocol (MCP) server over stdio. An AI client
 - list_containers: list Docker/Podman containers on a remote host
 - container_action: start, stop or restart a container
 
-A command returns its exit code, stdout and stderr. Each stream holds at most 32 KB: longer output keeps its start and its end, loses the middle and sets stdout_truncated or stderr_truncated. An alias that is not in the config comes back with the closest host names. Every tool declares an output schema and returns structured content next to the text, for clients on protocol version 2025-06-18 or later. The server gives its name, a description, its website and an icon to clients that show them.
+A command returns its exit code, stdout and stderr. Each stream holds at most 32 KB: longer output keeps its start and its end, loses the middle and sets stdout_truncated or stderr_truncated. An alias that is not in the config comes back with the closest host names. When ssh itself fails for a reason purple knows, a hint says what to do about it: a refused login, a host key that is new or changed, a hostname that does not resolve or a host that does not answer. It also says when the jump host is the one that failed. Every tool declares an output schema and returns structured content next to the text, for clients on protocol version 2025-06-18 or later. The server gives its name, a description, its website and an icon to clients that show them. Its instructions name the version, so an agent can tell which purple it talks to.
 
 purple asks you before a command changes a host. You connect clients, set limits, follow every call and answer questions from the AI tab, the sixth top page of the TUI.
 
@@ -292,7 +292,7 @@ Connect a client:
 - purple mcp install claude connects Claude Code. The other names are codex (Codex CLI), vscode (VS Code), claude-desktop (Claude Desktop) and cursor (Cursor). --all connects every client found on the machine.
 - purple mcp status lists each client with found and connected state. purple mcp uninstall removes purple from a client.
 - In the TUI, c on the AI tab opens the same list: Space checks a client, Enter connects, y copies the fragment for any other client.
-- purple touches a client only when you ask for it. Claude Code, Codex CLI and VS Code are connected through their own command. For Claude Desktop and Cursor purple writes the config file: it keeps every other key and saves a backup beside the file before the first change.
+- purple touches a client only when you ask for it. Claude Code, Codex CLI and VS Code are connected through their own command. For Cursor purple writes the config file: it keeps every other key and saves a backup beside the file before the first change. On macOS purple opens a small bundle in Claude Desktop and you choose Install there. The bundle adds the icon, the description and the links. It starts the purple you already have, so purple update keeps it current. purple writes the config file of Claude Desktop instead on Linux, in a script without a terminal, when the bundle does not open and when your entry there has keys of its own, such as env.
 - The client starts purple mcp by itself. No manual server process needed.
 
 Fragment for any other MCP client:
@@ -316,12 +316,13 @@ More safety controls:
 - --no-audit turns off the log. --audit-log <PATH> redirects it.
 - The server validates aliases against the SSH config before executing (no arbitrary host connections). Container IDs are validated to prevent injection. All SSH operations use BatchMode and timeouts.
 - run_command timeout is clamped to 1-300 seconds so an agent cannot hold the server open indefinitely.
+- A connection can make 120 tool calls at once and 5 per second after that. A call over the limit does not run and asks the client to wait a second.
 - The audit log refuses to open a path that is already a symlink (defense against pre-created symlinks pointing at sensitive files).
 - The limits guard remote hosts against a client that only reaches them through purple. A process that can write in your home directory can also write the policy file.
 
 Two settings in mcp-policy.toml for a setup that relies on 3.x behavior: default = "never-ask" runs every command without a question and log_commands = false keeps commands out of the log.
 
-For Claude Desktop, download the .mcpb (MCP Bundle) from any GitHub release and double-click to install. It starts the full server with all six tools. Claude Desktop cannot show the approval question, so you answer it in purple with W or purple mcp approve.
+For Claude Desktop, purple mcp install claude-desktop is the way in. Every GitHub release also has a .mcpb (MCP Bundle) that carries its own purple binary: download it and double-click to install. It starts the full server with all six tools and stays at its version until you install a newer one. Claude Desktop cannot show the approval question, so you answer it in purple with W or purple mcp approve.
 
 Example prompts that route to purple's MCP tools:
 - "List my production SSH hosts" -> list_hosts with tag filter

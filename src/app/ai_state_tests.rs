@@ -1633,3 +1633,39 @@ fn hiding_commands_round_trips_through_the_file() {
     assert!(saved(&app).log_commands);
     assert_eq!(toast(&app), crate::messages::ai::COMMANDS_SHOWN);
 }
+
+#[test]
+fn a_bundle_that_waits_for_the_user_does_not_read_as_connected() {
+    use crate::mcp_install::{Change, Installed};
+    let mut app = with_clients(make_app());
+    app.ai_open_connect();
+    app.ai.connect_checked.push(ClientId::ClaudeDesktop);
+    app.ai_apply_connect();
+    let shown = app.status_center.status().map(|s| s.text.clone());
+    // Only macOS hands the app a bundle.
+    let progress = if cfg!(target_os = "macos") {
+        crate::messages::ai::CONNECTING_DESKTOP
+    } else {
+        crate::messages::ai::CONNECTING
+    };
+    assert_eq!(shown.as_deref(), Some(progress));
+    let offered = Installed {
+        change: Change::Offered { connected: false },
+        note: Some(crate::messages::ai::CLIENT_NOTE_DESKTOP_OFFERED),
+    };
+    let report = (
+        "/opt/purple".to_string(),
+        vec![(ClientId::ClaudeDesktop, Ok(offered))],
+    );
+    app.ai_take_connect_report(Ok(report));
+    assert!(app.status_center.status().is_none());
+    assert!(matches!(app.screen, crate::app::Screen::AiConnect));
+    let outcome = app.ai.connect_outcome();
+    assert_eq!(outcome.len(), 2, "{outcome:?}");
+    assert!(
+        outcome
+            .iter()
+            .all(|line| matches!(line, ConnectLine::Note(_))),
+        "{outcome:?}"
+    );
+}

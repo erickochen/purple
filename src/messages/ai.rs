@@ -15,6 +15,15 @@ pub const CLIENT_NOTE_CODEX: &str = "To answer questions inside Codex CLI, set \
      Without it purple asks you itself.";
 pub const CLIENT_NOTE_CLAUDE_DESKTOP: &str =
     "Quit Claude Desktop and open it again to load purple.";
+pub const CLIENT_NOTE_DESKTOP_OFFERED: &str = "Choose Install in Claude Desktop to finish. \
+     No dialog there? `purple mcp install` prints the entry to add by hand.";
+pub const CLIENT_NOTE_DESKTOP_AGAIN: &str = "Choose Install in Claude Desktop and then connect \
+     it here once more.";
+pub const CLIENT_NOTE_DESKTOP_OFF: &str = "purple is turned off in Claude Desktop. Turn it on \
+     under Settings, Plugins, purple.";
+pub const DESKTOP_NOT_OPENED: &str = "the app did not open the purple bundle";
+pub const CLIENT_REMOVE_CLAUDE_DESKTOP: &str = "Claude Desktop removes a bundle itself. Open \
+     Settings, Plugins, purple and choose Uninstall from the menu.";
 pub const CLIENT_NOTE_CURSOR: &str = "Restart Cursor if purple does not show up.";
 pub const CLIENT_REMOVE_VSCODE: &str = "VS Code has no command for this. Run MCP: List Servers \
      from the Command Palette, select purple and choose Uninstall.";
@@ -147,6 +156,8 @@ pub fn connect_note(state: &str) -> String {
 }
 pub const CONNECT_NONE_CHECKED: &str = "Check at least one client with Space.";
 pub const CONNECTING: &str = "Connecting...";
+/// The progress line while the desktop app may show its install dialog.
+pub const CONNECTING_DESKTOP: &str = "Connecting... If Claude Desktop asks, choose Install there.";
 pub const CONNECT_NOT_INSTALLED: &str = "not installed";
 /// The label in the title of the strip under the tab bar.
 pub const STRIP_TITLE: &str = "AI";
@@ -219,7 +230,7 @@ pub fn connect_not_started(error: &str) -> String {
 }
 pub const CONNECT_FAILED_SEE_OVERLAY: &str =
     "A client could not be connected. Press c on the AI tab.";
-pub const CONNECT_NOTE_SEE_OVERLAY: &str = "Connected, with a next step. Press c on the AI tab.";
+pub const CONNECT_NOTE_SEE_OVERLAY: &str = "A client has a next step. Press c on the AI tab.";
 pub const DEMO_CONNECT_DISABLED: &str = "Demo mode. Connecting is disabled.";
 pub const CONNECT_CHECKING: &str = "checking";
 pub const FRAGMENT_COPIED: &str = "Copied the config for other clients to the clipboard.";
@@ -436,6 +447,36 @@ pub fn ask_prompt_plain(
 pub fn reasons_more(count: usize) -> String {
     format!("and {count} more")
 }
+
+/// The advice behind an ssh connection that failed, for the model to act on.
+pub const HINT_LOGIN_REFUSED: &str = "The host refused the login. purple cannot type a password \
+     here, so a key has to work. Ask the user to check the User and IdentityFile of this host \
+     and to run `ssh-add -l` to see which keys their ssh-agent holds. A host that uses the \
+     HashiCorp Vault SSH secrets engine needs a valid certificate: `purple vault sign <alias>`.";
+/// Goes before the advice when a jump host is the one that failed.
+pub const HINT_JUMP_HOST: &str = "This is about the jump host in front of this host, so check \
+     the jump host.";
+/// Goes behind the advice for a command, which can use ssh by itself.
+pub const HINT_NESTED_SSH: &str = "If the command starts ssh itself, this can be about that \
+     connection.";
+pub const HINT_TOO_MANY_KEYS: &str = "The ssh-agent offered more keys than the host accepts. Ask \
+     the user to set IdentityFile and `IdentitiesOnly yes` for this host.";
+pub const HINT_HOST_KEY_UNKNOWN: &str = "The host key is not in known_hosts yet. Ask the user to \
+     connect once from purple or a terminal and to check the fingerprint. Do not turn the check \
+     off.";
+pub const HINT_HOST_KEY_CHANGED: &str = "The host key differs from the one in known_hosts. That \
+     happens after a reinstall and also when someone intercepts the connection. Ask the user to \
+     verify it. Do not remove the old key for them.";
+pub const HINT_NAME_UNKNOWN: &str = "The hostname does not resolve. Check the hostname with \
+     get_host and ask the user whether a VPN or DNS server is needed.";
+pub const HINT_CONNECTION_REFUSED: &str = "The machine answered, but nothing accepts ssh on this \
+     port. Check the port with get_host. The ssh server may also be down.";
+pub const HINT_UNREACHABLE: &str = "The host did not answer. It may be off, behind a firewall or \
+     only reachable over a VPN or a jump host. Ask the user before trying again.";
+
+/// A client made more calls than fit.
+pub const RATE_LIMITED: &str = "Too many tool calls in a short time, so purple did not run this \
+     one. Wait a second and send the same call again.";
 
 pub fn waiting_for_approval(host: &str) -> String {
     format!(

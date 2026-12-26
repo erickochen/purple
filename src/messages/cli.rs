@@ -534,10 +534,13 @@ pub const MCP_CLIENT_NOT_FOUND: &str = "not found";
 pub const MCP_CLIENT_CONNECTED: &str = "connected";
 pub const MCP_CLIENT_NOT_CONNECTED: &str = "not connected";
 pub const MCP_CLIENT_STALE: &str = "connected under another path";
+pub const MCP_CLIENT_TWICE: &str = "connected twice";
 pub const MCP_CLIENT_UNKNOWN: &str = "did not answer";
 pub const MCP_INSTALL_HOW: &str =
     "Connect one with `purple mcp install <client>`, or all found ones with --all.";
 pub const MCP_INSTALL_NONE_FOUND: &str = "No AI client found on this machine.";
+pub const MCP_DESKTOP_CONFIRM: &str =
+    "Opening Claude Desktop. Choose Install there. purple waits for it.";
 pub const MCP_FRAGMENT_INTRO: &str = "For any other client, add this to its MCP config:";
 pub const MCP_UNINSTALL_NONE: &str = "purple has not connected any AI client.";
 pub const MCP_UNINSTALL_HOW: &str =
@@ -563,6 +566,15 @@ pub fn mcp_install_unchanged(label: &str, server: &str) -> String {
     format!("{label} already starts `{server} mcp`.")
 }
 
+/// `connected` tells whether an earlier connection still works.
+pub fn mcp_install_offered(label: &str, connected: bool) -> String {
+    if connected {
+        format!("{label} keeps the connection it had.")
+    } else {
+        format!("{label} is not connected yet.")
+    }
+}
+
 pub fn mcp_client_missing(label: &str) -> String {
     format!("{label} is not on this machine. Skipped.")
 }
@@ -582,6 +594,13 @@ pub fn mcp_client_io(label: &str, error: &str) -> String {
 pub fn mcp_client_conflict(label: &str, name: &str) -> String {
     format!(
         "{label} has a purple entry of its own shape, so it was left alone. \
+         Run `purple mcp uninstall {name}` first to replace it."
+    )
+}
+
+pub fn mcp_client_other_bundle(label: &str, name: &str) -> String {
+    format!(
+        "{label} already has another purple bundle, so it was left alone. \
          Run `purple mcp uninstall {name}` first to replace it."
     )
 }

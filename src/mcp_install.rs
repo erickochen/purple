@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::fs_util;
+use crate::mcp_bundle;
 use crate::messages;
 use crate::runtime::env::Env;
 
@@ -35,10 +36,19 @@ const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 /// The directory the desktop app keeps its config in.
 const DESKTOP_DIR: &str = concat!("Cl", "aude");
 const DESKTOP_CONFIG: &str = "claude_desktop_config.json";
+/// The name macOS opens the desktop app by.
+const DESKTOP_APP: &str = concat!("Cl", "aude");
+const MACOS_OPEN: &str = "/usr/bin/open";
+/// Room to read the install dialog of the desktop app and answer it.
+const DESKTOP_CONFIRM_WAIT: Duration = Duration::from_secs(90);
+/// How often purple looks whether the bundle was installed.
+const DESKTOP_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const CURSOR_DIR: &str = ".cursor";
 const CURSOR_CONFIG: &str = "mcp.json";
 /// What Linux appends to the path of a running binary whose file is gone.
 const REPLACED_BINARY_MARK: &str = " (deleted)";
+/// The bundle file purple hands to the desktop app.
+const BUNDLE_NAME: &str = "purple.mcpb";
 /// How many links in a row a config path may pass through.
 const LINK_HOPS_MAX: usize = 8;
 
@@ -170,6 +180,26 @@ pub struct Context<'a> {
     /// The purple binary that is running now.
     pub running: &'a Path,
     pub timeout: Duration,
+    /// How the desktop app is handed a bundle. `None` means purple writes
+    /// its config file.
+    pub desktop: Option<DesktopOpener>,
+}
+
+/// Opens a bundle in the desktop app and waits for the user to install it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopOpener {
+    pub program: PathBuf,
+    pub wait: Duration,
+}
+
+impl DesktopOpener {
+    /// The opener of this system, where the app takes bundles this way.
+    fn current() -> Option<Self> {
+        (Os::current() == Os::MacOs).then(|| Self {
+            program: PathBuf::from(MACOS_OPEN),
+            wait: DESKTOP_CONFIRM_WAIT,
+        })
+    }
 }
 
 impl<'a> Context<'a> {
@@ -179,6 +209,7 @@ impl<'a> Context<'a> {
             os: Os::current(),
             running,
             timeout: CLIENT_COMMAND_TIMEOUT,
+            desktop: DesktopOpener::current(),
         }
     }
 }
@@ -349,6 +380,17 @@ pub fn run_client(ctx: &Context, program: &str, args: &[String]) -> Result<Ran, 
     let Some(binary) = find_on_path(ctx.env, program) else {
         return Err(RunError::NotFound);
     };
+    run_binary(ctx, &binary, program, args)
+}
+
+/// [`run_client`] with the file to start given by the caller. `program` is
+/// its name in the log.
+fn run_binary(
+    ctx: &Context,
+    binary: &Path,
+    program: &str,
+    args: &[String],
+) -> Result<Ran, RunError> {
     let mut command = ctx.env.command(&binary.to_string_lossy());
     command
         .args(args)
@@ -411,6 +453,9 @@ pub enum Connected {
     No,
     /// Connected under a path other than the one purple would write now.
     StalePath,
+    /// The desktop app holds a bundle and a config entry. Connecting again
+    /// takes the entry out.
+    Twice,
     /// The client could not be asked.
     Unknown,
 }
@@ -420,6 +465,11 @@ pub enum Change {
     Added,
     Updated,
     Unchanged,
+    /// The desktop app shows the bundle. The user has not installed it yet.
+    /// `connected` tells whether an earlier connection still works.
+    Offered {
+        connected: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -435,6 +485,9 @@ pub enum InstallError {
     /// The client holds a purple entry of another shape, such as one with
     /// extra arguments. It is left as it is.
     Conflict,
+    /// The desktop app holds a purple bundle from elsewhere, such as a
+    /// release. It is left as it is.
+    OtherBundle,
     /// The client is connected but the ledger could not be saved.
     LedgerNotSaved(String),
     Io(String),
@@ -838,6 +891,228 @@ pub fn check_entry(file: &Path, server: &str) -> Connected {
     }
 }
 
+// ── The desktop app ─────────────────────────────────────────────
+
+/// Where purple keeps the bundle while the app shows it.
+fn bundle_file(ctx: &Context) -> Option<PathBuf> {
+    Some(ctx.env.paths()?.cache_dir().join(BUNDLE_NAME))
+}
+
+/// The bundle the app holds, given its config file. With more than one, the
+/// one that is on and fits best counts.
+fn desktop_bundle(config: &Path, server: &str) -> Option<mcp_bundle::Installed> {
+    let args = [SERVER_ARG];
+    mcp_bundle::installed(config.parent()?)
+        .into_iter()
+        .max_by_key(|bundle| {
+            (
+                bundle.enabled,
+                bundle.starts(server, &args),
+                bundle.is_current(server, &args),
+            )
+        })
+}
+
+/// Whether connecting these clients can open a dialog on this system.
+pub fn may_ask_in_desktop(ids: &[ClientId]) -> bool {
+    Os::current() == Os::MacOs && ids.contains(&ClientId::ClaudeDesktop)
+}
+
+/// Whether connecting these clients opens a dialog in the desktop app.
+pub fn asks_in_desktop(ctx: &Context, ids: &[ClientId]) -> bool {
+    ids.contains(&ClientId::ClaudeDesktop)
+        && is_found(ctx, ClientId::ClaudeDesktop)
+        && client_file(ctx, ClientId::ClaudeDesktop).is_some_and(|config| {
+            desktop_plan(ctx, &config, &server_text(ctx)) == DesktopPlan::Offer
+        })
+}
+
+/// How purple connects the desktop app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesktopPlan {
+    /// A bundle that is on does the work already.
+    Current,
+    /// The user installs a bundle in the app.
+    Offer,
+    /// purple writes the config entry.
+    File,
+    /// The user shaped the config entry by hand. It stays.
+    Conflict,
+    /// The app holds a bundle purple did not make for this machine. It stays.
+    OtherBundle,
+}
+
+fn desktop_plan(ctx: &Context, config: &Path, server: &str) -> DesktopPlan {
+    let args = [SERVER_ARG];
+    let can_open = ctx.desktop.is_some() && bundle_file(ctx).is_some();
+    let own_entry = has_own_entry(config);
+    match desktop_bundle(config, server).filter(|bundle| bundle.enabled) {
+        // An entry with keys of its own keeps them only in the file.
+        None if own_entry || !can_open => DesktopPlan::File,
+        None => DesktopPlan::Offer,
+        // An entry beside a bundle that is on would start purple twice.
+        Some(_) if own_entry => DesktopPlan::Conflict,
+        Some(bundle) if bundle.is_current(server, &args) => DesktopPlan::Current,
+        Some(bundle) if !can_open && bundle.starts(server, &args) => DesktopPlan::Current,
+        // A release bundle carries its own binary and settings.
+        Some(bundle) if !can_open || !bundle.starts_installed(&args) => DesktopPlan::OtherBundle,
+        Some(_) => DesktopPlan::Offer,
+    }
+}
+
+/// Deletes the bundle file purple made for the app.
+fn drop_bundle_file(ctx: &Context) {
+    if let Some(file) = bundle_file(ctx)
+        && std::fs::remove_file(&file).is_ok()
+    {
+        debug!("[purple] MCP bundle file removed: {}", file.display());
+    }
+}
+
+/// Ends an offer: the bundle does the work, so the config entry and the
+/// bundle file go. A leftover is logged and does not undo the connection.
+fn finish_bundle(ctx: &Context, config: &Path) -> Removed {
+    drop_bundle_file(ctx);
+    // The user may have shaped the entry while the dialog was open.
+    if has_own_entry(config) {
+        return Removed::Absent;
+    }
+    match remove_entry(config) {
+        Ok(removed) => removed,
+        Err(e) => {
+            warn!(
+                "[config] MCP client config entry left beside the bundle: {}: {e:?}",
+                config.display()
+            );
+            Removed::Absent
+        }
+    }
+}
+
+/// Whether the config holds a purple entry with something in it that purple
+/// did not write, such as other arguments or an `env`.
+fn has_own_entry(config: &Path) -> bool {
+    const WRITTEN: [&str; 3] = ["type", "command", "args"];
+    read_root(config).is_ok_and(|(_, root)| {
+        root.get(SERVERS_KEY)
+            .and_then(|servers| servers.get(SERVER_NAME))
+            .is_some_and(|entry| {
+                let extra = entry
+                    .as_object()
+                    .is_some_and(|fields| fields.keys().any(|key| !WRITTEN.contains(&&**key)));
+                extra || !is_plain_entry(entry)
+            })
+    })
+}
+
+/// Connects the desktop app with a bundle, which carries the description, the
+/// icon and the links the app shows. The config file is the fallback.
+fn connect_desktop(ctx: &Context, config: &Path, server: &str) -> Result<Change, InstallError> {
+    let by_file =
+        || write_entry(config, ClientId::ClaudeDesktop, server).map_err(|e| file_error(config, e));
+    let keep_bundle = || match finish_bundle(ctx, config) {
+        Removed::Removed => Change::Updated,
+        _ => Change::Unchanged,
+    };
+    let plan = desktop_plan(ctx, config, server);
+    debug!("[purple] MCP desktop app plan: {plan:?}");
+    match plan {
+        DesktopPlan::File => return by_file(),
+        DesktopPlan::Conflict => return Err(InstallError::Conflict),
+        DesktopPlan::OtherBundle => return Err(InstallError::OtherBundle),
+        DesktopPlan::Current => return Ok(keep_bundle()),
+        DesktopPlan::Offer => {}
+    }
+    // The plan only offers a bundle when both are there.
+    let (Some(opener), Some(file)) = (ctx.desktop.as_ref(), bundle_file(ctx)) else {
+        return by_file();
+    };
+    let present = desktop_bundle(config, server).filter(|bundle| bundle.enabled);
+    let opened = match mcp_bundle::write(&file, server, &[SERVER_ARG]) {
+        Ok(()) => {
+            let args = vec![
+                "-a".to_string(),
+                DESKTOP_APP.to_string(),
+                file.to_string_lossy().into_owned(),
+            ];
+            run_binary(ctx, &opener.program, "open", &args).is_ok_and(|ran| ran.ok())
+        }
+        Err(_) => false,
+    };
+    if !opened {
+        debug!("[purple] MCP bundle not opened, present={present:?}");
+        drop_bundle_file(ctx);
+        return match present {
+            None => by_file(),
+            // An earlier version of the bundle starts the same purple.
+            Some(bundle) if bundle.starts(server, &[SERVER_ARG]) => Ok(keep_bundle()),
+            Some(_) => Err(InstallError::Io(
+                messages::ai::DESKTOP_NOT_OPENED.to_string(),
+            )),
+        };
+    }
+    // Noted before the wait: the user can stop purple and still accept. A
+    // failure to save comes back when the run ends.
+    let _ = record(ctx, ClientId::ClaudeDesktop, server);
+    let deadline = Instant::now() + opener.wait;
+    loop {
+        let installed = desktop_bundle(config, server)
+            .is_some_and(|bundle| bundle.is_current(server, &[SERVER_ARG]));
+        if installed {
+            let replaced = finish_bundle(ctx, config) == Removed::Removed;
+            debug!("[purple] MCP bundle installed by the desktop app: path={server}");
+            return Ok(if replaced || present.is_some() {
+                Change::Updated
+            } else {
+                Change::Added
+            });
+        }
+        if Instant::now() >= deadline {
+            debug!("[purple] MCP bundle offered, not installed yet: path={server}");
+            // Something has to work until the user agrees. Without a bundle
+            // that does, an old path in the entry is brought up to date. A
+            // failure is logged by the write.
+            let bundle_works = desktop_bundle(config, server)
+                .is_some_and(|b| b.enabled && b.starts(server, &[SERVER_ARG]));
+            let stale = check_entry(config, server) == Connected::StalePath;
+            if stale && !bundle_works && !has_own_entry(config) {
+                let _ = by_file();
+            }
+            let still = check_desktop(config, server);
+            return Ok(Change::Offered {
+                connected: !matches!(still, Connected::No | Connected::Unknown),
+            });
+        }
+        std::thread::sleep(DESKTOP_POLL_INTERVAL);
+    }
+}
+
+/// Where purple stands in the desktop app. A bundle that is on counts before
+/// the config file.
+fn check_desktop(config: &Path, server: &str) -> Connected {
+    let entry = check_entry(config, server);
+    match desktop_bundle(config, server).filter(|bundle| bundle.enabled) {
+        None => entry,
+        Some(_) if matches!(entry, Connected::Yes | Connected::StalePath) => Connected::Twice,
+        Some(bundle) if bundle.starts(server, &[SERVER_ARG]) => Connected::Yes,
+        Some(_) => Connected::StalePath,
+    }
+}
+
+/// Takes the config entry out. The app has no way to remove a bundle from
+/// outside, so the user follows steps for that.
+fn remove_desktop(ctx: &Context, config: &Path) -> Result<Removed, InstallError> {
+    drop_bundle_file(ctx);
+    let removed = remove_entry(config).map_err(|e| file_error(config, e));
+    let bundle = desktop_bundle(config, &server_text(ctx));
+    match removed {
+        // The entry is still there, so that comes first.
+        Err(InstallError::Io(e)) => Err(InstallError::Io(e)),
+        _ if bundle.is_some() => Ok(Removed::Manual(messages::ai::CLIENT_REMOVE_CLAUDE_DESKTOP)),
+        removed => removed,
+    }
+}
+
 // ── The ledger ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -917,7 +1192,10 @@ fn server_text(ctx: &Context) -> String {
 
 fn connected(ctx: &Context, id: ClientId, found: bool, server: &str, ledger: &Ledger) -> Connected {
     if let Some(file) = client_file(ctx, id) {
-        return check_entry(&file, server);
+        return match id {
+            ClientId::ClaudeDesktop => check_desktop(&file, server),
+            _ => check_entry(&file, server),
+        };
     }
     if !found {
         return Connected::No;
@@ -995,49 +1273,71 @@ fn connect_one(ctx: &Context, id: ClientId, server: &str) -> Result<Change, Inst
         return Err(InstallError::NotFound);
     }
     match client_file(ctx, id) {
+        Some(file) if id == ClientId::ClaudeDesktop => connect_desktop(ctx, &file, server),
         Some(file) => write_entry(&file, id, server).map_err(|e| file_error(&file, e)),
         None => connect_command(ctx, id, server),
+    }
+}
+
+/// What the user does next. The desktop app loads a bundle by itself, so its
+/// restart note is for a config entry only.
+fn next_step(ctx: &Context, id: ClientId, change: Change) -> Option<&'static str> {
+    let bundle = || desktop_bundle(&client_file(ctx, id)?, &server_text(ctx));
+    match change {
+        Change::Offered { .. } if bundle().is_some_and(|b| !b.enabled) => {
+            Some(messages::ai::CLIENT_NOTE_DESKTOP_OFF)
+        }
+        Change::Offered { connected: true } => Some(messages::ai::CLIENT_NOTE_DESKTOP_AGAIN),
+        Change::Offered { connected: false } => Some(messages::ai::CLIENT_NOTE_DESKTOP_OFFERED),
+        _ if id == ClientId::ClaudeDesktop && bundle().is_some_and(|b| b.enabled) => None,
+        _ => id.note(),
     }
 }
 
 /// What `install` hands back: the path it wrote plus one result per client.
 pub type InstallReport = (String, Vec<(ClientId, Result<Installed, InstallError>)>);
 
+/// Notes in the ledger that purple connected a client. Reads the file again
+/// each time, since another run can change it during a wait.
+fn record(ctx: &Context, id: ClientId, server: &str) -> Result<(), InstallError> {
+    let Some(file) = ledger_path(ctx) else {
+        return Ok(());
+    };
+    let mut ledger = load_ledger(&file);
+    let known = ledger.clients.get(id.as_str());
+    if known.is_some_and(|entry| entry.path == server) {
+        return Ok(());
+    }
+    let entry = Entry {
+        path: server.to_string(),
+        connected_at: crate::mcp_approvals::unix_now(),
+    };
+    ledger.clients.insert(id.as_str().to_string(), entry);
+    save_ledger(&file, &ledger).map_err(|e| InstallError::LedgerNotSaved(e.to_string()))
+}
+
 /// Connects each client in turn. One failing client never stops the others.
+/// The desktop app comes last, because it can wait for the user.
 pub fn install(ctx: &Context, ids: &[ClientId]) -> Result<InstallReport, NoStateDir> {
-    let ledger_file = ledger_path(ctx).ok_or(NoStateDir)?;
-    let mut ledger = load_ledger(&ledger_file);
+    ledger_path(ctx).ok_or(NoStateDir)?;
     let server = server_text(ctx);
     let mut results = Vec::new();
-    for &id in ids {
+    let mut ids = ids.to_vec();
+    ids.sort_by_key(|id| *id == ClientId::ClaudeDesktop);
+    for id in ids {
         let result = connect_one(ctx, id, &server).and_then(|change| {
             debug!(
-                "[purple] MCP client connected: {} change={change:?} path={server}",
+                "[purple] MCP client install: {} change={change:?} path={server}",
                 id.as_str()
             );
-            // An entry that was already right is not one purple made.
-            let fresh = change != Change::Unchanged
-                && ledger
-                    .clients
-                    .get(id.as_str())
-                    .is_none_or(|entry| entry.path != server);
-            if fresh {
-                // Kept in memory only once it is on disk.
-                let mut next = ledger.clone();
-                next.clients.insert(
-                    id.as_str().to_string(),
-                    Entry {
-                        path: server.clone(),
-                        connected_at: crate::mcp_approvals::unix_now(),
-                    },
-                );
-                save_ledger(&ledger_file, &next)
-                    .map_err(|e| InstallError::LedgerNotSaved(e.to_string()))?;
-                ledger = next;
+            // An entry that was already right is not one purple made. An offer
+            // counts: the user can accept it after this run.
+            if change != Change::Unchanged {
+                record(ctx, id, &server)?;
             }
             Ok(Installed {
                 change,
-                note: id.note(),
+                note: next_step(ctx, id, change),
             })
         });
         results.push((id, result));
@@ -1047,6 +1347,7 @@ pub fn install(ctx: &Context, ids: &[ClientId]) -> Result<InstallReport, NoState
 
 fn remove_one(ctx: &Context, id: ClientId) -> Result<Removed, InstallError> {
     match client_file(ctx, id) {
+        Some(file) if id == ClientId::ClaudeDesktop => remove_desktop(ctx, &file),
         Some(file) => remove_entry(&file).map_err(|e| file_error(&file, e)),
         None if !is_found(ctx, id) => Err(InstallError::NotFound),
         None => remove_command(ctx, id),
@@ -1059,7 +1360,6 @@ pub type UninstallReport = Vec<(ClientId, Result<Removed, InstallError>)>;
 /// Removes purple from each client in turn.
 pub fn uninstall(ctx: &Context, ids: &[ClientId]) -> Result<UninstallReport, NoStateDir> {
     let ledger_file = ledger_path(ctx).ok_or(NoStateDir)?;
-    let mut ledger = load_ledger(&ledger_file);
     let mut results = Vec::new();
     for &id in ids {
         let result = remove_one(ctx, id).and_then(|removed| {
@@ -1067,12 +1367,15 @@ pub fn uninstall(ctx: &Context, ids: &[ClientId]) -> Result<UninstallReport, NoS
                 "[purple] MCP client removed: {} result={removed:?}",
                 id.as_str()
             );
-            if ledger.clients.contains_key(id.as_str()) {
-                let mut next = ledger.clone();
-                next.clients.remove(id.as_str());
-                save_ledger(&ledger_file, &next)
+            // The bundle works until the user removes it in the app, so the
+            // desktop app stays on the list.
+            let still_there =
+                id == ClientId::ClaudeDesktop && matches!(removed, Removed::Manual(_));
+            // Read here, since another run can change the file meanwhile.
+            let mut ledger = load_ledger(&ledger_file);
+            if !still_there && ledger.clients.remove(id.as_str()).is_some() {
+                save_ledger(&ledger_file, &ledger)
                     .map_err(|e| InstallError::LedgerNotSaved(e.to_string()))?;
-                ledger = next;
             }
             Ok(removed)
         });

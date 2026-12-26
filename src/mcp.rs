@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
@@ -12,9 +12,11 @@ use serde_json::Value;
 
 use crate::mcp_approvals::{self, Waited};
 use crate::mcp_gate;
+use crate::mcp_hint;
 use crate::mcp_output;
 use crate::mcp_policy::{self, DenyReason, Limit, Outcome, Policy};
 use crate::mcp_protocol::{self, Answer, Generation, LinePeer, MetaCheck, Peer, Session};
+use crate::mcp_rate::RateLimit;
 use crate::messages;
 use crate::snippet_impact::{Category, Severity};
 use crate::ssh_config::model::{SshConfigFile, is_host_pattern};
@@ -91,6 +93,8 @@ pub struct McpContext {
     pub(crate) approval_wait: Duration,
     /// Set when the call being answered handed a command to the runner.
     reached_host: AtomicBool,
+    /// The tool calls this connection may still make.
+    pub(crate) rate: Mutex<RateLimit>,
 }
 
 impl McpContext {
@@ -125,7 +129,14 @@ impl McpContext {
             approvals_dir,
             approval_wait: Duration::from_secs(mcp_approvals::DEFAULT_WAIT_SECS),
             reached_host: AtomicBool::new(false),
+            rate: Mutex::new(RateLimit::new(Instant::now())),
         }
+    }
+
+    /// Counts one tool call. True when the client made too many.
+    fn over_rate(&self) -> bool {
+        let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
+        !rate.take(Instant::now())
     }
 
     /// Hands one command to the runner and notes that the call got that far.
@@ -852,7 +863,11 @@ fn command_output_schema() -> Value {
             "stdout": {"type": "string"},
             "stderr": {"type": "string"},
             "stdout_truncated": {"type": "boolean"},
-            "stderr_truncated": {"type": "boolean"}
+            "stderr_truncated": {"type": "boolean"},
+            "hint": {
+                "type": "string",
+                "description": "What to do about a failed SSH connection. Only there when purple knows the reason"
+            }
         },
         "required": ["exit_code", "stdout", "stderr", "stdout_truncated", "stderr_truncated"]
     })
@@ -1140,6 +1155,7 @@ fn build_all_tools_descriptor() -> Value {
 const INVALID_PARAMS: i64 = -32602;
 const REASON_NOT_READ_ONLY: &str = "not read-only";
 const REASON_POLICY_UNREADABLE: &str = "policy unreadable";
+const REASON_TOO_MANY: &str = "too many calls";
 
 fn invalid_params(detail: &str) -> JsonRpcResponse {
     let message = format!("Invalid params: {detail}");
@@ -1323,6 +1339,14 @@ fn handle_tools_call(
         .unwrap_or(serde_json::json!({}));
 
     let mcp_policy::Loaded { policy, unreadable } = ctx.load_policy();
+    // Comes before anything that uses up an answer of the user.
+    if ctx.over_rate() {
+        let mut entry = AuditEntry::basic(tool_name, &args, AuditOutcome::Denied);
+        entry.client = session.client_name.clone();
+        entry.log_commands = policy.log_commands;
+        let text = messages::ai::RATE_LIMITED;
+        return finish_denied(ctx, entry, REASON_TOO_MANY, DECISION_REJECTED, text);
+    }
     if !ctx.is_tool_allowed(tool_name) {
         debug!("[purple] MCP tool denied (read-only mode): tool={tool_name}");
         let mut entry = AuditEntry::basic(tool_name, &args, AuditOutcome::Denied);
@@ -1724,6 +1748,7 @@ fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
                 }
                 crate::connection::SshExitClass::Success => {}
             }
+            let hint = mcp_hint::for_exit(exit_code, &stdout, &stderr);
             let (stdout, stdout_cut) = mcp_output::cap(&stdout, mcp_output::RESULT_MAX_BYTES);
             let (stderr, stderr_cut) = mcp_output::cap(&stderr, mcp_output::RESULT_MAX_BYTES);
             if stdout_cut || stderr_cut {
@@ -1731,13 +1756,18 @@ fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
                     "[purple] MCP output cut: alias={alias} stdout={stdout_cut} stderr={stderr_cut}"
                 );
             }
-            mcp_tool_json(serde_json::json!({
+            let mut result = serde_json::json!({
                 "exit_code": exit_code,
                 "stdout": stdout,
                 "stderr": stderr,
                 "stdout_truncated": stdout_cut,
                 "stderr_truncated": stderr_cut
-            }))
+            });
+            if let Some(hint) = hint {
+                let nested = messages::ai::HINT_NESTED_SSH;
+                result["hint"] = Value::from(format!("{hint} {nested}"));
+            }
+            mcp_tool_json(result)
         }
         Err(e) => e,
     }
@@ -1762,7 +1792,8 @@ fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value
     };
 
     if exit_code != 0 {
-        return mcp_tool_error(&format!("SSH command failed: {}", stderr.trim()));
+        let text = format!("SSH command failed: {}", stderr.trim());
+        return mcp_tool_error(&mcp_hint::with_hint(text, exit_code, &stdout, &stderr));
     }
     // A listing with its middle left out would pass for a complete one.
     if stdout.contains(mcp_output::CUT_MARKER) {
@@ -1843,9 +1874,15 @@ fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Valu
         };
 
     if detect_exit != 0 {
-        return mcp_tool_error(&format!(
+        let text = format!(
             "Failed to detect container runtime: {}",
             detect_stderr.trim()
+        );
+        return mcp_tool_error(&mcp_hint::with_hint(
+            text,
+            detect_exit,
+            &detect_stdout,
+            &detect_stderr,
         ));
     }
 
@@ -1874,10 +1911,8 @@ fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Valu
             "message": format!("Container {container_id} {past}"),
         }))
     } else {
-        mcp_tool_error(&format!(
-            "Container action failed: {}",
-            action_stderr.trim()
-        ))
+        let text = format!("Container action failed: {}", action_stderr.trim());
+        mcp_tool_error(&mcp_hint::with_hint(text, action_exit, "", &action_stderr))
     }
 }
 

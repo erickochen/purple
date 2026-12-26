@@ -4250,3 +4250,87 @@ fn the_command_the_long_listing_error_names_passes_as_a_read() {
     let verdict = mcp_gate::verdict_for("inspect", &on_web1(example)).unwrap();
     assert_eq!(verdict.severity, Severity::ReadOnly);
 }
+
+// --- hints, the call rate and the version ---
+
+/// A host that refuses the login.
+fn refusing_host(_alias: &str, _config: &std::path::Path, _c: &str, _t: u64) -> RunnerResult {
+    let said = "ops@10.0.0.5: Permission denied (publickey).\r\n";
+    Ok((255, String::new(), said.to_string()))
+}
+
+#[test]
+fn a_refused_login_comes_back_with_a_hint() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = refusing_host;
+    let result = call(&ctx, "inspect", on_web1("uptime"));
+    let output: Value = serde_json::from_str(text_of(&result)).unwrap();
+    let hint = output["hint"].as_str().unwrap();
+    assert!(hint.starts_with(messages::ai::HINT_LOGIN_REFUSED));
+    assert!(hint.ends_with(messages::ai::HINT_NESTED_SSH));
+    assert_eq!(output["exit_code"], 255);
+    // Clients reject a field the schema does not name.
+    let schema = command_output_schema();
+    for field in output.as_object().unwrap().keys() {
+        assert!(schema["properties"].get(field).is_some(), "{field}");
+    }
+
+    let listing = call(
+        &ctx,
+        "list_containers",
+        serde_json::json!({"alias": "web-1"}),
+    );
+    assert!(text_of(&listing).contains("Permission denied (publickey)"));
+    assert!(text_of(&listing).ends_with(messages::ai::HINT_LOGIN_REFUSED));
+    let stop = serde_json::json!({"alias": "web-1", "container_id": "web", "action": "stop"});
+    let action = call(&ctx, "container_action", stop);
+    assert!(text_of(&action).ends_with(messages::ai::HINT_LOGIN_REFUSED));
+}
+
+#[test]
+fn a_command_that_ran_has_no_hint() {
+    let (_dir, ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+    let result = call(&ctx, "inspect", on_web1("uptime"));
+    let output: Value = serde_json::from_str(text_of(&result)).unwrap();
+    assert!(output.get("hint").is_none());
+}
+
+#[test]
+fn a_client_that_calls_too_often_has_to_wait() {
+    let (_dir, mut ctx, log) = gated_ctx("default = \"never-ask\"\n");
+    ctx.runner = never_runs;
+    // Emptied for a moment that is still to come, so the clock of a slow
+    // machine cannot fill it up during the test.
+    let later = Instant::now() + Duration::from_secs(3600);
+    ctx.rate = Mutex::new(crate::mcp_rate::RateLimit::spent(later));
+    let result = call(&ctx, "run_command", on_web1("touch /tmp/x"));
+    assert_eq!(result["isError"], true);
+    assert_eq!(text_of(&result), messages::ai::RATE_LIMITED);
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["decision"], "rejected");
+    assert_eq!(entries[0]["reason"], "too many calls");
+
+    // The other requests of the protocol are no tool calls.
+    assert!(dispatch("tools/list", None, &ctx).error.is_none());
+}
+
+#[test]
+fn a_call_over_the_rate_does_not_use_up_the_answer() {
+    let (_dir, mut ctx, _log) = gated_ctx("");
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    let accept = retry("accept", &first["requestState"]);
+    let later = Instant::now() + Duration::from_secs(3600);
+    ctx.rate = Mutex::new(crate::mcp_rate::RateLimit::spent(later));
+    let refused = stateless_call(&ctx, accept.clone());
+    assert_eq!(text_of(&refused), messages::ai::RATE_LIMITED);
+    ctx.rate = Mutex::new(crate::mcp_rate::RateLimit::new(Instant::now()));
+    let result = stateless_call(&ctx, accept);
+    assert!(text_of(&result).contains("ran: systemctl restart nginx"));
+}
+
+#[test]
+fn the_instructions_name_the_version() {
+    let version = format!("This is purple {}.", env!("CARGO_PKG_VERSION"));
+    assert!(mcp_protocol::INSTRUCTIONS.ends_with(&version));
+}

@@ -1,4 +1,4 @@
-<h1><img src="site/purple-logo.svg" alt="purple: terminal SSH manager and SSH config editor" width="213" height="48"></h1>
+<h1><img src="site/purple-logo.svg" alt="purple: terminal SSH manager and SSH config editor" width="192" height="60"></h1>
 
 **Your ssh config, synced with your cloud.**
 
