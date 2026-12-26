@@ -709,7 +709,7 @@ fn an_entry_that_was_already_right_gets_no_ledger_row() {
     let env = env_with(home.path(), &[]);
     let (_, results) = install(&ctx(&env), &[ClientId::Cursor]).unwrap();
     assert_eq!(results[0].1.as_ref().unwrap().change, Change::Unchanged);
-    assert!(ledger_clients(&ctx(&env)).is_empty());
+    assert!(ledger_clients(&env).is_empty());
 }
 
 #[test]
@@ -954,7 +954,7 @@ fn a_client_this_version_does_not_know_stays_in_the_ledger() {
     let ledger = ledger_of(home.path());
     assert_eq!(ledger.clients["future"].connected_at, 7);
     assert!(ledger.clients.contains_key("cursor"));
-    assert_eq!(ledger_clients(&ctx(&env)), vec![ClientId::Cursor]);
+    assert_eq!(ledger_clients(&env), vec![ClientId::Cursor]);
 }
 
 // ── The three operations ────────────────────────────────────────
@@ -1025,7 +1025,7 @@ fn an_entry_made_outside_purple_reads_as_connected() {
     .unwrap();
     let env = env_with(home.path(), &[]);
     assert_eq!(status(&ctx(&env))[4].connected, Connected::Yes);
-    assert!(ledger_clients(&ctx(&env)).is_empty());
+    assert!(ledger_clients(&env).is_empty());
 }
 
 #[test]
@@ -1264,10 +1264,10 @@ fn removing_a_bundle_takes_steps_in_the_app() {
     assert_eq!(results[0].1, Ok(steps));
     assert_eq!(check_entry(&config, SERVER), Connected::No);
     // On the list until the user has followed the steps.
-    assert_eq!(ledger_clients(&ctx), DESKTOP);
+    assert_eq!(ledger_clients(ctx.env), DESKTOP);
     std::fs::remove_dir_all(app_dir(home.path()).join("Claude Extensions")).unwrap();
     assert_eq!(uninstall(&ctx, &DESKTOP).unwrap()[0].1, Ok(Removed::Absent));
-    assert!(ledger_clients(&ctx).is_empty());
+    assert!(ledger_clients(ctx.env).is_empty());
 }
 
 #[test]

@@ -736,9 +736,23 @@ pub fn self_update(env: &crate::runtime::env::Env) -> Result<()> {
     );
 
     println!("{}", crate::messages::update::whats_new_hint_indented());
+    if let Some(hint) = restart_hint(env) {
+        println!("{hint}");
+    }
     println!();
 
     Ok(())
+}
+
+/// Names the AI clients that still run the replaced binary. `None` when
+/// purple connected no client.
+fn restart_hint(env: &crate::runtime::env::Env) -> Option<String> {
+    let labels: Vec<&str> = crate::mcp_install::ledger_clients(env)
+        .into_iter()
+        .map(|id| id.label())
+        .collect();
+    debug!("[purple] AI clients to restart after the update: {labels:?}");
+    (!labels.is_empty()).then(|| crate::messages::update::restart_clients(&labels))
 }
 
 /// Download a file from a URL.

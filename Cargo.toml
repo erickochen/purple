@@ -1,6 +1,6 @@
 [package]
 name = "purple-ssh"
-version = "4.1.0"
+version = "4.1.1"
 edition = "2024"
 description = "Free, open-source terminal SSH manager and SSH config editor for macOS and Linux. Syncs ~/.ssh/config with 18 cloud providers, monitors SSH tunnels, manages Docker and Podman containers over SSH and has an MCP server for AI agents. Single Rust binary, MIT licensed."
 license = "MIT"

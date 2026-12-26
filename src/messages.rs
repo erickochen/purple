@@ -462,6 +462,11 @@ pub mod update {
     pub fn whats_new_hint_indented() -> String {
         format!("\n  {}", WHATS_NEW_HINT)
     }
+
+    /// A connected client keeps the purple it started until it restarts.
+    pub fn restart_clients(labels: &[&str]) -> String {
+        format!("  Restart to use the new version: {}.", labels.join(", "))
+    }
 }
 
 // ── Askpass / password prompts ───────────────────────────────────────

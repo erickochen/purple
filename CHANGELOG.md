@@ -1,3 +1,8 @@
+## 4.1.1 - 2026-12-26
+
+- change: `purple update` names the AI clients to restart.
+- How it works: see the MCP Server page on the wiki.
+
 ## 4.1.0 - 2026-12-26
 
 - feat: Claude Desktop shows purple with its icon and details.

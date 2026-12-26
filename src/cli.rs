@@ -1764,7 +1764,7 @@ pub fn handle_mcp_uninstall(
     let running = mcp_install::running_binary().context(text::MCP_NO_BINARY)?;
     let ctx = mcp_install::Context::new(env, &running);
     let ids = if all {
-        mcp_install::ledger_clients(&ctx)
+        mcp_install::ledger_clients(env)
     } else {
         parse_mcp_clients(clients)?
     };

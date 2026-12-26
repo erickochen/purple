@@ -875,3 +875,28 @@ fn spawn_sends_nothing_when_the_preference_turns_the_check_off() {
     spawn_version_check(tx, std::sync::Arc::new(env));
     assert!(rx.recv().is_err());
 }
+
+// --- the restart hint after an update ---
+
+#[test]
+fn an_update_names_the_connected_clients_to_restart() {
+    use crate::mcp_install::{Entry, Ledger, save_ledger};
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::for_test(dir.path());
+    assert_eq!(restart_hint(&env), None);
+
+    let entry = Entry {
+        path: "/usr/local/bin/purple".to_string(),
+        connected_at: 0,
+    };
+    let mut ledger = Ledger::default();
+    ledger.clients.insert("cursor".to_string(), entry.clone());
+    ledger.clients.insert("claude-desktop".to_string(), entry);
+    let file = env.paths().unwrap().mcp_clients();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    save_ledger(&file, &ledger).unwrap();
+    assert_eq!(
+        restart_hint(&env).unwrap(),
+        "  Restart to use the new version: Claude Desktop, Cursor."
+    );
+}

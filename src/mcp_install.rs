@@ -1238,9 +1238,10 @@ pub fn found_clients(ctx: &Context) -> Vec<ClientId> {
 }
 
 /// The clients the ledger holds in table order.
-pub fn ledger_clients(ctx: &Context) -> Vec<ClientId> {
-    let ledger = ledger_path(ctx)
-        .map(|path| load_ledger(&path))
+pub fn ledger_clients(env: &Env) -> Vec<ClientId> {
+    let ledger = env
+        .paths()
+        .map(|paths| load_ledger(&paths.mcp_clients()))
         .unwrap_or_default();
     ClientId::ALL
         .into_iter()
