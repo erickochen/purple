@@ -391,6 +391,9 @@ struct Segment {
     redirects: Vec<Redirect>,
     substitutions: Vec<String>,
     after_pipe: bool,
+    /// True when a shell can still turn a word into something else: a
+    /// variable, a wildcard or a backslash that is not inside quotes.
+    expands: bool,
 }
 
 /// Capture a balanced `( ... )` group. `start` is the index of the opening `(`.
@@ -458,16 +461,22 @@ fn redirect_kind(chars: &[char], i: usize) -> (RedirKind, usize) {
 
 /// Read a redirect target word starting at `i`, handling quotes and `$(...)`
 /// so a timestamped path like `/backups/x-$(date +%F).gz` is one target, not a
-/// spurious subshell split. Returns the target text and the index past it.
-fn read_target(chars: &[char], mut i: usize) -> (String, usize) {
+/// spurious subshell split. Returns the target text and the index past it. A
+/// command inside the target runs too, so it goes with the other
+/// substitutions of `seg`.
+fn read_target(chars: &[char], mut i: usize, seg: &mut Segment) -> (String, usize) {
     let n = chars.len();
     let mut target = String::new();
-    while i < n && !chars[i].is_whitespace() && !matches!(chars[i], '|' | '&' | ';' | '>' | '<') {
+    let mut in_double = false;
+    while i < n {
         match chars[i] {
-            '\'' | '"' => {
-                let q = chars[i];
+            '"' => {
+                in_double = !in_double;
                 i += 1;
-                while i < n && chars[i] != q {
+            }
+            '\'' if !in_double => {
+                i += 1;
+                while i < n && chars[i] != '\'' {
                     target.push(chars[i]);
                     i += 1;
                 }
@@ -478,10 +487,24 @@ fn read_target(chars: &[char], mut i: usize) -> (String, usize) {
                 target.push_str("$(");
                 target.push_str(&inner);
                 target.push(')');
+                seg.substitutions.push(inner);
                 i = ni;
             }
-            '(' | ')' => break,
+            '`' => {
+                let (inner, ni) = capture_backtick(chars, i);
+                target.push('`');
+                target.push_str(&inner);
+                target.push('`');
+                seg.substitutions.push(inner);
+                i = ni;
+            }
+            c if !in_double
+                && (c.is_whitespace() || matches!(c, '|' | '&' | ';' | '>' | '<' | '(' | ')')) =>
+            {
+                break;
+            }
             c => {
+                seg.expands |= matches!(c, '$' | '\\');
                 target.push(c);
                 i += 1;
             }
@@ -531,6 +554,7 @@ fn segment(command: &str) -> Vec<Segment> {
                     // A line continuation joins two lines.
                     i += 2;
                 } else if i + 1 < n {
+                    cur.expands = true;
                     word.push(chars[i + 1]);
                     i += 2;
                 } else {
@@ -549,6 +573,7 @@ fn segment(command: &str) -> Vec<Segment> {
                 i += 1;
                 while i < n && chars[i] != '"' {
                     if chars[i] == '\\' && i + 1 < n {
+                        cur.expands = true;
                         word.push(chars[i + 1]);
                         i += 2;
                         continue;
@@ -565,6 +590,7 @@ fn segment(command: &str) -> Vec<Segment> {
                         i = ni;
                         continue;
                     }
+                    cur.expands |= chars[i] == '$';
                     word.push(chars[i]);
                     i += 1;
                 }
@@ -614,7 +640,7 @@ fn segment(command: &str) -> Vec<Segment> {
                     while i < n && chars[i].is_whitespace() {
                         i += 1;
                     }
-                    let (target, ni) = read_target(&chars, i);
+                    let (target, ni) = read_target(&chars, i, &mut cur);
                     i = ni;
                     cur.redirects.push(Redirect { kind, target });
                 } else {
@@ -643,11 +669,12 @@ fn segment(command: &str) -> Vec<Segment> {
                 while i < n && chars[i].is_whitespace() {
                     i += 1;
                 }
-                let (target, ni) = read_target(&chars, i);
+                let (target, ni) = read_target(&chars, i, &mut cur);
                 i = ni;
                 cur.redirects.push(Redirect { kind, target });
             }
             _ => {
+                cur.expands |= matches!(c, '$' | '*' | '?' | '[' | '{');
                 word.push(c);
                 i += 1;
             }
@@ -858,7 +885,7 @@ fn is_home(p: &str) -> bool {
 }
 
 /// Classify all segments into findings (pipe-to-interpreter detection, then a
-/// per-segment pass, plus one level of substitution recursion).
+/// per-segment pass, plus the commands inside each segment).
 fn classify(segments: &[Segment], depth: usize) -> Vec<Finding> {
     let mut findings = Vec::new();
 
@@ -895,15 +922,30 @@ fn classify(segments: &[Segment], depth: usize) -> Vec<Finding> {
 
     for seg in segments {
         classify_segment(seg, &mut findings, depth);
-        if depth == 0 {
-            for inner in &seg.substitutions {
-                if !inner.trim().is_empty() {
-                    findings.extend(classify(&segment(inner), depth + 1));
-                }
-            }
+        for inner in &seg.substitutions {
+            findings.extend(classify_inner(inner, depth));
         }
     }
     findings
+}
+
+/// How many commands inside one another are read. Deeper ones are reported
+/// as unknown, which also bounds the recursion.
+const MAX_NESTING: usize = 4;
+
+/// Classifies a command inside a command that sits at `depth`.
+fn classify_inner(inner: &str, depth: usize) -> Vec<Finding> {
+    if inner.trim().is_empty() {
+        return Vec::new();
+    }
+    if depth >= MAX_NESTING {
+        return vec![Finding::new(
+            Severity::WritesState,
+            Category::Unknown,
+            inner.trim(),
+        )];
+    }
+    classify(&segment(inner), depth + 1)
 }
 
 /// Per-segment classification: redirects, then the command head + flags.
@@ -912,8 +954,21 @@ fn classify_segment(seg: &Segment, findings: &mut Vec<Finding>, depth: usize) {
         classify_redirect(r, findings);
     }
     if let Some((head, args, privileged)) = resolve_head(seg) {
-        classify_head(basename(&head), &args, privileged, findings, depth);
+        let mut own = Vec::new();
+        classify_head(basename(&head), &args, privileged, &mut own, depth);
+        if is_written_out(seg, &head) && crate::mcp_reads::is_read_form(&head, &args) {
+            own.retain(|finding| finding.category != Category::Unknown);
+        }
+        findings.extend(own);
     }
+}
+
+/// True when the command runs exactly as its words show it: no wrapper in
+/// front and nothing a shell still fills in.
+fn is_written_out(seg: &Segment, head: &str) -> bool {
+    seg.words.first().is_some_and(|first| first == head)
+        && seg.substitutions.is_empty()
+        && !seg.expands
 }
 
 /// A redirect's impact: truncating a real file is a write; truncating a device
@@ -1587,15 +1642,13 @@ fn classify_head(
         "sh" | "bash" | "dash" | "zsh" | "ksh" | "fish" | "python" | "python2" | "python3"
         | "perl" | "ruby" | "node" | "php" | "lua" => {
             // `-c <payload>` / perl-ruby `-e <payload>` runs an inline command
-            // string: recurse one level so `bash -c "rm -rf /"` surfaces the rm.
+            // string, so `bash -c "rm -rf /"` surfaces the rm.
             let payload = args
                 .iter()
                 .position(|a| a == "-c" || a == "-e")
                 .and_then(|i| args.get(i + 1));
             if let Some(p) = payload {
-                if depth == 0 {
-                    findings.extend(classify(&segment(p), depth + 1));
-                }
+                findings.extend(classify_inner(p, depth));
             } else {
                 // A script file or a program read from stdin: effect not
                 // verified.

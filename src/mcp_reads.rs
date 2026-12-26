@@ -24,7 +24,12 @@ pub(crate) enum NotRead {
     Form(String),
     /// The command has rules for its arguments and one is a wildcard.
     Wildcard(String),
+    /// The command sends its input to another machine and gets some here.
+    Fed(String),
 }
+
+#[path = "mcp_reads_system.rs"]
+mod system;
 
 /// One command of a pipeline or a list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +42,9 @@ struct Stage {
     /// redirect. sh drops such a word as a descriptor, tcsh keeps it as an
     /// argument, so the rules judge the stage both ways.
     descriptors: Vec<usize>,
+    /// True when a pipe or a file gives this command input. A pipe from a
+    /// command that says nothing does not count.
+    fed: bool,
 }
 
 impl Stage {
@@ -50,6 +58,7 @@ impl Stage {
                 .collect(),
             wildcard: self.wildcard,
             descriptors: Vec::new(),
+            fed: self.fed,
         }
     }
 }
@@ -68,6 +77,7 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
     let mut in_word = false;
     let mut wildcard = false;
     let mut descriptors: Vec<usize> = Vec::new();
+    let mut fed = false;
     let mut i = 0;
 
     // Ends the word in front of a redirect and notes it when sh would read
@@ -98,6 +108,7 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
                 words: std::mem::take(&mut words),
                 wildcard: std::mem::take(&mut wildcard),
                 descriptors: std::mem::take(&mut descriptors),
+                fed: std::mem::take(&mut fed),
             });
         }};
     }
@@ -150,6 +161,8 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
             }
             '|' => {
                 end_stage!();
+                let silent = done.last().is_some_and(|s| system::says_nothing(&s.words));
+                fed = next != Some('|') && !silent;
                 i += if next == Some('|') { 2 } else { 1 };
             }
             ';' => {
@@ -166,6 +179,7 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
             }
             '<' => {
                 end_word_before_redirect!();
+                fed |= plain_word(&chars, i + 1).0 != NULL_DEVICE;
                 i = skip_input(&chars, i).unwrap_or_else(|| refuse_redirect(&chars, i, problems));
             }
             // tcsh starts a comment at a `#` inside a word too.
@@ -203,6 +217,7 @@ fn stages(command: &str, problems: &mut Vec<NotRead>) -> Result<Vec<Stage>, NotR
         words,
         wildcard,
         descriptors,
+        fed,
     });
     Ok(done)
 }
@@ -319,7 +334,6 @@ const FREE: &[&str] = &[
     "lsmod",
     "traceroute",
     "tracepath",
-    "dig",
     "host",
     "getent",
     "md5sum",
@@ -349,6 +363,14 @@ const FREE: &[&str] = &[
     "seq",
     "sleep",
     "dpkg-query",
+    "lsb_release",
+    "getenforce",
+    "sestatus",
+    "vm_stat",
+    "sw_vers",
+    "swapinfo",
+    "sockstat",
+    "freebsd-version",
 ];
 
 /// The letters of a short option cluster such as `-la`.
@@ -834,7 +856,6 @@ const DPKG_READS: &[&str] = &[
     "--get-selections",
     "--print-architecture",
 ];
-const YUM_READS: &[&str] = &["list", "info", "search", "repolist", "provides"];
 const SNAP_READS: &[&str] = &["list", "info", "version"];
 
 const PACKAGE_LIST_OPTIONS: &[&str] = &[
@@ -872,8 +893,7 @@ fn package_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
             }
             None => false,
         },
-        "yum" | "dnf" => first_in(args, YUM_READS) && only_options(args, PACKAGE_LIST_OPTIONS),
-        "snap" | "apk" => first_in(args, SNAP_READS) && no_options(args),
+        "snap" => first_in(args, SNAP_READS) && no_options(args),
         "pacman" => match args.split_first() {
             Some((mode, rest)) => {
                 let query = cluster(mode).is_some_and(|letters| {
@@ -928,7 +948,7 @@ const SYSCTL_LONGS: &[&str] = &["--all", "--values", "--names", "--ignore"];
 const IFCONFIG_OPTIONS: &[&str] = &["-a", "-s", "-v"];
 
 /// No `-i`: on some systems it makes top take kill commands from its input.
-const TOP_FLAGS: &str = "bnHcSdpuow";
+const TOP_FLAGS: &str = "bnHcSsdpuowl";
 /// No `-z`: on some systems it resets the counters it shows.
 const NETSTAT_FLAGS: &str = "antulprisegWvwx46CbdmhfIL";
 const NETSTAT_LONGS: &[&str] = &[
@@ -962,7 +982,8 @@ fn system_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
         }
         "service" => match args {
             [name, "status"] => is_service_name(name),
-            other => matches!(other, ["--status-all"]),
+            // No `-R`: on some systems it restarts every service.
+            other => matches!(other, ["--status-all" | "-e" | "-l"]),
         },
         "journalctl" => options_known(
             &without_relative_times(args),
@@ -997,8 +1018,13 @@ fn system_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
     })
 }
 
+/// No `-f`: it sends each line of a file as a question.
+const DIG_FLAGS: &str = "46imruvh";
+const DIG_VALUED: &str = "bcpqtx";
+
 fn network_tool_reads(head: &str, args: &[&str]) -> Option<bool> {
     Some(match head {
+        "dig" => options_known(args, DIG_FLAGS, DIG_VALUED, &[]),
         "ip" => ip_reads(args),
         // No interface name: asking for one by name can load a kernel module.
         "ifconfig" => args.iter().all(|a| IFCONFIG_OPTIONS.contains(a)),
@@ -1057,6 +1083,13 @@ fn listed_form_reads(head: &str, args: &[&str]) -> Option<bool> {
         .or_else(|| system_tool_reads(head, args))
         .or_else(|| network_tool_reads(head, args))
         .or_else(|| package_tool_reads(head, args))
+        .or_else(|| system::reads(head, args))
+}
+
+/// True when this one command is a known reading form.
+pub(crate) fn is_read_form(head: &str, args: &[String]) -> bool {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    listed_form_reads(head, &args) == Some(true)
 }
 
 /// Passes when one stage is a known reading form, both as tcsh runs it
@@ -1076,6 +1109,9 @@ fn check_words(stage: &Stage) -> Result<(), NotRead> {
     match listed_form_reads(head, &args) {
         Some(true) if stage.wildcard && !FREE.contains(&head.as_str()) => {
             Err(NotRead::Wildcard(head.clone()))
+        }
+        Some(true) if stage.fed && system::sends_its_input(head, &args) => {
+            Err(NotRead::Fed(head.clone()))
         }
         Some(true) => Ok(()),
         Some(false) => Err(NotRead::Form(head.clone())),

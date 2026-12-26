@@ -64,6 +64,7 @@ fn describe_not_read(reason: &NotRead) -> String {
         NotRead::Command(name) => return text::not_read_command(&quoted_part(name)),
         NotRead::Form(name) => return text::not_read_form(&quoted_part(name)),
         NotRead::Wildcard(name) => return text::not_read_wildcard(&quoted_part(name)),
+        NotRead::Fed(name) => return text::not_read_fed(&quoted_part(name)),
         NotRead::History => text::SYNTAX_HISTORY,
         NotRead::NonAscii => text::SYNTAX_NON_ASCII,
         NotRead::LineBreak => text::SYNTAX_LINE_BREAK,

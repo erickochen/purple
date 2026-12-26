@@ -344,7 +344,6 @@ fn heads_outside_the_list_fail() {
         "l? x",
         "wget http://x",
         "nc -l 1",
-        "openssl x509 -in a -out b",
         "gzip f",
         "yq -i . f",
         "less f",
@@ -810,6 +809,90 @@ fn every_refused_part_is_named_at_once() {
         check("ls > out ; printf $(id)"),
         Err(vec![NotRead::Redirect, NotRead::Expansion])
     );
+}
+
+#[test]
+fn a_certificate_is_read_from_a_file_a_pipe_or_a_service() {
+    let reads = [
+        "openssl x509 -in /etc/ssl/certs/site.pem -noout -enddate",
+        "openssl x509 -noout -subject -issuer -dates -in site.pem",
+        "openssl x509 -checkend 2592000 -noout -in site.pem",
+        "openssl x509 -noout -ext subjectAltName -in site.pem",
+        "openssl x509 -noout -fingerprint -sha256 < site.pem",
+        "cat site.pem | openssl x509 -noout -text",
+        "openssl s_client -connect localhost:443",
+        "openssl s_client -connect 10.0.0.5:443 -servername example.com < /dev/null 2>/dev/null | openssl x509 -noout -enddate",
+        "openssl s_client -starttls smtp -connect mail.example.com:587 -showcerts",
+        "uptime; openssl s_client -connect localhost:443",
+        "ls x || openssl s_client -connect localhost:443",
+        "cat x | wc -l && openssl s_client -connect localhost:443",
+    ];
+    for command in reads {
+        assert!(reads_only(command), "should read: {command}");
+    }
+}
+
+#[test]
+fn other_uses_of_openssl_fail() {
+    let changes = [
+        "openssl",
+        "openssl version -config x",
+        "openssl verify -CAfile http://10.0.0.5/a site.pem",
+        "openssl verify -engine x site.pem",
+        "openssl req -noout -text",
+        "openssl req -in a -out b",
+        "openssl crl -in a -out b",
+        "openssl x509 -in a -ext -out -noout",
+        "openssl s_client -connect localhost:443 -quiet",
+        "openssl s_client -connect localhost:443 -ign_eof",
+        "openssl enc -d -in a -out b",
+        "openssl req -new -key a",
+        "openssl x509 -in a -out b",
+        "openssl x509 -in a -noout -out b",
+        "openssl x509 -in a -signkey k",
+        "openssl x509 -in a -CAcreateserial",
+        "openssl x509 -in a -engine x",
+        "openssl x509 -in a -provider x",
+        "openssl x509 -in a -passin file:x",
+        "openssl x509 -in http://10.0.0.5/a -noout",
+        "openssl x509 -in",
+        "openssl x509 -in *.pem -noout",
+        "openssl x509 -noout a",
+        "openssl s_client",
+        "openssl s_client localhost:443",
+        "openssl s_client -connect",
+        "openssl s_client -connect -keylogfile",
+        "openssl s_client -connect localhost:443 -keylogfile x",
+        "openssl s_client -connect localhost:443 -sess_out x",
+        "openssl s_client -connect localhost:443 -msgfile x",
+        "openssl s_client -connect localhost:443 -proxy x:1",
+        "openssl s_client -connect localhost:443 -cert x",
+        "openssl s_client -connect localhost:443 -config x",
+    ];
+    for command in changes {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
+}
+
+#[test]
+fn a_tls_client_gets_no_input_to_send() {
+    let sends = [
+        "echo x | openssl s_client -connect localhost:443",
+        "cat /etc/hosts | openssl s_client -connect localhost:443",
+        "openssl s_client -connect localhost:443 < /etc/hosts",
+        "openssl s_client < /etc/hosts -connect localhost:443",
+        "openssl s_client -connect localhost:443 < /dev/null < /etc/hosts",
+        "openssl s_client -connect localhost:443 < /etc/hosts < /dev/null",
+        "openssl s_client -connect localhost:443 0< /etc/hosts",
+        "openssl s_client -connect localhost:443 < /dev/nullx",
+        "openssl s_client -connect localhost:443 < /dev/null/../hosts",
+        "< /etc/hosts openssl s_client -connect localhost:443",
+        "uptime; echo x | openssl s_client -connect localhost:443",
+        "cat a || cat b | openssl s_client -connect localhost:443",
+    ];
+    for command in sends {
+        assert!(!reads_only(command), "should not read: {command}");
+    }
 }
 
 #[test]

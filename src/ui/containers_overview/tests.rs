@@ -33,11 +33,32 @@ fn cache_with(entries: &[RawCacheEntry<'_>]) -> HashMap<String, ContainerCacheEn
 }
 
 /// `build_demo_app` flips the global demo flag, so every test that builds one
-/// holds the shared test lock for its whole run.
-fn demo_lock() -> std::sync::MutexGuard<'static, ()> {
-    crate::demo_flag::GLOBAL_TEST_LOCK
+/// holds the shared test lock for its whole run. The flag goes off before the
+/// lock is released, because config writes are skipped while it is on.
+struct DemoLock(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl Drop for DemoLock {
+    fn drop(&mut self) {
+        crate::demo_flag::disable();
+    }
+}
+
+fn demo_lock() -> DemoLock {
+    let lock = crate::demo_flag::GLOBAL_TEST_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(|e| e.into_inner());
+    DemoLock(lock)
+}
+
+#[test]
+fn a_demo_test_leaves_demo_mode_off() {
+    let demo = demo_lock();
+    app_with_cache(HashMap::new());
+    drop(demo);
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    assert!(!crate::demo_flag::is_demo());
 }
 
 fn app_with_cache(cache: HashMap<String, ContainerCacheEntry>) -> App {

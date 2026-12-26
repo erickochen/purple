@@ -348,6 +348,14 @@ pub fn not_read_command(name: &str) -> String {
     format!("{name} is not on its list of reading commands")
 }
 
+/// The command would send its input to another machine.
+pub fn not_read_fed(name: &str) -> String {
+    format!(
+        "{name} sends its input to the other side and a pipe or a file gives it \
+         some here, so leave that part out"
+    )
+}
+
 /// The command is on the list, this option or subcommand is not.
 pub fn not_read_form(name: &str) -> String {
     format!("{name} is used with an option or subcommand that is not a known read")
@@ -495,10 +503,15 @@ pub fn client_left(host: &str) -> String {
     format!("purple did not run this on {host}. The client ended the call.")
 }
 
-pub fn inspect_refused(verdict: &str) -> String {
+/// A server that only reads has no `run_command` to name.
+pub fn inspect_refused(verdict: &str, read_only: bool) -> String {
+    let otherwise = if read_only {
+        ""
+    } else {
+        " or send it through run_command, which can ask the user first"
+    };
     format!(
-        "inspect only runs commands that read. Reason: {verdict}. \
-         Rewrite it as a plain read, or use run_command when it has to \
-         change the host."
+        "inspect did not run this. Reason: {verdict}. Rewrite it with \
+         reading commands purple knows{otherwise}."
     )
 }

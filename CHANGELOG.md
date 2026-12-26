@@ -5,6 +5,7 @@
 - feat: A failed connection tells your AI agent what to check.
 - feat: Your AI agent knows which purple version it talks to.
 - feat: An agent stuck in a loop is slowed down.
+- feat: Ask your AI agent about updates, disks and certificates.
 - How it works: see the MCP Server page on the wiki.
 
 ## 4.0.0 - 2026-12-25

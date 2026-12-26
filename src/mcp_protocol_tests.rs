@@ -140,7 +140,7 @@ fn a_handshake_session_ignores_modern_meta() {
 
 #[test]
 fn discover_result_has_the_required_fields() {
-    let result = discover_result();
+    let result = discover_result(false);
     assert_eq!(result["resultType"], "complete");
     assert_eq!(result["supportedVersions"], json!(["2026-07-28"]));
     assert!(result["capabilities"]["tools"].is_object());

@@ -239,7 +239,26 @@ fn wrappers_and_assignments_resolve_the_real_head() {
 }
 
 #[test]
-fn command_substitution_recurses_one_level() {
+fn a_command_inside_another_surfaces_at_every_depth() {
+    for command in [
+        "echo $(echo $(reboot))",
+        "cat < `echo $(reboot)`",
+        "cat < \"$(echo `reboot`)\"",
+        "bash -c 'echo $(sh -c reboot)'",
+    ] {
+        assert_eq!(verdict(command), Severity::Critical, "{command}");
+    }
+    let nested = |levels: usize| {
+        let open = "echo $(".repeat(levels);
+        format!("{open}date{}", ")".repeat(levels))
+    };
+    assert_eq!(verdict(&nested(MAX_NESTING)), Severity::ReadOnly);
+    // Past the limit purple says that it does not know.
+    assert!(has_cat(&nested(MAX_NESTING + 1), Category::Unknown));
+}
+
+#[test]
+fn a_command_substitution_surfaces() {
     // The hidden rm inside $() surfaces.
     assert_eq!(verdict("echo $(rm -rf /)"), Severity::Critical);
     assert!(has_cat("echo `rm -rf /var`", Category::Irreversible));
@@ -257,6 +276,24 @@ fn redirect_target_with_substitution_does_not_break_parsing() {
     assert_eq!(imp.findings.len(), 1);
     assert_eq!(imp.findings[0].category, Category::Redirect);
     assert!(imp.findings[0].subject.contains("$(date +%F)"));
+}
+
+#[test]
+fn a_command_inside_a_redirect_target_surfaces() {
+    for command in [
+        "cat < $(reboot)",
+        "cat < `reboot`",
+        "cat >> \"$(reboot)\"",
+        "cat 2>> \"x`reboot`\"",
+        "cat <<< $(reboot)",
+        "cat &>> $(reboot)",
+    ] {
+        assert_eq!(verdict(command), Severity::Critical, "{command}");
+    }
+    // Single quotes keep it as text, and a quoted target ends at its quote.
+    assert_eq!(verdict("cat < '$(reboot)'"), Severity::ReadOnly);
+    assert_eq!(verdict("cat < \"a b\"; uptime"), Severity::ReadOnly);
+    assert_eq!(verdict("cat < \"a'b\"; reboot"), Severity::Critical);
 }
 
 #[test]
