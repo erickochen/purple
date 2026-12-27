@@ -8,18 +8,18 @@
 │  ⚠ 3m   prod-eu1      systemctl restart nginx                                                  · │
 │ ▌✖ 9m   ╭ Call ────────────────────────────────────────────────────────────────────────╮     12s │
 │  ✓ 14m  │                                                                              │    0.2s │
-│  ○ 21m  │  Result                ✖ approved, failed with exit code 1                   │       · │
+│  ○ 21m  │  Result                ✖ Approved, failed with exit code 1                   │       · │
 │  ✖ 38m  │  Took                  12.4s                                                 │     30s │
 │  ✓ 52m  │  Host                  monitoring                                            │    1.9s │
 │  · 53m  │  Client                Codex CLI                                             │       · │
 │         │  Time                  9m ago · 2026-11-09 14:33:02 UTC                      │         │
 │         │  Limit                 Ask always (all other hosts)                          │         │
-│         │  Effect                changes the host                                      │         │
+│         │  Effect                Changes the host                                      │         │
 │         │                                                                              │         │
 │         │  $ docker compose pull                                                       │         │
 │         │                                                                              │         │
 │         ╰──────────────────────────────────────────────────────────────────────────────╯         │
-│          y  copy command    Esc  back    j/k  next/prev                                          │
+│          y  copy command    j/k  next/prev    Esc  back                                          │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -1614,22 +1614,21 @@
 (37,21) fg=Reset bg=Reset mod=DIM
 (38,21) fg=Reset bg=Reset mod=DIM
 (39,21) fg=Reset bg=Reset mod=DIM
-(42,21) fg=White bg=DarkGray mod=-
-(43,21) fg=White bg=DarkGray mod=-
-(44,21) fg=White bg=DarkGray mod=-
-(45,21) fg=White bg=DarkGray mod=-
-(46,21) fg=White bg=DarkGray mod=-
-(47,21) fg=Reset bg=Reset mod=DIM
-(48,21) fg=Reset bg=Reset mod=DIM
-(49,21) fg=Reset bg=Reset mod=DIM
-(50,21) fg=Reset bg=Reset mod=DIM
-(51,21) fg=Reset bg=Reset mod=DIM
+(40,21) fg=Reset bg=Reset mod=DIM
+(41,21) fg=Reset bg=Reset mod=DIM
+(42,21) fg=Reset bg=Reset mod=DIM
+(43,21) fg=Reset bg=Reset mod=DIM
+(44,21) fg=Reset bg=Reset mod=DIM
+(47,21) fg=White bg=DarkGray mod=-
+(48,21) fg=White bg=DarkGray mod=-
+(49,21) fg=White bg=DarkGray mod=-
+(50,21) fg=White bg=DarkGray mod=-
+(51,21) fg=White bg=DarkGray mod=-
 (52,21) fg=Reset bg=Reset mod=DIM
 (53,21) fg=Reset bg=Reset mod=DIM
 (54,21) fg=Reset bg=Reset mod=DIM
 (55,21) fg=Reset bg=Reset mod=DIM
 (56,21) fg=Reset bg=Reset mod=DIM
-(57,21) fg=Reset bg=Reset mod=DIM
 (90,21) fg=DarkGray bg=Reset mod=DIM
 (91,21) fg=DarkGray bg=Reset mod=DIM
 (92,21) fg=DarkGray bg=Reset mod=DIM

@@ -61,7 +61,7 @@ pub fn render(frame: &mut Frame, app: &App, index: usize) {
                 .map(|h| h.hostname.as_str())
                 .unwrap_or("");
             lines.push(Line::from(vec![
-                Span::styled(format!("  {:<14}", alias), theme::bold()),
+                Span::styled(format!("  {}", super::pad_right(alias, 14)), theme::bold()),
                 Span::styled(" -> ", theme::muted()),
                 Span::styled(hostname.to_string(), theme::muted()),
             ]));

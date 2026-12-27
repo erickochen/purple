@@ -172,19 +172,16 @@ pub fn render(frame: &mut Frame, app: &mut App) {
                 let snippet = &app.snippets.store().snippets[idx];
                 let mut spans = vec![
                     Span::styled(
-                        format!(" {:<name_w$}", super::truncate(&snippet.name, name_w)),
+                        format!(" {}", super::fit(&snippet.name, name_w)),
                         theme::bold(),
                     ),
                     Span::raw(gap_str.clone()),
-                    Span::styled(
-                        format!("{:<cmd_w$}", super::truncate(&snippet.command, cmd_w)),
-                        theme::muted(),
-                    ),
+                    Span::styled(super::fit(&snippet.command, cmd_w), theme::muted()),
                 ];
                 if has_desc {
                     spans.push(Span::raw(gap_str.clone()));
                     spans.push(Span::styled(
-                        format!("{:<desc_w$}", super::truncate(&snippet.description, desc_w)),
+                        super::fit(&snippet.description, desc_w),
                         theme::muted(),
                     ));
                 }

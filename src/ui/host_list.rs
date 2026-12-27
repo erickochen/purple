@@ -1202,9 +1202,8 @@ fn push_name_column<'a>(
             spans.push(Span::raw(" ".repeat(pad)));
         }
     } else {
-        let alias_truncated = super::truncate(&host.alias, ctx.cols.alias);
         spans.push(Span::styled(
-            format!("{:<width$}", alias_truncated, width = ctx.cols.alias),
+            super::fit(&host.alias, ctx.cols.alias),
             alias_style,
         ));
     }
@@ -1378,9 +1377,8 @@ fn config_block_spans(row: &ConfigBlockRow<'_>, cols: &Columns) -> Vec<Span<'sta
         return spans;
     }
 
-    let name_trunc = super::truncate(row.name, cols.alias);
     spans.push(Span::styled(
-        format!("{:<width$}", name_trunc, width = cols.alias),
+        super::fit(row.name, cols.alias),
         theme::muted(),
     ));
 

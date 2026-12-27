@@ -2192,6 +2192,49 @@ fn the_waiting_toast_lets_an_error_through_and_comes_back_after_it() {
 }
 
 #[test]
+fn the_note_after_an_update_comes_back_once_no_call_waits() {
+    let note = "purple is updated";
+    let mut app = make_app();
+    app.status_center
+        .set_toast_message(Some(crate::app::StatusMessage {
+            text: note.to_string(),
+            class: crate::app::MessageClass::Success,
+            tick_count: 0,
+            sticky: true,
+            created_at: Instant::now(),
+        }));
+    app.ai_take_requests(vec![waits("a")]);
+    // The note never takes the place of the call, however often a frame
+    // is drawn or whatever comes in between.
+    for _ in 0..3 {
+        app.ai_sync_waiting_toast();
+        assert!(waiting_toast_shows(&app));
+    }
+    app.notify_error("Could not save");
+    app.ai_sync_waiting_toast();
+    app.status_center
+        .drop_toasts_where(|toast| toast.text == "Could not save");
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+
+    // The note names a key of the page: it stays off the open dialog.
+    let screen = |app: &mut App| {
+        let mut anim = crate::animation::AnimationState::default();
+        crate::ui::render_to_text(120, 35, |frame| crate::ui::render(frame, app, &mut anim))
+    };
+    app.ai_open_approval();
+    app.ai_sync_waiting_toast();
+    assert_eq!(app.status_center.toast().expect("a toast").text, note);
+    assert!(!screen(&mut app).contains(note));
+    app.ai_close_approval();
+
+    app.ai_take_requests(Vec::new());
+    app.ai_sync_waiting_toast();
+    assert_eq!(app.status_center.toast().expect("a toast").text, note);
+    assert!(screen(&mut app).contains(note));
+}
+
+#[test]
 fn the_waiting_toast_returns_after_a_passing_message() {
     let mut app = make_app();
     app.ai_take_requests(vec![waits("a")]);

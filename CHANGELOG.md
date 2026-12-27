@@ -1,3 +1,12 @@
+## 4.3.2 - 2026-12-27
+
+- change: Columns line up with Chinese and Japanese names too.
+- change: A long tunnel name makes room for the columns after it.
+- change: Pickers fit your screen, however narrow it is.
+- change: The update note comes back after another message.
+- change: Esc never clears an error you have not seen yet.
+- change: The keys on the AI tab follow the order of the other tabs.
+
 ## 4.3.1 - 2026-12-27
 
 - change: Claude Desktop shows under its own name on the AI tab.

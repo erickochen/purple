@@ -409,12 +409,11 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &mut App) {
     };
     // In order of need. An entry that does not fit is left out with the ones
     // after it. The first four have to stay on 80 columns.
-    let mut footer = design::Footer::new();
+    let mut footer = design::Footer::new().primary("Enter", fl::ACTION_DETAIL);
     if !app.ai.requests().is_empty() {
         footer = footer.action("W", fl::ACTION_ANSWER);
     }
     let spans = footer
-        .primary("Enter", fl::ACTION_DETAIL)
         .action("/", fl::ACTION_SEARCH)
         .action("e", fl::ACTION_LIMITS)
         .action("b", problems_label)

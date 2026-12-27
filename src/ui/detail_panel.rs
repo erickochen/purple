@@ -1504,14 +1504,7 @@ fn meta_label(key: &str) -> String {
         "image" => "Image".to_string(),
         "status" => "State".to_string(),
         "node" => "Node".to_string(),
-        other => {
-            // Capitalize first letter
-            let mut chars = other.chars();
-            match chars.next() {
-                Some(c) => c.to_uppercase().to_string() + chars.as_str(),
-                None => String::new(),
-            }
-        }
+        other => super::capitalized(other),
     }
 }
 

@@ -59,14 +59,6 @@ pub(in crate::ui) fn longest_alias(calls: &[&FeedRow]) -> usize {
         .unwrap_or(0)
 }
 
-/// `text` cut to fit `columns` on screen and padded with spaces to fill
-/// them. A wide character takes two columns.
-fn fit(text: &str, columns: usize) -> String {
-    let text = crate::ui::truncate(text, columns);
-    let pad = columns.saturating_sub(text.width());
-    format!("{text}{}", " ".repeat(pad))
-}
-
 /// One call as a line: result, age, host, what it did and how long it took.
 /// A call that only read the SSH config reads muted as a whole.
 pub(in crate::ui) fn call_line(call: &FeedRow, columns: Columns) -> Line<'static> {
@@ -84,11 +76,11 @@ pub(in crate::ui) fn call_line(call: &FeedRow, columns: Columns) -> Line<'static
             theme::muted(),
         ),
         Span::styled(
-            fit(host, columns.host.saturating_sub(1)) + " ",
+            crate::ui::fit(host, columns.host.saturating_sub(1)) + " ",
             plain(theme::bold()),
         ),
         Span::styled(
-            fit(call.summary(), columns.command),
+            crate::ui::fit(call.summary(), columns.command),
             plain(ratatui::style::Style::default()),
         ),
     ];

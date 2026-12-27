@@ -75,14 +75,6 @@ fn last_calls(app: &App, rows: &[LimitRow]) -> Vec<String> {
         .collect()
 }
 
-/// `text` padded with spaces to `columns` on screen. A wide character
-/// takes two, so padding by characters would push the next column out.
-fn pad_columns(text: &str, columns: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
-    let pad = columns.saturating_sub(text.width());
-    format!("{text}{}", " ".repeat(pad))
-}
-
 fn row_item(row: &LimitRow, wide: Option<WideColumns>, last: &str) -> ListItem<'static> {
     let name_style = match &row.tag {
         Some(_) => theme::bold(),
@@ -94,7 +86,7 @@ fn row_item(row: &LimitRow, wide: Option<WideColumns>, last: &str) -> ListItem<'
             format!("{:<LIMIT_COLUMN$}", row.limit.label()),
             design::ai_limit_style(row.limit),
         ),
-        Span::styled(pad_columns(&name, TAG_COLUMN), name_style),
+        Span::styled(crate::ui::pad_right(&name, TAG_COLUMN), name_style),
     ];
     let Some(wide) = wide else {
         spans.push(Span::styled(row.hosts.to_string(), theme::muted()));

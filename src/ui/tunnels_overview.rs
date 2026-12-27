@@ -356,29 +356,23 @@ fn compute_columns(rows: &[TunnelRow], content_w: usize) -> Columns {
         + gap
         + last;
 
-    let (forward_final, flex_gap) = if fixed > content_w {
+    // FORWARD gives way first, then the alias.
+    let (alias_final, forward_final, flex_gap) = if fixed > content_w {
         let excess = fixed - content_w;
         let shrunk = forward.saturating_sub(excess).max(FORWARD_MIN);
-        (shrunk, min_flex)
+        let left = excess.saturating_sub(forward - shrunk);
+        let alias = alias.saturating_sub(left).max(ALIAS_MIN);
+        (alias, shrunk, min_flex)
     } else {
         let extra = content_w - fixed;
-        (forward, min_flex + extra)
+        (alias, forward, min_flex + extra)
     };
 
     Columns {
-        alias,
+        alias: alias_final,
         forward: forward_final,
         flex_gap,
         last,
-    }
-}
-
-fn pad(s: &str, w: usize) -> String {
-    let cur = s.width();
-    if cur >= w {
-        s.to_string()
-    } else {
-        format!("{}{}", s, " ".repeat(w - cur))
     }
 }
 
@@ -471,9 +465,12 @@ fn render_row<'a>(
         // automatically to the left of the row) and the status dot.
         Span::raw(" ".repeat(MARKER_W)),
         Span::styled(format!("{} ", status_glyph), status_style),
-        Span::styled(pad(&row.alias, cols.alias), theme::bold()),
+        Span::styled(crate::ui::fit(&row.alias, cols.alias), theme::bold()),
         Span::raw(GAP),
-        Span::styled(pad(&forward_label(&row.rule), cols.forward), theme::muted()),
+        Span::styled(
+            crate::ui::fit(&forward_label(&row.rule), cols.forward),
+            theme::muted(),
+        ),
         Span::raw(" ".repeat(cols.flex_gap)),
         Span::styled(
             format!("{:>width$}", speed_text, width = SPEED_W),
@@ -855,6 +852,45 @@ mod tests {
             current_bps: 0,
             throughput_ready: false,
         }
+    }
+
+    #[test]
+    fn a_long_alias_gives_way_to_the_columns_behind_it() {
+        let mut rows = [make_row(&"long-name-".repeat(4)), make_row("web")];
+        rows[1].rule.tunnel_type = TunnelType::Local;
+        rows[1].rule.remote_host = "database.internal.example.com".to_string();
+        rows[1].rule.remote_port = 5432;
+        let (width, height) = (80, 3);
+        let cols = compute_columns(&rows, width as usize);
+        let text = crate::ui::render_to_text(width, height, |frame| {
+            let area = frame.area();
+            render_header(frame, area, &cols, TunnelSortMode::AlphaHostname);
+            let list = Rect::new(0, 1, width, height - 1);
+            let items = rows.iter().map(|r| render_row(r, &cols, Instant::now(), 0));
+            frame.render_widget(ratatui::widgets::List::new(items), list);
+        });
+        assert!(text.contains("LAST"), "{text}");
+        assert_eq!(text.matches("now").count(), rows.len(), "{text}");
+        assert!(
+            text.contains("long-name-") && text.contains('\u{2026}'),
+            "{text}"
+        );
+        // With room nothing is cut.
+        assert_eq!(compute_columns(&rows, 120).alias, rows[0].alias.width());
+    }
+
+    #[test]
+    fn a_wide_alias_keeps_the_forward_column_in_place() {
+        let rows = [make_row("生产环境"), make_row("web")];
+        let (width, height) = (80, 2);
+        let cols = compute_columns(&rows, width as usize);
+        let text = crate::ui::render_to_text(width, height, |frame| {
+            let items = rows.iter().map(|r| render_row(r, &cols, Instant::now(), 0));
+            frame.render_widget(ratatui::widgets::List::new(items), frame.area());
+        });
+        let at = crate::ui::columns_of(&text, width, "8080");
+        assert_eq!(at.len(), rows.len(), "{text}");
+        assert_eq!(at[0], at[1], "{text}");
     }
 
     /// On terminals shorter than `DASHBOARD_MIN_BODY_HEIGHT`, the

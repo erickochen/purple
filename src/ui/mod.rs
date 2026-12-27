@@ -98,6 +98,15 @@ pub(crate) fn render_to_text(width: u16, height: u16, draw: impl FnOnce(&mut Fra
         .collect()
 }
 
+/// The screen column of every `needle` in text from `render_to_text`. That
+/// text holds one character per cell when no cell combines several.
+#[cfg(test)]
+pub(crate) fn columns_of(text: &str, width: u16, needle: &str) -> Vec<usize> {
+    text.match_indices(needle)
+        .map(|(at, _)| text[..at].chars().count() % width as usize)
+        .collect()
+}
+
 /// Top-level render dispatcher.
 pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::AnimationState) {
     anim.tick_overlay_anim();
@@ -286,9 +295,8 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
         }
         Screen::SnippetForm => {
             render_overlay(frame, app, anim, |frame, app| {
-                if app.snippets.form_return_to_tab() {
-                    snippets_overview::render(frame, app, None);
-                } else {
+                // Opened from the Snippets tab the page is already behind it.
+                if !app.snippets.form_return_to_tab() {
                     snippet_picker::render(frame, app);
                 }
                 snippet_form::render(frame, app);
@@ -320,9 +328,7 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
         }
         Screen::SnippetParamForm => {
             render_overlay(frame, app, anim, |frame, app| {
-                if app.snippets.form_return_to_tab() {
-                    snippets_overview::render(frame, app, None);
-                } else {
+                if !app.snippets.form_return_to_tab() {
                     snippet_picker::render(frame, app);
                 }
                 snippet_param_form::render(frame, app);
@@ -399,6 +405,30 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
 
     // Toast overlay renders on top of everything
     render_toast(frame, app);
+
+    clear_half_covered(frame.buffer_mut());
+}
+
+/// Blanks every wide character when a column behind it holds something else,
+/// such as the border of an overlay. The terminal update skips the columns a
+/// wide character covers, so that border would not reach the screen. A
+/// zero-width character there belongs to the wide one.
+fn clear_half_covered(buf: &mut ratatui::buffer::Buffer) {
+    // The width the terminal update itself counts with.
+    use ratatui::buffer::CellWidth;
+    let area = buf.area;
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let end = x.saturating_add(buf[(x, y)].cell_width()).min(area.right());
+            let drawn_over = (x + 1..end).any(|covered| {
+                let cell = &buf[(covered, y)];
+                cell.symbol() != " " && cell.cell_width() > 0
+            });
+            if drawn_over {
+                buf[(x, y)].set_symbol(" ");
+            }
+        }
+    }
 }
 
 /// Render an overlay with dimmed background and scale-clip animation.
@@ -682,6 +712,11 @@ fn render_toast(frame: &mut Frame, app: &App) {
         Some(t) => t,
         None => return,
     };
+    // A lasting note names a key of the page. In a dialog that key can mean
+    // something else.
+    if toast.is_lasting_note() && !app.page_has_the_keys() {
+        return;
+    }
 
     let area = frame.area();
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
@@ -787,6 +822,27 @@ pub(crate) fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect 
     .split(vertical[1])[1]
 }
 
+/// `s` padded with spaces on the right to `columns` on screen. A wide
+/// character takes two columns. A longer string is returned as it is.
+pub(crate) fn pad_right(s: &str, columns: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    let pad = columns.saturating_sub(s.width());
+    format!("{s}{}", " ".repeat(pad))
+}
+
+/// `s` padded with spaces on the left to `columns` on screen.
+pub(crate) fn pad_left(s: &str, columns: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    let pad = columns.saturating_sub(s.width());
+    format!("{}{s}", " ".repeat(pad))
+}
+
+/// `s` in exactly `columns` on screen: cut with an ellipsis when it is
+/// longer, padded on the right when it is shorter. The cell of a column.
+pub(crate) fn fit(s: &str, columns: usize) -> String {
+    pad_right(&truncate(s, columns), columns)
+}
+
 /// Truncate a string to fit within `max_cols` display columns (unicode-width-aware).
 pub(crate) fn truncate(s: &str, max_cols: usize) -> String {
     use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -846,13 +902,18 @@ pub(crate) fn centered_rect_fixed(width: u16, height: u16, area: Rect) -> Rect {
     Rect::new(x, y, width.min(area.width), height.min(area.height))
 }
 
-/// Uniform width clamp for picker overlays (ProxyJump, Vault role,
-/// Password source). Keeps all simple list pickers visually aligned at
-/// the same minimum and maximum width regardless of terminal size.
+/// `text` with its first letter as a capital.
+pub(crate) fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Widest a picker overlay (ProxyJump, Vault role, Password source) gets.
 /// Re-exported under `ui::` for the nearby `#[cfg(test)]` module; the
-/// canonical values live in `design.rs`.
-#[cfg(test)]
-pub(crate) const PICKER_MIN_WIDTH: u16 = crate::ui::design::PICKER_MIN_W;
+/// canonical value lives in `design.rs`.
 #[cfg(test)]
 pub(crate) const PICKER_MAX_WIDTH: u16 = crate::ui::design::PICKER_MAX_W;
 
@@ -985,6 +1046,280 @@ mod tests {
             bom: false,
         };
         App::new(config)
+    }
+
+    #[test]
+    fn pad_right_counts_screen_columns() {
+        assert_eq!(pad_right("prod", 6), "prod  ");
+        assert_eq!(pad_right("生产", 6), "生产  ");
+        assert_eq!(pad_right("prod", 4), "prod");
+        assert_eq!(pad_right("too-long", 4), "too-long");
+        assert_eq!(pad_right("", 2), "  ");
+    }
+
+    #[test]
+    fn pad_left_counts_screen_columns() {
+        assert_eq!(pad_left("12s", 5), "  12s");
+        assert_eq!(pad_left("生产", 6), "  生产");
+        assert_eq!(pad_left("12s", 3), "12s");
+        assert_eq!(pad_left("too-long", 4), "too-long");
+    }
+
+    #[test]
+    fn fit_fills_exactly_its_columns() {
+        assert_eq!(fit("abc", 6), "abc   ");
+        assert_eq!(fit("abc", 3), "abc");
+        assert_eq!(fit("abcdefghij", 6), "abcde…");
+        // A wide character that would cross the edge leaves one column over.
+        assert_eq!(fit("生产环境", 6), "生产… ");
+        for columns in 0..10 {
+            assert_eq!(fit("生产环境", columns).width(), columns);
+            assert_eq!(fit("production", columns).width(), columns);
+        }
+    }
+
+    const WIDE_TEST_SCREEN: (u16, u16) = (120, 30);
+
+    fn app_with_config(content: &str) -> App {
+        App::new(crate::ssh_config::model::SshConfigFile::from_content(
+            content,
+            tempfile::tempdir().expect("tempdir").keep().join("config"),
+        ))
+    }
+
+    fn key(name: &str, linked_hosts: Vec<String>) -> crate::ssh_keys::SshKeyInfo {
+        crate::ssh_keys::SshKeyInfo {
+            name: name.into(),
+            display_path: format!("~/.ssh/{name}"),
+            key_type: "ED25519".into(),
+            bits: "256".into(),
+            fingerprint: String::new(),
+            comment: String::new(),
+            linked_hosts,
+            bishop_art: String::new(),
+            strength_score: 0,
+            encrypted: false,
+            agent_loaded: false,
+            is_certificate: false,
+            mtime_ts: None,
+        }
+    }
+
+    /// Both rows of a list show `needle` in the same screen column.
+    fn assert_aligned(needle: &str, draw: impl FnOnce(&mut Frame)) {
+        let (width, height) = WIDE_TEST_SCREEN;
+        let text = render_to_text(width, height, draw);
+        let columns = columns_of(&text, width, needle);
+        assert_eq!(columns.len(), 2, "{needle}: {columns:?}");
+        assert_eq!(columns[0], columns[1], "{needle}");
+    }
+
+    #[test]
+    fn an_overlay_over_wide_text_reaches_the_screen_whole() {
+        // The second one is a half-width letter with a separate sound mark,
+        // which the terminal update counts as wider than its two columns.
+        for wide in ["数", "\u{FF76}\u{FF9E}"] {
+            assert_overlays_reach_the_screen_over(wide);
+        }
+    }
+
+    fn assert_overlays_reach_the_screen_over(wide: &str) {
+        use ratatui::buffer::CellWidth;
+        let columns = wide.cell_width();
+        // Names of different lengths put every column of the wide character
+        // under the overlay edges.
+        let config: String = (0..30)
+            .map(|i| {
+                let name = wide.repeat(20);
+                let shift = "a".repeat(i % columns as usize);
+                format!("Host {shift}{name}{i}\n  HostName 10.0.0.{i}\n")
+            })
+            .collect();
+        let mut app = app_with_config(&config);
+        let (width, height) = WIDE_TEST_SCREEN;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut anim = crate::animation::AnimationState::default();
+        let mut draw = |app: &mut App, step: &str| {
+            let wanted = terminal
+                .draw(|frame| render(frame, app, &mut anim))
+                .unwrap()
+                .buffer
+                .clone();
+            let screen = terminal.backend().buffer();
+            for y in 0..height {
+                for x in 0..width {
+                    let cell = wanted[(x, y)].symbol();
+                    let behind_wide =
+                        (1..columns.min(x + 1)).any(|d| wanted[(x - d, y)].cell_width() > d);
+                    if behind_wide && cell == " " {
+                        continue;
+                    }
+                    assert_eq!(
+                        screen[(x, y)].symbol(),
+                        cell,
+                        "{wide}, {step}, column {x} row {y}"
+                    );
+                }
+            }
+        };
+        draw(&mut app, "list");
+        app.jump = Some(crate::app::JumpState::default());
+        app.recompute_jump_hits();
+        draw(&mut app, "jump bar open");
+        app.jump = None;
+        app.notify("Copied");
+        draw(&mut app, "toast");
+        app.status_center.set_toast_message(None);
+        draw(&mut app, "list again");
+    }
+
+    #[test]
+    fn a_wide_character_stays_until_something_is_drawn_over_it() {
+        use ratatui::buffer::Buffer;
+        let area = Rect::new(0, 0, 6, 1);
+        let row = |text: &str, style: Style| {
+            let mut buf = Buffer::empty(area);
+            ratatui::widgets::Widget::render(Line::styled(text.to_string(), style), area, &mut buf);
+            buf
+        };
+        let keeps = |mut buf: Buffer| {
+            let before = buf[(0, 0)].symbol().to_string();
+            clear_half_covered(&mut buf);
+            buf[(0, 0)].symbol() == before
+        };
+        let reversed = Style::default().add_modifier(Modifier::REVERSED);
+        let filled = Style::default().bg(Color::Blue);
+
+        for text in ["生产", "生\u{200B}产", "生\u{FEFF}", "\u{FF76}\u{FF9E}a"] {
+            for style in [Style::default(), reversed, filled] {
+                assert!(keeps(row(text, style)), "{text:?} {style:?}");
+                // A selected row styles every column.
+                let mut selected = row(text, style);
+                selected.set_style(area, filled.patch(reversed));
+                assert!(keeps(selected), "selected {text:?} {style:?}");
+            }
+        }
+        let mut bordered = row("生产", Style::default());
+        bordered[(1, 0)].set_symbol("│");
+        assert!(!keeps(bordered));
+    }
+
+    #[test]
+    fn a_wide_status_shows_whole_behind_a_form_of_the_snippets_tab() {
+        let mut app = make_app();
+        app.top_page = TopPage::Snippets;
+        app.snippets.set_form_return_to_tab(true);
+        app.snippets
+            .set_param_form(Some(crate::app::SnippetParamFormState::new(&[])));
+        app.snippets
+            .set_param_snippet(Some(crate::snippet::Snippet {
+                name: "disk".into(),
+                command: "df -h".into(),
+                description: String::new(),
+                interactive: false,
+            }));
+        let alias = "生产环境数据库服务器";
+        app.notify_progress(crate::messages::vault_signing_progress("-", 1, 2, alias));
+        let (_, height) = WIDE_TEST_SCREEN;
+        for screen in [Screen::SnippetForm, Screen::SnippetParamForm] {
+            app.screen = screen;
+            for width in 100..=160 {
+                let mut anim = crate::animation::AnimationState::default();
+                let text = render_to_text(width, height, |f| render(f, &mut app, &mut anim));
+                // The page leaves its status to the footer of the form.
+                let shown = text.matches("Signing").count();
+                assert!(shown <= 1, "{:?} {width}: {shown}", app.screen);
+                assert_eq!(text.matches("more").count(), 1, "{:?} {width}", app.screen);
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_with_a_zero_width_character_shows_whole() {
+        let mut app = app_with_config("Host 生产\u{200B}环境\n  HostName 10.0.0.1\n");
+        let mut anim = crate::animation::AnimationState::default();
+        let (width, height) = WIDE_TEST_SCREEN;
+        let text = render_to_text(width, height, |frame| render(frame, &mut app, &mut anim));
+        for character in ["生", "产", "环", "境"] {
+            assert!(text.contains(character), "{character} is missing");
+        }
+    }
+
+    #[test]
+    fn the_key_column_is_as_wide_as_its_widest_name_on_screen() {
+        // Both names take 12 columns. The wide one holds more bytes.
+        let type_column = |name: &str| {
+            let mut app = make_app();
+            app.keys.set_list(vec![key(name, vec![])]);
+            let (width, height) = WIDE_TEST_SCREEN;
+            let list = render_to_text(width, height, |f| key_list::render(f, &mut app));
+            let picker = render_to_text(width, height, |f| {
+                host_form::render_key_picker_overlay(f, &mut app)
+            });
+            [list, picker].map(|text| columns_of(&text, width, "ED25519"))
+        };
+        assert_eq!(type_column("生产环境密钥"), type_column("production-1"));
+    }
+
+    #[test]
+    fn a_wide_key_name_keeps_the_type_column_in_place() {
+        let mut app = make_app();
+        app.keys
+            .set_list(vec![key("生产环境密钥", vec![]), key("id_work", vec![])]);
+        assert_aligned("ED25519", |frame| key_list::render(frame, &mut app));
+        assert_aligned("ED25519", |frame| {
+            host_form::render_key_picker_overlay(frame, &mut app)
+        });
+    }
+
+    #[test]
+    fn a_wide_alias_keeps_the_address_in_place() {
+        let mut app = app_with_config(
+            "Host 生产\n  HostName 10.0.0.1\n\nHost staging\n  HostName 10.0.0.2\n",
+        );
+        app.keys
+            .set_list(vec![key("id_work", vec!["生产".into(), "staging".into()])]);
+        assert_aligned("10.0.0.", |frame| key_detail::render(frame, &app, 0));
+
+        app.screen = Screen::AddHost;
+        app.ui.proxyjump_picker_mut().open_at(0);
+        assert_aligned("10.0.0.", |frame| host_form::render(frame, &mut app));
+    }
+
+    #[test]
+    fn a_wide_snippet_keeps_its_columns_in_place() {
+        let mut app = make_app();
+        app.snippets.store_mut().snippets = ["磁盘", "disk"]
+            .map(|name| crate::snippet::Snippet {
+                name: name.into(),
+                command: "df -h".into(),
+                description: "usage".into(),
+                interactive: false,
+            })
+            .to_vec();
+        assert_aligned("df -h", |frame| snippet_picker::render(frame, &mut app));
+        assert_aligned("usage", |frame| snippet_picker::render(frame, &mut app));
+
+        app.snippets.store_mut().snippets[0].command = "echo 磁盘".into();
+        assert_aligned("usage", |frame| snippet_picker::render(frame, &mut app));
+        // Without the detail panel, which repeats the description.
+        app.snippets.toggle_view_mode();
+        assert_aligned("usage", |frame| {
+            snippets_overview::render(frame, &mut app, None)
+        });
+    }
+
+    #[test]
+    fn a_wide_theme_name_keeps_its_swatches_in_place() {
+        let mut app = make_app();
+        let named = |name: &str| theme::ThemeDef {
+            name: name.into(),
+            ..theme::ThemeDef::purple()
+        };
+        app.ui.theme_picker_mut().builtins = vec![named("紫色"), named("Purple")];
+        assert_aligned("\u{2588} \u{2588} \u{2588} \u{2588}", |frame| {
+            theme_picker::render(frame, &mut app)
+        });
     }
 
     #[test]
@@ -1578,16 +1913,15 @@ mod tests {
             .unwrap();
     }
 
-    /// Picker overlay width should clamp narrow terminals to
-    /// `PICKER_MIN_WIDTH` so the layout never collapses below the
-    /// minimum that the item renderers assume.
+    /// On a terminal narrower than `design::PICKER_MIN_W` a picker takes the
+    /// width there is, so its right side stays on the screen.
     #[test]
-    fn picker_overlay_width_clamps_narrow_terminal() {
+    fn picker_overlay_width_stops_at_a_narrow_terminal() {
         let backend = TestBackend::new(30, 10);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| {
-                assert_eq!(picker_overlay_width(frame), PICKER_MIN_WIDTH);
+                assert_eq!(picker_overlay_width(frame), 30);
             })
             .unwrap();
     }
@@ -1606,7 +1940,7 @@ mod tests {
             .unwrap();
     }
 
-    /// Terminals between `PICKER_MIN_WIDTH` and `PICKER_MAX_WIDTH`
+    /// Terminals between `design::PICKER_MIN_W` and `PICKER_MAX_WIDTH`
     /// should use the terminal's actual width so the overlay fills
     /// available space without exceeding the cap.
     #[test]
@@ -1727,7 +2061,7 @@ mod tests {
     #[test]
     fn render_picker_overlay_drops_hint_when_it_would_overflow() {
         use ratatui::widgets::{ListItem, ListState};
-        // Narrow terminal → clamped to PICKER_MIN_WIDTH (50).
+        // Narrow terminal: the picker is as wide as the screen.
         let backend = TestBackend::new(40, 12);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
@@ -1735,7 +2069,7 @@ mod tests {
                 let mut state = ListState::default();
                 let items = vec![ListItem::new("only")];
                 // A hint that together with the title clearly exceeds
-                // the 48-col inner title bar at width 50.
+                // the inner title bar.
                 render_picker_overlay(
                     frame,
                     "Password Source",

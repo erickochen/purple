@@ -82,7 +82,7 @@ fn theme_item<'a>(t: &ThemeDef, current_name: &str) -> ListItem<'a> {
 
     let mut spans = vec![
         Span::styled(marker.to_string(), theme::bold()),
-        Span::styled(format!("{:<24}", t.name), theme::bold()),
+        Span::styled(super::pad_right(&t.name, 24), theme::bold()),
     ];
     spans.extend(swatches);
 

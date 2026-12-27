@@ -74,22 +74,6 @@ pub(crate) fn format_iso_timestamp(s: &str) -> Option<String> {
     Some(main.replace('T', " "))
 }
 
-/// Truncate a path-like string to fit the 48-column detail panel,
-/// preserving the right-hand segment (the leaf is usually more
-/// informative than the prefix). Reuse for any panel value that may
-/// exceed the column budget.
-pub(crate) fn truncate_panel_value(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let cut = max.saturating_sub(2);
-    let take_from_end = cut;
-    let chars: Vec<char> = s.chars().collect();
-    let start = chars.len().saturating_sub(take_from_end);
-    let suffix: String = chars[start..].iter().collect();
-    format!("…{}", suffix)
-}
-
 /// Snap a row count down to the latest card-close (`╰`) within `cap`
 /// so the panel never clips a card mid-content.
 pub(crate) fn snap_top_to_card_boundary(lines: &[Line<'static>], cap: u16) -> u16 {
@@ -116,48 +100,33 @@ pub(crate) fn wrap_to_lines(s: &str, width: usize, max_lines: usize) -> Vec<Stri
     if width == 0 || max_lines == 0 {
         return Vec::new();
     }
-    let chars: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
-    let mut start = 0;
-    while start < chars.len() && out.len() < max_lines {
-        let remaining = chars.len() - start;
-        let take = remaining.min(width);
-        let is_last_slot = out.len() + 1 == max_lines;
-        let overflows = is_last_slot && take < remaining;
-        let end = start + take;
-        let chunk: String = if overflows {
-            // Reserve one column for the trailing `…`.
-            let cut = end.saturating_sub(1);
-            let mut s: String = chars[start..cut].iter().collect();
-            s.push('\u{2026}');
-            s
-        } else {
-            chars[start..end].iter().collect()
-        };
-        out.push(chunk);
-        start = end;
+    let mut rest = s;
+    while !rest.is_empty() {
+        if rest.width() <= width || out.len() + 1 == max_lines {
+            out.push(crate::ui::truncate(rest, width));
+            break;
+        }
+        let mut used = 0;
+        let mut end = 0;
+        for ch in rest.chars() {
+            used += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            // At least one character per line, so every line makes progress.
+            if used > width && end > 0 {
+                break;
+            }
+            end += ch.len_utf8();
+        }
+        out.push(rest[..end].to_string());
+        rest = &rest[end..];
     }
     out
 }
 
-/// Pad-or-truncate a path-like string to `w` columns, preserving the
-/// leaf via left-truncation. Sibling of `pad_or_truncate` which
-/// right-truncates; both produce exactly `w` cols of output.
+/// `s` in exactly `w` columns, like `ui::fit`, but cut on the left. The end
+/// of a path says more than its start.
 pub(crate) fn pad_or_truncate_path(s: &str, w: usize) -> String {
-    let cur = s.width();
-    if cur == w {
-        return s.to_string();
-    }
-    if cur < w {
-        return format!("{}{}", s, " ".repeat(w - cur));
-    }
-    let truncated = truncate_panel_value(s, w);
-    let tw = truncated.width();
-    if tw < w {
-        format!("{}{}", truncated, " ".repeat(w - tw))
-    } else {
-        truncated
-    }
+    crate::ui::pad_right(&crate::ui::file_browser::truncate_left(s, w), w)
 }
 
 /// Compress a long sha256 image digest into `sha256:abcdef…1234` so

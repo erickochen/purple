@@ -139,8 +139,6 @@ pub const ACTION_CLOSE: &str = " close ";
 pub const ACTION_MATCH: &str = " match ";
 pub const ACTION_MOVE: &str = " move ";
 pub const ACTION_NEXT_CALL: &str = " next/prev ";
-/// `ESC_BACK` for a footer where another key follows it.
-pub const ESC_BACK_THEN: &str = " back ";
 
 // --- Tab / arrow / Space ---
 

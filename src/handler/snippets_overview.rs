@@ -79,8 +79,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         // An AI call that waits for an answer, the same key on every page.
         KeyCode::Char('W') => app.ai_open_approval(),
         KeyCode::Esc
-            if !app.ui.esc_quit_hint_shown()
-                && !app.status_center.toast().is_some_and(|t| t.sticky) =>
+            if !app.ui.esc_quit_hint_shown() && !app.status_center.toast_holds_its_place() =>
         {
             app.notify(crate::messages::ESC_QUIT_HINT);
             app.ui.set_esc_quit_hint_shown(true);

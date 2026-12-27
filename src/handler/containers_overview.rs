@@ -1069,8 +1069,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<
         // An AI call that waits for an answer, the same key on every page.
         KeyCode::Char('W') => app.ai_open_approval(),
         KeyCode::Esc
-            if !app.ui.esc_quit_hint_shown()
-                && !app.status_center.toast().is_some_and(|t| t.sticky) =>
+            if !app.ui.esc_quit_hint_shown() && !app.status_center.toast_holds_its_place() =>
         {
             log::debug!("[purple] esc on idle containers overview, showing quit hint toast");
             app.notify(crate::messages::ESC_QUIT_HINT);

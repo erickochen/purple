@@ -2,6 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, Paragraph};
+use unicode_width::UnicodeWidthStr;
 
 use super::design;
 use super::theme;
@@ -47,7 +48,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         app.keys
             .list()
             .iter()
-            .map(|k| k.name.len())
+            .map(|k| k.name.width())
             .max()
             .unwrap_or(4)
             .max(4),
@@ -123,7 +124,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             };
 
             let line = Line::from(vec![
-                Span::styled(format!(" {:<name_w$}", key.name), theme::bold()),
+                Span::styled(
+                    format!(" {}", super::pad_right(&key.name, name_w)),
+                    theme::bold(),
+                ),
                 Span::raw(gap_str),
                 Span::styled(format!("{:<type_w$}", type_display), theme::muted()),
                 Span::raw(gap_str),

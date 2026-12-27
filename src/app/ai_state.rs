@@ -697,18 +697,21 @@ impl App {
         self.ai_settle_waiting_toast(false);
     }
 
+    /// True when a key goes to the page itself, so a toast may name one. The
+    /// same test a dialog uses before it takes the screen: it knows every
+    /// typing mode and question that lives inside a page.
+    pub(crate) fn page_has_the_keys(&self) -> bool {
+        matches!(self.screen, crate::app::Screen::HostList) && self.can_open_dialog()
+    }
+
     /// What the toast says now, or `None` when it should not show: nothing
     /// waits, the user put the question off, the AI tab is open (the line
     /// above the list names the call there) or something else has the
     /// keys: an overlay, the jump bar, a field that is being typed in or a
     /// question on the page.
     fn ai_waiting_toast_text(&self) -> Option<String> {
-        // The same test a dialog uses before it takes the screen: it knows
-        // every typing mode and question that lives inside a page.
-        let on_a_page =
-            matches!(self.screen, crate::app::Screen::HostList) && self.can_open_dialog();
         let on_ai_tab = matches!(self.top_page, crate::app::TopPage::Ai);
-        if !on_a_page || on_ai_tab || self.ai.waiting_toast_put_off {
+        if !self.page_has_the_keys() || on_ai_tab || self.ai.waiting_toast_put_off {
             return None;
         }
         self.ai.requests.first().map(waiting_text)
@@ -734,9 +737,10 @@ impl App {
             self.ai_drop_waiting_toast();
             // A passing message is left to finish. One that stays, such as
             // the note after an update, gives way as it does to a new call.
-            let slot_free = self.status_center.toast().is_none_or(|toast| {
-                toast.sticky && toast.class == crate::app::MessageClass::Success
-            });
+            let slot_free = self
+                .status_center
+                .toast()
+                .is_none_or(crate::app::StatusMessage::is_lasting_note);
             if fresh || had_one || slot_free {
                 self.ai_raise_waiting_toast(text);
             }

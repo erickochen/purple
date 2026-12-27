@@ -426,8 +426,19 @@ pub fn form_footer(block_area: Rect, block_height: u16) -> Rect {
 /// Compute the external footer Rect for an overlay block, render `Clear`
 /// over it so the row underneath the overlay does not bleed through, and
 /// return the footer Rect for the caller to render the footer spans into.
+/// A wide character that reaches into the row from the left goes too: it
+/// would hide the blank edge of the first keycap.
 pub fn render_overlay_footer(frame: &mut Frame, block_area: Rect) -> Rect {
+    use ratatui::buffer::CellWidth;
     let footer_area = form_footer(block_area, block_area.height);
+    let buf = frame.buffer_mut();
+    for x in buf.area.left()..footer_area.left() {
+        if let Some(cell) = buf.cell_mut((x, footer_area.y))
+            && x.saturating_add(cell.cell_width()) > footer_area.left()
+        {
+            cell.set_symbol(" ");
+        }
+    }
     frame.render_widget(Clear, footer_area);
     footer_area
 }
@@ -437,12 +448,14 @@ pub fn form_divider_y(inner: Rect, index: usize) -> u16 {
     inner.y + (index as u16) * 2
 }
 
-/// Picker overlay width clamped to `[PICKER_MIN_W, PICKER_MAX_W]`.
+/// Picker overlay width clamped to `[PICKER_MIN_W, PICKER_MAX_W]`. On a
+/// narrower terminal it is the width of the terminal.
 ///
 /// Canonical formula used by all picker overlays (ProxyJump, Vault role,
 /// Password source). `super::picker_overlay_width` delegates here.
 pub fn picker_width(frame: &Frame) -> u16 {
-    frame.area().width.clamp(PICKER_MIN_W, PICKER_MAX_W)
+    let screen = frame.area().width;
+    screen.clamp(PICKER_MIN_W, PICKER_MAX_W).min(screen)
 }
 
 // ---------------------------------------------------------------------------
@@ -688,7 +701,7 @@ pub fn body_area(block_area: Rect) -> Rect {
 ///
 /// Caller is responsible for keeping individual lines within
 /// `body_area(block_area).width`; reach for [`render_body_wrapped`] when
-/// long prose may overflow and should wrap, or [`ellipsize`] when a
+/// long prose may overflow and should wrap, or `ui::truncate` when a
 /// single value (alias, image, path) must clip with `…`.
 #[allow(dead_code)]
 pub fn render_body<'a>(
@@ -1035,42 +1048,6 @@ pub fn wrap_indented(text: &str, indent: &str, max_width: usize) -> Vec<String> 
         current_w += word_w;
     }
     push_current(&mut out, &mut current, &mut current_w);
-    out
-}
-
-/// Truncate `text` to at most `max_width` display columns. If the text
-/// is longer, the last column is replaced with `…` so the reader can
-/// tell that data was cut. `max_width` must be ≥ 1; the helper is a
-/// no-op when `text` already fits.
-///
-/// Use for single-line cells where wrapping is not an option (host
-/// alias columns, image names, path fragments). The single-character
-/// ellipsis `…` matches the convention used by `ssh -G` output and
-/// most modern terminal lists; do not introduce ASCII `...` for the
-/// same purpose — it consumes 3 display columns where `…` consumes 1.
-#[allow(dead_code)]
-pub fn ellipsize(text: &str, max_width: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
-    if max_width == 0 {
-        return String::new();
-    }
-    if text.width() <= max_width {
-        return text.to_string();
-    }
-    if max_width == 1 {
-        return "…".to_string();
-    }
-    let mut out = String::new();
-    let mut width = 0usize;
-    for ch in text.chars() {
-        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if width + cw + 1 > max_width {
-            break;
-        }
-        width += cw;
-        out.push(ch);
-    }
-    out.push('…');
     out
 }
 
@@ -1612,6 +1589,42 @@ mod tests {
     }
 
     #[test]
+    fn overlay_footer_frees_the_row_from_wide_text() {
+        const WIDTH: u16 = 20;
+        const LEFT: u16 = 5;
+        for (text, stays) in [
+            ("数数数数", false),
+            ("a数数数数", true),
+            ("\u{FF76}\u{FF9E}\u{FF76}\u{FF9E}\u{FF76}\u{FF9E}", false),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(WIDTH, 3)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let row = Rect::new(0, 1, WIDTH, 1);
+                    let selected = ratatui::style::Style::default()
+                        .add_modifier(ratatui::style::Modifier::REVERSED);
+                    frame.render_widget(Paragraph::new(text).style(selected), row);
+                    render_overlay_footer(frame, Rect::new(LEFT, 0, 10, 1));
+                    let buf = frame.buffer_mut();
+                    use ratatui::buffer::CellWidth;
+                    let reaches_in = (0..LEFT).any(|x| x + buf[(x, 1)].cell_width() > LEFT);
+                    assert!(!reaches_in, "{text}");
+                    // A character that ends before the footer is left alone.
+                    let before = (LEFT - 2..LEFT).any(|x| buf[(x, 1)].symbol() == "数");
+                    assert_eq!(before, stays, "{text}");
+                })
+                .unwrap();
+        }
+        // A footer below the last row draws nothing and does not panic.
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, 1)).unwrap();
+        terminal
+            .draw(|frame| {
+                render_overlay_footer(frame, Rect::new(LEFT, 0, 10, 1));
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn form_divider_y_steps_by_two() {
         let inner = Rect::new(2, 3, 20, 10);
         assert_eq!(form_divider_y(inner, 0), 3);
@@ -1712,12 +1725,12 @@ mod tests {
     }
 
     #[test]
-    fn picker_width_clamps_narrow_terminal_to_min() {
+    fn picker_width_stops_at_a_narrow_terminal() {
         let backend = TestBackend::new(30, 20);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| {
-                assert_eq!(picker_width(frame), PICKER_MIN_W);
+                assert_eq!(picker_width(frame), 30);
             })
             .unwrap();
     }
@@ -2138,24 +2151,6 @@ mod tests {
     }
 
     #[test]
-    fn ellipsize_returns_text_unchanged_when_it_fits() {
-        assert_eq!(ellipsize("hello", 10), "hello");
-        assert_eq!(ellipsize("hello", 5), "hello");
-    }
-
-    #[test]
-    fn ellipsize_appends_single_glyph_when_text_overflows() {
-        assert_eq!(ellipsize("hello world", 8), "hello w…");
-    }
-
-    #[test]
-    fn ellipsize_handles_extreme_widths() {
-        assert_eq!(ellipsize("hello", 0), "");
-        assert_eq!(ellipsize("hello", 1), "…");
-        assert_eq!(ellipsize("", 5), "");
-    }
-
-    #[test]
     fn wrap_indented_keeps_prefix_on_continuation_rows() {
         let text = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
         let rows = wrap_indented(text, "  ", 18);
@@ -2525,16 +2520,5 @@ mod tests {
                 render_tab_empty(frame, Rect::new(0, 0, 100, 20), &e);
             })
             .unwrap();
-    }
-
-    #[test]
-    fn ellipsize_respects_unicode_display_width() {
-        // CJK characters take 2 display columns each.
-        let s = "東京京都大阪";
-        // Six glyphs × 2 cols each = 12 cols. Budget 9 → fit 4 glyphs (8 cols) + ellipsis.
-        let out = ellipsize(s, 9);
-        assert!(out.ends_with('…'));
-        let inner = &out[..out.len() - '…'.len_utf8()];
-        assert!(unicode_width::UnicodeWidthStr::width(inner) <= 8);
     }
 }

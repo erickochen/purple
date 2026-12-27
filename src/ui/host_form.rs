@@ -292,7 +292,7 @@ pub fn render_key_picker_overlay(frame: &mut Frame, app: &mut App) {
         app.keys
             .list()
             .iter()
-            .map(|k| k.name.len())
+            .map(|k| k.name.width())
             .max()
             .unwrap_or(4)
             .max(4),
@@ -322,7 +322,10 @@ pub fn render_key_picker_overlay(frame: &mut Frame, app: &mut App) {
                 super::truncate(&key.comment, comment_w.saturating_sub(1))
             };
             let mut spans = vec![
-                Span::styled(format!(" {:<name_w$}", key.name), theme::bold()),
+                Span::styled(
+                    format!(" {}", super::pad_right(&key.name, name_w)),
+                    theme::bold(),
+                ),
                 Span::raw(gap_str),
                 Span::styled(format!("{:<type_w$}", type_display), theme::muted()),
             ];
@@ -396,7 +399,7 @@ fn render_proxyjump_picker_overlay(frame: &mut Frame, app: &mut App) {
                     .max(alias_col);
                 let line = Line::from(vec![
                     Span::styled(
-                        format!(" {:<width$}", alias_display, width = alias_width),
+                        format!(" {}", super::pad_right(&alias_display, alias_width)),
                         theme::bold(),
                     ),
                     Span::styled(host_display, theme::muted()),
@@ -865,6 +868,21 @@ mod tests {
                 );
             })
             .unwrap();
+    }
+
+    #[test]
+    fn proxyjump_picker_shows_the_address_on_the_narrowest_screen() {
+        let mut app = proxyjump_picker_fixture(
+            concat!(
+                "Host editing\n  HostName 9.9.9.9\n",
+                "Host plain\n  HostName 1.1.1.1\n",
+            ),
+            "editing",
+        );
+        let text = crate::ui::render_to_text(50, 20, |frame| {
+            render_proxyjump_picker_overlay(frame, &mut app)
+        });
+        assert!(text.contains("1.1.1.1"), "{text}");
     }
 
     /// When a host is promoted into the suggested section and rendered

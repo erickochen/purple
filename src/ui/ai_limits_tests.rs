@@ -200,11 +200,6 @@ fn the_extra_columns_show_only_where_a_sentence_fits_uncut() {
 
 #[test]
 fn a_long_or_wide_tag_keeps_the_columns_after_it_in_place() {
-    use unicode_width::UnicodeWidthStr;
-    assert_eq!(pad_columns("生产环境", 12).width(), 12);
-    assert_eq!(pad_columns("prod", 12), "prod        ");
-    assert_eq!(pad_columns("too-long-to-pad", 4), "too-long-to-pad");
-
     let mut app = make_app();
     let tags = &mut app.ai.policy_mut().tags;
     tags.insert("生产环境".into(), Limit::ReadOnly);

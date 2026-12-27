@@ -3,6 +3,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph};
+use unicode_width::UnicodeWidthStr;
 
 use super::design;
 use super::theme;
@@ -245,15 +246,7 @@ fn section_header_line_capped(label: &str, shown: usize, total: usize) -> Line<'
 }
 
 fn pretty_section_label(label: &str) -> String {
-    if label.is_empty() {
-        return String::new();
-    }
-    let lower = label.to_lowercase();
-    let mut chars = lower.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
+    super::capitalized(&label.to_lowercase())
 }
 
 /// Render one result row. `strip_category_prefix` drops the leading
@@ -290,7 +283,7 @@ fn render_hit_row(
     }
 
     if let Some(t) = tail {
-        let used = compute_row_width(&spans) + t.chars().count() + 3;
+        let used = compute_row_width(&spans) + t.width() + 3;
         if used < width {
             spans.push(Span::raw(" ".repeat(width.saturating_sub(used))));
             spans.push(Span::styled(t, theme::muted()));
@@ -302,7 +295,7 @@ fn render_hit_row(
 
     if let JumpHit::Action(a) = hit {
         let key_str = a.key.to_string();
-        let used = compute_row_width(&spans) + key_str.chars().count() + 3;
+        let used = compute_row_width(&spans) + key_str.width() + 3;
         if used < width {
             spans.push(Span::raw(" ".repeat(width.saturating_sub(used))));
             spans.push(Span::styled(key_str, theme::accent_bold()));
@@ -322,7 +315,7 @@ fn match_source_hint(src: JumpMatchSource, h: &crate::app::HostHit) -> String {
 }
 
 fn compute_row_width(spans: &[Span]) -> usize {
-    spans.iter().map(|s| s.content.chars().count()).sum()
+    spans.iter().map(Span::width).sum()
 }
 
 fn hit_columns(hit: &JumpHit, strip_category_prefix: bool) -> (String, String, Option<String>) {
@@ -462,6 +455,26 @@ mod tests {
         app.jump = Some(JumpState::default());
         app.recompute_jump_hits();
         app
+    }
+
+    #[test]
+    fn a_wide_alias_keeps_the_address_at_the_right_edge() {
+        let row = |alias: &str, hostname: &str| {
+            let hit = JumpHit::Host(crate::app::HostHit {
+                alias: alias.into(),
+                hostname: hostname.into(),
+                tags: Vec::new(),
+                provider: None,
+                user: String::new(),
+                identity_file: String::new(),
+                proxy_jump: String::new(),
+                vault_ssh: None,
+            });
+            render_hit_row(&hit, "10", 60, false).width()
+        };
+        let plain = row("web", "10.0.0.2");
+        assert_eq!(row("生产环境", "10.0.0.2"), plain);
+        assert_eq!(row("web", "例子.测试"), plain);
     }
 
     #[test]

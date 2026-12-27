@@ -103,31 +103,6 @@ where
     }
 }
 
-/// Pad-or-truncate to exactly `w` columns. `compute_columns` already
-/// sizes alias/name to the longest content so they always pad rather
-/// than truncate, but a future caller (or a config reload mid-render)
-/// could feed in a longer string; falling through to `crate::ui::truncate`
-/// keeps the row from overflowing into the next column instead of
-/// silently corrupting the layout.
-pub(crate) fn pad_or_truncate(s: &str, w: usize) -> String {
-    let cur = s.width();
-    match cur.cmp(&w) {
-        std::cmp::Ordering::Equal => s.to_string(),
-        std::cmp::Ordering::Less => format!("{}{}", s, " ".repeat(w - cur)),
-        std::cmp::Ordering::Greater => {
-            let truncated = crate::ui::truncate(s, w);
-            // `truncate` may produce slightly fewer cols than `w` when
-            // it appends `…`; pad the remainder so columns line up.
-            let tw = truncated.width();
-            if tw < w {
-                format!("{}{}", truncated, " ".repeat(w - tw))
-            } else {
-                truncated
-            }
-        }
-    }
-}
-
 /// Index of the first visible item, header or container. Used when
 /// snapping the cursor on first paint or after a sort flip. With
 /// header rows now selectable the cursor is allowed to land on a
@@ -240,26 +215,24 @@ pub(crate) fn render_row<'a>(
         inspect_exit_code,
         spinner_tick,
     );
-    let image = crate::ui::truncate(&row.image, cols.image);
-
     let mut spans: Vec<Span<'static>> = vec![
         Span::raw(" ".repeat(MARKER_W)),
         Span::styled(format!("{} ", state_glyph), state_style),
     ];
     if cols.show_host {
         spans.push(Span::styled(
-            pad_or_truncate(&row.alias, cols.host),
+            crate::ui::fit(&row.alias, cols.host),
             theme::bold(),
         ));
         spans.push(Span::raw(GAP));
     }
     spans.push(Span::styled(
-        pad_or_truncate(&row.name, cols.name),
+        crate::ui::fit(&row.name, cols.name),
         theme::bold(),
     ));
     spans.push(Span::raw(GAP));
     spans.push(Span::styled(
-        pad_or_truncate(&image, cols.image),
+        crate::ui::fit(&row.image, cols.image),
         theme::muted(),
     ));
     if cols.show_uptime {

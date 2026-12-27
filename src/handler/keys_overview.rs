@@ -184,9 +184,7 @@ fn keys_key(ctx: &mut KeysCtx, key: KeyEvent, push_in_flight: bool) {
         // the flag is shared across tabs so the hint shows at most once per
         // session. The sticky-toast guard skips the hint when a sticky toast
         // is active so an informational nudge cannot displace a sticky error.
-        KeyCode::Esc
-            if !ctx.ui.esc_quit_hint_shown() && !ctx.status.toast().is_some_and(|t| t.sticky) =>
-        {
+        KeyCode::Esc if !ctx.ui.esc_quit_hint_shown() && !ctx.status.toast_holds_its_place() => {
             log::debug!("[purple] esc on idle keys overview, showing quit hint toast");
             ctx.notify(crate::messages::ESC_QUIT_HINT);
             ctx.ui.set_esc_quit_hint_shown(true);

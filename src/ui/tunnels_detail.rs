@@ -560,8 +560,8 @@ fn render_waiting_hint(frame: &mut Frame, inner: Rect, inner_w: usize) {
 
 fn swimlane_lane_line(lane: &Lane, chart_w: usize, inner_w: usize) -> Line<'static> {
     let id_cell = format!("ch#{}", lane.channel_id);
-    let id_padded = pad_right(&id_cell, 6);
-    let kind_cell = pad_right(channel_kind_short(lane.kind), 7);
+    let id_padded = crate::ui::pad_right(&id_cell, 6);
+    let kind_cell = crate::ui::pad_right(channel_kind_short(lane.kind), 7);
 
     // Map an age (in fractional seconds) to a fractional column
     // position. Fractional positions give the half-cell rendering
@@ -650,7 +650,7 @@ fn swimlane_lane_line(lane: &Lane, chart_w: usize, inner_w: usize) -> Line<'stat
             format_age(dur.floor() as u64)
         }
     };
-    let right_padded = pad_left(&right_label, 12);
+    let right_padded = crate::ui::pad_left(&right_label, 12);
 
     let mut spans: Vec<Span<'static>> = vec![
         Span::raw(INDENT),
@@ -687,6 +687,11 @@ const SPARK_MIN_W: usize = 8;
 /// Maximum identity column width before it truncates with `…`. Keeps
 /// the right-aligned bps anchored on absurdly long app+process pairs.
 const IDENTITY_MAX_W: usize = 36;
+/// Between the app and its process. Mirrors the host-list and
+/// tunnel-forward arrow rhythm (`bind → remote`).
+const OWNER_ARROW: &str = " \u{2192} ";
+/// Room kept for the process behind a long app name: a letter and `…`.
+const PROCESS_MIN_W: usize = 2;
 
 /// Build the identity spans for one roster row. Returns the rendered
 /// width (cells consumed) so the caller can pad to a column-wide
@@ -714,7 +719,7 @@ fn identity_spans(row: &RosterRow) -> (Vec<Span<'static>>, usize) {
     let hide_process = !row.is_group && !row.app.is_empty() && helper_is_noise(&row.app);
 
     if hide_process {
-        let app_text = truncate(&row.app, IDENTITY_MAX_W);
+        let app_text = super::truncate(&row.app, IDENTITY_MAX_W);
         let width = app_text.width();
         let app_style = if row.activity == ClientActivity::Active {
             theme::bold()
@@ -730,17 +735,19 @@ fn identity_spans(row: &RosterRow) -> (Vec<Span<'static>>, usize) {
     let mut width = 0usize;
 
     if !row.app.is_empty() {
-        let app_text = truncate(&row.app, IDENTITY_MAX_W);
-        width += app_text.width();
+        // A group shows its connection count whole.
+        let process_room = if row.is_group {
+            row.process.width()
+        } else {
+            PROCESS_MIN_W
+        };
+        let app_budget = IDENTITY_MAX_W.saturating_sub(OWNER_ARROW.width() + process_room);
+        let app_text = super::truncate(&row.app, app_budget);
+        width += app_text.width() + OWNER_ARROW.width();
         spans.push(Span::styled(app_text, theme::muted()));
-        // `→` mirrors the host-list and tunnel-forward arrow rhythm
-        // (`bind → remote`). Reads as "owns / responsible for".
-        let arrow = " \u{2192} ".to_string();
-        width += arrow.width();
-        spans.push(Span::styled(arrow, theme::muted()));
+        spans.push(Span::styled(OWNER_ARROW, theme::muted()));
     }
-    let proc_budget = IDENTITY_MAX_W.saturating_sub(width);
-    let proc_text = truncate(&row.process, proc_budget.max(1));
+    let proc_text = super::truncate(&row.process, IDENTITY_MAX_W.saturating_sub(width));
     width += proc_text.width();
     spans.push(Span::styled(proc_text, process_style));
 
@@ -799,8 +806,8 @@ fn roster_line(
         id_spans.push(Span::raw(" ".repeat(identity_w - id_used)));
     }
 
-    let connection_cell = pad_right(&connection_text(row), CONNECTION_W);
-    let pid_cell = pad_right(&pid_text(row), PID_W);
+    let connection_cell = crate::ui::pad_right(&connection_text(row), CONNECTION_W);
+    let pid_cell = crate::ui::pad_right(&pid_text(row), PID_W);
 
     let combined_bps = row.current_rx_bps.saturating_add(row.current_tx_bps);
     let (spark_text, spark_style) = if spark_w == 0 {
@@ -820,7 +827,7 @@ fn roster_line(
     let (bps_text, bps_style) = if row.throughput_ready {
         let bps = format_bps(combined_bps);
         (
-            pad_left(&bps, BPS_W),
+            crate::ui::pad_left(&bps, BPS_W),
             if combined_bps > 0 {
                 theme::accent_bold()
             } else {
@@ -828,7 +835,7 @@ fn roster_line(
             },
         )
     } else {
-        (pad_left("\u{2014}", BPS_W), theme::muted())
+        (crate::ui::pad_left("\u{2014}", BPS_W), theme::muted())
     };
 
     let mut spans: Vec<Span<'static>> = vec![Span::raw(INDENT)];
@@ -1024,51 +1031,52 @@ fn channel_kind_short(kind: ChannelKind) -> &'static str {
     }
 }
 
-fn pad_left(s: &str, w: usize) -> String {
-    let cur = s.width();
-    if cur >= w {
-        s.to_string()
-    } else {
-        format!("{}{}", " ".repeat(w - cur), s)
-    }
-}
-
-fn pad_right(s: &str, w: usize) -> String {
-    let cur = s.width();
-    if cur >= w {
-        s.to_string()
-    } else {
-        format!("{}{}", s, " ".repeat(w - cur))
-    }
-}
-
-fn truncate(s: &str, w: usize) -> String {
-    let cur = s.width();
-    if cur <= w {
-        return s.to_string();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for ch in s.chars() {
-        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + cw + 1 > w {
-            break;
-        }
-        out.push(ch);
-        used += cw;
-    }
-    out.push('\u{2026}');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn roster_row(app: &str, process: &str) -> RosterRow {
+        RosterRow {
+            app: app.into(),
+            process: process.into(),
+            src_port: ":55487".into(),
+            pid: 1,
+            age_secs: 1,
+            activity: ClientActivity::Active,
+            is_group: false,
+            group_count: 1,
+            current_rx_bps: 0,
+            current_tx_bps: 0,
+            viz_history: [0; crate::tunnel_live::PEER_VIZ_BUCKETS],
+            throughput_ready: true,
+        }
+    }
+
     #[test]
-    fn truncate_appends_ellipsis() {
-        assert_eq!(truncate("psql", 10), "psql");
-        assert_eq!(truncate("very-long-process-name", 10), "very-long\u{2026}");
+    fn a_long_app_name_stays_in_its_column_and_keeps_its_process() {
+        let text = |row: &RosterRow| -> (String, usize) {
+            let (spans, width) = identity_spans(row);
+            let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(text.width(), width);
+            (text, width)
+        };
+        assert_eq!(
+            text(&roster_row("ghostty", "psql")).0,
+            "ghostty \u{2192} psql"
+        );
+        for app in ["a".repeat(60), "终端".repeat(20)] {
+            let (shown, width) = text(&roster_row(&app, "psql"));
+            assert!(width <= IDENTITY_MAX_W, "{shown}");
+            assert!(shown.contains(" \u{2192} p"), "{shown}");
+
+            let group = RosterRow {
+                is_group: true,
+                ..roster_row(&app, "12 conn")
+            };
+            let (shown, width) = text(&group);
+            assert!(width <= IDENTITY_MAX_W, "{shown}");
+            assert!(shown.ends_with("\u{2192} 12 conn"), "{shown}");
+        }
     }
 
     #[test]

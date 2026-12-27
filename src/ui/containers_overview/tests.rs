@@ -167,20 +167,6 @@ fn format_iso_timestamp_rejects_empty_and_zero_time() {
     assert_eq!(format_iso_timestamp("0001-01-01T00:00:00Z"), None);
 }
 
-#[test]
-fn pad_or_truncate_pads_short_strings() {
-    assert_eq!(pad_or_truncate("hi", 5), "hi   ");
-}
-
-#[test]
-fn pad_or_truncate_truncates_long_strings() {
-    // crate::ui::truncate uses `…` (1 column) so a 10-col input squeezed
-    // to 5 cols becomes 4 chars + `…`.
-    let out = pad_or_truncate("abcdefghij", 5);
-    assert_eq!(out.chars().count(), 5);
-    assert!(out.ends_with('…'));
-}
-
 fn col_row(name: &str, image: &str) -> ContainerRow {
     ContainerRow {
         id: format!("id-{}", name),
@@ -1373,6 +1359,48 @@ fn wrap_to_lines_truncates_with_ellipsis_when_overflow() {
 }
 
 #[test]
+fn wrap_to_lines_counts_screen_columns() {
+    assert_eq!(
+        wrap_to_lines("启动数据库服务", 5, 4),
+        ["启动", "数据", "库服", "务"]
+    );
+    assert_eq!(wrap_to_lines("启动数据库服务", 5, 2), ["启动", "数据…"]);
+    // Narrower than one character: it still ends.
+    assert_eq!(wrap_to_lines("启动", 1, 9).len(), 2);
+}
+
+#[test]
+fn a_wide_log_line_stays_inside_the_card() {
+    let logs = Ok(vec!["数".repeat(30), "plain".to_string()]);
+    for line in build_logs_card(Some(&logs), false, 48, 5) {
+        assert_eq!(line.width(), 48, "{line}");
+    }
+}
+
+#[test]
+fn a_wide_host_name_keeps_the_container_columns_in_place() {
+    let cols = Columns {
+        host: 10,
+        name: 10,
+        image: 10,
+        show_uptime: false,
+        show_host: true,
+    };
+    let at = |alias: &str| {
+        let row = ContainerRow {
+            alias: alias.to_string(),
+            ..col_row("svc", "img:1")
+        };
+        let text = crate::ui::render_to_text(60, 1, |frame| {
+            let item = render_row(&row, &cols, None, None, 0);
+            frame.render_widget(List::new([item]), frame.area());
+        });
+        crate::ui::columns_of(&text, 60, "svc")
+    };
+    assert_eq!(at("生产环境"), at("web"));
+}
+
+#[test]
 fn wrap_to_lines_zero_args_return_empty() {
     assert!(wrap_to_lines("anything", 0, 5).is_empty());
     assert!(wrap_to_lines("anything", 10, 0).is_empty());
@@ -1392,6 +1420,15 @@ fn pad_or_truncate_path_truncates_left_to_preserve_leaf() {
     assert_eq!(out.chars().count(), 12);
     assert!(out.starts_with('\u{2026}'));
     assert!(out.contains("foo/bar"));
+}
+
+#[test]
+fn pad_or_truncate_path_fills_its_column_with_wide_characters() {
+    // The path is 16 columns wide in 10 characters.
+    for w in [8, 9, 16, 20] {
+        let out = pad_or_truncate_path("/数据/备份/日志x", w);
+        assert_eq!(out.width(), w, "{out:?}");
+    }
 }
 
 #[test]

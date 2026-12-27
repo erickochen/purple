@@ -263,6 +263,7 @@ pub fn render_detail(frame: &mut Frame, app: &mut App) {
     let outcome = call.result();
     let (glyph, style) = design::ai_result_style(outcome);
     let words = text::detail_result(&call.decision, call.reason.as_deref(), outcome);
+    let words = super::capitalized(&words);
     let limit = call
         .limit
         .as_deref()
@@ -274,6 +275,7 @@ pub fn render_detail(frame: &mut Frame, app: &mut App) {
     let time = text::detail_time(&age, &call.ts);
     let took = call.ms.map(text::took_exact);
     let effect = call.severity.as_deref().map(text::severity_words);
+    let effect = effect.map(super::capitalized);
     // The glyph carries the color. The words read without it.
     let mark = Span::styled(format!("{glyph} "), style);
     // A field without a value is left out.
@@ -287,7 +289,7 @@ pub fn render_detail(frame: &mut Frame, app: &mut App) {
         (text::DETAIL_LABEL_CLIENT, call.client.as_deref()),
         (text::DETAIL_LABEL_TIME, Some(time.as_str())),
         (text::DETAIL_LABEL_LIMIT, limit.as_deref()),
-        (text::DETAIL_LABEL_EFFECT, effect),
+        (text::DETAIL_LABEL_EFFECT, effect.as_deref()),
     ];
     let fields_as = |fit: Fit| -> Vec<Line<'static>> {
         let mut rows = field_rows(
@@ -350,21 +352,25 @@ pub fn render_detail(frame: &mut Frame, app: &mut App) {
 
     let footer_area = design::render_overlay_footer(frame, area);
     use crate::messages::footer as fl;
-    let mut footer = design::Footer::new();
-    if call.still_waiting {
-        footer = footer.action("W", fl::ACTION_ANSWER);
-    }
-    if app.ai_detail_is_denied() {
-        footer = footer.action("e", fl::ACTION_EDIT_LIMIT);
-    }
-    if call.raw_command.is_some() {
-        footer = footer.action("y", fl::ACTION_COPY_COMMAND);
-    }
-    // The key a narrow screen can miss comes last.
-    footer
-        .action("Esc", fl::ESC_BACK_THEN)
-        .action("j/k", fl::ACTION_NEXT_CALL)
-        .render_with_status(frame, footer_area, app);
+    let keys = |step_hint: bool| {
+        let mut footer = design::Footer::new();
+        if call.still_waiting {
+            footer = footer.action("W", fl::ACTION_ANSWER);
+        }
+        if app.ai_detail_is_denied() {
+            footer = footer.action("e", fl::ACTION_EDIT_LIMIT);
+        }
+        if call.raw_command.is_some() {
+            footer = footer.action("y", fl::ACTION_COPY_COMMAND);
+        }
+        if step_hint {
+            footer = footer.action("j/k", fl::ACTION_NEXT_CALL);
+        }
+        footer.action("Esc", fl::ESC_BACK)
+    };
+    // The step hint shows only when every key fits, so Esc always stays.
+    let needed: usize = keys(true).into_spans().iter().map(Span::width).sum();
+    keys(needed <= footer_area.width as usize).render_with_status(frame, footer_area, app);
 }
 
 /// Width of the client label column in the connect overlay, its gap included.
@@ -1287,7 +1293,7 @@ mod tests {
                 .flat_map(|line| line.chars())
                 .filter(|c| *c != ' ' && !design::BOX_V.contains(*c))
                 .collect();
-            assert!(text.contains("blocked(thelimitisReadonly)"), "{width}");
+            assert!(text.contains("Blocked(thelimitisReadonly)"), "{width}");
             assert!(
                 text.contains("Readonly(a-tag-with-a-rather-long-name)"),
                 "{width}: {text}"
@@ -1512,12 +1518,12 @@ mod tests {
         };
         let result = line_with(&lines, "Result");
         assert!(result.contains(design::ICON_ERROR), "{result}");
-        assert!(result.contains("ran, failed with exit code 1"), "{result}");
+        assert!(result.contains("Ran, failed with exit code 1"), "{result}");
         assert!(line_with(&lines, "Took").contains("12.4s"));
         assert!(at("Result") < at("Took") && at("Took") < at("Host"));
         assert!(line_with(&lines, "Time").contains("2026-12-26 10:26:02 UTC"));
         assert!(line_with(&lines, "Limit").contains("Ask always (staging)"));
-        assert!(line_with(&lines, "Effect").contains("changes the host"));
+        assert!(line_with(&lines, "Effect").contains("Changes the host"));
         assert!(at("Effect") < at("$ docker compose pull"));
         assert!(line_with(&lines, "copy command").contains("back"));
     }
@@ -1527,7 +1533,7 @@ mod tests {
         let lines = detail_of(ran("uptime"), 100);
         assert!(!lines.iter().any(|line| line.contains("Took")));
         let result = line_with(&lines, "Result");
-        assert!(result.contains(design::ICON_SUCCESS) && result.contains("ran"));
+        assert!(result.contains(design::ICON_SUCCESS) && result.contains("Ran"));
         assert!(!result.contains("exit code"), "{result}");
         // No limit decided: the row is left out, as is every empty field.
         assert!(!lines.iter().any(|line| line.contains("Limit")));
@@ -1546,7 +1552,7 @@ mod tests {
         assert!(line_with(&lines, "Limit").contains("Read only (all other hosts)"));
         let result = line_with(&lines, "Result");
         assert!(
-            result.contains("blocked (the limit is Read only)"),
+            result.contains("Blocked (the limit is Read only)"),
             "{result}"
         );
         assert!(line_with(&lines, "edit limit").contains("copy command"));
@@ -1672,12 +1678,40 @@ mod tests {
     #[test]
     fn a_shell_command_keeps_its_prompt_and_names_no_tool() {
         let lines = detail_of(ran("uptime"), 100);
-        // Esc comes before the key a narrow screen can miss.
+        // Esc closes the footer, as in every overlay.
         let footer = line_with(&lines, "Esc");
-        assert!(footer.find("Esc") < footer.find("j/k"), "{footer}");
+        assert!(footer.find("j/k") < footer.find("Esc"), "{footer}");
+        assert!(footer.trim_end().ends_with("back"), "{footer}");
         line_with(&lines, "$ uptime");
         assert!(!lines.iter().any(|line| line.contains("Tool")));
         assert!(!lines.iter().any(|line| line.contains("Action")));
+    }
+
+    #[test]
+    fn the_detail_footer_drops_the_step_hint_only_when_it_does_not_fit() {
+        let (smallest, _) = SMALLEST;
+        let footer_at = |call: crate::mcp_feed::FeedRow, width: u16| -> String {
+            line_with(&detail_of(call, width), "Esc").trim().to_string()
+        };
+        // Three keys fit on the smallest screen.
+        let ran_footer = footer_at(ran("uptime"), smallest);
+        assert!(ran_footer.contains("j/k"), "{ran_footer}");
+
+        let denied = || crate::mcp_feed::FeedRow {
+            limit: Some("read-only".into()),
+            decision: crate::mcp::DECISION_DENIED.into(),
+            ..ran("reboot")
+        };
+        let widest = 100;
+        assert!(!footer_at(denied(), smallest).contains("j/k"));
+        assert!(footer_at(denied(), widest).contains("j/k"));
+        for width in smallest..=widest {
+            let footer = footer_at(denied(), width);
+            for whole in ["edit limit", "copy command", "back"] {
+                assert!(footer.contains(whole), "{width}: {footer}");
+            }
+            assert!(footer.ends_with("back"), "{width}: {footer}");
+        }
     }
 
     #[test]
@@ -1692,6 +1726,6 @@ mod tests {
         let lines = detail_of(call, 100);
         let result = line_with(&lines, "Result");
         assert!(result.contains(design::ICON_ERROR), "{result}");
-        assert!(result.contains("ran, failed with an error"), "{result}");
+        assert!(result.contains("Ran, failed with an error"), "{result}");
     }
 }

@@ -224,7 +224,7 @@ fn render_list(frame: &mut Frame, app: &mut App, area: Rect, indices: &[usize]) 
             // NAME is the primary key (bold), like the picker overlay and the
             // sibling overviews; params and description are secondary (muted).
             ListItem::new(Line::from(vec![
-                Span::styled(format!("{:<24}", name), theme::bold()),
+                Span::styled(super::pad_right(&name, 24), theme::bold()),
                 Span::styled(format!("{:<8}", params), theme::muted()),
                 Span::styled(desc, theme::muted()),
             ]))

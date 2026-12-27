@@ -267,59 +267,179 @@ fi
 #  (b) `.action("Esc"|"Ctrl+C", ...)` followed by another `.action(...)` —
 #      exit chip must be the LAST action.
 #
-# We scan a sliding two-line window per file. Files exempt: design.rs (the
-# builder definition), tests files.
+# A footer may be one chain or a variable that grows over several statements.
+# Both are followed. Calls in branches that exclude each other (`if`/`else`,
+# match arms) are not compared. An exit chip is known by its key or by an
+# `ESC_*`/`CTRL_C_*` label, whatever path that label is written with.
+#
+# Files exempt: design.rs (the builder definition), tests files. The screens
+# in LEAVE_KEY_FIRST open with the leave key by design. Extend that list only
+# for a screen that follows the same pattern.
 python3 - <<'PY' || exit 1
 import re, sys, os
 
 ROOT = "src/ui"
+LEAVE_KEY_FIRST = {"src/ui/whats_new.rs", "src/ui/container_logs.rs"}
 violations = []
 
-PRIMARY_RE = re.compile(r'\.primary\(\s*"([^"]+)"')
-ACTION_RE  = re.compile(r'\.action\(\s*"([^"]+)"')
-EXIT_KEY   = {"Esc", "Ctrl+C"}
+# Comments, strings and char literals. Lifetimes do not match.
+OPAQUE = re.compile(
+    r'//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|' r"'(?:\\[^']+|[^\\'])'",
+    re.DOTALL,
+)
+CALL = re.compile(r"\.\s*(primary|action)\s*\(")
+RECEIVER = re.compile(r"((?:\w+::)*Footer::new\(\s*\)|\b\w+)\s*$")
+TARGET = re.compile(r"(\blet\s+(?:mut\s+)?)?\b(\w+)\s*=\s*$")
+# `f = Footer::new();` starts over, `g = f;` carries the calls of `f` along.
+MOVED = re.compile(r"\b(\w+)\s*=\s*(?:(?:\w+::)*Footer::new\(\s*\)|(\w+))\s*;")
+BRANCH_VALUE = re.compile(r"\b(\w+)\s*=\s*(?:if|match)\b[^;{}]*$")
+EXIT_KEY = re.compile(r'"(?:[^"]*/)?(?:Esc|Ctrl\+C)(?:/[^"]*)?"')
+EXIT_LABEL = re.compile(r"\b(?:ESC|CTRL_C)_[A-Z_]+\s*,?\s*$")
+
+
+def blank(match):
+    return re.sub(r"[^\n]", " ", match.group())
+
+
+def pairs(code, opening, closing):
+    """Position of each opening bracket mapped to its closing one."""
+    found, stack = {}, []
+    for at, ch in enumerate(code):
+        if ch == opening:
+            stack.append(at)
+        elif ch == closing and stack:
+            found[stack.pop()] = at
+    return found
+
+
+def other_arm(code, a, b):
+    """True when `a` and `b` stand in different arms of one match."""
+    depth = lowest = 0
+    found = False
+    for at in range(a, b):
+        if code[at] in "({":
+            depth += 1
+        elif code[at] in ")}":
+            depth -= 1
+            if depth < lowest:
+                # Out of a block: the arms seen so far were inside it.
+                lowest, found = depth, False
+        elif depth == lowest and code.startswith("=>", at):
+            found = True
+    return found
+
+
+def excludes(code, braces, first, second):
+    """True when two sibling blocks are branches of one if/else."""
+    at = braces[first] + 1
+    while branch := re.compile(r"\s*else\b[^{]*\{").match(code, at):
+        opened = branch.end() - 1
+        if opened == second:
+            return True
+        at = braces[opened] + 1
+    return False
+
 
 for dirpath, _, files in os.walk(ROOT):
     for fn in files:
-        if not fn.endswith(".rs"):
-            continue
-        if fn in ("design.rs",) or "test" in fn:
-            continue
         path = os.path.join(dirpath, fn)
+        if not fn.endswith(".rs") or fn == "design.rs" or "test" in fn:
+            continue
+        if path in LEAVE_KEY_FIRST:
+            continue
         with open(path) as f:
             text = f.read()
+        code = OPAQUE.sub(blank, text)
+        parens = pairs(code, "(", ")")
+        braces = pairs(code, "{", "}")
 
-        # Split into Footer-builder chains. Each chain runs from `Footer::new()`
-        # to the next non-chained statement. We capture the chain as a single
-        # logical line so order can be checked.
-        for m in re.finditer(
-            r'Footer::new\(\)((?:\s*\.\w+\([^)]*\))+)', text, re.DOTALL
-        ):
-            chain = m.group(1)
-            # Find positions of primary / action / exit-action calls.
-            calls = []
-            for cm in re.finditer(r'\.(primary|action)\(\s*"([^"]*)"', chain):
-                calls.append((cm.group(1), cm.group(2)))
+        def blocks(at):
+            return [o for o in sorted(braces) if o < at < braces[o]]
 
-            seen_action = False
-            for kind, label in calls:
-                if kind == "action":
-                    seen_action = True
-                if kind == "primary" and seen_action:
+        def in_sequence(a, b):
+            one, two = blocks(a), blocks(b)
+            left = [o for o in one if o not in two]
+            # A block that returns never reaches the code behind it.
+            for o in left:
+                for leave in re.finditer(r"\breturn\b", code[a : braces[o]]):
+                    if blocks(a + leave.start())[-1] == o:
+                        return False
+            if other_arm(code, a, b):
+                return False
+            for x, y in zip(one, two):
+                if x != y:
+                    return not excludes(code, braces, x, y)
+            return True
+
+        def around(at):
+            """Where each block or if/else chain around `at` ends, up to the one
+            whose value goes to a variable. That one comes with its name."""
+            found = []
+            for opened in reversed(blocks(at)):
+                end = braces[opened]
+                while branch := re.compile(r"\s*else\b[^{]*\{").match(code, end + 1):
+                    end = braces[branch.end() - 1]
+                first = opened
+                while re.search(r"\}\s*else\b[^{}]*$", code[:first]):
+                    closed = code.rindex("}", 0, first)
+                    first = next(o for o, c in braces.items() if c == closed)
+                name = BRANCH_VALUE.search(code[:first])
+                found.append((end, name.group(1) if name else None))
+                if name:
+                    break
+            return found
+
+        grown = {}  # footer variable -> the calls made on it so far
+        branches = []  # (end of the if or match, variable or None, calls)
+        last_end, calls = None, []
+        for m in CALL.finditer(code):
+            opening = m.end() - 1
+            if opening not in parens:
+                continue
+            args = text[m.end() : parens[opening]]
+            if last_end is None or code[last_end : m.start()].strip():
+                # A new chain. It adds to the calls its variable already has,
+                # unless the variable was given another footer since. Every
+                # function has its own variables.
+                since = last_end or 0
+                if re.search(r"\bfn\s+\w", code[since : m.start()]):
+                    grown, branches = {}, []
+                ended = [b for b in branches if b[0] < m.start()]
+                branches = [b for b in branches if b not in ended]
+                for name in {b[1] for b in ended if b[1]}:
+                    grown[name] = [c for b in ended if b[1] == name for c in b[2]]
+                for moved in MOVED.finditer(code, since, m.start()):
+                    grown[moved.group(1)] = list(grown.get(moved.group(2), []))
+                receiver = RECEIVER.search(code, 0, m.start())
+                name = receiver.group(1) if receiver else ""
+                calls = list(grown.get(name, []))
+                target = TARGET.search(code, 0, receiver.start()) if receiver else None
+                # `if a { .. } else { .. }.action(..)` goes on from every branch.
+                behind = len(code[: m.start()].rstrip()) - 1
+                values = [b for b in ended if b[0] == behind]
+                calls += [c for b in values for c in b[2]]
+                if target:
+                    grown[target.group(2)] = calls
+                elif named := [b[1] for b in values if b[1]]:
+                    grown[named[0]] = calls
+                else:
+                    branches += [(end, name, calls) for end, name in around(m.start())]
+            is_exit = bool(EXIT_KEY.match(args.strip()) or EXIT_LABEL.search(args))
+            line = text.count("\n", 0, m.start()) + 1
+            shown = " ".join(args.split())
+            before = [c for c in calls if in_sequence(c[0], m.start())]
+            if m.group(1) == "primary" and any(c[1] == "action" for c in before):
+                violations.append(
+                    f"{path}:{line}: .primary({shown}) comes after an .action(...)."
+                )
+            for _, _, leaves, leave_line, leave_shown in before:
+                if leaves:
                     violations.append(
-                        f"{path}: primary action chip appears AFTER an .action(...). "
-                        f"Move .primary({label!r}, ...) before any .action(...)."
+                        f"{path}:{line}: .{m.group(1)}({shown}) follows the exit chip "
+                        f"({leave_shown}) of line {leave_line}."
                     )
-
-            # Exit chip (Esc / Ctrl+C) must be last action.
-            for i, (kind, label) in enumerate(calls):
-                if kind == "action" and label in EXIT_KEY:
-                    if i != len(calls) - 1:
-                        tail = ", ".join(f"{k}({l!r})" for k, l in calls[i+1:])
-                        violations.append(
-                            f"{path}: exit chip .action({label!r}, ...) is not last. "
-                            f"Trailing chips: {tail}."
-                        )
+            calls.append((m.start(), m.group(1), is_exit, line, shown))
+            last_end = parens[opening] + 1
 
 if violations:
     print("ERROR: footer chip ordering violation(s):")
@@ -327,6 +447,7 @@ if violations:
         print("  " + v)
     print()
     print("  Canonical order: primary first, secondary actions middle, exit (Esc/Ctrl+C) last.")
+    print("  On a narrow screen leave an optional hint out before Esc is pushed off the row.")
     sys.exit(1)
 PY
 

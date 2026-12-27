@@ -139,12 +139,7 @@ pub(crate) fn build_logs_card(
 
     let max_value_width = box_width.saturating_sub(4);
     for raw in content_rows.iter().take(inner_capacity) {
-        let trimmed = raw.replace('\t', "    ");
-        let value = if trimmed.chars().count() > max_value_width {
-            crate::ui::truncate(&trimmed, max_value_width)
-        } else {
-            trimmed
-        };
+        let value = crate::ui::truncate(&raw.replace('\t', "    "), max_value_width);
         let style = if matches!(logs, Some(Err(_))) {
             theme::error()
         } else {

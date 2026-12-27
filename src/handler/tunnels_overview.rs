@@ -342,8 +342,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         // Esc presses (or Esc while a sticky is up) fall through to the no-op
         // arm below.
         KeyCode::Esc
-            if !app.ui.esc_quit_hint_shown()
-                && !app.status_center.toast().is_some_and(|t| t.sticky) =>
+            if !app.ui.esc_quit_hint_shown() && !app.status_center.toast_holds_its_place() =>
         {
             log::debug!("[purple] esc on idle tunnels overview, showing quit hint toast");
             app.notify(crate::messages::ESC_QUIT_HINT);

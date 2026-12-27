@@ -27,7 +27,7 @@
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────── newest first ╯
- W  answer    Enter  detail    /  search    e  limits    b  problems    p  pause all         ?  more
+ Enter  detail    W  answer    /  search    e  limits    b  problems    p  pause all         ?  more
 ---STYLES---
 (0,0) fg=Reset bg=Reset mod=DIM
 (1,0) fg=Reset bg=Reset mod=DIM
@@ -1127,18 +1127,18 @@
 (0,29) fg=White bg=DarkGray mod=-
 (1,29) fg=White bg=DarkGray mod=-
 (2,29) fg=White bg=DarkGray mod=-
-(3,29) fg=Reset bg=Reset mod=DIM
-(4,29) fg=Reset bg=Reset mod=DIM
-(5,29) fg=Reset bg=Reset mod=DIM
-(6,29) fg=Reset bg=Reset mod=DIM
+(3,29) fg=White bg=DarkGray mod=-
+(4,29) fg=White bg=DarkGray mod=-
+(5,29) fg=White bg=DarkGray mod=-
+(6,29) fg=White bg=DarkGray mod=-
 (7,29) fg=Reset bg=Reset mod=DIM
 (8,29) fg=Reset bg=Reset mod=DIM
 (9,29) fg=Reset bg=Reset mod=DIM
 (10,29) fg=Reset bg=Reset mod=DIM
-(13,29) fg=White bg=DarkGray mod=-
-(14,29) fg=White bg=DarkGray mod=-
-(15,29) fg=White bg=DarkGray mod=-
-(16,29) fg=White bg=DarkGray mod=-
+(11,29) fg=Reset bg=Reset mod=DIM
+(12,29) fg=Reset bg=Reset mod=DIM
+(13,29) fg=Reset bg=Reset mod=DIM
+(14,29) fg=Reset bg=Reset mod=DIM
 (17,29) fg=White bg=DarkGray mod=-
 (18,29) fg=White bg=DarkGray mod=-
 (19,29) fg=White bg=DarkGray mod=-

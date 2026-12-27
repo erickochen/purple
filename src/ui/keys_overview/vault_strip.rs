@@ -86,9 +86,9 @@ fn build_strip_line(
 
     Line::from(vec![
         Span::raw("  "),
-        Span::styled(format!("{:<alias_w$}", cert.alias), theme::bold()),
+        Span::styled(crate::ui::pad_right(&cert.alias, alias_w), theme::bold()),
         Span::raw("  "),
-        Span::styled(format!("{:<role_w$}", cert.role), theme::muted()),
+        Span::styled(crate::ui::pad_right(&cert.role, role_w), theme::muted()),
         Span::raw("  "),
         Span::styled(filled_chars, bar_style),
         Span::styled(empty_chars, theme::muted()),
@@ -179,6 +179,22 @@ mod tests {
         let c = cert(900, 1800);
         let line = build_strip_line(&c, 8, 8, 20);
         assert_eq!(line.spans.len(), 9);
+    }
+
+    #[test]
+    fn a_wide_alias_or_role_keeps_the_bar_in_place() {
+        let wide = ActiveCert {
+            alias: "生产".into(),
+            role: "运维".into(),
+            ..cert(900, 1800)
+        };
+        let before_bar = |cert: &ActiveCert| -> usize {
+            build_strip_line(cert, 8, 8, 20).spans[..5]
+                .iter()
+                .map(Span::width)
+                .sum()
+        };
+        assert_eq!(before_bar(&wide), before_bar(&cert(900, 1800)));
     }
 
     #[test]

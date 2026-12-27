@@ -167,8 +167,8 @@ fn render_host_row(
     } else {
         theme::bold()
     };
-    let alias_padded = pad_to_width(row.alias, alias_w);
-    let hostname_padded = pad_to_width(&row.hostname, hostname_w);
+    let alias_padded = ui::fit(row.alias, alias_w);
+    let hostname_padded = ui::fit(&row.hostname, hostname_w);
 
     let last_seen_text = if row.last_connected == 0 {
         "\u{2014}".to_string()
@@ -214,47 +214,23 @@ fn linked_hosts_divider(width: usize) -> Line<'static> {
     ])
 }
 
-/// Pad or truncate `s` so it occupies exactly `width` display columns.
-/// Uses `UnicodeWidthStr::width` so wide characters (CJK, emoji)
-/// account for the cells they occupy on screen rather than the chars
-/// they occupy in memory. Truncation delegates to `super::truncate`
-/// which already appends a `…` ellipsis at the column-aware cut point.
-fn pad_to_width(s: &str, width: usize) -> String {
-    let display_w = UnicodeWidthStr::width(s);
-    if display_w == width {
-        return s.to_string();
-    }
-    if display_w < width {
-        let pad = width - display_w;
-        let mut out = String::with_capacity(s.len() + pad);
-        out.push_str(s);
-        for _ in 0..pad {
-            out.push(' ');
-        }
-        return out;
-    }
-    ui::truncate(s, width)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn pad_to_width_pads_short_strings() {
-        assert_eq!(pad_to_width("abc", 6), "abc   ");
-    }
-
-    #[test]
-    fn pad_to_width_truncates_with_ellipsis() {
-        assert_eq!(pad_to_width("abcdefghij", 6), "abcde\u{2026}");
-    }
-
-    #[test]
-    fn pad_to_width_returns_input_when_width_matches_exactly() {
-        // Equal-width branch must not pad or truncate. Distinct from
-        // the pad/truncate paths above so a future change to the
-        // function can't collapse this branch silently.
-        assert_eq!(pad_to_width("abc", 3), "abc");
+    fn a_wide_alias_keeps_the_row_at_its_width() {
+        let row = |alias: &'static str, hostname: &str| {
+            let host = LinkedHostRow {
+                alias,
+                hostname: hostname.to_string(),
+                status: None,
+                last_connected: 0,
+            };
+            render_host_row(&host, 10, 12, 8, false).width()
+        };
+        let plain = row("web", "10.0.0.1");
+        assert_eq!(row("生产环境", "10.0.0.1"), plain);
+        assert_eq!(row("生产环境数据库", "例子.测试.公司"), plain, "cut");
     }
 }

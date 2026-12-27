@@ -254,8 +254,10 @@ fn a_waiting_call_shows_above_the_list_until_it_is_answered() {
     assert!(line.contains("Cursor asks to change web-1"), "{line}");
     assert!(!line.contains("more"), "{line}");
     let list = lines.iter().position(|l| l.contains("Activity (")).unwrap();
-    // The footer leads with the key that answers.
-    assert!(lines.last().unwrap().trim_start().starts_with("W"));
+    // The key that answers comes right behind the primary action.
+    let footer = lines.last().unwrap().trim_start();
+    assert!(footer.starts_with("Enter"), "{footer}");
+    assert!(footer.find("answer") < footer.find("search"), "{footer}");
     let at = lines.iter().position(|l| l.contains("Press W:")).unwrap();
     assert!(at < list, "the line stands above the list");
 

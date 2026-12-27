@@ -7174,6 +7174,47 @@ fn esc_does_not_quit_first_press_shows_hint_toast() {
 }
 
 #[test]
+fn the_esc_hint_goes_before_a_lasting_note_and_behind_an_error() {
+    use crate::app::TopPage;
+    let (tx, _rx) = mpsc::channel();
+    for page in [
+        TopPage::Hosts,
+        TopPage::Tunnels,
+        TopPage::Containers,
+        TopPage::Snippets,
+        TopPage::Keys,
+        TopPage::Ai,
+    ] {
+        let mut app = make_app("Host test\n  HostName test.com\n");
+        app.top_page = page;
+        crate::demo::seed_whats_new_toast(&mut app);
+        let _ = handle_key_event(&mut app, key(KeyCode::Esc), &tx);
+        let shown = app.status_center.toast().expect("a toast");
+        assert_eq!(shown.text, crate::messages::ESC_QUIT_HINT, "{page:?}");
+
+        let mut app = make_app("Host test\n  HostName test.com\n");
+        app.top_page = page;
+        app.notify_error("Could not save");
+        let _ = handle_key_event(&mut app, key(KeyCode::Esc), &tx);
+        let shown = app.status_center.toast().expect("a toast");
+        assert_eq!(shown.text, "Could not save", "{page:?}");
+
+        // An error that still waits its turn is kept as well.
+        let mut app = make_app("Host test\n  HostName test.com\n");
+        app.top_page = page;
+        app.notify_warning("Nothing to copy");
+        app.notify_error("Could not save");
+        let _ = handle_key_event(&mut app, key(KeyCode::Esc), &tx);
+        let shown = app.status_center.toast().expect("a toast");
+        assert_eq!(shown.text, "Nothing to copy", "{page:?}");
+        assert!(
+            app.status_center.any_toast(|t| t.text == "Could not save"),
+            "{page:?}"
+        );
+    }
+}
+
+#[test]
 fn esc_second_press_after_hint_is_silent_noop() {
     let mut app = make_app("Host test\n  HostName test.com\n");
     let (tx, _rx) = mpsc::channel();

@@ -47,9 +47,19 @@ impl StatusCenter {
         self.toast.as_ref().is_some_and(&mut matches) || self.toast_queue.iter().any(matches)
     }
 
-    /// How many toasts wait behind the one that shows.
+    /// True while a toast shows or waits that a hint must not replace: one
+    /// that stays, other than a lasting note.
+    pub fn toast_holds_its_place(&self) -> bool {
+        self.any_toast(|t| t.sticky && !t.is_lasting_note())
+    }
+
+    /// How many toasts wait behind the one that shows. A lasting note does not
+    /// count: it lets every other toast go first.
     pub fn toasts_queued(&self) -> usize {
-        self.toast_queue.len()
+        self.toast_queue
+            .iter()
+            .filter(|t| !t.is_lasting_note())
+            .count()
     }
 
     /// Drop the active toast and queued entries whose body matches the
@@ -63,13 +73,32 @@ impl StatusCenter {
         }
     }
 
-    /// Fills the active slot from the head of the queue. The time a toast
-    /// stays starts when it shows, not when it was queued.
+    /// Fills the active slot from the head of the queue, a lasting note last.
+    /// The time a toast stays starts when it shows, not when it was queued.
     fn show_next_toast(&mut self) {
-        self.toast = self.toast_queue.pop_front().map(|mut toast| {
+        let next = self.first_passing_toast().unwrap_or(0);
+        self.toast = self.toast_queue.remove(next).map(|mut toast| {
             toast.created_at = Instant::now();
             toast
         });
+    }
+
+    /// Where the first queued toast stands that is not a lasting note.
+    fn first_passing_toast(&self) -> Option<usize> {
+        self.toast_queue.iter().position(|t| !t.is_lasting_note())
+    }
+
+    /// Shows `msg` in place of the active toast. A lasting note moves to the
+    /// queue and any other toast is gone.
+    fn replace_toast(&mut self, msg: StatusMessage) {
+        if let Some(previous) = self.toast.replace(msg) {
+            if previous.is_lasting_note() {
+                log::debug!("[purple] toast waits: {}", previous.text);
+                self.toast_queue.push_back(previous);
+            } else {
+                log::debug!("[purple] toast replaced: {}", previous.text);
+            }
+        }
     }
 
     /// Success toast / footer. Canonical entry mirroring `App::notify` for
@@ -111,12 +140,13 @@ impl StatusCenter {
     /// toast and queue only behind another Warning or Error, so a user-
     /// initiated guard ("Demo mode. X disabled.") is never starved by a
     /// background hint that held the slot. The queue is capped at
-    /// `TOAST_QUEUE_MAX` to bound memory.
+    /// `TOAST_QUEUE_MAX` to bound memory. A lasting note is never dropped
+    /// here and does not count toward that cap.
     pub(crate) fn push_toast(&mut self, msg: StatusMessage) {
         log::debug!("[purple] toast <- {:?}: {}", msg.class, msg.text);
         if msg.class == MessageClass::Success {
-            self.toast = Some(msg);
-            self.toast_queue.clear();
+            self.toast_queue.retain(StatusMessage::is_lasting_note);
+            self.replace_toast(msg);
             return;
         }
         // Warning + Error path.
@@ -125,22 +155,15 @@ impl StatusCenter {
             .as_ref()
             .is_some_and(|t| t.class != MessageClass::Success);
         if active_blocks {
-            if self.toast_queue.len() >= crate::ui::design::TOAST_QUEUE_MAX {
-                if let Some(dropped) = self.toast_queue.front() {
-                    log::debug!("[purple] toast queue full, dropping: {}", dropped.text);
-                }
-                self.toast_queue.pop_front();
+            if self.toasts_queued() >= crate::ui::design::TOAST_QUEUE_MAX
+                && let Some(oldest) = self.first_passing_toast()
+                && let Some(dropped) = self.toast_queue.remove(oldest)
+            {
+                log::debug!("[purple] toast queue full, dropping: {}", dropped.text);
             }
             self.toast_queue.push_back(msg);
         } else {
-            if let Some(ref dropped) = self.toast {
-                log::debug!(
-                    "[purple] toast promoted: replacing Success '{}' with {:?}",
-                    dropped.text,
-                    msg.class
-                );
-            }
-            self.toast = Some(msg);
+            self.replace_toast(msg);
         }
     }
 
@@ -332,6 +355,12 @@ impl StatusMessage {
         min_ms.max(proportional)
     }
 
+    /// Good news that stays until the user acts on it, such as the note after
+    /// an update. It gives way to every other toast and comes back after it.
+    pub fn is_lasting_note(&self) -> bool {
+        self.sticky && self.class == MessageClass::Success
+    }
+
     /// Should this message render as a toast overlay?
     pub fn is_toast(&self) -> bool {
         matches!(
@@ -368,6 +397,60 @@ mod tests {
 
         s.drop_toasts_where(|t| t.text == "keep");
         assert!(s.toast.is_none());
+    }
+
+    fn shown(s: &StatusCenter) -> Option<&str> {
+        s.toast.as_ref().map(|t| t.text.as_str())
+    }
+
+    fn with_note() -> StatusCenter {
+        let mut s = StatusCenter::default();
+        s.push_toast(msg("note", MessageClass::Success, true));
+        s
+    }
+
+    #[test]
+    fn a_lasting_note_comes_back_after_every_kind_of_toast() {
+        for (class, sticky) in [
+            (MessageClass::Success, false),
+            (MessageClass::Warning, false),
+            (MessageClass::Error, true),
+        ] {
+            let mut s = with_note();
+            s.push_toast(msg("other", class, sticky));
+            assert_eq!(shown(&s), Some("other"), "{class:?}");
+            assert_eq!(s.toasts_queued(), 0, "{class:?}");
+            s.drop_toasts_where(|t| t.text == "other");
+            assert_eq!(shown(&s), Some("note"), "{class:?}");
+            assert!(s.toast_queue.is_empty(), "{class:?}");
+        }
+    }
+
+    #[test]
+    fn a_lasting_note_lets_the_queue_go_first() {
+        let mut s = with_note();
+        s.push_toast(msg("first", MessageClass::Error, true));
+        s.push_toast(msg("second", MessageClass::Error, true));
+        s.drop_toasts_where(|t| t.text == "first");
+        assert_eq!(shown(&s), Some("second"));
+        // A success message clears the errors, not the note.
+        s.push_toast(msg("third", MessageClass::Error, true));
+        s.push_toast(msg("done", MessageClass::Success, false));
+        assert_eq!(shown(&s), Some("done"));
+        s.drop_toasts_where(|t| t.text == "done");
+        assert_eq!(shown(&s), Some("note"));
+    }
+
+    #[test]
+    fn a_full_queue_keeps_the_lasting_note() {
+        let cap = crate::ui::design::TOAST_QUEUE_MAX;
+        let mut s = with_note();
+        for i in 0..cap + 2 {
+            s.push_toast(msg(&format!("error {i}"), MessageClass::Error, true));
+        }
+        assert_eq!(s.toasts_queued(), cap);
+        s.drop_toasts_where(|t| t.text.starts_with("error"));
+        assert_eq!(shown(&s), Some("note"));
     }
 
     #[test]

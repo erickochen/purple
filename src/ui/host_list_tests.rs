@@ -1482,3 +1482,27 @@ fn empty_hosts_tab_names_the_config_file() {
         "empty state must not name the default: {text}"
     );
 }
+
+#[test]
+fn a_wide_name_keeps_the_address_column_in_place() {
+    use unicode_width::UnicodeWidthStr;
+    let cols = full_columns(12, 20);
+    let ctx = make_ctx(&cols, false, false);
+    let address_column = |alias: &str| {
+        let host = HostEntry {
+            alias: alias.into(),
+            hostname: "10.0.0.1".into(),
+            ..Default::default()
+        };
+        let rendered = render_item_to_string(build_host_item(&host, &ctx), 60);
+        let at = rendered.find("10.0.0.1").expect("address");
+        rendered[..at].chars().count()
+    };
+    let plain = address_column("web");
+    assert_eq!(address_column("生产环境"), plain);
+    assert_eq!(address_column("生产环境数据库服务器"), plain, "cut");
+
+    let config_row = |name: &str| config_row_text(name, "gw.example", &cols);
+    let before = |text: &str| text[..text.find("gw.example").expect("host")].width();
+    assert_eq!(before(&config_row("生产-*")), before(&config_row("web-*")));
+}

@@ -9,17 +9,17 @@
 │  ✖ 9m   monitoring    docker compose pull                                                    12s │
 │  ✓ 14m  ╭ Call ────────────────────────────────────────────────────────────────────────╮    0.2s │
 │  ○ 21m  │                                                                              │       · │
-│  ✖ 38m  │  Result                ⚠ blocked (the limit is Read only)                    │     30s │
+│  ✖ 38m  │  Result                ⚠ Blocked (the limit is Read only)                    │     30s │
 │  ✓ 52m  │  Host                  prod-eu1                                              │    1.9s │
 │  · 53m  │  Client                Cursor                                                │       · │
 │         │  Time                  3m ago · 2026-11-09 14:33:02 UTC                      │         │
 │         │  Limit                 Read only (production)                                │         │
-│         │  Effect                changes the host                                      │         │
+│         │  Effect                Changes the host                                      │         │
 │         │                                                                              │         │
 │         │  $ systemctl restart nginx                                                   │         │
 │         │                                                                              │         │
 │         ╰──────────────────────────────────────────────────────────────────────────────╯         │
-│          e  edit limit    y  copy command    Esc  back    j/k  next/prev                         │
+│          e  edit limit    y  copy command    j/k  next/prev    Esc  back                         │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -1666,22 +1666,21 @@
 (54,21) fg=Reset bg=Reset mod=DIM
 (55,21) fg=Reset bg=Reset mod=DIM
 (56,21) fg=Reset bg=Reset mod=DIM
-(59,21) fg=White bg=DarkGray mod=-
-(60,21) fg=White bg=DarkGray mod=-
-(61,21) fg=White bg=DarkGray mod=-
-(62,21) fg=White bg=DarkGray mod=-
-(63,21) fg=White bg=DarkGray mod=-
-(64,21) fg=Reset bg=Reset mod=DIM
-(65,21) fg=Reset bg=Reset mod=DIM
-(66,21) fg=Reset bg=Reset mod=DIM
-(67,21) fg=Reset bg=Reset mod=DIM
-(68,21) fg=Reset bg=Reset mod=DIM
+(57,21) fg=Reset bg=Reset mod=DIM
+(58,21) fg=Reset bg=Reset mod=DIM
+(59,21) fg=Reset bg=Reset mod=DIM
+(60,21) fg=Reset bg=Reset mod=DIM
+(61,21) fg=Reset bg=Reset mod=DIM
+(64,21) fg=White bg=DarkGray mod=-
+(65,21) fg=White bg=DarkGray mod=-
+(66,21) fg=White bg=DarkGray mod=-
+(67,21) fg=White bg=DarkGray mod=-
+(68,21) fg=White bg=DarkGray mod=-
 (69,21) fg=Reset bg=Reset mod=DIM
 (70,21) fg=Reset bg=Reset mod=DIM
 (71,21) fg=Reset bg=Reset mod=DIM
 (72,21) fg=Reset bg=Reset mod=DIM
 (73,21) fg=Reset bg=Reset mod=DIM
-(74,21) fg=Reset bg=Reset mod=DIM
 (90,21) fg=DarkGray bg=Reset mod=DIM
 (91,21) fg=DarkGray bg=Reset mod=DIM
 (92,21) fg=DarkGray bg=Reset mod=DIM
