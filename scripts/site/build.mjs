@@ -30,6 +30,8 @@ const FRAME_HEIGHT = 712;
 // Enough hex digits to tell two bundles apart in a URL.
 const DEMO_HASH_LENGTH = 12;
 const LEFTOVER_PLACEHOLDER = /__[A-Z][A-Z_]*__/;
+const LOGO_SOURCE = /src="logos\/([^"]+)\.(svg|png)"/g;
+const LEFTOVER_LOGO = /src=["']?[./]*logos\/[^"'\s>]*/;
 // JetBrains Mono subset: the status glyphs Berkeley Mono lacks.
 const FALLBACK_FONTS = [
     { weight: 400, file: "ui-mono-regular.woff2" },
@@ -120,6 +122,28 @@ function fallbackFontCss(repoRoot) {
     }).join("");
 }
 
+// The page names a logo by its path under site/. The build puts the file itself
+// in the page, so a visitor's browser makes no extra request.
+function inlineLogos(html, siteDir) {
+    const page = html.replace(LOGO_SOURCE, (_, name, extension) => {
+        const path = join(siteDir, "logos", `${name}.${extension}`);
+        if (!existsSync(path)) {
+            throw new Error(`site/logos/${name}.${extension} is missing`);
+        }
+        const file = readFileSync(path);
+        const data =
+            extension === "svg"
+                ? `image/svg+xml,${encodeURIComponent(file.toString("utf8"))}`
+                : `image/png;base64,${file.toString("base64")}`;
+        return `src="data:${data}"`;
+    });
+    const leftover = page.match(LEFTOVER_LOGO);
+    if (leftover) {
+        throw new Error(`write a logo as src="logos/name.svg" or .png: ${leftover[0]}`);
+    }
+    return page;
+}
+
 // Replacements go through a function, so a `$&` in a value stays literal.
 function fill(text, values) {
     let out = text;
@@ -207,7 +231,10 @@ export function build({ repoRoot, env = process.env, outPath, now = new Date() }
 
     let worker = readFileSync(join(siteDir, "worker.ts"), "utf8");
     for (const { constant, file, values } of documents) {
-        const body = fill(readFileSync(file, "utf8"), values);
+        let body = fill(readFileSync(file, "utf8"), values);
+        if (constant === "LANDING_PAGE") {
+            body = inlineLogos(body, siteDir);
+        }
         // Fail loudly rather than deploy a broken site: a placeholder that
         // survived is a typo in a source file, an empty body a missing one.
         const leftover = body.match(LEFTOVER_PLACEHOLDER);

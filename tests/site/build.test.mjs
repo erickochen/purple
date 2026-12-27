@@ -1,7 +1,8 @@
 // Guards of the site build, run against a small fixture tree.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -103,6 +104,48 @@ test("the generated worker holds every document unchanged", (t) => {
   // The row is unescaped only in the page, so this checks the first frame.
   const row = '<g transform="translate(14,14)"><text x="0" y="15">$& row</text>';
   assert.ok(worker.LANDING_PAGE.includes(row));
+});
+
+test("the build puts the logos in the page", (t) => {
+  const root = fixture(t);
+  const svg = '<svg fill="#fff"><title>100% `a`</title></svg>\n';
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  writeFileSync(join(root, "site", "page.html"),
+    `${PAGE}<img src="logos/a.svg"><img src="logos/b.png">`);
+  mkdirSync(join(root, "site", "logos"));
+  writeFileSync(join(root, "site", "logos", "a.svg"), svg);
+  assert.throws(() => run(root), /site\/logos\/b\.png is missing/);
+  writeFileSync(join(root, "site", "logos", "b.png"), png);
+  const page = evaluate(run(root).out).LANDING_PAGE;
+  const [, text] = page.match(/src="data:image\/svg\+xml,([^"]+)"/);
+  const [, data] = page.match(/src="data:image\/png;base64,([^"]+)"/);
+  assert.equal(decodeURIComponent(text), svg);
+  assert.deepEqual(Buffer.from(data, "base64"), png);
+});
+
+test("the build fails on a logo it cannot put in the page", (t) => {
+  const root = fixture(t);
+  const sources = [
+    'src="logos/a.webp"', 'src="logos/a.SVG"', "src='logos/a.svg'",
+    'src="./logos/a.svg"', 'src="/logos/a.svg"',
+  ];
+  for (const source of sources) {
+    writeFileSync(join(root, "site", "page.html"), `${PAGE}<img ${source}>`);
+    assert.throws(() => run(root), /write a logo as/, source);
+  }
+});
+
+test("every logo entry has a file and every file is on the page", () => {
+  const html = readFileSync(join(repo, "site", "page.html"), "utf8");
+  const lists = [...html.matchAll(/<ul class="logos[^"]*">([\s\S]*?)<\/ul>/g)];
+  const entries = lists.flatMap((list) => list[1].match(/<li>.*?<\/li>/g));
+  const used = entries.map((entry) => {
+    const match = entry.match(/^<li><img src="logos\/([^"]+)" alt="">[^<]+<\/li>$/);
+    assert.ok(match, `${entry} has a logo and a name`);
+    return match[1];
+  });
+  assert.ok(used.length > 0);
+  assert.deepEqual(used.sort(), readdirSync(join(repo, "site", "logos")).sort());
 });
 
 test("the star count is baked in when given and left out otherwise", (t) => {

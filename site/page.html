@@ -256,8 +256,13 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
 .r .y{color:var(--hi)}
 .checked{margin-top:var(--line)}
 .say{max-width:calc(var(--cell)*80);margin-bottom:calc(var(--line)*2)}
-.logos{list-style:none;display:grid;grid-template-columns:repeat(6,1fr);row-gap:var(--line)}
-.logos li{color:var(--hi)}
+.logos{list-style:none;display:grid;grid-template-columns:repeat(6,1fr);gap:var(--line) var(--cell)}
+.logos li{color:var(--hi);display:flex;align-items:center;gap:var(--cell)}
+/* The marks keep their own colors, so they sit on white to stay readable. */
+.logos img{flex:none;width:40px;height:40px;padding:6px;object-fit:contain;background:#fff;border-radius:8px}
+@media (min-width:1144px){
+  .logos.five{grid-template-columns:repeat(5,1fr)}
+}
 .qa{border-top:1px solid var(--rule);padding:var(--line) 0}
 .qa:first-of-type{border-top:0;padding-top:0}
 .qa h3{font:inherit;color:var(--hi)}
@@ -287,6 +292,10 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
   .foot{flex-direction:column;height:auto;align-items:flex-start;gap:var(--line);padding:var(--line) 0}
   .foot a{margin-left:0;margin-right:calc(var(--cell)*3)}
   .foot span:first-child a:first-of-type::before{content:"\A";white-space:pre}
+}
+/* Two columns of logos and names do not fit on the narrowest phones. */
+@media (max-width:374px){
+  .logos{grid-template-columns:1fr}
 }
 /* A touch screen has no keyboard, so the line about keys stays away. */
 @media (hover:none){
@@ -333,13 +342,38 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
 <section class="sec in">
   <h2>Syncs with 18 providers</h2>
   <p class="say">Add an API token and purple writes your servers into ~/.ssh/config. New machines and changed addresses follow on every sync.</p>
-  <ul class="logos"><li>AWS</li><li>Azure</li><li>DigitalOcean</li><li>Google Cloud</li><li>Hetzner</li><li>i3D.net</li><li>Leaseweb</li><li>Linode</li><li>NetBox</li><li>Oracle Cloud</li><li>OVHcloud</li><li>Proxmox VE</li><li>Scaleway</li><li>Tailscale</li><li>Teleport</li><li>TransIP</li><li>UpCloud</li><li>Vultr</li></ul>
+  <ul class="logos">
+    <li><img src="logos/aws.svg" alt="">AWS</li>
+    <li><img src="logos/azure.svg" alt="">Azure</li>
+    <li><img src="logos/digitalocean.svg" alt="">DigitalOcean</li>
+    <li><img src="logos/google-cloud.svg" alt="">Google Cloud</li>
+    <li><img src="logos/hetzner.svg" alt="">Hetzner</li>
+    <li><img src="logos/i3d.png" alt="">i3D.net</li>
+    <li><img src="logos/leaseweb.png" alt="">Leaseweb</li>
+    <li><img src="logos/linode.svg" alt="">Linode</li>
+    <li><img src="logos/netbox.svg" alt="">NetBox</li>
+    <li><img src="logos/oracle-cloud.svg" alt="">Oracle Cloud</li>
+    <li><img src="logos/ovhcloud.svg" alt="">OVHcloud</li>
+    <li><img src="logos/proxmox.svg" alt="">Proxmox VE</li>
+    <li><img src="logos/scaleway.svg" alt="">Scaleway</li>
+    <li><img src="logos/tailscale.svg" alt="">Tailscale</li>
+    <li><img src="logos/teleport.svg" alt="">Teleport</li>
+    <li><img src="logos/transip.png" alt="">TransIP</li>
+    <li><img src="logos/upcloud.svg" alt="">UpCloud</li>
+    <li><img src="logos/vultr.svg" alt="">Vultr</li>
+  </ul>
 </section>
 
 <section class="sec in">
   <h2>Works with your AI client</h2>
   <p class="say">Your AI client connects through an MCP server and can run commands on your hosts. You set what it may do per tag, and purple asks you before a change.</p>
-  <ul class="logos"><li>Claude Code</li><li>Claude Desktop</li><li>Codex CLI</li><li>Cursor</li><li>VS Code</li></ul>
+  <ul class="logos five">
+    <li><img src="logos/claude-code.svg" alt="">Claude Code</li>
+    <li><img src="logos/claude-desktop.svg" alt="">Claude Desktop</li>
+    <li><img src="logos/codex-cli.svg" alt="">Codex CLI</li>
+    <li><img src="logos/cursor.svg" alt="">Cursor</li>
+    <li><img src="logos/vs-code.svg" alt="">VS Code</li>
+  </ul>
 </section>
 
 <section class="sec in">
