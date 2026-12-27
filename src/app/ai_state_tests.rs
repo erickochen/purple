@@ -1127,6 +1127,17 @@ fn connected_counts_a_client_under_another_path_too() {
 }
 
 #[test]
+fn a_client_that_shows_an_older_version_counts_as_connected() {
+    let mut app = make_app();
+    app.ai.set_clients(vec![ClientState {
+        id: ClientId::ClaudeDesktop,
+        found: true,
+        connected: Connected::Outdated,
+    }]);
+    assert_eq!(app.ai.connected_clients(), [ClientId::ClaudeDesktop]);
+}
+
+#[test]
 fn only_a_client_on_this_machine_can_be_checked() {
     let mut app = with_clients(make_app());
     app.ai_open_connect();

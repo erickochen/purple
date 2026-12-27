@@ -876,6 +876,88 @@ fn spawn_sends_nothing_when_the_preference_turns_the_check_off() {
     assert!(rx.recv().is_err());
 }
 
+// --- the offer to update the desktop app too ---
+
+/// A program that writes its arguments next to the link it is started by.
+/// Written once and proven to run: a fork in another test can hold a fresh
+/// script open for a moment, which Linux refuses to execute.
+#[cfg(unix)]
+fn stand_in_purple() -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::OnceLock;
+    const ATTEMPTS: usize = 100;
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+    static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
+    let root = ROOT.get_or_init(|| {
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("purple");
+        std::fs::write(&script, "#!/bin/sh\nprintf '%s' \"$*\" >\"$0.calls\"\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let runs = (0..ATTEMPTS).any(|_| {
+            let ran = std::process::Command::new(&script).status().is_ok();
+            if !ran {
+                std::thread::sleep(PAUSE);
+            }
+            ran
+        });
+        assert!(runs, "the stand-in never became executable");
+        root
+    });
+    root.path().join("purple")
+}
+
+/// Runs the offer against an app that shows 0.0.1. Returns whether the
+/// installed purple was started and the arguments it got.
+#[cfg(unix)]
+fn offer_with(answer: Option<&str>, version: &str) -> (bool, Option<String>) {
+    use crate::mcp_install::{ClientId, Context, DesktopOpener, Os, config_file};
+    let home = tempfile::tempdir().unwrap();
+    let purple = home.path().join("purple");
+    let calls = home.path().join("purple.calls");
+    std::os::unix::fs::symlink(stand_in_purple(), &purple).unwrap();
+
+    let config = config_file(ClientId::ClaudeDesktop, home.path(), Os::MacOs).unwrap();
+    let mut shown = crate::mcp_bundle::offered_manifest(purple.to_str().unwrap());
+    shown["version"] = serde_json::json!("0.0.1");
+    crate::mcp_bundle::place(config.parent().unwrap(), "local.purple", &shown, true);
+
+    let env = Env::for_test(home.path());
+    let mut ctx = Context::new(&env, &purple);
+    ctx.os = Os::MacOs;
+    // The offer only looks whether there is an opener.
+    ctx.desktop = Some(DesktopOpener {
+        program: "/nonexistent/open".into(),
+        wait: std::time::Duration::ZERO,
+    });
+    let mut input = answer.map(|text| std::io::Cursor::new(text.to_string()));
+    let input = input
+        .as_mut()
+        .map(|input| input as &mut dyn std::io::BufRead);
+    let started = offer_desktop_update_from(&ctx, version, input);
+    (started, std::fs::read_to_string(&calls).ok())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_yes_starts_the_installed_purple() {
+    for answer in ["\n", "y\n", "YES\n"] {
+        let (started, args) = offer_with(Some(answer), "0.0.2");
+        assert!(started, "{answer:?}");
+        assert_eq!(args.as_deref(), Some("mcp install claude-desktop"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn anything_else_starts_nothing() {
+    // A no, an ended input and a run without a terminal.
+    for answer in [Some("n\n"), Some("what\n"), Some(""), None] {
+        assert_eq!(offer_with(answer, "0.0.2"), (false, None), "{answer:?}");
+    }
+    // The app already shows this version.
+    assert_eq!(offer_with(Some("y\n"), "0.0.1"), (false, None));
+}
+
 // --- the restart hint after an update ---
 
 #[test]

@@ -1,3 +1,9 @@
+## 4.2.0 - 2026-12-27
+
+- feat: Claude Desktop shows your new purple version in one click.
+- feat: `purple update` asks if you want to update it there too.
+- feat: `purple mcp status` tells you when it shows an older version.
+
 ## 4.1.2 - 2026-12-27
 
 - change: A session password is wiped from memory when purple lets go.

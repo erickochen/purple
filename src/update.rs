@@ -554,8 +554,8 @@ pub fn self_update(env: &crate::runtime::env::Env) -> Result<()> {
     );
 
     // Resolve current binary path
-    let exe_path = std::env::current_exe().context("Failed to detect binary path")?;
-    let exe_path = std::fs::canonicalize(&exe_path).unwrap_or(exe_path);
+    let started_as = std::env::current_exe().context("Failed to detect binary path")?;
+    let exe_path = std::fs::canonicalize(&started_as).unwrap_or_else(|_| started_as.clone());
     println!("{}", crate::messages::update::binary_path(&exe_path));
 
     // Detect package manager installations
@@ -590,6 +590,7 @@ pub fn self_update(env: &crate::runtime::env::Env) -> Result<()> {
 
     if !is_newer(current, &latest) {
         println!("{}", crate::messages::update::already_on(current));
+        offer_desktop_update(env, &started_as, current);
         return Ok(());
     }
 
@@ -739,9 +740,70 @@ pub fn self_update(env: &crate::runtime::env::Env) -> Result<()> {
     if let Some(hint) = restart_hint(env) {
         println!("{hint}");
     }
+    // Last, because it can wait for the user in the app.
+    offer_desktop_update(env, &started_as, &latest);
     println!();
 
     Ok(())
+}
+
+/// Offers to update purple in the desktop app when that shows another version.
+/// Only asks a person at a terminal. Under sudo the app belongs to another user.
+/// `started_as` is the path as the clients know it, links included.
+fn offer_desktop_update(env: &crate::runtime::env::Env, started_as: &Path, version: &str) {
+    use std::io::IsTerminal;
+    let ctx = crate::mcp_install::Context::new(env, started_as);
+    let asks = std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && env.var("SUDO_USER").is_none();
+    let mut stdin = std::io::stdin().lock();
+    let input = asks.then_some(&mut stdin as &mut dyn std::io::BufRead);
+    offer_desktop_update_from(&ctx, version, input);
+}
+
+/// Returns whether the new purple was started to connect the desktop app.
+fn offer_desktop_update_from(
+    ctx: &crate::mcp_install::Context,
+    version: &str,
+    input: Option<&mut dyn std::io::BufRead>,
+) -> bool {
+    use crate::messages::update as text;
+    use std::io::Write;
+    let Some(shown) = crate::mcp_install::outdated_desktop_version(ctx, version) else {
+        return false;
+    };
+    debug!("[purple] Desktop app shows purple {shown}, installed is {version}");
+    println!("\n{}", text::indented(&text::desktop_shows(&shown)));
+    let accepted = input.is_some_and(|input| {
+        print!("{}", text::DESKTOP_UPDATE_QUESTION);
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        input.read_line(&mut answer).is_ok_and(|read| read > 0) && is_yes(&answer)
+    });
+    debug!("[purple] Desktop app update accepted: {accepted}");
+    if !accepted {
+        println!("{}", text::indented(text::DESKTOP_UPDATE_HOW));
+        return false;
+    }
+    // This process can still be the replaced version. The binary on disk
+    // offers its own.
+    let client = crate::mcp_install::ClientId::ClaudeDesktop.as_str();
+    let ran = std::process::Command::new(ctx.running)
+        .args(["mcp", "install", client])
+        .status();
+    if !ran.as_ref().is_ok_and(|status| status.success()) {
+        warn!("[external] Desktop app update did not finish: {ran:?}");
+        println!("{}", text::indented(text::DESKTOP_UPDATE_HOW));
+    }
+    true
+}
+
+/// Enter counts as yes.
+fn is_yes(answer: &str) -> bool {
+    matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "" | "y" | "yes"
+    )
 }
 
 /// Names the AI clients that still run the replaced binary. `None` when

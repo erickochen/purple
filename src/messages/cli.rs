@@ -534,6 +534,7 @@ pub const MCP_CLIENT_NOT_FOUND: &str = "not found";
 pub const MCP_CLIENT_CONNECTED: &str = "connected";
 pub const MCP_CLIENT_NOT_CONNECTED: &str = "not connected";
 pub const MCP_CLIENT_STALE: &str = "connected under another path";
+pub const MCP_CLIENT_OUTDATED: &str = "connected, update available";
 pub const MCP_CLIENT_TWICE: &str = "connected twice";
 pub const MCP_CLIENT_UNKNOWN: &str = "did not answer";
 pub const MCP_INSTALL_HOW: &str =

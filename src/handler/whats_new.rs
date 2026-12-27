@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use log::debug;
 
 use super::ctx::Nav;
-use crate::app::{App, Screen, StatusCenter};
+use crate::app::{App, MessageClass, Screen, StatusCenter, StatusMessage};
 use crate::runtime::env::Env;
 
 /// The slice of App the What's New overlay touches: the screen (scroll state
@@ -70,6 +70,7 @@ fn whats_new_key(ctx: &mut WhatsNewCtx, key: KeyEvent) {
 
 fn close_and_mark_seen(ctx: &mut WhatsNewCtx) {
     let version = env!("CARGO_PKG_VERSION");
+    let seen = crate::preferences::load_last_seen_version(ctx.env.paths()).unwrap_or_default();
     if let Err(e) = crate::preferences::save_last_seen_version(ctx.env.paths(), version) {
         log::warn!("[purple] failed to persist last_seen_version: {}", e);
     }
@@ -77,6 +78,30 @@ fn close_and_mark_seen(ctx: &mut WhatsNewCtx) {
     ctx.status.drop_toasts_where(|t| t.text.contains(fragment));
     debug!("[purple] whats-new closed, marked seen={}", version);
     ctx.set_screen(Screen::HostList);
+    // Once per update: a later look at the release notes stays quiet.
+    if seen.as_deref() != Some(version) && !crate::demo_flag::is_demo() {
+        notify_outdated_desktop(ctx);
+    }
+}
+
+/// Says that the desktop app still shows an earlier purple.
+fn notify_outdated_desktop(ctx: &mut WhatsNewCtx) {
+    use crate::mcp_install::{Context, outdated_desktop_version, running_binary};
+    let Ok(running) = running_binary() else {
+        return;
+    };
+    let current = crate::update::current_version();
+    let shown = outdated_desktop_version(&Context::new(ctx.env, &running), current);
+    if let Some(shown) = shown {
+        debug!("[purple] desktop app shows purple {shown}, running {current}");
+        ctx.status.push_toast(StatusMessage {
+            text: crate::messages::update::desktop_shows_toast(&shown),
+            class: MessageClass::Warning,
+            tick_count: 0,
+            sticky: false,
+            created_at: std::time::Instant::now(),
+        });
+    }
 }
 
 pub(super) fn dismiss_whats_new_toast(app: &mut App) {
@@ -135,6 +160,34 @@ mod tests {
         let mut app = make_app_on_whats_new(0);
         handle_key(&mut app, k(KeyCode::Char('n')));
         assert!(matches!(app.screen, Screen::HostList));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn closing_says_once_that_the_desktop_app_shows_an_older_version() {
+        use crate::mcp_install::{ClientId, Os, config_file, running_binary, server_path};
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut app = make_app_on_whats_new(0);
+        crate::preferences::save_last_seen_version(app.env().paths(), "0.0.1").unwrap();
+        let home = app.env().paths().unwrap().home().to_path_buf();
+        let server = server_path(app.env(), &running_binary().unwrap());
+        let mut shown = crate::mcp_bundle::offered_manifest(server.to_str().unwrap());
+        shown["version"] = serde_json::json!("0.0.1");
+        let config = config_file(ClientId::ClaudeDesktop, &home, Os::MacOs).unwrap();
+        crate::mcp_bundle::place(config.parent().unwrap(), "local.purple", &shown, true);
+
+        handle_key(&mut app, k(KeyCode::Esc));
+        assert_eq!(
+            app.status_center.toast().map(|toast| toast.text.as_str()),
+            Some(crate::messages::update::desktop_shows_toast("0.0.1").as_str())
+        );
+
+        app.status_center.set_toast_message(None);
+        app.screen = Screen::WhatsNew(crate::app::WhatsNewState { scroll: 0 });
+        handle_key(&mut app, k(KeyCode::Esc));
+        assert!(app.status_center.toast().is_none());
     }
 
     #[test]

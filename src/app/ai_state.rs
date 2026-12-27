@@ -255,8 +255,8 @@ impl AiState {
             .unwrap_or_default()
             .iter()
             .filter(|state| {
-                use Connected::{StalePath, Twice, Yes};
-                matches!(state.connected, Yes | StalePath | Twice)
+                use Connected::{Outdated, StalePath, Twice, Yes};
+                matches!(state.connected, Yes | Outdated | StalePath | Twice)
             })
             .map(|state| state.id)
             .collect()

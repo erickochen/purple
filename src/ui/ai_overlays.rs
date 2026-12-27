@@ -309,6 +309,7 @@ pub fn render_connect(frame: &mut Frame, app: &mut App) {
                     Connected::Yes => Some(text::MCP_CLIENT_CONNECTED),
                     Connected::No => None,
                     Connected::StalePath => Some(text::MCP_CLIENT_STALE),
+                    Connected::Outdated => Some(text::MCP_CLIENT_OUTDATED),
                     Connected::Twice => Some(text::MCP_CLIENT_TWICE),
                     Connected::Unknown => Some(text::MCP_CLIENT_UNKNOWN),
                 },
@@ -713,6 +714,26 @@ mod tests {
         let footer = line_with(&lines, "Enter  connect");
         for label in ["connect", "toggle", "all", "copy", "cancel"] {
             assert!(footer.contains(label), "{label} in {footer}");
+        }
+    }
+
+    #[test]
+    fn a_client_that_shows_an_older_version_can_be_picked_again() {
+        let mut app = make_app();
+        app.ai_open_connect();
+        app.ai.set_clients(vec![ClientState {
+            id: ClientId::ClaudeDesktop,
+            found: true,
+            connected: Connected::Outdated,
+        }]);
+        for width in [80u16, 100] {
+            let lines = draw(&mut app, width, render_connect);
+            let desktop = line_with(&lines, "Claude Desktop");
+            assert!(desktop.contains("[ ]"), "{desktop}");
+            assert!(
+                desktop.contains("(connected, update available)"),
+                "{desktop}"
+            );
         }
     }
 

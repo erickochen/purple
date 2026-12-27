@@ -1292,6 +1292,57 @@ fn the_wait_ends_when_the_user_agrees() {
 }
 
 #[test]
+fn an_outdated_version_shows_until_the_bundle_is_replaced() {
+    let home = desktop_home();
+    let current = env!("CARGO_PKG_VERSION");
+    let mut older = mcp_bundle::offered_manifest(SERVER);
+    older["version"] = json!("0.0.1");
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &older, true);
+    let env = agreeing_env(home.path());
+    let mut ctx = desktop_ctx(&env, TEST_TIMEOUT);
+    let shown = |ctx: &Context| outdated_desktop_version(ctx, current);
+    assert_eq!(shown(&ctx).as_deref(), Some("0.0.1"));
+    assert_eq!(outdated_desktop_version(&ctx, "0.0.1"), None);
+
+    // Without a way to open the bundle there is nothing to offer.
+    let opener = ctx.desktop.take();
+    assert_eq!(shown(&ctx), None);
+    ctx.desktop = opener;
+
+    let (_, results) = install(&ctx, &DESKTOP).unwrap();
+    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Updated);
+    assert_eq!(shown(&ctx), None);
+    assert_eq!(desktop_state(&ctx), Connected::Yes);
+}
+
+#[test]
+fn an_outdated_version_is_silent_for_a_bundle_purple_cannot_update() {
+    let current = env!("CARGO_PKG_VERSION");
+    let mut older = mcp_bundle::offered_manifest(SERVER);
+    older["version"] = json!("0.0.1");
+    let mut elsewhere = mcp_bundle::offered_manifest("/elsewhere/purple");
+    elsewhere["version"] = json!("0.0.1");
+    for (manifest, enabled) in [(&older, false), (&elsewhere, true)] {
+        let home = desktop_home();
+        mcp_bundle::place(&app_dir(home.path()), "local.purple", manifest, enabled);
+        let env = env_with(home.path(), &[]);
+        let ctx = desktop_ctx(&env, Duration::ZERO);
+        assert_eq!(outdated_desktop_version(&ctx, current), None);
+    }
+
+    // An entry with keys of its own makes connecting again a conflict.
+    let home = desktop_home();
+    mcp_bundle::place(&app_dir(home.path()), "local.purple", &older, true);
+    let entry = json!({"mcpServers": {"purple": {
+        "command": SERVER, "args": ["mcp"], "env": {"A": "b"}
+    }}});
+    std::fs::write(desktop_file(home.path()), entry.to_string()).unwrap();
+    let env = env_with(home.path(), &[]);
+    let ctx = desktop_ctx(&env, Duration::ZERO);
+    assert_eq!(outdated_desktop_version(&ctx, current), None);
+}
+
+#[test]
 fn an_older_bundle_keeps_working_when_the_new_one_is_not_taken() {
     let home = desktop_home();
     let mut older = mcp_bundle::offered_manifest(SERVER);
@@ -1299,16 +1350,18 @@ fn an_older_bundle_keeps_working_when_the_new_one_is_not_taken() {
     mcp_bundle::place(&app_dir(home.path()), "local.purple", &older, true);
     let env = env_with(home.path(), &[]);
     let ctx = desktop_ctx(&env, Duration::ZERO);
-    assert_eq!(desktop_state(&ctx), Connected::Yes);
+    assert_eq!(desktop_state(&ctx), Connected::Outdated);
     let (_, results) = install(&ctx, &DESKTOP).unwrap();
     let change = results[0].1.as_ref().unwrap().change;
     assert_eq!(change, Change::Offered { connected: true });
 
-    // The app does not open: nothing is lost and nothing is an error.
+    // The app does not open: that is said, and the older bundle stays.
     let env = env_with(home.path(), &[]).with_var("MOCK_open_EXIT", "1");
     let ctx = desktop_ctx(&env, TEST_TIMEOUT);
     let (_, results) = install(&ctx, &DESKTOP).unwrap();
-    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Unchanged);
+    let not_opened = InstallError::Io(messages::ai::DESKTOP_NOT_OPENED.to_string());
+    assert_eq!(results[0].1, Err(not_opened));
+    assert_eq!(desktop_state(&ctx), Connected::Outdated);
     assert!(!desktop_file(home.path()).exists());
 }
 
@@ -1401,12 +1454,12 @@ fn an_older_bundle_beside_an_entry_still_counts_as_connected() {
     let change = results[0].1.as_ref().unwrap().change;
     assert_eq!(change, Change::Offered { connected: true });
 
-    // The app does not open: the older bundle does the work by itself.
+    // The app does not open: nothing changes, so a next run can finish it.
     let env = env_with(home.path(), &[]).with_var("MOCK_open_EXIT", "1");
     let ctx = desktop_ctx(&env, TEST_TIMEOUT);
     let (_, results) = install(&ctx, &DESKTOP).unwrap();
-    assert_eq!(results[0].1.as_ref().unwrap().change, Change::Updated);
-    assert_eq!(desktop_state(&ctx), Connected::Yes);
+    assert!(matches!(results[0].1, Err(InstallError::Io(_))));
+    assert_eq!(desktop_state(&ctx), Connected::Twice);
 }
 
 #[test]

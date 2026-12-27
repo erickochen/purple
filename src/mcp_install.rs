@@ -451,6 +451,8 @@ fn words(list: &[&str]) -> Vec<String> {
 pub enum Connected {
     Yes,
     No,
+    /// The desktop app starts this purple and shows another version of it.
+    Outdated,
     /// Connected under a path other than the one purple would write now.
     StalePath,
     /// The desktop app holds a bundle and a config entry. Connecting again
@@ -1044,8 +1046,7 @@ fn connect_desktop(ctx: &Context, config: &Path, server: &str) -> Result<Change,
         drop_bundle_file(ctx);
         return match present {
             None => by_file(),
-            // An earlier version of the bundle starts the same purple.
-            Some(bundle) if bundle.starts(server, &[SERVER_ARG]) => Ok(keep_bundle()),
+            // The bundle in the app stays as it is, so nothing was updated.
             Some(_) => Err(InstallError::Io(
                 messages::ai::DESKTOP_NOT_OPENED.to_string(),
             )),
@@ -1094,9 +1095,24 @@ fn check_desktop(config: &Path, server: &str) -> Connected {
     match desktop_bundle(config, server).filter(|bundle| bundle.enabled) {
         None => entry,
         Some(_) if matches!(entry, Connected::Yes | Connected::StalePath) => Connected::Twice,
-        Some(bundle) if bundle.starts(server, &[SERVER_ARG]) => Connected::Yes,
+        Some(bundle) if bundle.is_current(server, &[SERVER_ARG]) => Connected::Yes,
+        Some(bundle) if bundle.starts(server, &[SERVER_ARG]) => Connected::Outdated,
         Some(_) => Connected::StalePath,
     }
+}
+
+/// The purple version the desktop app shows, when it is not `version` and
+/// connecting again can update it.
+pub fn outdated_desktop_version(ctx: &Context, version: &str) -> Option<String> {
+    let config = client_file(ctx, ClientId::ClaudeDesktop)?;
+    if ctx.desktop.is_none() || has_own_entry(&config) {
+        return None;
+    }
+    let server = server_text(ctx);
+    let bundle = desktop_bundle(&config, &server)?;
+    let outdated =
+        bundle.enabled && bundle.starts(&server, &[SERVER_ARG]) && bundle.version != version;
+    outdated.then_some(bundle.version)
 }
 
 /// Takes the config entry out. The app has no way to remove a bundle from

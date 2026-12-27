@@ -49,8 +49,17 @@ impl StatusCenter {
         // never a match itself.
         self.toast_queue.retain(|t| !matches(t));
         if self.toast.as_ref().is_some_and(&mut matches) {
-            self.toast = self.toast_queue.pop_front();
+            self.show_next_toast();
         }
+    }
+
+    /// Fills the active slot from the head of the queue. The time a toast
+    /// stays starts when it shows, not when it was queued.
+    fn show_next_toast(&mut self) {
+        self.toast = self.toast_queue.pop_front().map(|mut toast| {
+            toast.created_at = Instant::now();
+            toast
+        });
     }
 
     /// Success toast / footer. Canonical entry mirroring `App::notify` for
@@ -229,7 +238,7 @@ impl StatusCenter {
             if timeout_ms != u64::MAX && toast.created_at.elapsed().as_millis() as u64 > timeout_ms
             {
                 log::debug!("[purple] toast expired: {}", toast.text);
-                self.toast = self.toast_queue.pop_front();
+                self.show_next_toast();
             }
         }
     }
@@ -417,6 +426,19 @@ mod tests {
         // Queue drains into the active slot.
         assert_eq!(s.toast.as_ref().unwrap().text, "second");
         assert!(s.toast_queue.is_empty());
+    }
+
+    #[test]
+    fn a_toast_that_waited_gets_its_full_time() {
+        let mut s = StatusCenter::default();
+        s.push_toast(msg("first", MessageClass::Error, true));
+        s.push_toast(msg("waited", MessageClass::Warning, false));
+        s.toast_queue[0].created_at = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(60))
+            .expect("instant subtraction");
+        s.drop_toasts_where(|t| t.text == "first");
+        s.tick_toast();
+        assert_eq!(s.toast.as_ref().map(|t| t.text.as_str()), Some("waited"));
     }
 
     #[test]

@@ -467,6 +467,28 @@ pub mod update {
     pub fn restart_clients(labels: &[&str]) -> String {
         format!("  Restart to use the new version: {}.", labels.join(", "))
     }
+
+    pub const DESKTOP_UPDATE_HOW: &str =
+        "To update it there too, run: purple mcp install claude-desktop";
+    /// Trailing space is intentional: the answer follows on the same line.
+    pub const DESKTOP_UPDATE_QUESTION: &str = "  Update it there too? [Y/n] ";
+
+    /// The desktop app shows the version from the moment it was connected.
+    pub fn desktop_shows(version: &str) -> String {
+        format!("Claude Desktop still shows purple {version}.")
+    }
+
+    /// Shown in the TUI after an update that did not go through purple.
+    pub fn desktop_shows_toast(version: &str) -> String {
+        format!(
+            "{} Press c on the AI tab to update it.",
+            desktop_shows(version)
+        )
+    }
+
+    pub fn indented(line: &str) -> String {
+        format!("  {line}")
+    }
 }
 
 // ── Askpass / password prompts ───────────────────────────────────────

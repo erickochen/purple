@@ -1595,6 +1595,7 @@ fn mcp_connected_word(connected: crate::mcp_install::Connected) -> &'static str 
         Connected::Yes => text::MCP_CLIENT_CONNECTED,
         Connected::No => text::MCP_CLIENT_NOT_CONNECTED,
         Connected::StalePath => text::MCP_CLIENT_STALE,
+        Connected::Outdated => text::MCP_CLIENT_OUTDATED,
         Connected::Twice => text::MCP_CLIENT_TWICE,
         Connected::Unknown => text::MCP_CLIENT_UNKNOWN,
     }
@@ -1676,7 +1677,14 @@ fn mcp_failures(failed: usize) -> Result<()> {
 pub fn handle_mcp_status(env: &crate::runtime::env::Env) -> Result<()> {
     let running =
         crate::mcp_install::running_binary().context(crate::messages::cli::MCP_NO_BINARY)?;
-    print_mcp_status(&crate::mcp_install::Context::new(env, &running));
+    let ctx = crate::mcp_install::Context::new(env, &running);
+    print_mcp_status(&ctx);
+    let current = crate::update::current_version();
+    if let Some(shown) = crate::mcp_install::outdated_desktop_version(&ctx, current) {
+        use crate::messages::update as text;
+        println!("\n{}", text::desktop_shows(&shown));
+        println!("{}", text::DESKTOP_UPDATE_HOW);
+    }
     Ok(())
 }
 

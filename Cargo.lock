@@ -1983,7 +1983,7 @@ dependencies = [
 
 [[package]]
 name = "purple-ssh"
-version = "4.1.2"
+version = "4.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
