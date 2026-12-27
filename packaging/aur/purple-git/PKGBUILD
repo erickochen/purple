@@ -2,7 +2,7 @@
 # Maintainer: Eric Kochen <eric@getpurple.sh>
 pkgname=purple-git
 _pkgname=purple
-pkgver=3.12.3.r0.g1ed5ffe
+pkgver=4.3.3.r1.g9309690
 pkgrel=1
 pkgdesc='Terminal SSH manager with provider sync, tunnels, containers and an MCP server'
 arch=('x86_64' 'aarch64')
