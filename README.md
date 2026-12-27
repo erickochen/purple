@@ -95,7 +95,7 @@ I wanted one place for all of that. So I built it.
 
 ## Links
 
-[Wiki](https://github.com/erickochen/purple/wiki) · [Cloud Providers](https://github.com/erickochen/purple/wiki/Cloud-Providers) · [MCP Server](https://github.com/erickochen/purple/wiki/MCP-Server) · [FAQ](https://github.com/erickochen/purple/wiki/FAQ) · [Troubleshooting](https://github.com/erickochen/purple/wiki/Troubleshooting) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [llms.txt](https://getpurple.sh/llms.txt) · [llms-full.txt](https://getpurple.sh/llms-full.txt)
+[Docs](https://getpurple.sh/docs/) · [Providers](https://getpurple.sh/docs/providers/) · [MCP Server](https://getpurple.sh/docs/ai/connect-a-client/) · [FAQ](https://getpurple.sh/docs/start/faq/) · [Troubleshooting](https://getpurple.sh/docs/troubleshooting/) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [llms.txt](https://getpurple.sh/llms.txt) · [llms-full.txt](https://getpurple.sh/llms-full.txt)
 
 ## Sponsors
 

@@ -20,18 +20,22 @@ const LLMS_DOCS: Record<string, string> = {
 const DEMO_JSON = ``;
 const DEMO_HASH = ``;
 
-// The landing page is the only page a search engine should list.
-const SITEMAP =
-  '<?xml version="1.0" encoding="UTF-8"?>\n' +
-  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-  "  <url><loc>https://getpurple.sh/</loc></url>\n" +
-  "</urlset>\n";
+// IndexNow asks for this key at /<key>.txt to prove we own the host.
+const INDEXNOW_KEY = ``;
+
+// The landing page and every docs page, with the date each last changed.
+const SITEMAP = ``;
 
 // The answer on "/" depends on the user agent. Shared caches must not hand the
 // page to curl. Browsers check back, so a release shows up right away.
 const PER_CLIENT_CACHE = { "cache-control": "no-cache", vary: "User-Agent" };
 
-async function handle(request: Request): Promise<Response> {
+// The docs are static assets. The Worker only reads their 404 page.
+interface Env {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+}
+
+async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
 
   // Redirect purple-ssh.com → getpurple.sh
@@ -81,8 +85,25 @@ async function handle(request: Request): Promise<Response> {
       },
     });
   }
-  // The site is one page. Any other path is a real 404, so a mistyped
-  // address is neither indexed as a copy of the page nor piped into a shell.
+  if (url.pathname === `/${INDEXNOW_KEY}.txt`) {
+    return new Response(INDEXNOW_KEY, {
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+  }
+  // A docs path that matched no asset. Answer with the docs 404 page so the
+  // reader keeps the sidebar and the search box.
+  if (url.pathname === "/docs" || url.pathname.startsWith("/docs/")) {
+    const page = await env.ASSETS.fetch(
+      new Request(new URL("/docs/404.html", url.origin)),
+    );
+    return new Response(page.body, {
+      status: 404,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  }
+  // Outside the docs the site is one page. Any other path is a real 404, so a
+  // mistyped address is neither indexed as a copy of the page nor piped into
+  // a shell.
   if (url.pathname !== "/") {
     return new Response("404 Not Found. purple lives at https://getpurple.sh\n", {
       status: 404,

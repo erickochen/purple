@@ -1,0 +1,196 @@
+---
+title: "Fix a snippet that fails"
+description: "Read the result of a snippet that fails on one or more hosts and solve the most common errors."
+pageType: troubleshooting
+sidebar:
+  label: Snippets
+  order: 9
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+A snippet is a command that you save in purple and run on one or more hosts. After a run, each host has a line with its name and the result, such as `✓` or `exit 1`.
+
+The number behind `exit` is the exit code. A command returns it when it ends, and `0` means no error. `exit 255` mostly means that `ssh` could not connect.
+
+## command not found
+
+**What you see**
+
+`exit 127` and a line with `command not found`. For example: `bash: line 1: pm2: command not found`. The command does work when you log in to the host yourself.
+
+**Why**
+
+When you log in, the server reads your settings file, such as `~/.bashrc`. That file can tell the server where to find a program. For a snippet, the server skips this file or stops at its first lines. So it does not find the program.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close the output.
+2. On the Snippets tab, select the snippet and press <kbd>e</kbd>.
+3. Press <kbd>Tab</kbd> until you are in the field **Interactive shell**.
+4. Press <kbd>Space</kbd>. The field changes to `yes`. Press <kbd>Enter</kbd> to save.
+5. Run the snippet again.
+
+</Steps>
+
+This works if your shell on the server is bash or zsh. For another shell, use the full path of the program in the command, for example `/opt/tools/bin/backup`. To find the path, log in to the server and run `command -v` with the name of the program.
+
+## exit 255 with Permission denied
+
+**What you see**
+
+`exit 255` and a line that ends with `Permission denied (publickey).` or `Permission denied (password).`
+
+**Why**
+
+`ssh` could not log in to this host. A snippet works in the background and cannot ask you for a password or a passphrase.
+
+**What to do**
+
+<Steps>
+
+1. Connect to the host with <kbd>Enter</kbd> on the Hosts tab. This shows what the host asks for.
+2. If the host asks for a password, set a [password source](/docs/sign-in/passwords/), a place where purple reads the password.
+3. If your SSH key asks for a passphrase, run `ssh-add` in the terminal where you start purple. It keeps the key ready.
+4. If the connection fails too, see [Permission denied](/docs/troubleshooting/connections/#permission-denied).
+5. Run the snippet again.
+
+</Steps>
+
+A password that you typed for `this session only` does not count for snippets.
+
+## exit 255 with Host key verification failed
+
+**What you see**
+
+`exit 255` and `Host key verification failed.`
+
+**Why**
+
+You never connected to this server from this computer or its host key changed. The host key is a code that proves the identity of the server. A snippet cannot ask you if you trust it.
+
+**What to do**
+
+<Steps>
+
+1. Connect to the host with <kbd>Enter</kbd> on the Hosts tab.
+2. Your terminal asks if you trust the server. Type `yes` if the fingerprint is right.
+3. If purple shows the question **Host Key Changed**, first read [Host Key Changed](/docs/troubleshooting/connections/#host-key-changed).
+4. Type `exit` and run the snippet again.
+
+</Steps>
+
+## exit 255 with timed out or Connection refused
+
+**What you see**
+
+`exit 255` and a line with `timed out` or `Connection refused`. For example: `ssh: connect to host 10.0.0.12 port 22: Operation timed out`.
+
+**Why**
+
+`ssh` could not reach the host. purple waits 10 seconds for a connection and then goes on. The other hosts are not affected.
+
+**What to do**
+
+<Steps>
+
+1. Check on the Hosts tab if the host is online. Press <kbd>P</kbd> (capital P) to check all hosts. If the list already shows results, <kbd>P</kbd> first clears them. Press it again to start the check.
+2. Solve the connection with the help on [Connections](/docs/troubleshooting/connections/).
+3. Run the snippet again on this host only.
+
+</Steps>
+
+## The snippet does not end
+
+**What you see**
+
+The title of the output keeps showing `Running` and the output of a host does not appear.
+
+**Why**
+
+purple shows the output of a host when its command is ready. purple waits at most 10 seconds to connect. After that, the command can run as long as it wants. This command needs a lot of time, never ends or waits for an answer that you cannot give.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Ctrl+C</kbd> in the output. purple does not start the command on more hosts.
+2. Press <kbd>Ctrl+C</kbd> again to close the output.
+3. If the command must still stop on a host, connect to that host and stop it there.
+4. Change a command that never ends. For example, use `tail -n 50` and not `tail -f`.
+
+</Steps>
+
+To see the output at once and to answer questions, [run the snippet in your terminal](/docs/snippets/#run-a-snippet-in-your-terminal).
+
+## sudo asks for a password
+
+**What you see**
+
+A line with `sudo: a terminal is required to read the password` or `sudo: a password is required`.
+
+**Why**
+
+`sudo` runs a command as administrator and asks for your password first. A snippet has no terminal on the server, so you cannot type it.
+
+**What to do**
+
+- **For one time:** connect to the host with <kbd>Enter</kbd> on the Hosts tab and run the command there.
+- **For a snippet that you use often:** ask the administrator to allow this one command without a password. This is the setting `NOPASSWD` in the file `sudoers` on the server.
+
+<Aside type="caution">
+Do not write your password in a snippet. Snippets are plain text in the file `~/.purple/snippets`.
+</Aside>
+
+## The server gets the text with braces
+
+**What you see**
+
+After `purple snippet run` in your terminal, the output or the error has a text such as `{{service}}`.
+
+**Why**
+
+`{{service}}` is a parameter, a part of the command that you fill in at each run. purple only asks for these values when you run the snippet from the Snippets tab or the Hosts tab. The command `purple snippet run` does not ask and sends the text as it is.
+
+**What to do**
+
+<Steps>
+
+1. Start purple and go to the Snippets tab.
+2. Select the snippet and press <kbd>Enter</kbd>.
+3. Mark the hosts with <kbd>Space</kbd> and press <kbd>Enter</kbd>. purple asks you to confirm.
+4. Press <kbd>y</kbd>. purple now asks for the values.
+
+</Steps>
+
+For a script, use `ssh` with the full command, for example `ssh web-1 'systemctl status nginx'`.
+
+## No snippet or no hosts found
+
+**What you see**
+
+One of these messages after `purple snippet run` in your terminal:
+
+- `No snippet '<name>' found.`
+- `No host '<name>' found.`
+- `No hosts found with tag '<tag>'.`
+- `Specify a host alias, --tag or --all.`
+
+**Why**
+
+The name of the snippet, the host or the tag does not exist or you did not name a host. `--tag` also does not find provider tags, the tags that a sync takes from your provider.
+
+**What to do**
+
+<Steps>
+
+1. List your snippets with `purple snippet list` and your hosts with `purple --list`.
+2. Run the command again with the right names. Capital letters count for the name of a snippet:
+
+   ```bash
+   purple snippet run check-disk web-1
+   ```
+
+</Steps>

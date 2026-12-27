@@ -1,0 +1,145 @@
+/* Berkeley Mono loads from the site's own asset host. */
+@font-face {
+    font-family: "Berkeley Mono";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("https://assets.getpurple.sh/fonts/BerkeleyMono-Regular.woff2")
+        format("woff2");
+}
+@font-face {
+    font-family: "Berkeley Mono";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("https://assets.getpurple.sh/fonts/BerkeleyMono-SemiBold.woff2")
+        format("woff2");
+}
+@font-face {
+    font-family: "Berkeley Mono";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("https://assets.getpurple.sh/fonts/BerkeleyMono-Bold.woff2")
+        format("woff2");
+}
+
+:root {
+    --sl-font-mono: "Berkeley Mono", ui-monospace, Menlo, monospace;
+    --sl-color-accent-low: #3b0f6b;
+    --sl-color-accent: #9333ea;
+    --sl-color-accent-high: #e9d5ff;
+}
+
+:root[data-theme="light"] {
+    --sl-color-accent-low: #f3e8ff;
+    --sl-color-accent: #7e22ce;
+    --sl-color-accent-high: #3b0764;
+}
+
+h1,
+h2,
+h3,
+h4,
+.site-title {
+    font-family: var(--sl-font-mono);
+}
+
+kbd {
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-sm);
+    padding: 0.1em 0.45em;
+    border: 1px solid var(--sl-color-gray-5);
+    border-bottom-width: 2px;
+    border-radius: 0.3em;
+    background: var(--sl-color-gray-6);
+    white-space: nowrap;
+}
+
+.font-credit {
+    margin-top: 0;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--sl-color-hairline);
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+}
+.font-credit a {
+    color: inherit;
+}
+
+/* The home page: a short hero, then plain groups of links. */
+.hero {
+    padding-block: clamp(1.5rem, 5vmin, 3.5rem) 1rem;
+}
+.hero h1 {
+    font-size: clamp(var(--sl-text-3xl), calc(0.5rem + 3.5vw), var(--sl-text-5xl));
+}
+
+.home-group {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.25rem 2rem;
+    padding-block: 1.5rem;
+    border-top: 1px solid var(--sl-color-hairline);
+}
+.sl-markdown-content .home-group .sl-heading-wrapper {
+    margin: 0;
+    padding-top: 0.3rem;
+    font-size: var(--sl-text-base);
+    line-height: 1.4;
+}
+.sl-markdown-content .home-group h2 {
+    margin: 0;
+    font-size: 1em;
+    font-weight: 600;
+    line-height: inherit;
+    color: var(--sl-color-gray-2);
+}
+.sl-markdown-content .home-group ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+    gap: 1.25rem 2rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.sl-markdown-content .home-group li {
+    margin: 0;
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+}
+.sl-markdown-content .home-group li a {
+    display: block;
+    width: fit-content;
+    margin-bottom: 0.15rem;
+    font-size: var(--sl-text-lg);
+    font-weight: 600;
+    color: var(--sl-color-white);
+    text-decoration: none;
+}
+.sl-markdown-content .home-group li a:hover {
+    color: var(--sl-color-text-accent);
+    text-decoration: underline;
+}
+@media (min-width: 50rem) {
+    .home-group {
+        grid-template-columns: 12rem 1fr;
+    }
+}
+
+/* Previous and next links: flat and small, so the page text stays first. */
+.pagination-links a {
+    padding: 0.75rem 1rem;
+    box-shadow: none;
+}
+.pagination-links .link-title {
+    font-size: var(--sl-text-lg);
+}
+
+/* The home page has no page links, so its empty footer row takes no room. */
+:root[data-has-hero] footer.sl-flex {
+    display: none;
+}
+:root[data-has-hero] .font-credit {
+    margin-top: 1.5rem;
+}

@@ -1,0 +1,196 @@
+---
+title: "Fix an update that does not work"
+description: "Solve the messages of purple update and find out why you still see the old version of purple."
+pageType: troubleshooting
+sidebar:
+  label: Updates
+  order: 15
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+You update purple in the same way as you installed it. The commands for each method are under [Update purple](/docs/start/install/#update-purple).
+
+## purple appears to be installed via Homebrew
+
+**What you see**
+
+One of these messages after you run `purple update`:
+
+- `purple appears to be installed via Homebrew.`
+- `purple appears to be installed via cargo.`
+- `purple appears to be installed via Nix.`
+
+**Why**
+
+`purple update` only updates a purple that you installed with the install script. The other methods have their own command.
+
+**What to do**
+
+| Text in the message | Command |
+| --- | --- |
+| `Homebrew` | `brew upgrade erickochen/purple/purple` |
+| `cargo` | `cargo install purple-ssh` |
+| `Nix` | `nix profile upgrade purple` |
+
+Did you add purple to your own `flake.nix`, the file with the packages of a Nix setup? Then run these commands in the folder of that file. The first one gets the new version. The second one installs it on NixOS:
+
+```bash
+nix flake update purple
+```
+
+```bash
+sudo nixos-rebuild switch --flake .
+```
+
+## No write permission
+
+**What you see**
+
+`No write permission to <folder>.` after you run `purple update`. For example: `No write permission to /usr/local/bin.`
+
+**Why**
+
+purple wants to replace its own program in that folder. Your user may not write there.
+
+**What to do**
+
+- **You installed purple from the AUR on Arch Linux:** do not use `purple update`. Use your AUR program, for example `paru -S purple-bin`.
+- **You used the install script:** run the update as administrator. Your terminal asks for the password of your own user on this computer:
+
+  ```bash
+  sudo "$(command -v purple)" update
+  ```
+
+## Failed to fetch latest release
+
+**What you see**
+
+`Failed to fetch latest release. GitHub may be rate-limited.` or `Failed to download` and a web address, after you run `purple update`.
+
+**Why**
+
+purple cannot reach GitHub, where the releases are. You are offline, a firewall or proxy blocks GitHub or GitHub refuses for a while.
+
+**What to do**
+
+<Steps>
+
+1. Open [the releases page](https://github.com/erickochen/purple/releases/latest) in your browser.
+2. If it does not open, check your internet connection and your VPN.
+3. If it does open, wait a few minutes and run `purple update` again.
+4. If it keeps failing, use the install script. It also installs the newest version:
+
+   ```bash
+   curl -fsSL getpurple.sh | sh
+   ```
+
+</Steps>
+
+## Checksum mismatch
+
+**What you see**
+
+`Checksum mismatch.` with two long rows of letters and digits, after you run `purple update`.
+
+**Why**
+
+A checksum is a fingerprint of a file. If one letter in the file changes, the checksum changes too. The download has another checksum than the release on GitHub. So the file is damaged or was changed on the way. purple did not install it. Your old version still works.
+
+**What to do**
+
+<Steps>
+
+1. Run `purple update` again.
+2. If you see the message again, try another network. A proxy in your network can change downloads.
+3. If it still fails, open an [issue on GitHub](https://github.com/erickochen/purple/issues) with the full message.
+
+</Steps>
+
+## purple still shows the old version
+
+**What you see**
+
+The update worked, but `purple --version` shows the old number.
+
+**Why**
+
+There are two copies of purple on your computer. Your terminal starts the old one.
+
+**What to do**
+
+<Steps>
+
+1. List all copies. The first line is the one that your terminal starts:
+
+   ```bash
+   type -a purple
+   ```
+
+2. Decide which copy you want to keep. Remove the other copy with the command from the table below.
+3. Open a new terminal and run `purple --version` again.
+
+</Steps>
+
+| How you installed the other copy | Command to remove it |
+| --- | --- |
+| Homebrew | `brew uninstall erickochen/purple/purple` |
+| Install script | `rm` and the path from step 1, for example `rm ~/.local/bin/purple` |
+| crates.io | `cargo uninstall purple-ssh` |
+| Nix | `nix profile remove purple` |
+| AUR | `paru -R purple-bin` |
+
+Do not delete the folder `~/.purple`. It holds your settings, and all copies of purple use it.
+
+If purple was open during the update, quit it with <kbd>q</kbd> and start it again.
+
+## purple does not show a new version
+
+**What you see**
+
+There is a new release on GitHub, but purple shows nothing in the top border of the list.
+
+**Why**
+
+purple asks GitHub at the start and keeps the answer for one hour. The check can also fail or be turned off.
+
+**What to do**
+
+<Steps>
+
+1. Update with the command for your [install method](/docs/start/install/#update-purple). You do not need the message in purple for this.
+2. To see the message again, check that `~/.purple/preferences` has no line `update_check=false`. The values `0`, `no` and `off` also turn the message off.
+3. Check that the variable `PURPLE_NO_UPDATE_CHECK` is not set:
+
+   ```bash
+   env | grep PURPLE_NO_UPDATE_CHECK
+   ```
+
+4. If both are fine, remove the saved answer and start purple again:
+
+   ```bash
+   rm ~/.purple/last_version_check
+   ```
+
+</Steps>
+
+If your network blocks GitHub, the check always fails. purple then shows nothing and writes a line with `Version check failed` to the [log](/docs/reference/logging/).
+
+## My AI client still uses the old version
+
+**What you see**
+
+You updated purple, but an AI client, an app that lets an AI use purple, still behaves like before.
+
+**Why**
+
+The AI client started purple before the update and keeps that version until you close the client.
+
+**What to do**
+
+<Steps>
+
+1. Quit the AI client completely. Closing its window is not always enough.
+2. Open it again.
+
+</Steps>

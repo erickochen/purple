@@ -99,7 +99,7 @@ pub enum Commands {
         #[arg(long)]
         dry_run: bool,
 
-        /// Remove hosts that no longer exist on the provider
+        /// Remove hosts that are gone from the provider
         #[arg(long)]
         remove: bool,
     },
@@ -204,6 +204,11 @@ pub enum Commands {
         /// Without it all six pages are written.
         #[arg(long, value_delimiter = ',', requires = "demo_out")]
         demo_pages: Vec<String>,
+
+        /// Write the docs screens instead of the marketing set, and nothing
+        /// else.
+        #[arg(long, conflicts_with_all = ["hero_out", "demo_out"])]
+        docs: bool,
     },
 }
 

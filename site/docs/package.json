@@ -1,0 +1,16 @@
+{
+  "name": "purple-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build",
+    "dev": "astro dev"
+  },
+  "dependencies": {
+    "@astrojs/markdown-satteri": "0.5.1",
+    "@astrojs/starlight": "0.43.4",
+    "astro": "7.5.3",
+    "starlight-links-validator": "0.27.2",
+    "starlight-llms-txt": "0.12.0"
+  }
+}

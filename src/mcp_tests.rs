@@ -4475,9 +4475,9 @@ fn every_command_the_inspect_description_names_is_a_read() {
     assert!(!crate::mcp_reads::reads_only("ls 2>&1"));
 }
 
-/// Commands from the table of reads on the wiki that no other test names.
+/// Commands from the table of reads in the docs that no other test names.
 #[test]
-fn the_reads_the_wiki_lists_pass() {
+fn the_reads_the_docs_list_pass() {
     for command in [
         "uniq a",
         "wc -l a",
@@ -4522,7 +4522,7 @@ fn the_reads_the_wiki_lists_pass() {
     }
 }
 
-/// The commands behind the example questions on the wiki.
+/// The commands behind the example questions in the docs.
 #[test]
 fn the_example_questions_need_no_approval() {
     for command in [

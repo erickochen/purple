@@ -1,0 +1,10 @@
+{
+    "4.3.2": {
+        "Columns line up with Chinese and Japanese names too.": "none: no page describes how wide a column is",
+        "A long tunnel name makes room for the columns after it.": "none: no page describes how wide a column is",
+        "Pickers fit your screen, however narrow it is.": "none: no page describes the width of a picker",
+        "The update note comes back after another message.": "none: no page describes how long a message stays",
+        "Esc never clears an error you have not seen yet.": "none: no page describes how Esc clears a message",
+        "The keys on the AI tab follow the order of the other tabs.": "none: only the order of the keys in the footer changed"
+    }
+}

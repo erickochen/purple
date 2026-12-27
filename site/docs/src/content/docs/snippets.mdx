@@ -1,0 +1,291 @@
+---
+title: "Save a command and run it on your hosts"
+description: "Save a command as a snippet. Run it on one host or on many hosts at once, in purple or from your terminal."
+pageType: feature
+sidebar:
+  label: Snippets
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+A snippet is a command that you save under a name. You can run it on one host or on many hosts at once. The Snippets tab shows all your snippets.
+
+![The Snippets tab with a list of snippets on the left. On the right are the command, how its runs went and its impact](../../assets/screens/snippets.png)
+
+## Quick start
+
+This example makes a snippet that shows the free disk space. It then runs the snippet on two hosts.
+
+<Steps>
+
+1. Press <kbd>Tab</kbd> three times on the Hosts tab, the first tab of purple. The Snippets tab opens.
+2. Press <kbd>a</kbd> to add a snippet. A form opens.
+3. Type `check-disk` in the field **Name**.
+4. Press <kbd>Tab</kbd> and type `df -h` in the field **Command**.
+5. Press <kbd>Enter</kbd> to save the snippet.
+6. Select the snippet and press <kbd>Enter</kbd>. A list with your hosts opens.
+7. Select a host and press <kbd>Space</kbd> to mark it with `[x]`. Mark the second host in the same way.
+8. Press <kbd>Enter</kbd>. purple asks `Run check-disk on 2 hosts?`
+9. Press <kbd>y</kbd>. purple runs the command and shows the output of each host.
+10. Press <kbd>Esc</kbd> to close the output.
+
+</Steps>
+
+## Add, edit or delete a snippet
+
+On the Snippets tab, press <kbd>a</kbd> to add a snippet. To change one, select it and press <kbd>e</kbd>. These are the fields of the form:
+
+| Field | What to fill in |
+| --- | --- |
+| **Name** | A name without `#`, `[` or `]` |
+| **Command** | The command, on one line |
+| **Description** | What the command does. Optional |
+| **Interactive shell** | Press <kbd>Space</kbd> for `yes` if the server [does not find your command](#fix-command-not-found) |
+| **Default hosts** | Press <kbd>Space</kbd> to pick the hosts you often use. Optional |
+
+Press <kbd>Tab</kbd> to go to the next field and <kbd>Enter</kbd> to save.
+
+To delete a snippet, select it and press <kbd>d</kbd>. Press <kbd>y</kbd> to confirm. purple also deletes what it knows about the runs of this snippet. You cannot undo this.
+
+## Choose the hosts for a run
+
+Press <kbd>Enter</kbd> on a snippet on the Snippets tab. A list with your hosts opens. A host with `[x]` is marked and gets the command.
+
+- <kbd>Space</kbd> marks the host you selected. Press <kbd>Space</kbd> again to remove the mark.
+- <kbd>Space</kbd> on the name of a group marks all hosts in that group.
+- <kbd>a</kbd> marks all hosts you see. If all are marked, <kbd>a</kbd> removes all marks.
+- <kbd>/</kbd> searches. Type a part of the name. Press <kbd>Enter</kbd> to go to the results. Hosts that you marked before the search keep their mark.
+
+If you filled in **Default hosts** for the snippet, those hosts are already marked.
+
+Press <kbd>Enter</kbd> when you have marked the hosts. purple asks you to confirm and shows the names of the marked hosts. With more than 6 hosts, it shows the first 6 and how many more there are. Press <kbd>y</kbd>. Only then does purple run the command, on at most 20 hosts at the same time.
+
+## Run a snippet from the Hosts tab
+
+<Steps>
+
+1. Select a host on the Hosts tab. To use more hosts, mark each one with <kbd>Space</kbd>.
+2. Press <kbd>r</kbd>. A list with your snippets opens. To use all hosts in the list instead, press <kbd>R</kbd>, a capital R.
+3. Select a snippet and press <kbd>Enter</kbd>.
+
+</Steps>
+
+<Aside type="danger" title="The command runs at once">
+When you start from the Hosts tab, purple does not ask you to confirm. After <kbd>R</kbd>, the command runs on every host in the list.
+
+There is one exception. For a snippet with [parameters](#ask-for-a-value-at-each-run), parts that you fill in at each run, purple first asks for the values.
+</Aside>
+
+## Read the output
+
+The output of a host appears when the command on that host is done. Each host has a line with its name and the result:
+
+| Text behind the name | Meaning |
+| --- | --- |
+| `✓` | The command worked |
+| `exit 1` or another number | The command failed. The number is the exit code, which a command returns when it ends |
+| `exit 255` | Mostly that `ssh` could not connect or log in |
+| `error` | purple got no exit code, for example because `ssh` did not start |
+
+Press <kbd>n</kbd> to go to the next host and <kbd>N</kbd> to go to the previous one. Press <kbd>c</kbd> to copy all output. For each host, purple keeps at most 10,000 lines of normal output and 10,000 lines of errors.
+
+## Stop a run
+
+Press <kbd>Ctrl+C</kbd> while the snippet runs. purple does not start the command on more hosts. Press <kbd>Ctrl+C</kbd> again to close the output.
+
+<Aside type="caution">
+On hosts where the command already started, it runs until it is done. Closing the output with <kbd>Esc</kbd> or quitting purple does not stop it. So do not run a command that never ends in this way, such as `tail -f`.
+</Aside>
+
+## Run a snippet in your terminal
+
+Normally, you see the output when the command is done and you cannot type an answer. In your terminal, you see the output at once and you can answer when the command asks something.
+
+<Steps>
+
+1. Select the snippet on the Snippets tab and press <kbd>Enter</kbd>.
+2. Mark the hosts. Press <kbd>!</kbd> and not <kbd>Enter</kbd> to go on.
+3. Press <kbd>y</kbd> to confirm. purple runs the command on one host after another.
+4. If the command asks something, type your answer and press <kbd>Enter</kbd>.
+5. When purple shows `Press Enter to continue...`, press <kbd>Enter</kbd> to go back.
+
+</Steps>
+
+From the Hosts tab, press <kbd>r</kbd> and then <kbd>!</kbd> on the snippet. purple does not ask you to confirm there.
+
+<Aside type="caution">
+If you press <kbd>Ctrl+C</kbd> to stop the command, purple also quits.
+</Aside>
+
+Some programs do not work in a snippet. Some fill the whole screen, such as `top` and `vim`. Others read a password from the keyboard, such as `sudo`. A snippet only passes on lines of text. For these programs, connect to the host.
+
+## Ask for a value at each run
+
+A parameter is a part of the command that you fill in at each run. Choose a name for it, such as `service`. Put that name between double braces. A text after a colon is the default, the value you get if you change nothing:
+
+| In the command | What purple asks |
+| --- | --- |
+| `{{name}}` | A value for `name` |
+| `{{name:web}}` | A value for `name`, with `web` already filled in |
+| `{{service:web}}` | A value for `service`, with `web` already filled in |
+
+For example, this command shows the last lines of a log file:
+
+```text
+tail -n {{lines:50}} {{file}}
+```
+
+When you run the snippet, purple shows a field for `lines` and a field for `file`. The line under **Preview** shows the command with your values. Press <kbd>Enter</kbd> to run it.
+
+- A name can have letters, numbers, `-` and `_`. A command can have at most 20 parameters.
+- purple puts quotes around each value, so the server reads it as one text. Do not put quotes around `{{file}}` yourself.
+
+<Aside type="caution">
+A field can say `(required)`, but purple also runs the command when that field is empty. Check the line under **Preview** before you press <kbd>Enter</kbd>.
+</Aside>
+
+## Fix `command not found`
+
+A command can work when you log in but fail in a snippet with `command not found`. The reason is that a snippet does not read your settings file on the server, such as `~/.bashrc`, in full. That file can tell the server where to find a program. An example is a program that you installed with `nvm`, a tool that installs Node.js.
+
+<Steps>
+
+1. Select the snippet on the Snippets tab and press <kbd>e</kbd>.
+2. Press <kbd>Tab</kbd> until you are in the field **Interactive shell**.
+3. Press <kbd>Space</kbd>. The field changes to `yes`.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+The server now reads `~/.bashrc` or `~/.zshrc` before it runs the command. This works if your shell on the server, the program that reads your commands, is bash or zsh. With another shell, this setting changes nothing.
+
+If your `~/.bashrc` prints a text, such as a welcome line, that text is also in the output.
+
+## Check what a snippet does before you run it
+
+The Snippets tab has a panel with details on the right. The part **IMPACT** tells you how careful you must be. The panel needs a terminal that is at least 120 columns wide. Press <kbd>v</kbd> to hide or show it.
+
+| Text behind **IMPACT** | Meaning |
+| --- | --- |
+| `read-only, safe to fan out` | The command only reads. "Fan out" means that you run it on many hosts |
+| `writes state on each host` | The command changes something on the server |
+| `elevated: read carefully` | The command can do a lot of damage, for example because it runs as administrator |
+| `irreversible or takes hosts offline` | The command can delete data for good or turn the server off |
+
+Below it, purple gives the reasons, such as `runs as root (sudo)`. purple only reads the text of the command. It does not run the command to find out, so always check the command yourself.
+
+## See how often a snippet worked
+
+The part **TRACK RECORD** in the same panel is about the last 30 runs of the snippet. `97% reliable` means that the command worked 97 out of 100 times, counted per host.
+
+Only runs in purple count. Runs with `purple snippet run` in your terminal do not.
+
+## Use snippets from your terminal
+
+Add a snippet:
+
+```bash
+purple snippet add check-disk "df -h" --description "Check disk usage"
+```
+
+If the name exists, this command replaces the snippet without a question. Give the description again, or the snippet has none. Add `--interactive` for a command that needs your `~/.bashrc`.
+
+Run a snippet on one host:
+
+```bash
+purple snippet run check-disk web-1
+```
+
+Instead of the name of a host, you can use one of these options:
+
+| Option | Runs on |
+| --- | --- |
+| `--tag prod` | All hosts with your own tag `prod`, also if the tag comes from a host pattern |
+| `--all` | All hosts in your SSH config |
+
+`--tag` does not find provider tags, the tags that a sync takes from your provider.
+
+purple does not ask you to confirm. With more than one host, it runs the command on one host after another. Add `--parallel` to run it on at most 20 hosts at the same time:
+
+```bash
+purple snippet run check-disk --tag prod --parallel
+```
+
+There are three things to know when you use this in a script:
+
+- `purple snippet run` does not fill in parameters. The server gets the text `{{name}}` as it is.
+- With one host, `purple` returns the exit code of the command. With more hosts, it returns 0, also when the command fails on a host.
+- With `--parallel`, the output does not show exit codes.
+
+To see all snippets, run `purple snippet list`. To remove one, run `purple snippet remove check-disk`.
+
+## Find a snippet
+
+Press <kbd>/</kbd> on the Snippets tab and type a part of the name, the command or the description. The list then shows only the results.
+
+You cannot run or edit a snippet while the search is open. Press <kbd>Esc</kbd> to close the search. purple then shows all snippets again and selects the first one. Go to the snippet you found with <kbd>↓</kbd>.
+
+## Shortcuts
+
+These shortcuts work on the Snippets tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the first or last snippet |
+| <kbd>Enter</kbd> or <kbd>r</kbd> | Choose the hosts and run the snippet |
+| <kbd>!</kbd> | Choose the hosts, the same as <kbd>Enter</kbd> |
+| <kbd>a</kbd> | Add a snippet |
+| <kbd>e</kbd> | Edit |
+| <kbd>d</kbd> | Delete |
+| <kbd>v</kbd> | Hide or show the panel with details |
+| <kbd>/</kbd> | Search |
+| <kbd>:</kbd> | Open Jump, the search that looks in all tabs |
+| <kbd>?</kbd> | Open help |
+
+These shortcuts work in the list where you choose the hosts:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>Space</kbd> | Mark the host or the group |
+| <kbd>a</kbd> | Mark all hosts you see. If all are marked, remove the marks |
+| <kbd>/</kbd> | Search |
+| <kbd>Enter</kbd> | Go on. The output appears in purple |
+| <kbd>!</kbd> | Go on. The snippet runs in your terminal |
+| <kbd>Esc</kbd> | Close the search or the list |
+
+These shortcuts work in the output:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> and <kbd>k</kbd> | Go down or up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the top or bottom |
+| <kbd>n</kbd> and <kbd>N</kbd> | Go to the next or previous host |
+| <kbd>c</kbd> | Copy all output |
+| <kbd>Ctrl+C</kbd> | Start no more hosts. Press again to close the output |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the output |
+
+<details>
+<summary>How it works</summary>
+
+purple runs `ssh` with your command for each host. It stops trying if the server does not accept the connection within 10 seconds.
+
+If a host needs a password, purple reads it from the [password source](/docs/sign-in/passwords/) of that host. An example is your password manager. You set it in the field **Password Source** when you edit the host. While purple collects the output, it cannot ask you for a password or if you trust a new server.
+
+Your snippets are in the file `~/.purple/snippets`. How the runs went is in `~/.purple/snippet_runs.json`. If you rename a snippet, purple keeps both.
+
+</details>
+
+## If something goes wrong
+
+- The output shows `command not found`: see [Fix command not found](#fix-command-not-found).
+- A host shows `exit 255`: `ssh` could not connect to that host. Look up the message under [Snippets](/docs/troubleshooting/snippets/) in the troubleshooting part.
+- The snippet does not end: see [The snippet does not end](/docs/troubleshooting/snippets/#the-snippet-does-not-end).
+- `sudo` asks for a password: see [sudo asks for a password](/docs/troubleshooting/snippets/#sudo-asks-for-a-password).
+- The output shows `Host key verification failed.`: connect to the host once with <kbd>Enter</kbd> on the Hosts tab. Your terminal asks if you trust the server.
+- The output shows `Permission denied`: check that you can connect to the host without typing a password. See [Passwords](/docs/sign-in/passwords/).

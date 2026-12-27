@@ -1,0 +1,204 @@
+---
+title: "Search your hosts and give them tags"
+description: "Find a host by name, address, user or tag. Give tags to one host, to many hosts or to every host that matches a pattern."
+pageType: feature
+sidebar:
+  label: Search and tags
+  order: 2
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+Search shortens the list on the Hosts tab to the hosts you need. A tag is a label that you give a host, such as `production`, so you can find it later.
+
+![The Hosts tab with the search text tag:production and the 11 hosts that match](../../../assets/screens/search-and-tags.png)
+
+## Quick start
+
+<Steps>
+
+1. Select a host on the Hosts tab, the first tab of purple.
+2. Press <kbd>t</kbd>. A line opens with the tags that the host already has.
+3. If the line has tags, type a comma first. Then type `production` and press <kbd>Enter</kbd>. The host now has this tag.
+4. Press <kbd>/</kbd> and type `prod`. A part of the tag is enough. The list shows every host with `prod` in its name, address, user or tags.
+5. Press <kbd>Enter</kbd> to connect to the selected host. Press <kbd>Esc</kbd> to see all hosts again.
+
+</Steps>
+
+## Search for a host
+
+Press <kbd>/</kbd> on the Hosts tab and type a part of what you know. purple looks in the name, the address, the user, the tags and the provider of each host. A provider is a service that purple syncs servers from, such as AWS. Capital letters make no difference.
+
+Type more words to narrow the list. Every word must match, but each word can match a different part. For example, `web prod` finds the host `web-1` with the tag `production`. The word `prod` is a part of the tag, and that is enough.
+
+Press <kbd>↓</kbd> or <kbd>Tab</kbd> to go to the next result. Press <kbd>↑</kbd> or <kbd>Shift+Tab</kbd> to go back.
+
+## Search by tag only
+
+Press <kbd>/</kbd> on the Hosts tab. Start your search with `tag:` or `tag=`:
+
+| Search | What you find |
+| --- | --- |
+| `tag:web` | Hosts with `web` in a tag, such as `web` and `webserver` |
+| `tag:web prod` | Hosts that match both words in their tags |
+| `tag=web` | Hosts with the exact tag `web` |
+
+You can also use the name of a provider as a tag. For example, `tag:aws` finds all hosts from AWS.
+
+purple has three tags of its own. You do not see them in the list, but you can search for them:
+
+| Search | What you find |
+| --- | --- |
+| `tag:stale` | Hosts whose server is gone at the provider |
+| `tag:vault-ssh` | Hosts with a role for the HashiCorp Vault SSH secrets engine, which signs certificates |
+| `tag:vault-kv` | Hosts whose own password source is the HashiCorp Vault KV secrets engine. A default password source does not count |
+
+## Pick a tag from a list
+
+<Steps>
+
+1. Press <kbd>#</kbd> on the Hosts tab. A list with all tags opens. The number behind a tag shows how often it is used.
+2. Press <kbd>↓</kbd> to select a tag.
+3. Press <kbd>Enter</kbd>. The Hosts tab shows only the hosts with that tag.
+4. Press <kbd>Esc</kbd> to see all hosts again.
+
+</Steps>
+
+## Use a host from the search results
+
+These shortcuts work on the selected host while you search on the Hosts tab:
+
+- <kbd>Enter</kbd> connects to the host.
+- <kbd>Ctrl+E</kbd> edits the host.
+- <kbd>Ctrl+F</kbd> opens the file explorer. When you close it, you are back in your search results.
+- <kbd>Ctrl+P</kbd> checks if the host is online. If the list already shows results, the first press clears them.
+- <kbd>Ctrl+Space</kbd> marks the host. <kbd>Ctrl+A</kbd> marks all results.
+
+To tag the marked hosts, press <kbd>Esc</kbd> first to stop the search. The marks stay. Then press <kbd>t</kbd>. While you search, a <kbd>t</kbd> goes into the search text.
+
+## Give a host tags
+
+<Steps>
+
+1. Select the host on the Hosts tab.
+2. Press <kbd>t</kbd>. A line with the tags of the host opens at the bottom. The cursor is behind the last tag.
+3. Type the tags with commas between them, for example `production, web`. If the line already has tags, start with a comma.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+To remove a tag, press <kbd>t</kbd>, delete the tag from the line and press <kbd>Enter</kbd>.
+
+Tags between brackets, such as `[internal]`, come from a provider, a host pattern or a [Match block](/docs/hosts/host-patterns/#read-your-match-blocks). A Match block is a part of your SSH config with settings that apply under a condition. You cannot change them on this line.
+
+## Tag several hosts at once
+
+<Steps>
+
+1. Press <kbd>Space</kbd> on each host you want to tag on the Hosts tab. These are the marked hosts.
+2. Press <kbd>t</kbd>. The screen **Bulk tags** opens with all your tags.
+3. Select a tag and press <kbd>Space</kbd> until you see the option you want. The table below shows the options.
+4. If the tag is not in the list, press <kbd>+</kbd>. Type the new tag and press <kbd>Enter</kbd>. The new tag starts with `[x]`.
+5. Press <kbd>Enter</kbd> to save the changes.
+
+</Steps>
+
+| Option | What happens when you save |
+| --- | --- |
+| `[~]` | Nothing changes for this tag. Every tag in the list starts like this |
+| `[x]` | All marked hosts get the tag. A tag you add with <kbd>+</kbd> starts like this |
+| `[ ]` | All marked hosts lose the tag |
+
+The numbers behind a tag show how many hosts have it now. `2/5` means two of the five marked hosts.
+
+To undo the last change on marked hosts, press <kbd>u</kbd> on the Hosts tab.
+
+## Tag every host that matches a pattern
+
+A host pattern is a name with a `*` or `?` in it, such as `*.example`. It stands for every host name that fits. Hosts that fit also get the tags of the pattern.
+
+<Steps>
+
+1. Press <kbd>A</kbd>, a capital A, on the Hosts tab. The form **Add Pattern** opens.
+2. Type the pattern, for example `*.example`.
+3. Press <kbd>Tab</kbd> until you are in the **Tags** field.
+4. Type a tag, for example `customer`.
+5. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+Every host with a name that ends in `.example` now has the tag `customer`. You can search for it like any other tag. To change it, edit the pattern. Read more under [Host patterns](/docs/hosts/host-patterns/).
+
+## Know where a tag comes from
+
+A host can have tags from four places. One of them is a [Match block](/docs/hosts/host-patterns/#read-your-match-blocks), a part of your SSH config with settings that apply under a condition.
+
+| Tag | Who sets it | How to change it |
+| --- | --- | --- |
+| Your tag | You | Press <kbd>t</kbd> on the host |
+| Provider tag | The provider, at each sync | Change it at the provider |
+| Provider name | purple, for each host from a provider | You cannot change it |
+| Tag from a pattern or a Match block | You, on the pattern or in the block | Change the pattern or the block |
+
+A sync replaces the provider tags. It leaves your own tags alone, with one exception. If the provider has the same tag, the sync removes your tag and keeps the provider tag. Capital letters make no difference here. If the tag then goes away at the provider, the host loses it too.
+
+purple keeps your tags in your SSH config, as a comment line. `ssh` ignores comments.
+
+```ssh-config title="~/.ssh/config" ins={4}
+Host web-1
+  HostName 10.0.0.12
+  User deploy
+  # purple:tags production,web
+```
+
+## Shortcuts
+
+These shortcuts work while you search on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>Enter</kbd> | Connect to the host |
+| <kbd>Tab</kbd> and <kbd>Shift+Tab</kbd> | Go to the next or previous result |
+| <kbd>Ctrl+E</kbd> | Edit the host |
+| <kbd>Ctrl+F</kbd> | Open the file explorer |
+| <kbd>Ctrl+P</kbd> | Check if the host is online. If there are results, clear them |
+| <kbd>Ctrl+Space</kbd> | Mark the host |
+| <kbd>Ctrl+A</kbd> | Mark all results |
+| <kbd>Esc</kbd> | Stop the search |
+
+These shortcuts work on the Hosts tab when you do not search:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>/</kbd> | Search |
+| <kbd>#</kbd> | Pick a tag from a list |
+| <kbd>t</kbd> | Change the tags of the host or the marked hosts |
+| <kbd>Space</kbd> | Mark a host |
+| <kbd>u</kbd> | Undo the last tag change on marked hosts |
+
+These shortcuts work on the screen **Bulk tags**:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> and <kbd>k</kbd> | Go down or up |
+| <kbd>Space</kbd> | Change the option of the tag |
+| <kbd>+</kbd> | Add a new tag |
+| <kbd>Enter</kbd> | Save the changes |
+| <kbd>Esc</kbd> | Close without saving |
+
+<details>
+<summary>How it works</summary>
+
+A tag is at most 128 characters long. The comma separates tags, so a tag cannot have a comma in it. purple also removes invisible characters.
+
+A host in an included file cannot get a tag in purple. An included file is another file that your SSH config reads through an `Include` line. purple does not change such a file. On the screen **Bulk tags**, purple skips these hosts and shows how many it skipped.
+
+A search also finds host patterns and Match blocks. You see them below the hosts.
+
+</details>
+
+## If something goes wrong
+
+- The search finds nothing: press <kbd>Esc</kbd> and check that the host is in the full list.
+- Typing does not change the list: see [A shortcut does nothing](/docs/troubleshooting/display/#a-shortcut-does-nothing).
+- purple cannot save a tag: see [Failed to save](/docs/troubleshooting/configuration-files/#failed-to-save).

@@ -1,0 +1,378 @@
+---
+title: "Fix a connection that fails"
+description: "Find the message you see when purple cannot connect to a host and follow the steps that solve it."
+pageType: troubleshooting
+sidebar:
+  label: Connections
+  order: 2
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+You connect to a host with <kbd>Enter</kbd> on the Hosts tab, the first tab of purple. If that fails, purple shows a message at the bottom of the screen.
+
+The message can be too long for your screen. It then ends with `…`. To read all of it, connect in your terminal with the name of the host:
+
+```bash
+ssh web-1
+```
+
+## Connection refused
+
+**What you see**
+
+`SSH to <host> failed.` and a reason that ends with `Connection refused`. For example: `SSH to web-1 failed. ssh: connect to host 10.0.0.12 port 22: Connection refused`.
+
+**Why**
+
+The server answers, but no SSH service listens on this port. The port is wrong or the SSH service does not run.
+
+**What to do**
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>.
+2. Check the fields **Host / IP** and **Port**. SSH uses port 22 unless your administrator chose another one.
+3. Press <kbd>Enter</kbd> to save and <kbd>Enter</kbd> again to connect.
+4. If it still fails, ask the administrator of the server if the SSH service runs.
+
+</Steps>
+
+If you can open the console of the server, this command starts the service on Debian and Ubuntu:
+
+```bash
+sudo systemctl start ssh
+```
+
+On most other Linux systems, the service has the name `sshd`.
+
+## Connection timed out
+
+**What you see**
+
+`SSH to <host> failed.` and a reason with one of these texts:
+
+- `Operation timed out` or `Connection timed out`
+- `No route to host`
+- `Network is unreachable`
+
+**Why**
+
+Your computer gets no answer from the server. The server is off, the address is wrong or something blocks the way. That can be a firewall or a VPN that is not connected.
+
+**What to do**
+
+<Steps>
+
+1. Connect your VPN if you need one for this server.
+2. Select the host on the Hosts tab and press <kbd>e</kbd>. Check the address in the field **Host / IP**.
+3. Check with your provider or administrator that the server is on.
+4. Ask your administrator if a firewall allows SSH from your network.
+
+</Steps>
+
+Can you reach the server only through another server? Then set a [jump host](/docs/sign-in/jump-hosts/), the server you connect through.
+
+## Could not resolve hostname
+
+**What you see**
+
+`SSH to <host> failed.` and `Could not resolve hostname`. For example: `SSH to web-1 failed. ssh: Could not resolve hostname web-1.example.com`.
+
+**Why**
+
+Your computer cannot find the IP address that belongs to the name of the server.
+
+**What to do**
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>.
+2. Check the name in the field **Host / IP** for a typing error.
+3. Connect your VPN if the name only exists in the network of your company.
+4. If you know the IP address, type it in the field **Host / IP**. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+## Permission denied
+
+**What you see**
+
+`SSH to <host> failed.` and `Permission denied`. For example: `SSH to web-1 failed. deploy@10.0.0.12: Permission denied (publickey).`
+
+**Why**
+
+The server answers but does not let you in. The user name is wrong, the server does not know your SSH key or the password is wrong. The words between brackets are the ways to log in that the server accepts.
+
+**What to do**
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>.
+2. Check the field **User**. It must be a user that exists on the server.
+3. Check the field **Identity File**. It holds the SSH key that `ssh` uses for this host. Press <kbd>Enter</kbd> to save.
+4. If the message has `publickey`, the server must have the public part of your SSH key. See [Put a public key on your servers](/docs/keys/#put-a-public-key-on-your-servers).
+5. If the message has `password`, check the [password source](/docs/troubleshooting/passwords/#permission-denied-although-the-host-has-a-password-source), the place where purple reads the password.
+
+</Steps>
+
+If the reason also has `are too open` or `bad permissions`, see [the permissions of your SSH key](/docs/troubleshooting/ssh-keys/#permissions-are-too-open).
+
+## Too many authentication failures
+
+**What you see**
+
+`SSH to <host> failed.` and `Too many authentication failures`.
+
+**Why**
+
+`ssh` offers every SSH key that it finds. The server stops after a few wrong ones, before the right key had its turn.
+
+**What to do**
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>.
+2. Press <kbd>Tab</kbd> until you are in the field **Identity File**. Choose the right SSH key and press <kbd>Enter</kbd> to save.
+3. Open `~/.ssh/config` in a text editor. Add the line `IdentitiesOnly yes` to the host. `ssh` then only offers that key:
+
+   ```ssh-config title="~/.ssh/config" ins={5}
+   Host web-1
+     HostName 10.0.0.12
+     User deploy
+     IdentityFile ~/.ssh/id_ed25519
+     IdentitiesOnly yes
+   ```
+
+4. Save the file and connect again.
+
+</Steps>
+
+## Host Key Changed
+
+**What you see**
+
+The question **Host Key Changed** with `Host key for <address> changed.` For example: `Host key for 10.0.0.12 changed.`
+
+The list with the containers of a host shows another text: `Host key changed. Possible tampering or server re-install. Clear with ssh-keygen -R.`
+
+**Why**
+
+Every server has a host key, a code that proves its identity. The code is not the same as the last time. This happens when a server was reinstalled or when a new server got the same address. It can also mean that someone intercepts your connection.
+
+**What to do**
+
+<Steps>
+
+1. Ask the administrator of the server if the host key changed. Do this before you go on.
+2. If it did, connect with <kbd>Enter</kbd> on the Hosts tab and press <kbd>y</kbd>. purple removes the old host key and connects again.
+3. Your terminal shows the new fingerprint, a short code for the host key. Compare it with the one from the administrator and type `yes`.
+
+</Steps>
+
+If nobody changed the server, press <kbd>Esc</kbd> and do not connect. Tell your administrator.
+
+### Host Key Changed inside tmux
+
+tmux is a program that splits a terminal into windows. Inside tmux, you may not see the question **Host Key Changed**. purple opens the connection in a new tmux window and that window closes at once. This does not happen for a host with a password source, a place where purple reads the password.
+
+First ask the administrator of the server if the host key changed. If it did, remove the old host key yourself:
+
+<Steps>
+
+1. Run the command for your port in your terminal, with the address of your server.
+
+   Port 22:
+
+   ```bash
+   ssh-keygen -R 10.0.0.12
+   ```
+
+   Another port, here 2222:
+
+   ```bash
+   ssh-keygen -R '[10.0.0.12]:2222'
+   ```
+
+2. Connect again with <kbd>Enter</kbd> in purple.
+3. Compare the new fingerprint, a short code for the host key, with the one from the administrator. Type `yes` if they match.
+
+</Steps>
+
+`ssh-keygen -R` removes the old host key from the file `~/.ssh/known_hosts`. Your host can use another file, set with `UserKnownHostsFile`. Run `ssh web-1` to check: the line that starts with `Offending` names the file. Then add `-f` and that file to the command:
+
+```bash
+ssh-keygen -R 10.0.0.12 -f ~/.ssh/work_known_hosts
+```
+
+If you see the question and press <kbd>y</kbd>, purple finds the right file itself.
+
+## Host key verification failed
+
+**What you see**
+
+One of these messages, for example when you start a tunnel or run a saved command:
+
+- `Host key verification failed.`
+- `Host key unknown. Connect first (Enter) to trust the host.`
+- `<server> is not in known_hosts yet, and it sits on the way there. Connect to that jump host once to record its key.`
+
+**Why**
+
+You never connected to this server from this computer. `ssh` wants you to confirm its host key, the code that proves its identity. A normal connection asks you in your terminal. Tunnels, snippets and containers have no terminal of their own, so they stop with this message. The file explorer asks in purple itself, with the question **New Host**.
+
+**What to do**
+
+<Steps>
+
+1. Go to the Hosts tab and select the host. If the message names a jump host, a server you connect through, select that one.
+2. Press <kbd>Enter</kbd> to connect.
+3. Your terminal shows a fingerprint, a short code for the host key. Compare it with the one from your administrator.
+4. If they match, type `yes`. Then type `exit` to go back to purple.
+5. Try again what you wanted to do.
+
+</Steps>
+
+If you see the question **Host Key Changed** in step 2, go to [Host Key Changed](#host-key-changed).
+
+## Connection closed by the server
+
+**What you see**
+
+You were working on the server and the connection stopped. purple shows one of these messages:
+
+- `Connection to <host> closed by the server.`
+- `Connection to <host> lost. The server stopped responding.`
+- `Connection to <host> closed.`
+
+**Why**
+
+The connection worked and then ended. The server restarted, the network was gone for a while or the server closes connections that do nothing.
+
+**What to do**
+
+<Steps>
+
+1. Check your own network and VPN.
+2. Press <kbd>Enter</kbd> on the host to connect again. A server that restarts needs some time.
+3. If this happens when you do nothing for a while, open `~/.ssh/config` in a text editor. Add `ServerAliveInterval 30` to the host. `ssh` then sends a small message every 30 seconds:
+
+   ```ssh-config title="~/.ssh/config" ins={4}
+   Host web-1
+     HostName 10.0.0.12
+     User deploy
+     ServerAliveInterval 30
+   ```
+
+</Steps>
+
+## The connection does not start
+
+**What you see**
+
+Your terminal shows `Beaming you up to <host>...` and then nothing happens. For example: `Beaming you up to web-1...`
+
+**Why**
+
+`ssh` waits for an answer from the server or from a jump host, a server you connect through. It can also wait for you to touch your security key.
+
+**What to do**
+
+<Steps>
+
+1. If you use a security key, touch it when it blinks.
+2. Press <kbd>Ctrl+C</kbd> to stop. You return to purple.
+3. Run this command in your terminal. The last line shows which step does not end:
+
+   ```bash
+   ssh -v web-1
+   ```
+
+4. If the last line starts with `debug1: Connecting to`, go to [Connection timed out](#connection-timed-out).
+
+</Steps>
+
+## Bastion not found in config
+
+**What you see**
+
+`Bastion <name> not found in config.` For example: `Bastion gateway not found in config.` You see this when you press <kbd>p</kbd> to check if a host is online.
+
+**Why**
+
+The host uses a jump host, a server you connect through. "Bastion" is another word for a jump host. The jump host is in the field **ProxyJump** of the host. To check the host, purple looks for a host with exactly the text in that field and finds none.
+
+This message is only about the check. The connection itself can still work.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Enter</kbd> on the host. If you can connect, you do not have to do anything.
+2. If you cannot connect, press <kbd>e</kbd> on the host. Press <kbd>Tab</kbd> until you are in the field **ProxyJump**.
+3. Look up what is in the field in the table below.
+
+</Steps>
+
+| In the field **ProxyJump** | What to do |
+| --- | --- |
+| A name with a typing error | Correct the name and press <kbd>Enter</kbd> to save |
+| The right name of a jump host that is not in purple | Press <kbd>Esc</kbd>. Then press <kbd>a</kbd> and add the jump host with that name |
+| A user or port, such as `deploy@gateway` | `ssh` accepts this, but purple cannot check it. To get rid of the message, set the user and port in the host `gateway`. Then write only `gateway` here |
+| Two or more names, such as `bastion,gateway` | Nothing. `ssh` accepts this, but purple cannot check it |
+
+## A tmux window opens and closes at once
+
+**What you see**
+
+purple shows `Opened <host> in new tmux window.` but the window is gone before you can read it.
+
+**Why**
+
+tmux is a program that splits a terminal into windows. Inside tmux, purple opens a connection in a new window. A host with a password source, a place where purple reads the password, uses the current window. If `ssh` fails in a new window, tmux closes that window with the error in it.
+
+**What to do**
+
+<Steps>
+
+1. Open a new tmux window yourself.
+2. Run `ssh` with the name of your host, for example `ssh web-1`. The error now stays on your screen.
+3. Look up the error on this page.
+
+</Steps>
+
+If purple shows a message that starts with `tmux:`, tmux itself could not open a window. Start purple in a terminal without tmux.
+
+## A host with AWS Session Manager does not connect
+
+**What you see**
+
+`SSH to <host> failed.` and one of these texts:
+
+- `SessionManagerPlugin is not found`
+- `TargetNotConnected`
+- `AccessDeniedException`
+
+**Why**
+
+Session Manager is a service of AWS that opens a connection without an open port. For this, `ssh` starts the program `aws` on your computer. One part of the setup is missing.
+
+**What to do**
+
+| Text in the message | What to do |
+| --- | --- |
+| `SessionManagerPlugin is not found` | Install the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) of AWS |
+| `TargetNotConnected` | Check in AWS that the instance runs and is online in Session Manager. Then check that the region and the account are right |
+| `AccessDeniedException` | Ask your AWS administrator for the permission `ssm:StartSession`. You need it for the instance and for the document `AWS-StartSSHSession` |
+
+To see the region, run this command in your terminal with the name of your host. The region is behind `--region`:
+
+```bash
+ssh -G web-1 | grep -i proxycommand
+```
+
+The full setup is under [Connect through Session Manager](/docs/providers/aws/#connect-through-session-manager).
+
+<Aside type="note">
+Session Manager does not log you in. If the message has `Permission denied`, see [Permission denied](#permission-denied).
+</Aside>

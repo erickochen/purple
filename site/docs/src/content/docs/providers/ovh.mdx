@@ -1,0 +1,64 @@
+---
+title: "Sync OVHcloud servers into your SSH config"
+description: "Make OVHcloud API keys that can only read and add them to purple. Each Public Cloud server becomes a host."
+pageType: provider
+sidebar:
+  label: OVHcloud
+  order: 12
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your Public Cloud servers at OVHcloud and makes a host of each one. It does not read dedicated servers or VPSs. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** three keys and the ID of your Public Cloud project. The keys are the application key, the application secret and the consumer key.
+- **What it must be allowed to do:** only read. Give the keys the right `GET` on the path `/cloud/project/*`. purple reads only the list of servers of your project.
+- **Where you make it:** on the website of OVHcloud where you make API keys. Use the website of your own region: Europe, Canada or the US. See [First steps with the OVHcloud APIs](https://docs.ovhcloud.com/en/guides/manage-and-operate/api/first-steps). The project ID is in the OVHcloud Control Panel.
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **OVHcloud** and press <kbd>Enter</kbd>. The form **Providers > OVHcloud** opens.
+3. Type the three keys in the **Token** field with a colon between them: `app_key:app_secret:consumer_key`.
+4. Press <kbd>Tab</kbd> and paste the ID of your project in the **Project ID** field.
+5. Press <kbd>Tab</kbd> to go to the **Endpoint** field. If you made the keys on the website for Europe, leave it empty. The `*` means that a field is required, but here purple uses Europe when it is empty. For Canada or the US, press <kbd>Space</kbd>, select the region with <kbd>↓</kbd> and press <kbd>Enter</kbd>.
+6. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `ubuntu`, delete `root` and type that name.
+7. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+8. Wait until purple shows a message with `Synced`.
+9. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+Add OVHcloud in the app and not from your terminal. The command `purple provider add ovh` does not save the project ID, so the sync fails.
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every server of the project with an address, also when it is off |
+| **Address** | The public IPv4 address. If there is none, the public IPv6 address. If that is missing too, the private IPv4 address |
+| **Name of the host** | `ovh-` and the name of the server. `web-1` becomes `ovh-web-1` |
+| **Tags** | None |
+| **Details in the panel on the right** | Region, type, image and state |
+
+## Good to know
+
+- **The endpoint:** keys from the website for Europe only work with an empty field or the choice Europe. Keys for Canada or the US only work with their own choice. Otherwise the sync fails.
+- **One project:** an account in purple reads one project. For a second project, [add a second account](/docs/providers/#use-several-accounts-of-one-provider).
+- **Private address:** a server without a public address gets its private IPv4 address. You can only connect from the same network, for example through a VPN.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- The keys are right but purple still shows `Authentication failed. Check your API token.`: check that the **Token** field has three keys and two colons. Then check the **Endpoint** field.
+- purple shows `OVH project ID is required. Set it in the provider config.`: fill in the **Project ID** field.
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

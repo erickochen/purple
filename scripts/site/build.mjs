@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Generate site/worker.generated.ts for deploy.
 //
-// The content lives in site/page.html, site/demo.js, site/install.sh, llms.txt,
-// llms-full.txt and assets/demo/demo.json. This script fills the placeholders
-// in the four documents, inlines the demo script, its first frame and the
-// fallback font into the page, then embeds everything into the worker template
+// The content lives in site/page.html, site/demo.js, site/install.sh,
+// site/indexnow-key.txt, site/docs/llms-intro.md and assets/demo/demo.json.
+// llms.txt, llms-full.txt and the sitemap come from the docs build in
+// site/dist/docs, so run build-docs.sh first. This script fills the
+// placeholders, inlines the demo script, its first frame and the fallback font
+// into the page, then embeds everything into the worker template
 // (site/worker.ts, which holds the server logic and empty constants). The
 // committed worker.ts is never deployed; worker.generated.ts is. CI runs this
 // (site.yml) before the Cloudflare deploy. A local run gives a preview.
@@ -14,10 +16,9 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { assembleDocs, gitLastmod } from "./docs.mjs";
+import { sharedValues } from "./version.mjs";
 
-// The deploy passes the latest published release in PURPLE_RELEASE_VERSION,
-// so the installer never points at a release that is still building.
-const RELEASE_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 const STARS_PATTERN = /^\d+$/;
 // The bundle is 7.8 MB today. The limit leaves room to grow and stays far
 // under the 64 MiB a Worker script may hold.
@@ -37,26 +38,6 @@ const FALLBACK_FONTS = [
     { weight: 400, file: "ui-mono-regular.woff2" },
     { weight: 700, file: "ui-mono-bold.woff2" },
 ];
-
-function resolveVersion(repoRoot, env) {
-    const fromRelease = env.PURPLE_RELEASE_VERSION;
-    if (fromRelease !== undefined) {
-        if (!RELEASE_VERSION_PATTERN.test(fromRelease)) {
-            throw new Error(
-                `PURPLE_RELEASE_VERSION must look like 1.2.3, got "${fromRelease}"`,
-            );
-        }
-        return { version: fromRelease, source: "latest release" };
-    }
-    // Local previews and PR checks fall back to the [package] version line,
-    // the only line-leading `version = "..."` in Cargo.toml.
-    const cargo = readFileSync(join(repoRoot, "Cargo.toml"), "utf8");
-    const versionMatch = cargo.match(/^version = "([^"]+)"/m);
-    if (!versionMatch) {
-        throw new Error("could not find package version in Cargo.toml");
-    }
-    return { version: versionMatch[1], source: "Cargo.toml" };
-}
 
 // A local build has no count and leaves the number out.
 function resolveStars(env) {
@@ -175,24 +156,37 @@ function replaceConstant(worker, constant, body) {
     return worker.slice(0, bodyStart) + body + worker.slice(end);
 }
 
-export function build({ repoRoot, env = process.env, outPath, now = new Date() }) {
+export function build({
+    repoRoot,
+    env = process.env,
+    outPath,
+    now = new Date(),
+    lastmodOf = gitLastmod(join(repoRoot, "site", "docs")),
+}) {
     const siteDir = join(repoRoot, "site");
-    const { version, source: versionSource } = resolveVersion(repoRoot, env);
-    // Build date in UTC. `dateModified` reflects the last deploy; the human
-    // form ("May 2026") feeds the llms.txt status line.
-    const isoDate = now.toISOString().slice(0, 10);
-    const humanDate = now.toLocaleString("en-US", {
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-    });
-    const shared = {
-        __VERSION__: version,
-        __DATE_HUMAN__: humanDate,
-        __DATE__: isoDate,
-    };
+    const {
+        version,
+        source: versionSource,
+        isoDate,
+        values: shared,
+    } = sharedValues(repoRoot, env, now);
 
     const demo = readDemo(repoRoot);
+    const intro = fill(
+        readFileSync(join(siteDir, "docs", "llms-intro.md"), "utf8"),
+        shared,
+    );
+    // The page list follows the intro, so an empty one would go unnoticed.
+    if (intro.trim() === "") {
+        throw new Error("site/docs/llms-intro.md is empty");
+    }
+    const docs = assembleDocs({
+        distDir: join(siteDir, "dist"),
+        intro,
+        lastmodOf,
+        today: isoDate,
+        docsRoot: join(siteDir, "docs"),
+    });
     const demoScriptPath = join(siteDir, "demo.js");
     const demoScript = readFileSync(demoScriptPath, "utf8");
     if (demoScript.includes("</script")) {
@@ -221,17 +215,14 @@ export function build({ repoRoot, env = process.env, outPath, now = new Date() }
             file: join(siteDir, "page.html"),
             values: { ...pageOnly, ...shared },
         },
-        { constant: "LLMS_TXT", file: join(repoRoot, "llms.txt"), values: shared },
-        {
-            constant: "LLMS_FULL_TXT",
-            file: join(repoRoot, "llms-full.txt"),
-            values: shared,
-        },
+        { constant: "LLMS_TXT", text: docs.llmsTxt },
+        { constant: "LLMS_FULL_TXT", text: docs.llmsFullTxt },
+        { constant: "SITEMAP", text: docs.sitemap },
     ];
 
     let worker = readFileSync(join(siteDir, "worker.ts"), "utf8");
-    for (const { constant, file, values } of documents) {
-        let body = fill(readFileSync(file, "utf8"), values);
+    for (const { constant, file, values, text } of documents) {
+        let body = text ?? fill(readFileSync(file, "utf8"), values);
         if (constant === "LANDING_PAGE") {
             body = inlineLogos(body, siteDir);
         }
@@ -249,6 +240,14 @@ export function build({ repoRoot, env = process.env, outPath, now = new Date() }
     // The bundle goes in as it is on disk, with no placeholder pass.
     worker = replaceConstant(worker, "DEMO_JSON", escapeForTemplate(demo.raw));
     worker = replaceConstant(worker, "DEMO_HASH", demo.hash);
+    const indexNowKey = readFileSync(
+        join(siteDir, "indexnow-key.txt"),
+        "utf8",
+    ).trim();
+    if (indexNowKey === "") {
+        throw new Error("site/indexnow-key.txt is empty");
+    }
+    worker = replaceConstant(worker, "INDEXNOW_KEY", indexNowKey);
 
     writeFileSync(outPath, worker);
     return { version, versionSource, isoDate, demoHash: demo.hash };

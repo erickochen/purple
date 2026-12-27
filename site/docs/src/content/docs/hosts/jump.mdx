@@ -1,0 +1,146 @@
+---
+title: "Find anything in purple with Jump"
+description: "Search hosts, tunnels, containers, snippets and actions from one place and open the result with Enter."
+pageType: feature
+sidebar:
+  label: Jump
+  order: 3
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+Jump is a search screen for all of purple. It finds hosts, tunnels, containers, snippets and actions, whichever tab you are on.
+
+![Jump with the search text prod, a list of hosts that match and a list of actions](../../../assets/screens/jump.png)
+
+## Quick start
+
+<Steps>
+
+1. Press <kbd>:</kbd> on any tab. Jump opens.
+2. Type a part of the name you are looking for.
+3. Press <kbd>↓</kbd> or <kbd>↑</kbd> to select another result.
+4. Press <kbd>Enter</kbd> to open the result.
+
+</Steps>
+
+Press <kbd>Esc</kbd> to close Jump without opening anything.
+
+## Know what Enter does
+
+What happens when you press <kbd>Enter</kbd> in Jump depends on the result:
+
+| Result | What Enter does |
+| --- | --- |
+| Host | Connects to the host |
+| Tunnel | Starts the tunnel. If the tunnel runs, stops it |
+| Container | Opens a shell, a command line, in the container. If the container does not run, purple shows a message |
+| Snippet | Opens the list of snippets, to run one on the host that is selected on the Hosts tab |
+| Action | Does the action, such as **Hosts: Add host** |
+
+<Aside type="caution">
+Jump does not ask before it connects to a host or before it starts or stops a tunnel. If you select a tunnel that runs, <kbd>Enter</kbd> stops it. An action that deletes something still asks you to confirm.
+</Aside>
+
+## Find a host by its user, jump host or SSH key
+
+Jump looks at more than the name of a host. It also finds a host by these settings:
+
+- the address
+- the tags, except provider tags
+- the provider
+- the user
+- the path of the SSH key
+- the jump host, a server you connect through to reach another one
+- the role for the HashiCorp Vault SSH secrets engine, which signs certificates
+
+For example, type `deploy` to find the hosts where you log in as `deploy`. Jump shows `via deploy` next to the name, so you know why the host is in the list.
+
+## Search in one setting
+
+Put one of these words in front of your search in Jump:
+
+| Type | Jump looks at |
+| --- | --- |
+| `user:deploy` | The user |
+| `host:10.0` | The address and not the name |
+| `proxy:bastion` | The jump host |
+| `vault:engineer` | The Vault SSH role that you set on the host |
+| `tag:web` | The tags, except provider tags |
+
+The list can still have other results, because these also match the word after the colon:
+
+- a container, by its name, its ID or the name of its host
+- a snippet, by its name or its command
+- a tunnel, by the name of its host, its port or its destination
+- an action, by its name, its shortcut or a related word, such as `create` for **Hosts: Add host**
+
+Some hosts do not have the setting at all. For those hosts, Jump looks at the name, the address and the other settings instead. For example, `user:deploy` also finds the host `deploy-1` if that host has no user. `tag:` is the exception: it never finds a host without tags.
+
+## Do an action without knowing its shortcut
+
+<Steps>
+
+1. Press <kbd>:</kbd> on any tab.
+2. Type what you want to do, for example `theme` or `add tunnel`.
+3. Read the results under **Actions**. The letter at the end of the row is the shortcut of the action.
+4. Select the action and press <kbd>Enter</kbd>.
+
+</Steps>
+
+For a few actions, the row does not show the whole shortcut:
+
+| Action | The row shows | The shortcut is |
+| --- | --- | --- |
+| **Hosts: Select all visible** | `a` | <kbd>Ctrl+A</kbd> |
+| **Containers: Restart compose stack** | `k` | <kbd>Ctrl+K</kbd> |
+| **Hosts: Mark host** and **Containers: Fold or unfold host** | Nothing | <kbd>Space</kbd> |
+
+purple goes to the right tab for you. An action for one host works on the host that is selected on the Hosts tab.
+
+## Open something you used before
+
+Jump remembers every result that you open with <kbd>Enter</kbd>: hosts, tunnels, containers, snippets and actions. Press <kbd>:</kbd> and do not type anything. The results you opened last are at the top, under **Recent**. Press <kbd>↓</kbd> to select one and <kbd>Enter</kbd> to open it.
+
+An action can come back as another action with the same letter. For example, you use **Tunnels: Add tunnel**, with the letter `a`. **Recent** then shows **Hosts: Add host**, which has the same letter. Read the name before you press <kbd>Enter</kbd>.
+
+## Choose between Jump and search
+
+| | Search with <kbd>/</kbd> | Jump with <kbd>:</kbd> |
+| --- | --- | --- |
+| Looks in | The tab you are on | All tabs |
+| Shows | A shorter list in the same tab | A new list on top of the tab |
+| Matches | Letters in a row. `prod` finds `production` | Loose letters too. `wbpr` finds `web-prod` |
+
+## Shortcuts
+
+These shortcuts work in Jump:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>:</kbd> | Open Jump, on any tab |
+| <kbd>↓</kbd> and <kbd>↑</kbd> | Go to the next or previous result |
+| <kbd>Tab</kbd> | Go to the next group: Hosts, Tunnels, Containers, Snippets or Actions. Before you type, it goes between Recent and Actions |
+| <kbd>Enter</kbd> | Open the result |
+| <kbd>Backspace</kbd> | Remove a letter. If there is no text, close Jump |
+| <kbd>Esc</kbd> | Close Jump |
+
+<details>
+<summary>How it works</summary>
+
+Jump does not connect to your hosts when you open it. It finds only containers that purple has listed before. purple lists the containers of a host when you add the host in purple and when a sync adds it. It also lists them when you select the host on the Containers tab.
+
+Jump shows at most 32 results per group. Type more letters to find the rest.
+
+Jump keeps the last 50 results you opened in `~/.purple/recents.json`. The file holds their names and the port numbers of tunnels. It holds no addresses and no passwords. You can delete the file to clear the list.
+
+You cannot open Jump while you type in a form or a search. A colon is a normal character there.
+
+</details>
+
+## If something goes wrong
+
+- A container is missing: look for its host on the Containers tab. If the host is there, press <kbd>R</kbd>, a capital R, to list the containers again. If the host is not there, press <kbd>a</kbd> on that tab and pick the host.
+- purple shows `Pick a host first`: select a host on the Hosts tab. Then pick the snippet in Jump again.
+- An action does not do what you expect: look it up under [Keyboard shortcuts](/docs/reference/keyboard-shortcuts/).
+- For another message, look it up under [Troubleshooting](/docs/troubleshooting/).

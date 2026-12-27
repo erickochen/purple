@@ -1,0 +1,283 @@
+---
+title: "Manage Docker and Podman containers on your hosts"
+description: "List the containers on all your hosts in one tab. Read logs, open a shell and start, stop or restart a container over SSH."
+pageType: feature
+sidebar:
+  label: Containers
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+A container is a program that runs with everything it needs, separate from the rest of the server. Docker and Podman are container runtimes, the software that runs containers. The Containers tab shows the containers of all your hosts and lets you work with them over SSH.
+
+![The Containers tab with a list of containers in groups, one group for each host](../../assets/screens/containers.png)
+
+## Quick start
+
+This example reads the logs of a container on the host `web-1`.
+
+<Steps>
+
+1. Press <kbd>Tab</kbd> twice on the Hosts tab. <kbd>Tab</kbd> goes to the next tab: first Tunnels, then Containers.
+2. If you do not see `web-1`, press <kbd>a</kbd>. Type `web-1` and press <kbd>Enter</kbd>. purple lists its containers.
+3. Press <kbd>↓</kbd> or <kbd>↑</kbd> to select a container that runs. It has a `●` in front of its name.
+4. Press <kbd>l</kbd>, a small L, to read its logs.
+5. Press <kbd>Esc</kbd> to go back to the list.
+
+</Steps>
+
+## Know what a host needs
+
+- Docker or Podman is installed on the server.
+- The user you log in with may run `docker ps` or `podman ps` without `sudo`. For Docker, this user is often a member of the group `docker`.
+
+You do not need to install anything else on the server. purple connects with the settings in your SSH config, such as your jump host and your SSH key.
+
+## Add the containers of a host
+
+purple lists the containers by itself when you add a host in purple. It does the same when a provider sync adds a host. For a host that was already in your SSH config, do this:
+
+<Steps>
+
+1. Press <kbd>a</kbd> on the Containers tab. A list opens with the hosts whose containers purple has not listed yet.
+2. Type a part of the name to find the host.
+3. Select the host and press <kbd>Enter</kbd>. purple shows `Refreshing web-1…` and then the containers.
+
+</Steps>
+
+A host without containers does not appear on the tab. After purple has looked once, that host is also not in the list of <kbd>a</kbd>. To look again later, press <kbd>R</kbd>, a capital R.
+
+If purple cannot list the containers, the host does not appear either. The Containers tab does not show that error. To see the error, select the host on the Hosts tab and press <kbd>C</kbd>, a capital C.
+
+## Read the list
+
+Each host has a line with its name, such as `── web-1 ──`. The containers of the host are below that line. The symbol in front of a container shows its state:
+
+| Symbol | Meaning |
+| --- | --- |
+| `●` in green | The container runs |
+| `●` in yellow | The container runs, but its health check has not passed yet |
+| `●` in red | The container runs, but its health check fails |
+| `◐` | The container is paused or is restarting |
+| `○` | The container has stopped without an error |
+| `✖` | The container has stopped with an error |
+
+A health check is a command that Docker or Podman runs in the container at set times. If the command fails, the check fails. The maker of the container chooses the command, and not every container has one.
+
+purple reads the health check a moment after it lists the containers. Until then, the `●` of a container that runs is always green.
+
+The column **UPTIME** shows how long the container has been running. `2d` means two days.
+
+## Update the list
+
+purple shows the containers as they were when it last looked. When you select a host or container on the Containers tab, purple checks the age of the list. If the list of that host is older than 30 seconds, purple updates it.
+
+- Press <kbd>r</kbd> to update the host you selected.
+- Press <kbd>R</kbd>, a capital R, to update all hosts on the tab. purple updates four hosts at a time.
+
+## Open a shell in a container
+
+A shell is a command line, here inside the container.
+
+<Steps>
+
+1. On the Containers tab, select a container that runs.
+2. Press <kbd>Enter</kbd>. The shell opens in your terminal.
+3. Type `exit` and press <kbd>Enter</kbd> to go back to purple.
+
+</Steps>
+
+If you use purple inside `tmux`, a program that splits your terminal, the shell opens in a new `tmux` window. There is one exception: a host with a password source, a place where purple reads the password. For that host, the shell opens in the same window as purple.
+
+## Run one command in a container
+
+<Steps>
+
+1. On the Containers tab, select a container that runs.
+2. Press <kbd>e</kbd>.
+3. Type the command, for example `top`. Press <kbd>Enter</kbd>.
+
+</Steps>
+
+purple comes back as soon as the command ends. Inside `tmux`, a program that splits your terminal, the command runs in a new window. That window closes when the command ends. A password source is a place where purple reads the password of a host. For a host with a password source, the command runs in the same window as purple.
+
+With or without `tmux`, you do not see the output of a short command, such as `ls`. To read such output, [open a shell](#open-a-shell-in-a-container) and run the command there.
+
+## Read the logs of a container
+
+On the Containers tab, select a container that runs. Press <kbd>l</kbd>. purple shows the last 200 lines. The newest line is at the bottom. New lines do not appear by themselves. Press <kbd>r</kbd> to read the logs again.
+
+You cannot open the logs of a container that has stopped. purple then shows a message such as `job is not running. Cannot exec.` The panel with details can still show its last 50 lines. Read more under [See the details of a container or host](#see-the-details-of-a-container-or-host).
+
+To find a text in the logs:
+
+<Steps>
+
+1. Press <kbd>/</kbd> and type the text. purple goes to the first line that has it.
+2. Press <kbd>Tab</kbd> for the next result or <kbd>Shift+Tab</kbd> for the previous one.
+3. Press <kbd>Esc</kbd> to close the search. Press <kbd>Esc</kbd> again to close the logs.
+
+</Steps>
+
+If you type only small letters, `error` also finds `ERROR`. If you type a capital letter, purple looks for exactly what you typed.
+
+## Restart or stop a container
+
+<Steps>
+
+1. On the Containers tab, select a container that runs.
+2. Press <kbd>K</kbd>, a capital K, to restart the container. Press <kbd>S</kbd>, a capital S, to stop it.
+3. Check the name of the container and the host in the question. Press <kbd>y</kbd> to confirm.
+4. Wait at least 10 seconds. Then press <kbd>r</kbd> to see the new state.
+
+</Steps>
+
+A container normally gets 10 seconds to stop by itself. After that, Docker or Podman ends it. The maker of a container can set another time. The question in purple always says 10 seconds, also for such a container.
+
+<Aside type="caution">
+The Containers tab does not tell you when the restart or stop is done. It also shows no error when it fails. Press <kbd>r</kbd> and check the symbol and the **UPTIME** of the container.
+</Aside>
+
+## Start a container that has stopped
+
+You cannot start a container on the Containers tab. Use the list of one host on the Hosts tab:
+
+<Steps>
+
+1. Select the host on the Hosts tab.
+2. Press <kbd>C</kbd>, a capital C. The containers of this host open.
+3. Select the container and press <kbd>s</kbd>. purple starts it at once, without a question.
+
+</Steps>
+
+When it is done, purple shows `Container start complete.`
+
+In this list you can also press <kbd>x</kbd> to stop a container and <kbd>r</kbd> to restart it. purple asks you to confirm those two. This list does show an error when something fails.
+
+## Restart all containers of a project
+
+Docker Compose is a tool that starts several containers together as one project. purple also calls a project a stack. Both words mean the same. You can restart all running containers of a project at once.
+
+<Steps>
+
+1. On the Containers tab, select one running container of the project.
+2. Press <kbd>Ctrl-K</kbd>. The question lists the containers that will restart.
+3. Press <kbd>y</kbd> to confirm.
+
+</Steps>
+
+If purple shows `Stack unknown for api: open the detail panel first.`, purple does not know the project of the container `api`. Wait a few seconds and press <kbd>Ctrl-K</kbd> again. If the message comes back, the container is probably not part of a project. Press <kbd>K</kbd> to restart only that container.
+
+## Restart or stop all containers of a host
+
+<Steps>
+
+1. Select the line with the name of the host on the Containers tab, such as `── web-1 ──`.
+2. Press <kbd>K</kbd> to restart all running containers. Press <kbd>S</kbd> to stop them.
+3. Check the list of containers in the question. Press <kbd>y</kbd> to confirm.
+
+</Steps>
+
+<Aside type="caution">
+The containers do not restart or stop one after another, although the question says `one by one`. purple does not wait for a container before it goes to the next one. All containers can be down at the same time. This is also true when you restart a project.
+</Aside>
+
+## See the details of a container or host
+
+The Containers tab has a panel with details on the right. The panel needs a terminal that is at least 158 columns wide. Press <kbd>v</kbd> to hide or show it.
+
+- **Select a container** to see its image, start time, health check, limits, network, mounts and last 50 lines of logs.
+- **Select the line of a host** to see its container runtime, how many containers run and what needs your attention.
+
+These details of a container can need some explanation:
+
+| In the panel | Meaning |
+| --- | --- |
+| **Digest** | A code that identifies the exact image. purple shows a short form |
+| **Restart** | The restart policy: when Docker or Podman starts the container again by itself. You only see it if the container has one |
+| **SECURITY** | You only see this part if a security setting is not the usual one. An example is a container that is set to run as `root` |
+| **User** | The user that the container is set to run as. It is in the part **SECURITY** |
+| **Privileged** | `yes` means that the container has almost all rights on the server. It is in the part **SECURITY** |
+
+## Find, sort or fold
+
+- Press <kbd>/</kbd> and type a part of the container name, the image or the host name. If a container is selected, <kbd>Enter</kbd> opens a shell in it. <kbd>Esc</kbd> closes the search.
+- Press <kbd>s</kbd> to sort all containers by name, without groups. Press <kbd>s</kbd> again to go back to a group for each host.
+- Select the line of a host and press <kbd>Space</kbd> to hide its containers. Press <kbd>Space</kbd> again to show them. purple remembers this for the next time.
+
+## Shortcuts
+
+These shortcuts work on the Containers tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the top or bottom |
+| <kbd>Enter</kbd> | Open a shell in the container |
+| <kbd>e</kbd> | Run one command in the container |
+| <kbd>l</kbd> | Read the logs |
+| <kbd>K</kbd> | Restart the container. On the line of a host: all running containers |
+| <kbd>S</kbd> | Stop the container. On the line of a host: all running containers |
+| <kbd>Ctrl-K</kbd> | Restart all running containers of the project |
+| <kbd>Space</kbd> | Hide or show the containers of a host, on the line of the host |
+| <kbd>a</kbd> | Add the containers of a host |
+| <kbd>r</kbd> | Update the host |
+| <kbd>R</kbd> | Update all hosts |
+| <kbd>s</kbd> | Change the order |
+| <kbd>v</kbd> | Hide or show the panel with details |
+| <kbd>/</kbd> | Search |
+| <kbd>:</kbd> | Open Jump, the search that looks in all tabs |
+| <kbd>?</kbd> | Open help |
+
+These shortcuts work in the logs:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the top or bottom |
+| <kbd>/</kbd> | Search in the logs |
+| <kbd>Tab</kbd> and <kbd>Shift+Tab</kbd> | Go to the next or previous result, in a search |
+| <kbd>r</kbd> | Read the logs again |
+| <kbd>Esc</kbd> | Close the search or the logs |
+
+These shortcuts work in the list that <kbd>C</kbd> opens on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>s</kbd> | Start the container, without a question |
+| <kbd>x</kbd> | Stop the container |
+| <kbd>r</kbd> | Restart the container |
+| <kbd>R</kbd> | Update the list |
+| <kbd>?</kbd> | Open help |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the list |
+
+<details>
+<summary>How it works</summary>
+
+purple logs in with `ssh` and runs `docker ps -a`. If the server has no `docker` command, purple runs `podman ps -a`. Every action is a normal command too, such as `docker restart` or `docker logs --tail 200`.
+
+purple makes a new connection for every list and every action. It stops trying if the server does not accept the connection within 10 seconds.
+
+purple saves the last list of each host in `~/.purple/container_cache.jsonl`. That is why the tab shows containers as soon as you open purple.
+
+Lists, logs, restarts and stops run in the background, so they cannot ask you for a password. A host that needs one must have [a password source](/docs/sign-in/passwords/), a place where purple reads the password. If you gave purple a password for this session, purple uses that one.
+
+</details>
+
+## If something goes wrong
+
+First select the host on the Hosts tab and press <kbd>C</kbd>. The list then shows the message.
+
+- `Docker or Podman not found on remote host.` or `No container runtime found. Install Docker or Podman.`: see [Docker or Podman not found](/docs/troubleshooting/containers/#docker-or-podman-not-found-on-remote-host).
+- `Permission denied. Is your user in the docker group?`: see [the two reasons for this message](/docs/troubleshooting/containers/#permission-denied-is-your-user-in-the-docker-group).
+- `Container daemon is not running.`: see [Container daemon is not running](/docs/troubleshooting/containers/#container-daemon-is-not-running).
+- `This host signs in with a security key PIN.`: see [Use containers on a host that needs a PIN](/docs/sign-in/security-keys/#use-containers-on-a-host-that-needs-a-pin).
+- `Host key unknown.`: connect to the host once with <kbd>Enter</kbd> on the Hosts tab. Your terminal asks if you trust the server.
+- Another message: look it up under [Containers](/docs/troubleshooting/containers/) in the troubleshooting part.

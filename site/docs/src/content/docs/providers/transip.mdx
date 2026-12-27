@@ -1,0 +1,77 @@
+---
+title: "Sync TransIP servers into your SSH config"
+description: "Make a TransIP key pair and add your login and the private key to purple. Each VPS becomes a host."
+pageType: provider
+sidebar:
+  label: TransIP
+  order: 17
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers at TransIP and makes a host of each one. TransIP calls a server a VPS. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** the private key of a TransIP key pair and your login name. The IP address of your computer must be on the whitelist of TransIP. That is a list of addresses that may use the API. You can also use an access token, a code that works for a limited time.
+- **What it must be allowed to do:** read your VPSs. With a private key, purple itself asks TransIP for a token that can only read. This only works if the IP address of your computer is on the whitelist. If you make an access token yourself, make one that can only read.
+- **Where you make it:** on the API page of the TransIP control panel. First set the API to **On** there. Then add the IP address of your computer to the whitelist on that page. An access token only needs this if you turned on **Whitelisted IP** for it. See [Using the TransIP REST API](https://transip.eu/knowledgebase/77-using-the-transip-rest-api).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **TransIP** and press <kbd>Enter</kbd>. The form **Providers > TransIP** opens.
+3. Type your login name, a colon and the path of the private key in the **Token** field. An example is `my-login:~/.transip/key.pem`.
+4. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`.
+7. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+To use an access token, paste only the access token in the **Token** field.
+
+### Add it from your terminal
+
+Run this command with your own login name and path:
+
+```bash
+purple provider add transip --token 'my-login:~/.transip/key.pem'
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync transip
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every VPS with an address, also when it is off |
+| **Address** | The IP address that TransIP gives for the VPS |
+| **Name of the host** | `tip-` and the description, the text that you give a VPS in the control panel. `web-1` becomes `tip-web-1`. Without a description, purple uses the name that TransIP gave the VPS |
+| **Tags** | The tags of the VPS |
+| **Details in the panel on the right** | Zone, plan, OS and state |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **The path of the key:** it must start with `/`, `~` or `.`, such as `~/.transip/key.pem`. Otherwise purple takes the whole text for an access token. The sync then fails with `Authentication failed. Check your API token.`
+- **No password on the key:** purple cannot read a private key that has a password.
+- **Access tokens expire:** with the private key, purple gets a new token at each sync. An access token that you paste stops working after a while.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- purple shows `Failed to read TransIP private key`: check the path after the colon in the **Token** field.
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

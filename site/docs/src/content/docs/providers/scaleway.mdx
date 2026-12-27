@@ -1,0 +1,76 @@
+---
+title: "Sync Scaleway servers into your SSH config"
+description: "Make a Scaleway API key that can only read and choose your zones in purple. Each server becomes a host."
+pageType: provider
+sidebar:
+  label: Scaleway
+  order: 14
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers at Scaleway and makes a host of each one. Scaleway calls a server an Instance. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** the secret key of an API key. An API key has two parts, an access key and a secret key. purple needs only the secret key.
+- **What it must be allowed to do:** read Instances. For this, Scaleway has the permission set `InstancesReadOnly`, a group of permissions with one name. An API key gets the permissions of its owner, a user or an application. Make an application for purple. Give it only this permission set and make the API key for it.
+- **Where you make it:** in the Scaleway console, under IAM. This means Identity and Access Management: the place to manage who can do what. See [Permission sets](https://www.scaleway.com/en/docs/iam/policies-permissions/permission-sets/).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Scaleway** and press <kbd>Enter</kbd>. The form **Providers > Scaleway** opens.
+3. Paste the secret key in the **Token** field.
+4. Press <kbd>Tab</kbd> to go to the **Zones** field. Press <kbd>Space</kbd> to open the list with zones.
+5. Press <kbd>Space</kbd> on each zone you use. A marked zone has a `✓`. Then press <kbd>Enter</kbd>.
+6. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+7. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+8. Wait until purple shows a message with `Synced`.
+9. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command with your own zones. purple then waits for the secret key, but does not ask for it. Paste the secret key and press <kbd>Enter</kbd>. The secret key is visible on your screen.
+
+```bash
+purple provider add scaleway --token-stdin --regions fr-par-1,nl-ams-1
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync scaleway
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every Instance with an address in the zones you chose, also when it is off |
+| **Address** | The public IPv4 address. If there is none, the public IPv6 address. If that is missing too, the private address |
+| **Name of the host** | `scw-` and the name of the Instance. `web-1` becomes `scw-web-1` |
+| **Tags** | The tags of the Instance |
+| **Details in the panel on the right** | Zone, type, image and state |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Zones:** a zone is one location of Scaleway, such as `fr-par-1`. purple knows the zones in Paris, Amsterdam, Warsaw and Milan. You must choose at least one.
+- **When you remove a zone:** the next sync leaves out the servers there. Their hosts become [stale](/docs/providers/#delete-hosts-whose-server-is-gone): they get a gray name and stay in your SSH config.
+- **Private address:** an Instance without a public address gets its private one. You can only connect from the same network, for example through a VPN.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

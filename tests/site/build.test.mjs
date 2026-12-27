@@ -26,13 +26,17 @@ const WORKER = [
   "const LANDING_PAGE = ``;",
   "const LLMS_TXT = ``;",
   "const LLMS_FULL_TXT = ``;",
+  "const SITEMAP = ``;",
   "const DEMO_JSON = ``;",
   "const DEMO_HASH = ``;",
+  "const INDEXNOW_KEY = ``;",
 ].join("\n");
 // Every character the build has to escape inside a template literal.
 const TRICKY = "back\\slash `tick` ${dollar} $& end";
-const CONSTANTS =
-  "INSTALL_SCRIPT, LANDING_PAGE, LLMS_TXT, LLMS_FULL_TXT, DEMO_JSON, DEMO_HASH";
+const CONSTANTS = [
+  "INSTALL_SCRIPT", "LANDING_PAGE", "LLMS_TXT", "LLMS_FULL_TXT", "SITEMAP",
+  "DEMO_JSON", "DEMO_HASH", "INDEXNOW_KEY",
+].join(", ");
 
 // Runs the generated worker source and hands back its constants.
 function evaluate(out) {
@@ -61,11 +65,27 @@ function fixture(t) {
     mkdirSync(join(root, dir), { recursive: true });
   }
   writeFileSync(join(root, "Cargo.toml"), 'version = "1.2.3"\n');
-  writeFileSync(join(root, "llms.txt"), "purple __VERSION__ __DATE_HUMAN__\n");
-  writeFileSync(join(root, "llms-full.txt"), "all of purple __VERSION__\n");
+  mkdirSync(join(root, "site", "docs"), { recursive: true });
+  writeFileSync(join(root, "site", "docs", "llms-intro.md"),
+    "purple __VERSION__ __DATE_HUMAN__\n");
+  const docs = join(root, "site", "dist", "docs");
+  mkdirSync(docs, { recursive: true });
+  writeFileSync(join(docs, "pages.json"), JSON.stringify([
+    { id: "index", title: "Start", description: "Where to begin.",
+      source: "src/content/docs/index.md", pageType: "splash" },
+  ]));
+  writeFileSync(join(docs, "llms-full.txt"),
+    "# Start\n\n> Where to begin.\n\nall of purple");
+  writeFileSync(join(docs, "index.html"),
+    '<title>Start</title><link rel="canonical" href="x"/>' +
+    '<link rel="alternate" type="text/markdown" href="/docs/index.md"/>');
+  const content = join(root, "site", "docs", "src", "content", "docs");
+  mkdirSync(content, { recursive: true });
+  writeFileSync(join(content, "index.md"), "all of purple\n");
   writeFileSync(join(root, "site", "install.sh"), "VERSION=__VERSION__\n");
   writeFileSync(join(root, "site", "page.html"), PAGE);
   writeFileSync(join(root, "site", "worker.ts"), WORKER);
+  writeFileSync(join(root, "site", "indexnow-key.txt"), "0123abcd\n");
   cpSync(join(repo, "site", "demo.js"), join(root, "site", "demo.js"));
   writeFileSync(join(root, "assets/demo/demo.json"), JSON.stringify(bundle()));
   writeFileSync(join(root, "assets/fonts/ui-mono-regular.woff2"), "regular");
@@ -75,7 +95,7 @@ function fixture(t) {
 
 function run(root, env = {}) {
   const outPath = join(root, "out.ts");
-  const result = build({ repoRoot: root, env, outPath });
+  const result = build({ repoRoot: root, env, outPath, lastmodOf: () => null });
   return { result, out: readFileSync(outPath, "utf8") };
 }
 
@@ -92,12 +112,14 @@ test("the build embeds the page, the first frame and the bundle", (t) => {
 
 test("the generated worker holds every document unchanged", (t) => {
   const root = fixture(t);
-  writeFileSync(join(root, "llms.txt"), `${TRICKY}\n`);
+  writeFileSync(join(root, "site", "docs", "llms-intro.md"), `${TRICKY}\n`);
+  writeFileSync(join(root, "site", "dist", "docs", "llms-full.txt"),
+    `# Start\n\n${TRICKY}`);
   const raw = readFileSync(join(root, "assets/demo/demo.json"), "utf8");
   const { result, out } = run(root);
   const worker = evaluate(out);
-  assert.equal(worker.LLMS_TXT, `${TRICKY}\n`);
-  assert.equal(worker.LLMS_FULL_TXT, "all of purple 1.2.3\n");
+  assert.ok(worker.LLMS_TXT.startsWith(`${TRICKY}\n\n## Docs\n`));
+  assert.equal(worker.LLMS_FULL_TXT, `# Start\n\n${TRICKY}\n`);
   assert.equal(worker.DEMO_JSON, raw);
   assert.equal(worker.DEMO_HASH, result.demoHash);
   assert.equal(worker.INSTALL_SCRIPT, "VERSION=1.2.3\n");
@@ -148,6 +170,18 @@ test("every logo entry has a file and every file is on the page", () => {
   assert.deepEqual(used.sort(), readdirSync(join(repo, "site", "logos")).sort());
 });
 
+test("the build embeds the IndexNow key without its newline", (t) => {
+  const { out } = run(fixture(t));
+  assert.equal(evaluate(out).INDEXNOW_KEY, "0123abcd");
+});
+
+// An empty key would make the Worker answer on "/.txt".
+test("the build fails on an empty IndexNow key", (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, "site", "indexnow-key.txt"), "\n");
+  assert.throws(() => run(root), /indexnow-key\.txt is empty/);
+});
+
 test("the star count is baked in when given and left out otherwise", (t) => {
   const root = fixture(t);
   const empty = '<span class="stars"></span>';
@@ -196,25 +230,52 @@ test("the build fails on an unresolved placeholder", (t) => {
 
 test("the build fails on an empty document", (t) => {
   const root = fixture(t);
-  writeFileSync(join(root, "llms.txt"), "");
-  assert.throws(() => run(root), /LLMS_TXT is empty/);
+  writeFileSync(join(root, "site", "install.sh"), "");
+  assert.throws(() => run(root), /INSTALL_SCRIPT is empty/);
 });
 
-test("the build fails on an empty full reference", (t) => {
+test("the build checks the source file of a docs page", (t) => {
   const root = fixture(t);
-  writeFileSync(join(root, "llms-full.txt"), "");
-  assert.throws(() => run(root), /LLMS_FULL_TXT is empty/);
+  const docs = join(root, "site", "dist", "docs");
+  writeFileSync(join(docs, "pages.json"), JSON.stringify([
+    { id: "about", title: "Start", description: "Where to begin.",
+      source: "src/content/docs/index.md", pageType: "plain" },
+  ]));
+  mkdirSync(join(docs, "about"));
+  writeFileSync(join(docs, "about", "index.html"),
+    '<title>Start</title><link rel="canonical" href="x"/>' +
+    '<link rel="alternate" type="text/markdown" href="/docs/about.md"/>');
+  writeFileSync(join(root, "site", "docs", "src", "content", "docs", "index.md"),
+    "![](a.png)\n");
+  assert.throws(() => run(root), /about: an image has no alt text/);
 });
 
-test("the worker serves the overview and the full reference by path", (t) => {
+// The generated page list would hide an empty introduction.
+test("the build fails on an empty llms introduction", (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, "site", "docs", "llms-intro.md"), "\n");
+  assert.throws(() => run(root), /llms-intro\.md is empty/);
+});
+
+test("the build fails when the docs were not built", (t) => {
+  const root = fixture(t);
+  rmSync(join(root, "site", "dist"), { recursive: true });
+  assert.throws(() => run(root), /build-docs\.sh/);
+});
+
+test("the worker serves the generated overview, reference and sitemap", (t) => {
   const worker = readFileSync(join(repo, "site", "worker.ts"), "utf8");
   assert.ok(worker.includes('"/llms.txt": LLMS_TXT,'));
   assert.ok(worker.includes('"/llms-full.txt": LLMS_FULL_TXT,'));
-  const overview = readFileSync(join(repo, "llms.txt"), "utf8");
-  assert.ok(overview.includes("https://getpurple.sh/llms-full.txt"));
-  // An overview stays small enough to read in one go.
-  const OVERVIEW_MAX_BYTES = 8 * 1024;
-  assert.ok(Buffer.byteLength(overview) < OVERVIEW_MAX_BYTES);
+  const { out } = run(fixture(t));
+  const built = evaluate(out);
+  assert.ok(built.LLMS_TXT.startsWith("purple 1.2.3 "));
+  assert.ok(built.LLMS_TXT.includes(
+    "- [Start](https://getpurple.sh/docs/index.md): Where to begin.",
+  ));
+  assert.equal(built.LLMS_FULL_TXT, "# Start\n\n> Where to begin.\n\n" +
+    "all of purple\n");
+  assert.ok(built.SITEMAP.includes("<loc>https://getpurple.sh/docs/</loc>"));
 });
 
 test("the question markup says what the page shows", () => {
@@ -227,6 +288,16 @@ test("the question markup says what the page shows", () => {
   const marked = faq.mainEntity.map((q) => [q.name, q.acceptedAnswer.text]);
   assert.ok(shown.length > 0);
   assert.deepEqual(marked, shown);
+});
+
+test("the worker sends unknown docs paths to the docs 404 page", () => {
+  const worker = readFileSync(join(repo, "site", "worker.ts"), "utf8");
+  const docsBranch = worker.indexOf('url.pathname.startsWith("/docs/")');
+  const plainNotFound = worker.indexOf('if (url.pathname !== "/")');
+  assert.ok(docsBranch > 0, "the docs branch exists");
+  assert.ok(docsBranch < plainNotFound, "it comes before the plain 404");
+  assert.ok(worker.includes('"/docs/404.html"'));
+  assert.ok(worker.includes("status: 404"));
 });
 
 test("the release version wins over Cargo.toml and is checked", (t) => {

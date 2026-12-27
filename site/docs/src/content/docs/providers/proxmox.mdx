@@ -1,0 +1,116 @@
+---
+title: "Sync Proxmox VE guests into your SSH config"
+description: "Make a Proxmox VE token that can only read and add it to purple. Each VM and each LXC container becomes a host."
+pageType: provider
+sidebar:
+  label: Proxmox VE
+  order: 13
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the VMs and LXC containers of your Proxmox VE and makes a host of each one. An LXC container is a light kind of VM. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** the web address of your Proxmox VE and an API token. The token is a code that lets a program use your Proxmox VE user.
+- **What it must be allowed to do:** `VM.Audit`, which shows a VM and its settings. To get the address from inside a VM, it also needs `VM.GuestAgent.Audit`. The role **PVEAuditor** has both in Proxmox VE 9.
+- **Where you make it:** in the web interface of Proxmox VE. You can also use the commands below. See [User Management](https://pve.proxmox.com/pve-docs/chapter-pveum.html).
+
+Run these commands on your Proxmox VE server. The first two make a user and a token for purple:
+
+```bash
+pveum user add purple@pve
+```
+
+```bash
+pveum user token add purple@pve sync -privsep 1
+```
+
+The second command shows the secret of the token once. Copy it.
+
+The user and the token both need the role. These commands give it to them for all VMs and LXC containers:
+
+```bash
+pveum acl modify /vms -user purple@pve -role PVEAuditor
+```
+
+```bash
+pveum acl modify /vms -token 'purple@pve!sync' -role PVEAuditor
+```
+
+Proxmox VE 8 has no `VM.GuestAgent.Audit`. It uses `VM.Monitor` for this. On version 8, first make a role with both permissions. Then use the name `PurpleSync` in place of `PVEAuditor`:
+
+```bash
+pveum role add PurpleSync -privs "VM.Audit VM.Monitor"
+```
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Proxmox VE** and press <kbd>Enter</kbd>. The form **Providers > Proxmox VE** opens.
+3. Type the web address with the port in the **URL** field, such as `https://pve.example.com:8006`. It must start with `https://`.
+4. Press <kbd>Tab</kbd> and type the token in the **Token** field. With the commands above, it is `purple@pve!sync=` with the secret behind it.
+5. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+6. Does your Proxmox VE have a self-signed certificate, one that no known authority has signed? Then press <kbd>Tab</kbd> until you are in the **Verify TLS** field. Press <kbd>Space</kbd> to change it to `no (accept self-signed)`.
+7. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+8. Wait until purple shows a message with `Synced`.
+9. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command with your own web address. purple then waits for the token, but does not ask for it. Paste the token and press <kbd>Enter</kbd>. The token is visible on your screen. For a self-signed certificate, add `--no-verify-tls`.
+
+```bash
+purple provider add proxmox --url https://pve.example.com:8006 --token-stdin
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync proxmox
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every VM and LXC container for which purple finds an address. Templates are left out |
+| **Address** | See [Where the address comes from](#where-the-address-comes-from) |
+| **Name of the host** | `pve-` and the name of the VM. `web-1` becomes `pve-web-1`. Without a name, purple uses the number, such as `pve-qemu-100` |
+| **Tags** | The tags of the VM in lowercase |
+| **Details in the panel on the right** | Node, type, specs, OS and state. The node is the server that the VM runs on. The type is `qemu` for a VM and `lxc` for an LXC container |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+### Where the address comes from
+
+purple looks in these places from top to bottom. It uses the first address that it finds. This can be an IPv6 address, even if a later place has an IPv4 address. In one network setting with both, the IPv4 address comes first. The same is true for the addresses that the running VM or LXC container gives.
+
+1. The list of VMs, if Proxmox VE gives an address there.
+2. The settings of the VM or LXC container, if you set a static address there. For a VM, this is the IP Config of Cloud-Init.
+3. The running VM or LXC container itself. A VM only answers with the QEMU guest agent, a small program that you install in the VM. The option **QEMU Guest Agent** of the VM must also be on.
+
+## Good to know
+
+- **A VM is missing:** it probably has no static address in its settings and no guest agent. Install the agent or set a static address.
+- **VMs that are off:** without a static address, a VM that is off does not become a new host. If it already is a host, purple leaves it as it is.
+- **Auto sync is off:** auto sync means that purple syncs each time you start it. For Proxmox VE this is off by default, because purple asks your server for the details of every VM. There are two ways to sync. Press <kbd>s</kbd> on this provider in the list with providers to sync once. Or change the **Auto Sync** field in the form to `yes` to sync at each start.
+- **The user of the hosts:** the **User** field is the user you log in with on the VMs. It is not the user of the token.
+- **If one VM fails:** purple skips it, syncs the others and shows `⚠` in the list with providers.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- The sync finds `0 servers`: the token probably cannot see your VMs. Give the role to the token too, not only to the user.
+- Some VMs become a host and others do not: see [Some servers failed](/docs/troubleshooting/provider-sync/#some-servers-failed).
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

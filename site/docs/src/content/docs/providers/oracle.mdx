@@ -1,0 +1,92 @@
+---
+title: "Sync Oracle Cloud servers into your SSH config"
+description: "Use your Oracle Cloud login file and the ID of your tenancy. Each server that runs becomes a host in purple."
+pageType: provider
+sidebar:
+  label: Oracle Cloud
+  order: 11
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers in Oracle Cloud and makes a host of each one. Oracle calls a server an instance. OCI is the short name of Oracle Cloud Infrastructure. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** the file `~/.oci/config` with an API signing key. You also need the OCID of your tenancy. The tenancy is your whole Oracle Cloud account. An OCID is the ID of something in OCI. You find it in the same file, behind `tenancy=`.
+- **What it must be allowed to do:** read servers and networks and see compartments. A compartment is a folder for servers. The policy below gives these three permissions.
+- **Where you make it:** the command `oci setup config` makes the file and the key. `oci` is the command line program of Oracle Cloud. Leave the passphrase of the key empty. Then add the public key to your user. See [Adding an API Signing Key](https://docs.oracle.com/en-us/iaas/Content/Identity/access/to_upload_an_API_signing_key.htm).
+
+Put your user in a group and give the group this policy. Replace `PurpleReaders` with the name of your group:
+
+```text
+Allow group PurpleReaders to read instance-family in tenancy
+Allow group PurpleReaders to read virtual-network-family in tenancy
+Allow group PurpleReaders to inspect compartments in tenancy
+```
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Oracle Cloud** and press <kbd>Enter</kbd>. The form **Providers > Oracle Cloud** opens.
+3. Type `~/.oci/config` in the **Token** field. Oracle Cloud has no token to paste. purple reads your login data from this file.
+4. Press <kbd>Tab</kbd> to go to the **Profile** field. Leave it empty to use the profile `DEFAULT`. A profile is a part of the file with its own login data.
+5. Press <kbd>Tab</kbd> and paste the OCID of the tenancy in the **Compartment** field. It starts with `ocid1.tenancy.oc1..`.
+6. Press <kbd>Tab</kbd> to go to the **Regions** field. Leave it empty to use the region in the file.
+7. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `opc`, delete `root` and type that name.
+8. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+9. Wait until purple shows a message with `Synced`.
+10. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command with the OCID of your own tenancy. The option is called `--compartment`. You can add `--profile` and `--regions`.
+
+```bash
+purple provider add oracle --token ~/.oci/config --compartment ocid1.tenancy.oc1..example --user opc
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync oracle
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every instance that runs, in all compartments of the tenancy. A stopped instance does not become a new host. If it already is a host, that host stays |
+| **Address** | The public address of the primary network card. If there is none, the private address |
+| **Name of the host** | `oci-` and the name of the instance. `web-1` becomes `oci-web-1` |
+| **Tags** | The freeform tags. The tag `env` with the value `prod` becomes `env:prod`. Defined tags are left out |
+| **Details in the panel on the right** | Region, shape, OS and state. The shape is the size of the instance |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Stopped servers:** an instance that is stopped does not become a new host. If it already is a host, purple leaves it as it is.
+- **One compartment:** purple also accepts the OCID of a compartment, but the sync can then fail. purple asks for the compartments inside it. Oracle says that this question only works for the tenancy.
+- **Regions:** a region is one location of Oracle Cloud, such as `eu-amsterdam-1`. To use more than one, press <kbd>Space</kbd> in the empty **Regions** field. If you remove a region, its hosts become [stale](/docs/providers/#delete-hosts-whose-server-is-gone): they get a gray name and stay in your SSH config.
+- **Profiles:** press <kbd>Space</kbd> in the empty **Profile** field to choose one. What a profile leaves out, purple reads from `DEFAULT`.
+- **No password on the key:** purple cannot use a signing key that has a password.
+- **Session tokens:** the command `oci session authenticate` signs you in through your browser. It makes a profile with a session token, a code that works for a short time. purple cannot use such a profile. Use one with an API signing key.
+- **Notes in the list with profiles:** a profile with a note does not work in purple. `session token, not read` means that it uses a session token. `missing keys` means that lines are missing. You also see this if the profile `DEFAULT` uses a session token. `uneven indentation` means that not every line starts at the same place.
+- **The variable `OCI_CLI_PROFILE`:** this variable in your terminal chooses the profile for the `oci` program. It does not change the profile that purple uses. Only the **Profile** field does.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- purple shows `Invalid compartment OCID`: it must start with `ocid1.compartment.oc1..` or `ocid1.tenancy.oc1..`.
+- purple shows a message with `runs over several lines`: give every line of the profile the same indentation.
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

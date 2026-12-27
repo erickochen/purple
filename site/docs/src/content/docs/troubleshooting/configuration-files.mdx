@@ -1,0 +1,387 @@
+---
+title: "Fix problems with your SSH config"
+description: "Solve a change that purple cannot save, missing hosts and errors in your SSH config or an included file."
+pageType: troubleshooting
+sidebar:
+  label: Configuration files
+  order: 17
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+Your SSH config is the file `~/.ssh/config`. purple reads your hosts from it and saves your changes in it. The files of purple itself are in the folder `~/.purple`.
+
+## Config changed externally
+
+**What you see**
+
+One of these messages when you save a form:
+
+- `Config changed externally. Press Esc and re-open to pick up changes.`
+- `Provider config changed externally. Press Esc and re-open to pick up changes.`
+- `Tunnel list changed externally. Press Esc and re-open.`
+
+**Why**
+
+The file changed on disk while your form was open. A text editor, a sync or a second purple can do this. purple does not save the form, so the other change stays.
+
+**What to do**
+
+First go all the way back to the tab where you started. If you only close the form and open it again, purple still has the old data. A save then overwrites the other change.
+
+For the form of a host, a pattern or a tunnel:
+
+<Steps>
+
+1. Remember or copy what you typed. The form does not keep it.
+2. Press <kbd>Esc</kbd> to close the form. If purple asks to discard your changes, press <kbd>y</kbd>.
+3. If you now see the list with the tunnels of one host, press <kbd>Esc</kbd> again to close that list too.
+4. Wait until purple shows a message such as `Config reloaded. 12 hosts.` This takes a few seconds.
+5. Open the form again, make your change and press <kbd>Enter</kbd>.
+
+</Steps>
+
+For the form of a provider, a service such as AWS that gives purple your servers:
+
+<Steps>
+
+1. Remember or copy what you typed.
+2. Press <kbd>Esc</kbd> to close the form. If purple asks to discard your changes, press <kbd>y</kbd>.
+3. Press <kbd>Esc</kbd> again to close the list with providers. You are back on the Hosts tab.
+4. Press <kbd>S</kbd> (capital S). purple now reads the providers again. It shows no message about this.
+5. Open the form of the provider, make your change and press <kbd>Enter</kbd>.
+
+</Steps>
+
+If this happens often, check if a program changes `~/.ssh/config` by itself.
+
+## Failed to save
+
+**What you see**
+
+`Failed to save: <reason>`. For example: `Failed to save: Failed to acquire config lock`.
+
+**Why**
+
+purple could not save your change. There are two possible reasons:
+
+- **You may not write in the folder.** purple does not write in the old file. It makes a backup and writes a second file next to it. Then it puts that file in the place of the old one. For this, your user must be allowed to make files in the folder.
+- **The disk is full.**
+
+**What to do**
+
+<Steps>
+
+1. Look who owns the folder and the files in it:
+
+   ```bash
+   ls -la ~/.ssh
+   ```
+
+2. If you do not see your own user name, make yourself the owner:
+
+   ```bash
+   sudo chown -R "$(id -un)" ~/.ssh
+   ```
+
+3. Make sure that you may write in the folder:
+
+   ```bash
+   chmod 700 ~/.ssh
+   ```
+
+4. Check the free space on your disk with `df -h ~`.
+5. Make the change in purple again.
+
+</Steps>
+
+If `~/.ssh/config` is a link to a file in another folder, do steps 1 to 3 for that folder.
+
+For a provider or a snippet, the file is in `~/.purple`. Then do the same steps for `~/.purple`.
+
+## Failed to read SSH config
+
+**What you see**
+
+purple does not start and shows `Failed to read SSH config at <path>`, often with `Permission denied`.
+
+**Why**
+
+Your user may not read the file. This happens when you made or changed the file with `sudo`.
+
+**What to do**
+
+<Steps>
+
+1. Make yourself the owner of the file:
+
+   ```bash
+   sudo chown "$(id -un)" ~/.ssh/config
+   ```
+
+2. Make it readable for you only:
+
+   ```bash
+   chmod 600 ~/.ssh/config
+   ```
+
+3. Start purple again.
+
+</Steps>
+
+## SSH config not found
+
+**What you see**
+
+`SSH config not found at <path> (from <source>). purple creates it when you add a host.` For example, the source is `preference ssh_config`.
+
+**Why**
+
+You told purple to use another file than `~/.ssh/config`. That file does not exist. The text between brackets says where the path comes from.
+
+**What to do**
+
+| Text between brackets | Where to correct the path |
+| --- | --- |
+| `from --config` | In the command that starts purple |
+| `from PURPLE_SSH_CONFIG` | In the variable `PURPLE_SSH_CONFIG`, often in `~/.zshrc` or `~/.bashrc` |
+| `from preference ssh_config` | In the line `ssh_config=` in the file `~/.purple/preferences` |
+
+If the path is right, you do not have to do anything. purple makes the file when you add your first host.
+
+## purple shows the wrong hosts
+
+**What you see**
+
+The Hosts tab, the first tab of purple, shows other hosts than you expect or no hosts at all.
+
+**Why**
+
+purple reads another file than you think. A path in `~/.purple/preferences`, a variable or an option can do this.
+
+**What to do**
+
+<Steps>
+
+1. Start purple once and quit it with <kbd>q</kbd>.
+2. Look up which file purple read. The path is behind `config=`:
+
+   ```bash
+   grep 'os=.*config=' ~/.purple/purple.log | tail -1
+   ```
+
+3. If it is the wrong file, look for a line `ssh_config=` in `~/.purple/preferences` and remove it.
+4. Check that this variable is not set:
+
+   ```bash
+   env | grep PURPLE_SSH_CONFIG
+   ```
+
+5. Check how you start purple. With `--config` or `--demo` it shows other hosts.
+
+</Steps>
+
+If the file is right but the list is short, press <kbd>Esc</kbd> to close a search. A `!` filter shows only hosts that are offline. Press <kbd>!</kbd> to turn it off.
+
+## Hosts from an included file are missing
+
+**What you see**
+
+Your SSH config reads another file with an `Include` line, but purple does not show the hosts from that file.
+
+**Why**
+
+purple cannot find or read the other file. It shows no message about this.
+
+**What to do**
+
+<Steps>
+
+1. Open `~/.ssh/config` in a text editor and find the `Include` line.
+2. Check the path. Without a folder, the file must be in `~/.ssh`:
+
+   ```ssh-config title="~/.ssh/config"
+   Include ~/.ssh/work_config
+   ```
+
+3. Check that you can read the file. Use your own path:
+
+   ```bash
+   head -3 ~/.ssh/work_config
+   ```
+
+4. If you see `Permission denied`, make yourself the owner of the file with `sudo chown "$(id -un)"` and the path.
+5. Quit purple with <kbd>q</kbd> and start it again. The hosts are now in the list.
+
+</Steps>
+
+Do you see the hosts in purple, but does `ssh` not know them? Then move the `Include` line above the first `Host` line. purple reads it in any place, but `ssh` does not.
+
+## Included file. Edit it there.
+
+**What you see**
+
+One of these messages:
+
+- For a host: `web-1 lives in /home/deploy/.ssh/work_config. Edit it there.`
+- For a pattern, settings for several hosts at once: `*.prod is in an included file. Edit it there.`
+
+**Why**
+
+The host or pattern is in another file that your SSH config reads with an `Include` line. purple shows what is in that file but never changes it.
+
+**What to do**
+
+<Steps>
+
+1. For a host, the message has the name of the file. For a pattern, look at the `Include` lines in `~/.ssh/config`.
+2. Open that file in a text editor.
+3. Make your change and save the file. purple shows it within a few seconds.
+
+</Steps>
+
+## Bad configuration option
+
+**What you see**
+
+Every connection fails with `Bad configuration option: <option>` and a line number. For example: `/home/deploy/.ssh/config: line 12: Bad configuration option: hostnme`.
+
+**Why**
+
+Your SSH config has a line that `ssh` does not know. It is a typing error or an option for a newer version of `ssh`. `ssh` then refuses the whole file.
+
+**What to do**
+
+<Steps>
+
+1. Open the file from the message in a text editor and go to that line.
+2. Correct the line. If your `ssh` is too old for the option, put a `#` in front of the line. `ssh` then skips it.
+3. Test the file. This command prints settings if the file is right:
+
+   ```bash
+   ssh -G web-1
+   ```
+
+</Steps>
+
+## Too many recursive configuration includes
+
+**What you see**
+
+Every connection fails with `Too many recursive configuration includes`. purple still shows your hosts.
+
+**Why**
+
+Two files include each other or a file includes itself. purple reads each file once, but `ssh` stops with this error.
+
+**What to do**
+
+<Steps>
+
+1. Find all `Include` lines:
+
+   ```bash
+   grep -rin '^ *include' ~/.ssh
+   ```
+
+2. Follow the files from `~/.ssh/config`. Look for an `Include` line that goes back to a file you already had.
+3. Remove that line and save the file.
+
+</Steps>
+
+## purple uses plain ssh and not my own program
+
+**What you see**
+
+You set another program to connect with, such as `kitten ssh`, but purple uses `ssh`.
+
+**Why**
+
+You can set the program in two places. purple first looks at the variable `PURPLE_SSH_COMMAND` and then at `ssh_command` in the file `preferences`. It skips a value that it cannot read, for example because a quote is missing. If no value is left, it uses `ssh`, so you can still connect.
+
+**What to do**
+
+<Steps>
+
+1. Connect to a host in purple. Then look for the reason in the log:
+
+   ```bash
+   grep 'ignoring' ~/.purple/purple.log
+   ```
+
+2. The line names `PURPLE_SSH_COMMAND` or the preference `ssh_command`. Correct the value there. Each quote needs a second one.
+3. If there is no such line, check if the variable is set. It wins over the file `preferences`:
+
+   ```bash
+   env | grep PURPLE_SSH_COMMAND
+   ```
+
+</Steps>
+
+Tunnels, snippets, file copies and AI clients always use `ssh`. If purple cannot connect at all, the program in the setting does not exist. See [Use another program instead of ssh](/docs/hosts/ssh-config/#use-another-program-instead-of-ssh).
+
+## I want my old SSH config back
+
+**What you see**
+
+A change went wrong and hosts or settings in your SSH config are gone.
+
+**Why**
+
+purple makes a backup before each change and keeps the last five. The files are next to your SSH config and start with `config.bak.`
+
+**What to do**
+
+<Steps>
+
+1. If you deleted a host and purple is still open, press <kbd>u</kbd> on the Hosts tab. If the host comes back, you are done. Some actions [end the undo](/docs/hosts/ssh-config/#undo-a-change), such as saving another host.
+2. If the host does not come back or something else changed, quit purple with <kbd>q</kbd>. Save a copy of your current file:
+
+   ```bash
+   cp ~/.ssh/config ~/.ssh/config.mine
+   ```
+
+3. List the backups, the newest first:
+
+   ```bash
+   ls -t ~/.ssh/config.bak.*
+   ```
+
+4. Put the backup you want back. Use a file name from your own list:
+
+   ```bash
+   cp ~/.ssh/config.bak.1798304440564 ~/.ssh/config
+   ```
+
+5. Check the file before you start purple. This command shows the names of your hosts:
+
+   ```bash
+   grep '^Host ' ~/.ssh/config
+   ```
+
+6. If the file is still wrong, do step 4 with the next backup. If it is right, start purple.
+
+</Steps>
+
+Two things can be different for you:
+
+- **`ls` finds no backups:** your SSH config can be a link to a file in another folder. `readlink ~/.ssh/config` shows that file. The backups are next to it, with its name and `.bak.` in front of the number. Use those paths in step 3 and 4.
+- **A sync made the change:** purple can sync again when it starts and make the same change. Before you start purple, open `~/.purple/providers` in a text editor. Set `auto_sync=false` below the name of that provider.
+
+<Aside type="caution">
+Do not make other changes in purple first. Each change makes a new backup and removes the oldest one.
+</Aside>
+
+## Repaired SSH config
+
+**What you see**
+
+A message that starts with `Repaired SSH config` when purple starts.
+
+**Why**
+
+Nothing is wrong. purple writes comment lines such as `# purple:group AWS EC2` above the hosts of a provider. Some of these lines are in the wrong place. purple moves or removes them. `ssh` ignores comment lines, so your hosts and settings stay the same.
+
+**What to do**
+
+You do not have to do anything. purple changes the file the next time it saves your SSH config. Until then, you see this message at each start.

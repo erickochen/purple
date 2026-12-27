@@ -1,0 +1,386 @@
+---
+title: "Fix an AI client that uses purple"
+description: "Find out why an AI client does not see purple, why purple refuses a command or why a host fails."
+pageType: troubleshooting
+sidebar:
+  label: MCP server
+  order: 14
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+An AI client is an app that lets an AI use other programs. It works with your hosts through the MCP server of purple, the part of purple that answers AI clients. The client starts purple itself.
+
+You see most messages on this page in your AI client, not in purple.
+
+## The AI client does not show purple
+
+**What you see**
+
+Your AI client does not know purple, or it says that the MCP server `purple` failed to start.
+
+**Why**
+
+There are three possible reasons:
+
+- The client is not connected to purple.
+- The client was already open when you connected it. It only looks for purple when it starts.
+- purple is now in another folder, so the client cannot find it.
+
+**What to do**
+
+<Steps>
+
+1. Run this command in your terminal:
+
+   ```bash
+   purple mcp status
+   ```
+
+2. If your client is `not connected` or `connected under another path`, connect it again. Use the name from the first column, for example:
+
+   ```bash
+   purple mcp install cursor
+   ```
+
+3. If your client is the first one in the list, connect it again even if it is `connected`. purple cannot see if that client has an old path:
+
+   ```bash
+   purple mcp install claude
+   ```
+
+4. Quit your AI client completely and open it again.
+
+</Steps>
+
+If your client is not in the list of `purple mcp status`, see [Connect another AI client](/docs/ai/connect-a-client/#connect-another-ai-client).
+
+## purple did not run this: Read only
+
+**What you see**
+
+`purple did not run this on <host>.` with `is set to Read only` or `are set to Read only`. For example: `purple did not run this on web-1. Reason: runs as root (sudo). Tag prod is set to Read only.`
+
+**Why**
+
+The command changes the host. A limit says what AI clients may do on a host. The limit `Read only` refuses every change.
+
+**What to do**
+
+If the AI client may change this host, choose another limit:
+
+<Steps>
+
+1. Press <kbd>Shift+Tab</kbd> on the Hosts tab, the first tab of purple. The AI tab opens.
+2. Press <kbd>e</kbd>. The list of limits opens. It has a row for each tag with a limit. The last row is `All other hosts`.
+3. If the message names a tag, such as `Tag prod`, select the row `prod`. If it says `All other hosts`, select that row. Press <kbd>Enter</kbd>.
+4. Select `Ask always` and press <kbd>Enter</kbd>.
+5. Tell the AI client to try again. purple now asks you before the change.
+6. If purple still refuses, another tag of the host is also `Read only`. The new message names that tag. Do the same for that tag.
+
+</Steps>
+
+The strictest limit of all tags of a host wins. A new limit for a tag counts for every host with that tag.
+
+If the host must not change, do nothing. Reading still works.
+
+## AI access is paused
+
+**What you see**
+
+`purple did not run this on <host>. AI access is paused. Resume it in the AI tab of purple.`
+
+**Why**
+
+Someone pressed <kbd>p</kbd> on the AI tab. purple then refuses every change on every host.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Shift+Tab</kbd> on the Hosts tab to open the AI tab.
+2. Press <kbd>p</kbd>. purple shows `AI active again.`
+3. Tell the AI client to try again.
+
+</Steps>
+
+## The limits file cannot be read
+
+**What you see**
+
+One of these messages:
+
+- In the AI client: `The limits file cannot be read, so purple denies every change. Repair or delete <path>.`
+- In purple: `mcp-policy.toml cannot be read, so every host is read only until it is fixed.`
+
+**Why**
+
+The file `~/.purple/mcp-policy.toml` holds the limits for AI clients. It has an error, for example a typing error.
+
+**What to do**
+
+<Steps>
+
+1. Open the file from the message in a text editor.
+2. Compare it with the example under [Set the limits in a file](/docs/ai/tools-and-limits/#set-the-limits-in-a-file). Correct it and save.
+3. If you cannot find the error, give the file another name. Every host then gets the limit `Ask always`:
+
+   ```bash
+   mv ~/.purple/mcp-policy.toml ~/.purple/mcp-policy.old
+   ```
+
+4. Set your limits again on the AI tab.
+
+</Steps>
+
+## It waits for the user's approval
+
+**What you see**
+
+`purple has not run this on <host>. It waits for the user's approval.`
+
+**Why**
+
+The command changes the host and purple wants your answer first. Your AI client cannot show the question, or the question was closed there without an answer. So purple asks you.
+
+**What to do**
+
+<Steps>
+
+1. Open purple and press <kbd>W</kbd> (capital W). You can also run this command in your terminal:
+
+   ```bash
+   purple mcp approve
+   ```
+
+2. Read the host and the command.
+3. Press <kbd>y</kbd> to run it or <kbd>n</kbd> to refuse it.
+4. Tell the AI client to try the same command again. Your answer stays valid for 10 minutes.
+
+</Steps>
+
+If purple shows `No call is waiting.`, the question is older than one hour or already answered. Let the AI client try again.
+
+## The user declined it
+
+**What you see**
+
+One of these messages:
+
+- `purple did not run this on <host>. The user declined it.`
+- `purple did not run this on <host>. The client ended the call.`
+
+**Why**
+
+In the first case, someone answered no to the question. In the second case, the AI client stopped waiting before there was an answer. Nothing ran on the host.
+
+**What to do**
+
+<Steps>
+
+1. Tell the AI client to try the command again. purple asks the question again.
+2. Answer yes this time, in the AI client or in purple with <kbd>W</kbd>.
+
+</Steps>
+
+## This client cannot ask for it
+
+**What you see**
+
+A message with `That needs your approval and this client cannot ask for it.`
+
+**Why**
+
+The command needs your approval. The AI client did not get an answer from you, so purple tried to keep the question for you. That failed. There are two possible reasons:
+
+- purple cannot write in the folder `~/.purple/mcp-approvals`.
+- The AI client starts purple with the option `--config` and purple cannot find your home folder.
+
+**What to do**
+
+<Steps>
+
+1. Check who owns the folders. Both lines must show your own user name:
+
+   ```bash
+   ls -ld ~/.purple ~/.purple/mcp-approvals
+   ```
+
+2. If a folder has another owner, such as `root`, make it yours:
+
+   ```bash
+   sudo chown -R "$(id -un)" ~/.purple
+   ```
+
+3. Tell the AI client to try again. If that works, you are done.
+4. If not, open the settings of the AI client and find the part about purple. Set the variable `HOME` there to your home folder, for example:
+
+   ```json {6}
+   {
+     "mcpServers": {
+       "purple": {
+         "command": "/opt/homebrew/bin/purple",
+         "args": ["mcp"],
+         "env": { "HOME": "/home/deploy" }
+       }
+     }
+   }
+   ```
+
+5. Quit the AI client and open it again.
+
+</Steps>
+
+If `ls` says that `mcp-approvals` does not exist, that is normal. purple makes this folder for the first question.
+
+## Tool denied
+
+**What you see**
+
+`Tool denied. Server started with --read-only. Restart without --read-only to enable state-changing tools.`
+
+**Why**
+
+An AI client starts purple itself, with a command that is in the settings of the client. Here, that command is `purple mcp --read-only`. With `--read-only`, purple refuses every change from this client.
+
+**What to do**
+
+If the client may change hosts, remove the option:
+
+<Steps>
+
+1. Open the settings of the AI client and find the part about purple.
+2. Remove `--read-only` and save. In a settings file, change `["mcp", "--read-only"]` to `["mcp"]`.
+3. Quit the AI client and open it again.
+
+</Steps>
+
+To protect only some hosts, use a [limit](/docs/ai/tools-and-limits/) for their tag.
+
+## inspect did not run this
+
+**What you see**
+
+`inspect did not run this.` with a reason. Some examples:
+
+- `Reason: runs as root (sudo).`
+- `Reason: 'systemctl restart': changes running state.`
+- `Reason: purple cannot confirm that this only reads:` and then the part that purple does not accept.
+
+**Why**
+
+`inspect` is the tool for commands that only read. purple refuses a command that changes the host. It also refuses a command that is not on its list of reading commands. The same goes for a sign such as `$`.
+
+**What to do**
+
+Mostly you do not have to do anything. The AI client reads the reason and tries another command. If it does not:
+
+<Steps>
+
+1. Ask the AI client to use `run_command`. For a change, the limit of the host decides.
+2. If purple asks for your approval, read the command and answer.
+
+</Steps>
+
+If the client has no tool `run_command`, it starts purple with `--read-only`. It can then only read. See [Tool denied](#tool-denied) to change that.
+
+You find examples under [Know what counts as a change](/docs/ai/tools-and-limits/#know-what-counts-as-a-change).
+
+## SSH command timed out
+
+**What you see**
+
+`SSH command timed out after 30 seconds`
+
+**Why**
+
+A command gets 30 seconds. This one needs more time or never ends.
+
+**What to do**
+
+<Steps>
+
+1. Ask the AI client to run the command again with a longer time, for example 300 seconds. That is the most purple allows.
+2. For a command that needs even more time, connect to the host yourself with <kbd>Enter</kbd> on the Hosts tab.
+
+</Steps>
+
+After the time is over, purple stops the connection. The command can still run on the server, so check this before you try again.
+
+## The host refused the login
+
+**What you see**
+
+A result with exit code 255 and the text `The host refused the login.`
+
+Exit code 255 alone only says that `ssh` failed. If the text is different, for example `The host did not answer.`, see [Connections](/docs/troubleshooting/connections/).
+
+**Why**
+
+An AI client can only use a host that lets you in without a question. purple does not type a password, a passphrase or a PIN for it.
+
+**What to do**
+
+<Steps>
+
+1. Test the host in your terminal. Use the name of your host:
+
+   ```bash
+   ssh -o BatchMode=yes web-1 uptime
+   ```
+
+2. For `Permission denied`, put your [public key on the server](/docs/keys/#put-a-public-key-on-your-servers). If the key has a passphrase, run `ssh-add` first.
+3. For `Host key verification failed`, connect to the host once with <kbd>Enter</kbd> on the Hosts tab.
+4. For a host with a certificate from HashiCorp Vault, run `purple vault sign web-1`.
+5. When the command shows how long the server is on, tell the AI client to try again.
+
+</Steps>
+
+An AI client that was open before you ran `ssh-add` may not see your key. Quit it and open it again from the same terminal.
+
+## Host not found
+
+**What you see**
+
+`Host not found: <name>.` with a list of names that look like it. For example: `Host not found: web1. Closest names: web-1, web-2.`
+
+**Why**
+
+The AI client used a name that is not in your SSH config. It can also be that the client uses another SSH config.
+
+**What to do**
+
+<Steps>
+
+1. Give the AI client the exact name from the Hosts tab.
+2. If the client finds no hosts at all, check the options of purple in the settings of the client. The option `--config` names another SSH config.
+
+</Steps>
+
+If you see `SSH config file not found:`, the path behind `--config` is wrong. Correct it and restart the client.
+
+## purple writes no audit log
+
+**What you see**
+
+The AI tab stays empty and the file `~/.purple/mcp-audit.log` does not grow, although your AI client uses purple.
+
+**Why**
+
+The audit log is the file with everything that AI clients did. The client starts purple with the option `--no-audit`, with another file or without a home folder. It can also be that purple cannot write the file.
+
+**What to do**
+
+<Steps>
+
+1. Look for `--no-audit` or `--audit-log` in the settings of the AI client. Remove the option if you want the normal file.
+2. Check that the file is yours and is not a link to another file:
+
+   ```bash
+   ls -l ~/.purple/mcp-audit.log
+   ```
+
+3. If it is a link, remove the link. purple does not write to it.
+4. Quit the AI client and open it again.
+
+</Steps>

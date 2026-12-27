@@ -1,0 +1,290 @@
+---
+title: "Fix containers that do not show or respond"
+description: "Find out why purple does not show the containers of a host or why a restart or the logs fail."
+pageType: troubleshooting
+sidebar:
+  label: Containers
+  order: 6
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+The Containers tab shows no error if purple cannot list, restart or stop the containers of a host. To see what is wrong, open the list of that host:
+
+<Steps>
+
+1. Select the host on the Hosts tab, the first tab of purple.
+2. Press <kbd>C</kbd>, a capital C. The containers of this host or the error appear.
+3. Look up the error on this page.
+4. After you solved it, press <kbd>R</kbd>, a capital R, to list the containers again.
+
+</Steps>
+
+## Docker or Podman not found on remote host
+
+**What you see**
+
+One of these messages in the list of the host:
+
+- `No container runtime found. Install Docker or Podman.`
+- `Docker or Podman not found on remote host.`
+
+**Why**
+
+purple logs in to the server and looks for the command `docker` or `podman`. Your user on the server has neither.
+
+**What to do**
+
+<Steps>
+
+1. Check that this server should run containers. If not, nothing is wrong.
+2. Run this command in your terminal. It looks for the programs in the same way as purple:
+
+   ```bash
+   ssh web-1 'command -v docker podman'
+   ```
+
+3. If it prints nothing, install Docker or Podman on the server. If it is already installed, ask the administrator to add its folder to the `PATH` of your user.
+
+</Steps>
+
+The `PATH` is the list of folders where a server looks for programs.
+
+## Permission denied. Is your user in the docker group?
+
+**What you see**
+
+`Permission denied. Is your user in the docker group?` in the list of the host.
+
+**Why**
+
+There are two reasons for this message:
+
+- Your user on the server may not use Docker.
+- purple could not log in to the server at all.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> and press <kbd>Enter</kbd> on the host to connect. If this fails or asks for a password, go to step 4.
+2. On the server, run `docker ps`. If you see `permission denied`, add your user to the group `docker`:
+
+   ```bash
+   sudo usermod -aG docker "$USER"
+   ```
+
+3. Log out of the server. Then press <kbd>C</kbd> on the host in purple.
+4. If the login is the problem, use an SSH key for this host. Or set a [password source](/docs/sign-in/passwords/), a place where purple reads the password. A list of containers cannot ask you for one.
+
+</Steps>
+
+<Aside type="caution">
+A user in the group `docker` can become root on the server, the user who may do everything. Ask the administrator before you add someone.
+</Aside>
+
+## Container daemon is not running
+
+**What you see**
+
+`Container daemon is not running.` in the list of the host.
+
+**Why**
+
+Docker is installed on the server, but its service does not run.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Enter</kbd> on the host to connect.
+2. Start Docker on the server:
+
+   ```bash
+   sudo systemctl start docker
+   ```
+
+3. To start Docker each time the server starts, run `sudo systemctl enable docker`.
+4. Type `exit` to go back to purple and press <kbd>C</kbd> on the host.
+
+</Steps>
+
+## Host key unknown
+
+**What you see**
+
+One of these messages in the list of the host:
+
+- `Host key unknown. Connect first (Enter) to trust the host.`
+- `Host key changed. Possible tampering or server re-install. Clear with ssh-keygen -R.`
+
+**Why**
+
+`ssh` must know the host key of a server, the code that proves its identity. A list of containers cannot ask you about it.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close the list.
+2. Press <kbd>Enter</kbd> on the host. Your terminal or purple asks about the host key.
+3. Follow the steps under [Host key verification failed](/docs/troubleshooting/connections/#host-key-verification-failed). For a changed host key, see [Host Key Changed](/docs/troubleshooting/connections/#host-key-changed).
+4. Press <kbd>C</kbd> on the host again.
+
+</Steps>
+
+## This host signs in with a security key PIN
+
+**What you see**
+
+`This host signs in with a security key PIN. Enter it once from the file browser or a tunnel, then refresh.`
+
+**Why**
+
+The SSH key of this host is on a security key, a small device that proves who you are. The device wants a PIN and a list of containers cannot ask for it.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close the list.
+2. Press <kbd>F</kbd>, a capital F, on the host. The file explorer opens.
+3. Type the PIN, press <kbd>Enter</kbd> and touch the device when it blinks.
+4. Press <kbd>Esc</kbd> to close the file explorer. Then press <kbd>C</kbd> on the host.
+
+</Steps>
+
+## Connection refused or Host unreachable
+
+**What you see**
+
+One of these messages in the list of the host:
+
+- `Connection refused.`
+- `Host unreachable.`
+- `Command failed with code 255.`
+
+**Why**
+
+purple cannot reach the server over SSH. The problem is not in Docker or Podman.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> and press <kbd>Enter</kbd> on the host to connect.
+2. Look up the message that you see now under [Connections](/docs/troubleshooting/connections/).
+
+</Steps>
+
+The number behind `code` is the exit code, which a program returns when it ends. `ssh` returns 255 if the connection itself fails. Any other number comes from the server.
+
+So a message such as `Command failed with code 1.` is different. The login works, but Docker or Podman gives an error. Log in to the server and run `docker ps -a` or `podman ps -a` to read it.
+
+## A host is not on the Containers tab
+
+**What you see**
+
+The Containers tab does not show a host, although containers run on it.
+
+**Why**
+
+purple did not list the containers of this host yet or the list failed. The Containers tab shows no error for this.
+
+**What to do**
+
+<Steps>
+
+1. On the Containers tab, press <kbd>a</kbd>. Type the name of the host and press <kbd>Enter</kbd>.
+2. If the host still does not appear, go to the Hosts tab. Select the host and press <kbd>C</kbd>.
+3. Look up the message on this page. If the list is empty without a message, the host has no containers for your user.
+
+</Steps>
+
+With Podman, each user has its own containers. Log in as the user who started them.
+
+## Restart or stop shows no message
+
+**What you see**
+
+You press <kbd>K</kbd> or <kbd>S</kbd> on the Containers tab and confirm, but nothing seems to happen.
+
+**Why**
+
+The Containers tab does not tell you when a restart or stop is ready. It also does not tell you when it fails.
+
+**What to do**
+
+<Steps>
+
+1. Wait at least 10 seconds. A container normally gets that time to stop by itself, but some containers get more.
+2. Press <kbd>r</kbd> on the Containers tab. Look at the symbol in front of the container and the time under **UPTIME**. After a restart, the symbol is `●` and the time is short. After a stop, the symbol is `○` or `✖`.
+3. If nothing changed, go to the Hosts tab, select the host and press <kbd>C</kbd>.
+4. Select the container. Press <kbd>r</kbd> to restart it or <kbd>x</kbd> to stop it. This list does show errors.
+
+</Steps>
+
+## The container is not running. Cannot exec.
+
+**What you see**
+
+`<container> is not running. Cannot exec.` For example: `job is not running. Cannot exec.`
+
+**Why**
+
+On the Containers tab, a shell, the logs, a restart and a stop only work for a container that runs.
+
+**What to do**
+
+<Steps>
+
+1. To start the container, go to the Hosts tab, select the host and press <kbd>C</kbd>.
+2. Select the container and press <kbd>s</kbd>. purple starts it at once.
+
+</Steps>
+
+To read the logs of a stopped container, log in to the host. Then use its name in this command:
+
+```bash
+docker logs --tail 200 job
+```
+
+## Stack unknown
+
+**What you see**
+
+`Stack unknown for <container>: open the detail panel first.` For example: `Stack unknown for api: open the detail panel first.`
+
+**Why**
+
+You pressed <kbd>Ctrl-K</kbd> to restart all containers of a project. A project is a group of containers that Docker Compose starts together. "Stack" is another word for it. purple does not know yet to which project this container belongs. It is also possible that the container has no project.
+
+**What to do**
+
+<Steps>
+
+1. Keep the container selected and wait a few seconds.
+2. Press <kbd>Ctrl-K</kbd> again.
+3. If the message comes back, press <kbd>K</kbd> to restart only this container.
+
+</Steps>
+
+## Logs fetch failed
+
+**What you see**
+
+`logs fetch failed: <reason>` in the title of the logs. For example: `logs fetch failed: Command failed with code 1.`
+
+**Why**
+
+purple could not read the logs. The connection failed, the container was removed or it keeps no logs that Docker or Podman can read.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>r</kbd> to try again.
+2. Press <kbd>Esc</kbd> to close the logs. Press <kbd>r</kbd> on the Containers tab to check that the container still exists.
+3. Log in to the server and run `docker logs --tail 200` with the name of the container. It shows the full error.
+
+</Steps>

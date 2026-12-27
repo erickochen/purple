@@ -1,0 +1,74 @@
+---
+title: "Sync UpCloud servers into your SSH config"
+description: "Make an UpCloud API token, add it to purple and get a host for each server with a public address."
+pageType: provider
+sidebar:
+  label: UpCloud
+  order: 18
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers at UpCloud and makes a host of each one. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** an API token. This is a code that lets a program use your account.
+- **What it must be allowed to do:** read the list of your servers and the details of each one. The UpCloud account that makes the token must have access to these servers. The token must also accept the IP address of your computer. It does not have to create other tokens.
+- **Where you make it:** in the UpCloud Control Panel. When you make the token, you fill in which IP addresses may use it. Add the address of your computer. See [Managing API tokens](https://upcloud.com/docs/guides/managing-api-tokens/).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **UpCloud** and press <kbd>Enter</kbd>. The form **Providers > UpCloud** opens.
+3. Paste the token in the **Token** field.
+4. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`.
+7. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command. purple then waits for the token, but does not ask for it. Paste the token and press <kbd>Enter</kbd>. The token is visible on your screen.
+
+```bash
+purple provider add upcloud --token-stdin
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync upcloud
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every server with a public address, also when it is off |
+| **Address** | The public IPv4 address. If there is none, the public IPv6 address |
+| **Name of the host** | `uc-` and the title of the server. `web-1` becomes `uc-web-1`. Without a title, purple uses the hostname |
+| **Tags** | The tags and the labels of the server. A tag is one word. A label is a name with a value: `env` with the value `prod` becomes `env=prod`. purple writes the tags in lowercase and leaves the labels as they are |
+| **Details in the panel on the right** | Zone, plan, image and state. The image is the name of the disk that the server starts from |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Private addresses:** a server with only a private address does not become a host. This also counts for the utility network, the internal network between your UpCloud servers.
+- **The token expires:** an UpCloud token works for at most 365 days. Put a new token in the **Token** field before that day.
+- **Many servers:** purple asks UpCloud for the details of each server one by one. If one of them fails, purple skips it, syncs the others and shows `⚠` in the list with providers.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

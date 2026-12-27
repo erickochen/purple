@@ -1,0 +1,334 @@
+---
+title: "Install and update purple on macOS or Linux"
+description: "Install purple with Homebrew, the install script, crates.io, Nix or the AUR and keep it up to date."
+pageType: plain
+sidebar:
+  label: Install
+  order: 2
+---
+
+import { Aside, LinkCard, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+
+purple is one program without extra files. Pick one install method and use the same method for updates.
+
+## Before you start
+
+- **System:** macOS or Linux, on a 64-bit Intel, AMD or ARM processor.
+- **Windows:** install purple inside WSL, the Linux system for Windows. Follow the Linux steps there.
+- **SSH:** purple uses the `ssh` program on your computer. Run `ssh -V` to check that you have it.
+- **Rust:** you only need Rust to install from crates.io or to build from source. You need version 1.88 or newer. Get it from [rustup.rs](https://rustup.rs).
+
+## Install purple
+
+On macOS, use Homebrew or the install script. On Linux, use the install script. On Arch Linux, you can also use the AUR.
+
+<Tabs syncKey="install">
+  <TabItem label="Homebrew">
+    Homebrew is a package manager. This package is for macOS only.
+
+    ```bash
+    brew install erickochen/purple/purple
+    ```
+  </TabItem>
+  <TabItem label="Install script">
+    The script works on macOS and Linux.
+
+    ```bash
+    curl -fsSL getpurple.sh | sh
+    ```
+
+    The script downloads the latest release. It checks that the file is complete and unchanged. It puts `purple` in `/usr/local/bin`. If you cannot write there, it uses `~/.local/bin`.
+
+    Your shell finds programs through a list of folders, the `PATH`. If the folder is not in your `PATH`, the script prints the line to add.
+  </TabItem>
+  <TabItem label="crates.io">
+    crates.io is the package site for Rust. You need Rust 1.88 or newer.
+
+    On Debian and Ubuntu, first install two packages that the build needs:
+
+    ```bash
+    sudo apt-get install pkg-config libssl-dev
+    ```
+
+    Then install purple:
+
+    ```bash
+    cargo install purple-ssh
+    ```
+
+    The package is called `purple-ssh`. The program is called `purple`.
+  </TabItem>
+  <TabItem label="Nix">
+    Nix is a package manager for Linux and macOS. The command needs flakes, a Nix feature that is off by default. The NixOS wiki explains [how to turn on flakes](https://wiki.nixos.org/wiki/Flakes#Setup).
+
+    ```bash
+    nix profile install github:erickochen/purple
+    ```
+  </TabItem>
+  <TabItem label="AUR">
+    The AUR is the community package collection for Arch Linux. This command uses `paru`, a program that installs AUR packages.
+
+    ```bash
+    paru -S purple-bin
+    ```
+
+    With `yay`, use the same options:
+
+    ```bash
+    yay -S purple-bin
+    ```
+
+    The AUR has three packages. Install one of them.
+
+    | Package | What you get |
+    | --- | --- |
+    | `purple-bin` | The latest release, ready to run |
+    | `purple` | The latest release, built on your computer |
+    | `purple-git` | The newest code from GitHub, built on your computer |
+  </TabItem>
+</Tabs>
+
+## Check that purple works
+
+This command prints the version of purple that you installed:
+
+```bash
+purple --version
+```
+
+If your shell cannot find `purple`, open a new terminal and try again. If that does not help, check your `PATH`, the list of folders where your shell looks for programs.
+
+## Install on Alpine Linux
+
+The install script does not work on Alpine Linux, because Alpine uses the musl system library. Every release also has a build for musl.
+
+<Steps>
+
+1. Open the [latest release on GitHub](https://github.com/erickochen/purple/releases/latest).
+2. Download the `.tar.gz` file with `unknown-linux-musl` in its name. Pick `x86_64` for Intel and AMD or `aarch64` for ARM.
+3. Unpack the file.
+4. Move the `purple` program to a folder in your `PATH`, such as `/usr/local/bin`.
+
+</Steps>
+
+<Aside type="caution">
+Do not run `purple update` on Alpine Linux. It replaces your program with a build that does not start there. To update, follow these steps again with the new release.
+</Aside>
+
+## Install an older release
+
+The install script takes a version number in `PURPLE_VERSION`. This example installs version 4.1.0:
+
+```bash
+curl -fsSL getpurple.sh | PURPLE_VERSION=4.1.0 sh
+```
+
+You find all version numbers on the [releases page on GitHub](https://github.com/erickochen/purple/releases).
+
+## Install without an AUR program
+
+On Arch Linux, you can build an AUR package yourself. You need the packages `git` and `base-devel`.
+
+<Steps>
+
+1. Get the package files:
+
+   ```bash
+   git clone https://aur.archlinux.org/purple-bin.git
+   ```
+
+2. Go to the new folder:
+
+   ```bash
+   cd purple-bin
+   ```
+
+3. Build and install the package:
+
+   ```bash
+   makepkg -si
+   ```
+
+</Steps>
+
+## Build purple from source
+
+You need Git and Rust 1.88 or newer. On Debian and Ubuntu, first install two packages that the build needs:
+
+```bash
+sudo apt-get install pkg-config libssl-dev
+```
+
+<Steps>
+
+1. Get the source code:
+
+   ```bash
+   git clone https://github.com/erickochen/purple.git
+   ```
+
+2. Go to the new folder:
+
+   ```bash
+   cd purple
+   ```
+
+3. Build purple:
+
+   ```bash
+   cargo build --release
+   ```
+
+</Steps>
+
+The program is now at `target/release/purple`.
+
+## Add purple to a Nix flake
+
+A flake is a file, `flake.nix`, that lists the packages of a Nix setup. These steps install purple on a NixOS computer that you manage with a flake.
+
+<Steps>
+
+1. Add purple to the inputs of your `flake.nix`:
+
+   ```nix title="flake.nix"
+   inputs.purple = {
+     url = "github:erickochen/purple";
+     inputs.nixpkgs.follows = "nixpkgs";
+   };
+   ```
+
+2. Add `purple` to the names between the braces after `outputs =`:
+
+   ```nix title="flake.nix"
+   outputs = { nixpkgs, purple, ... }: {
+   ```
+
+3. Add this block to the `modules` list of your computer in `flake.nix`:
+
+   ```nix title="flake.nix"
+   { environment.systemPackages = [ purple.packages.x86_64-linux.default ]; }
+   ```
+
+4. Rebuild your system the way you always do, for example with this command:
+
+   ```bash
+   sudo nixos-rebuild switch
+   ```
+
+</Steps>
+
+The `follows` line makes purple use the same `nixpkgs` as the rest of your setup. On an ARM computer, write `aarch64-linux` instead of `x86_64-linux`.
+
+## Update purple
+
+purple checks GitHub for a new release when you start it. When there is one, purple shows the version and how to update. You see this in the top border of the list, on every tab.
+
+Use the method you installed purple with:
+
+<Tabs syncKey="install">
+  <TabItem label="Homebrew">
+    ```bash
+    brew upgrade erickochen/purple/purple
+    ```
+  </TabItem>
+  <TabItem label="Install script">
+    ```bash
+    purple update
+    ```
+  </TabItem>
+  <TabItem label="crates.io">
+    ```bash
+    cargo install purple-ssh
+    ```
+  </TabItem>
+  <TabItem label="Nix">
+    ```bash
+    nix profile upgrade purple
+    ```
+
+    If purple is an input of your own flake, update that input and rebuild.
+  </TabItem>
+  <TabItem label="AUR">
+    Use the name of the package you installed. With `yay`, type `yay` instead of `paru`.
+
+    ```bash
+    paru -S purple-bin
+    ```
+  </TabItem>
+</Tabs>
+
+purple shows `run purple update` for every install that is not from Homebrew, crates.io or Nix. Ignore that text in these cases:
+
+- **AUR:** use your AUR program, as shown above.
+- **Alpine Linux:** follow the steps under [Install on Alpine Linux](#install-on-alpine-linux) again.
+- **Built from source:** run `git pull` in the folder with the source code. Then run `cargo build --release` again.
+
+<Aside type="note">
+Did you connect an AI client, an app that lets an AI use other programs? Restart that client after the update. Until then, the client keeps using the old version of purple.
+
+If you installed the `.mcpb` file in Claude Desktop, a restart is not enough. That file has its own copy of purple. Download the new file from the [latest release on GitHub](https://github.com/erickochen/purple/releases/latest) and install it.
+</Aside>
+
+To read what changed, start purple and press <kbd>n</kbd> on any tab. The screen **What's new** opens.
+
+If the update fails, see [Updates](/docs/troubleshooting/updates/).
+
+## Complete commands with the Tab key
+
+Your shell can complete `purple` commands when you press the Tab key. Save the completion file for your shell once, then open a new terminal.
+
+<Tabs syncKey="shell">
+  <TabItem label="Bash">
+    On Linux, this command saves the file in a system folder. It asks for your administrator password.
+
+    ```bash
+    purple --completions bash | sudo tee /etc/bash_completion.d/purple
+    ```
+  </TabItem>
+  <TabItem label="Zsh">
+    <Steps>
+
+    1. Create a folder for the completion file:
+
+       ```bash
+       mkdir -p ~/.zfunc
+       ```
+
+    2. Save the completion file:
+
+       ```bash
+       purple --completions zsh > ~/.zfunc/_purple
+       ```
+
+    3. Add these lines to the file `~/.zshrc`. If the file already has a `compinit` line, add only the first line and put it above `compinit`.
+
+       ```zsh title="~/.zshrc"
+       fpath=(~/.zfunc $fpath)
+       autoload -Uz compinit && compinit
+       ```
+
+    </Steps>
+  </TabItem>
+  <TabItem label="Fish">
+    ```bash
+    purple --completions fish > ~/.config/fish/completions/purple.fish
+    ```
+  </TabItem>
+</Tabs>
+
+purple also has completions for `elvish` and `powershell`.
+
+## Install purple in Claude Desktop only
+
+Claude Desktop is an AI client. It can use your hosts through the MCP server of purple. MCP is a standard that connects AI clients to other programs.
+
+Each [release on GitHub](https://github.com/erickochen/purple/releases/latest) has `.mcpb` files for Claude Desktop. Such a file contains the MCP server, but it does not add the `purple` command to your terminal.
+
+Claude Desktop cannot ask you to approve a change on a host. You approve it in purple, so install purple as well if you want to allow changes.
+
+<LinkCard
+  title="Connect an AI client"
+  href="/docs/ai/connect-a-client/"
+  description="Connect Claude Desktop or another client and set limits."
+/>

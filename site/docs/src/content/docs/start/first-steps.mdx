@@ -1,0 +1,145 @@
+---
+title: "Add your first host and connect to it"
+description: "Start purple for the first time, add a host, connect to it and find help on every tab."
+pageType: plain
+sidebar:
+  label: First steps
+  order: 3
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+This page takes you from the first start of purple to a working SSH connection. purple is a program that manages your SSH hosts in the terminal. A host is an entry in your SSH config, the file `~/.ssh/config`.
+
+[Install purple](/docs/start/install/) before you begin.
+
+## Start purple for the first time
+
+<Steps>
+
+1. Run this command in your terminal:
+
+   ```bash
+   purple
+   ```
+
+2. Read the welcome screen. It shows the purple logo and the line `Press ? anytime for help.` If your SSH config has hosts, it also shows how many.
+3. Press <kbd>Enter</kbd> to continue to the Hosts tab.
+
+</Steps>
+
+If you have an SSH config, purple first saves a copy of it as `~/.purple/config.original`. The welcome screen tells you so. You do not need to do anything with this backup. If you ever need it, read [how to get your old SSH config back](/docs/start/faq/#how-do-i-get-my-old-ssh-config-back).
+
+purple does not change your SSH config when you start it for the first time and look around.
+
+The welcome screen appears once. If your SSH config has no hosts yet, the Hosts tab is empty.
+
+## Add a host
+
+You need the name or IP address of the server and your user name there. This example adds a host with the name `web-1`, the address `10.0.0.12` and the user `deploy`.
+
+<Steps>
+
+1. Press <kbd>a</kbd> on the Hosts tab, the first tab of purple. The form **Add New Host** opens.
+2. Type `web-1` in the **Name** field. You use this name to find the host and connect to it.
+3. Press <kbd>Tab</kbd> to go to the next field.
+4. Type `10.0.0.12` in the **Host / IP** field.
+5. Press <kbd>Tab</kbd> again. More fields open and you are in the **User** field.
+6. Type `deploy` in the **User** field.
+7. Press <kbd>Enter</kbd> to save the host.
+
+</Steps>
+
+purple shows `Welcome aboard, web-1!` and selects the new host. purple added these lines to your SSH config:
+
+```ssh-config title="~/.ssh/config" ins={1-3}
+Host web-1
+  HostName 10.0.0.12
+  User deploy
+```
+
+To close the form without saving, press <kbd>Esc</kbd>. If you typed something, purple asks if you want to discard it. Press <kbd>y</kbd> to close the form or <kbd>Esc</kbd> to go on typing.
+
+## Connect to a host
+
+<Steps>
+
+1. Go to the Hosts tab, the first tab of purple. Press <kbd>↓</kbd> or <kbd>↑</kbd> to select the host.
+2. Press <kbd>Enter</kbd>. purple starts `ssh` for this host.
+3. The first time, `ssh` shows a fingerprint, a short code that identifies the server. Compare it with the fingerprint from your administrator. Type `yes` if they match. If they do not match, type `no` and contact the administrator of the server.
+4. If `ssh` asks for a password, type the password of your user on that host.
+
+</Steps>
+
+You are now logged in and can type commands on the host.
+
+To end the connection, type `exit`. You then return to purple.
+
+<Aside type="note">
+Inside tmux, a program that splits a terminal into windows, the connection opens in a new tmux window.
+</Aside>
+
+If the connection fails, purple shows a message. Look it up under [Connections](/docs/troubleshooting/connections/).
+
+## Find a host
+
+<Steps>
+
+1. Press <kbd>/</kbd> on the Hosts tab, the first tab of purple.
+2. Type a part of the name, address, user or tag of the host. A tag is a label you give a host. The list shows the hosts that match and selects the first one.
+3. If more than one host matches, press <kbd>↓</kbd> until the host you want is selected.
+4. Press <kbd>Enter</kbd> to connect to the host.
+
+</Steps>
+
+Type more words to narrow the list. Each word can match a different part of the host. For example, `web prod` finds the host `web-1` with the tag `production`. Press <kbd>Esc</kbd> to stop the search and see all hosts again.
+
+## Find help in the app
+
+Press <kbd>?</kbd> on any tab. The help screen lists the shortcuts of that tab. Press <kbd>Esc</kbd> to close it.
+
+These shortcuts work on every tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>Tab</kbd> | Go to the next tab |
+| <kbd>Shift+Tab</kbd> | Go to the previous tab |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>/</kbd> | Search in this tab |
+| <kbd>:</kbd> | Open Jump, which searches hosts, tunnels, containers, snippets and actions |
+| <kbd>?</kbd> | Open help |
+| <kbd>q</kbd> | Quit purple |
+
+The tabs are Hosts, Tunnels, Containers, Snippets, Keys and AI. Everything else in purple, such as a form or a question, opens on top of the current tab.
+
+## Import hosts you connected to before
+
+SSH keeps a list of servers you connected to in the file `~/.ssh/known_hosts`. purple can turn the names in that file into hosts in your SSH config.
+
+<Steps>
+
+1. Press <kbd>I</kbd>, a capital I, on the Hosts tab. A question opens.
+2. Press <kbd>y</kbd> to import the hosts.
+
+</Steps>
+
+purple writes the new hosts to your SSH config and shows how many it added. It skips names that are already in your SSH config. It also skips plain IP addresses and names that SSH stored in scrambled form.
+
+The welcome screen can offer the same import. It does this if your SSH config has no hosts and purple finds names in `~/.ssh/known_hosts`. You then see a line such as `Found 3 hosts in known_hosts.` Press <kbd>I</kbd> there to import them at once, without a question.
+
+## Add and connect from the command line
+
+You can also add a host to your SSH config without opening the app. This command adds the host `web-2` with the user `deploy`. The name must be new:
+
+```bash
+purple add deploy@10.0.0.13 --alias web-2
+```
+
+This command connects to the host `web-2` at once, without opening the app:
+
+```bash
+purple web-2
+```
+
+The name must match exactly. If no host has that name, purple opens the Hosts tab and searches for the name.

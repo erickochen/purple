@@ -1,0 +1,285 @@
+---
+title: "Find your problem"
+description: "Find the message or the problem you see in purple and go to the steps that solve it. Learn where to get help."
+pageType: plain
+sidebar:
+  label: Overview
+  order: 1
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+Look for the message that you see and open the link. Each problem has three parts: what you see, why it happens and what to do. If a message in purple ends with `…`, it is cut off. See [how to read all of it](/docs/troubleshooting/display/#text-is-cut-off).
+
+## Connections
+
+A host does not connect or the connection stops.
+
+- [Connection refused](/docs/troubleshooting/connections/#connection-refused)
+- [Connection timed out](/docs/troubleshooting/connections/#connection-timed-out)
+- [Could not resolve hostname](/docs/troubleshooting/connections/#could-not-resolve-hostname)
+- [Permission denied](/docs/troubleshooting/connections/#permission-denied)
+- [Too many authentication failures](/docs/troubleshooting/connections/#too-many-authentication-failures)
+- [Host Key Changed](/docs/troubleshooting/connections/#host-key-changed)
+- [Host key verification failed](/docs/troubleshooting/connections/#host-key-verification-failed)
+- [Connection closed by the server](/docs/troubleshooting/connections/#connection-closed-by-the-server)
+- [The connection does not start](/docs/troubleshooting/connections/#the-connection-does-not-start)
+- [Bastion not found in config](/docs/troubleshooting/connections/#bastion-not-found-in-config)
+- [A tmux window opens and closes at once](/docs/troubleshooting/connections/#a-tmux-window-opens-and-closes-at-once)
+- [A host with AWS Session Manager does not connect](/docs/troubleshooting/connections/#a-host-with-aws-session-manager-does-not-connect)
+
+## Provider sync
+
+A provider is a service that knows your servers, such as AWS. purple does not get the servers from it.
+
+- [Authentication failed. Check your API token.](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token)
+- [Rate limited. Try again in a moment.](/docs/troubleshooting/provider-sync/#rate-limited-try-again-in-a-moment)
+- [Some servers failed](/docs/troubleshooting/provider-sync/#some-servers-failed)
+- [The sync finds 0 servers](/docs/troubleshooting/provider-sync/#the-sync-finds-0-servers)
+- [A server is missing after the sync](/docs/troubleshooting/provider-sync/#a-server-is-missing-after-the-sync)
+- [Sync failed](/docs/troubleshooting/provider-sync/#sync-failed)
+- [HTTP error](/docs/troubleshooting/provider-sync/#http-error)
+- [CLI not found](/docs/troubleshooting/provider-sync/#cli-not-found)
+- [Run tsh login and sync again](/docs/troubleshooting/provider-sync/#run-tsh-login-and-sync-again)
+- [Stale host](/docs/troubleshooting/provider-sync/#stale-host)
+- [Skipping config write due to sync failures](/docs/troubleshooting/provider-sync/#skipping-config-write-due-to-sync-failures)
+- [Skipping unknown provider](/docs/troubleshooting/provider-sync/#skipping-unknown-provider)
+- [I cannot log in to a new host](/docs/troubleshooting/provider-sync/#i-cannot-log-in-to-a-new-host)
+
+## Passwords
+
+purple cannot fill in the password of a host.
+
+- [Permission denied although the host has a password source](/docs/troubleshooting/passwords/#permission-denied-although-the-host-has-a-password-source)
+- [The source did not deliver a password](/docs/troubleshooting/passwords/#the-source-did-not-deliver-a-password)
+- [The program of your password manager is not found](/docs/troubleshooting/passwords/#the-program-of-your-password-manager-is-not-found)
+- [Bitwarden vault not logged in](/docs/troubleshooting/passwords/#bitwarden-vault-not-logged-in)
+- [Unlock failed](/docs/troubleshooting/passwords/#unlock-failed)
+- [Proton Pass login failed](/docs/troubleshooting/passwords/#proton-pass-login-failed)
+- [The Vault KV secrets engine gives no password](/docs/troubleshooting/passwords/#the-vault-kv-secrets-engine-gives-no-password)
+- [The password cannot be stored in the keychain](/docs/troubleshooting/passwords/#the-password-cannot-be-stored-in-the-keychain)
+- [The server rejected the password](/docs/troubleshooting/passwords/#the-server-rejected-the-password)
+- [A jump host refused the login](/docs/troubleshooting/passwords/#a-jump-host-refused-the-login)
+- [purple cannot tell which server asks for the password](/docs/troubleshooting/passwords/#purple-cannot-tell-which-server-asks-for-the-password)
+- [The password source was not set](/docs/troubleshooting/passwords/#the-password-source-was-not-set)
+
+## Vault SSH certificates
+
+The HashiCorp Vault SSH secrets engine signs short-lived certificates. purple does not get one or it does not work.
+
+- [Vault SSH permission denied](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-permission-denied)
+- [Vault SSH token missing or expired](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-token-missing-or-expired)
+- [Is vault installed and in PATH](/docs/troubleshooting/vault-ssh-certificates/#is-vault-installed-and-in-path)
+- [No Vault address set](/docs/troubleshooting/vault-ssh-certificates/#no-vault-address-set)
+- [No Vault SSH role configured](/docs/troubleshooting/vault-ssh-certificates/#no-vault-ssh-role-configured)
+- [Vault SSH connection refused](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-connection-refused)
+- [Vault SSH connection timed out](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-connection-timed-out)
+- [Vault SSH server uses HTTP](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-server-uses-http)
+- [Vault SSH TLS error](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-tls-error)
+- [Vault SSH failed](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-failed)
+- [Public key not found](/docs/troubleshooting/vault-ssh-certificates/#public-key-not-found)
+- [Vault SSH signing aborted](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-signing-aborted)
+- [The certificate is valid but the server refuses it](/docs/troubleshooting/vault-ssh-certificates/#the-certificate-is-valid-but-the-server-refuses-it)
+- [No CertificateFile written](/docs/troubleshooting/vault-ssh-certificates/#no-certificatefile-written)
+
+## Containers
+
+purple does not show the containers of a host or cannot work with them.
+
+- [Docker or Podman not found on remote host](/docs/troubleshooting/containers/#docker-or-podman-not-found-on-remote-host)
+- [Permission denied. Is your user in the docker group?](/docs/troubleshooting/containers/#permission-denied-is-your-user-in-the-docker-group)
+- [Container daemon is not running](/docs/troubleshooting/containers/#container-daemon-is-not-running)
+- [Host key unknown](/docs/troubleshooting/containers/#host-key-unknown)
+- [This host signs in with a security key PIN](/docs/troubleshooting/containers/#this-host-signs-in-with-a-security-key-pin)
+- [Connection refused or Host unreachable](/docs/troubleshooting/containers/#connection-refused-or-host-unreachable)
+- [A host is not on the Containers tab](/docs/troubleshooting/containers/#a-host-is-not-on-the-containers-tab)
+- [Restart or stop shows no message](/docs/troubleshooting/containers/#restart-or-stop-shows-no-message)
+- [The container is not running. Cannot exec.](/docs/troubleshooting/containers/#the-container-is-not-running-cannot-exec)
+- [Stack unknown](/docs/troubleshooting/containers/#stack-unknown)
+- [Logs fetch failed](/docs/troubleshooting/containers/#logs-fetch-failed)
+
+## Tunnels
+
+An SSH tunnel does not start, stops or gives no answer.
+
+- [The tunnel does not start](/docs/troubleshooting/tunnels/#the-tunnel-does-not-start)
+- [The tunnel is active but the port does not work](/docs/troubleshooting/tunnels/#the-tunnel-is-active-but-the-port-does-not-work)
+- [The tunnel works but the service does not answer](/docs/troubleshooting/tunnels/#the-tunnel-works-but-the-service-does-not-answer)
+- [The tunnel stops by itself](/docs/troubleshooting/tunnels/#the-tunnel-stops-by-itself)
+- [The tunnel needs a security key PIN](/docs/troubleshooting/tunnels/#the-tunnel-needs-a-security-key-pin)
+- [Included host. Tunnels are read-only.](/docs/troubleshooting/tunnels/#included-host-tunnels-are-read-only)
+- [Duplicate tunnel already configured](/docs/troubleshooting/tunnels/#duplicate-tunnel-already-configured)
+- [No forwarding directives configured](/docs/troubleshooting/tunnels/#no-forwarding-directives-configured)
+- [A deleted tunnel still has its port open](/docs/troubleshooting/tunnels/#a-deleted-tunnel-still-has-its-port-open)
+
+## File transfer
+
+The file explorer does not show the files on a host or a copy fails.
+
+- [Permission denied during a copy](/docs/troubleshooting/file-transfer/#permission-denied-during-a-copy)
+- [No such file or directory](/docs/troubleshooting/file-transfer/#no-such-file-or-directory)
+- [The copy stops halfway](/docs/troubleshooting/file-transfer/#the-copy-stops-halfway)
+- [subsystem request failed](/docs/troubleshooting/file-transfer/#subsystem-request-failed)
+- [Could not tell which protocol scp uses](/docs/troubleshooting/file-transfer/#could-not-tell-which-protocol-scp-uses)
+- [The right side shows an error](/docs/troubleshooting/file-transfer/#the-right-side-shows-an-error)
+- [The file explorer asks for a password](/docs/troubleshooting/file-transfer/#the-file-explorer-asks-for-a-password)
+- [purple asks if you trust a new host](/docs/troubleshooting/file-transfer/#purple-asks-if-you-trust-a-new-host)
+- [Terminal too narrow for file browser](/docs/troubleshooting/file-transfer/#terminal-too-narrow-for-file-browser)
+
+## Snippets
+
+A saved command fails or does not end.
+
+- [command not found](/docs/troubleshooting/snippets/#command-not-found)
+- [exit 255 with Permission denied](/docs/troubleshooting/snippets/#exit-255-with-permission-denied)
+- [exit 255 with Host key verification failed](/docs/troubleshooting/snippets/#exit-255-with-host-key-verification-failed)
+- [exit 255 with timed out or Connection refused](/docs/troubleshooting/snippets/#exit-255-with-timed-out-or-connection-refused)
+- [The snippet does not end](/docs/troubleshooting/snippets/#the-snippet-does-not-end)
+- [sudo asks for a password](/docs/troubleshooting/snippets/#sudo-asks-for-a-password)
+- [The server gets the text with braces](/docs/troubleshooting/snippets/#the-server-gets-the-text-with-braces)
+- [No snippet or no hosts found](/docs/troubleshooting/snippets/#no-snippet-or-no-hosts-found)
+
+## SSH keys
+
+An SSH key, a security key or a smart card does not work.
+
+- [Permissions are too open](/docs/troubleshooting/ssh-keys/#permissions-are-too-open)
+- [Connecting works but the rest does not](/docs/troubleshooting/ssh-keys/#connecting-works-but-the-rest-does-not)
+- [No SSH keys in ~/.ssh/ yet](/docs/troubleshooting/ssh-keys/#no-ssh-keys-in-ssh-yet)
+- [The agent shows not loaded](/docs/troubleshooting/ssh-keys/#the-agent-shows-not-loaded)
+- [Push failed](/docs/troubleshooting/ssh-keys/#push-failed)
+- [purple refuses the public key](/docs/troubleshooting/ssh-keys/#purple-refuses-the-public-key)
+- [Vault SSH host. Use V on the host list](/docs/troubleshooting/ssh-keys/#vault-ssh-host-use-v-on-the-host-list)
+- [Wrong PIN](/docs/troubleshooting/ssh-keys/#wrong-pin)
+- [The security key did not answer](/docs/troubleshooting/ssh-keys/#the-security-key-did-not-answer)
+- [purple does not ask for the PIN](/docs/troubleshooting/ssh-keys/#purple-does-not-ask-for-the-pin)
+- [A smart card or PIV key is refused](/docs/troubleshooting/ssh-keys/#a-smart-card-or-piv-key-is-refused)
+
+## Themes
+
+The colors are wrong or your own theme does not load.
+
+- [My own theme is not in the list](/docs/troubleshooting/themes/#my-own-theme-is-not-in-the-list)
+- [A color in my own theme is wrong](/docs/troubleshooting/themes/#a-color-in-my-own-theme-is-wrong)
+- [Unknown theme](/docs/troubleshooting/themes/#unknown-theme)
+- [The colors look flat](/docs/troubleshooting/themes/#the-colors-look-flat)
+- [purple shows no colors](/docs/troubleshooting/themes/#purple-shows-no-colors)
+- [The text is hard to read](/docs/troubleshooting/themes/#the-text-is-hard-to-read)
+- [The theme is gone after a restart](/docs/troubleshooting/themes/#the-theme-is-gone-after-a-restart)
+
+## Preferences
+
+purple does not keep or use your settings.
+
+- [Settings are gone after a restart](/docs/troubleshooting/preferences/#settings-are-gone-after-a-restart)
+- [A line in preferences does nothing](/docs/troubleshooting/preferences/#a-line-in-preferences-does-nothing)
+- [purple uses another preferences file](/docs/troubleshooting/preferences/#purple-uses-another-preferences-file)
+- [I want the default settings back](/docs/troubleshooting/preferences/#i-want-the-default-settings-back)
+
+## Display
+
+purple does not look right or does not react.
+
+- [Terminal too small. Need at least 50x14.](/docs/troubleshooting/display/#terminal-too-small-need-at-least-50x14)
+- [Text is cut off](/docs/troubleshooting/display/#text-is-cut-off)
+- [The panel on the right is missing](/docs/troubleshooting/display/#the-panel-on-the-right-is-missing)
+- [Strange characters instead of lines and symbols](/docs/troubleshooting/display/#strange-characters-instead-of-lines-and-symbols)
+- [Old text stays on the screen](/docs/troubleshooting/display/#old-text-stays-on-the-screen)
+- [A shortcut does nothing](/docs/troubleshooting/display/#a-shortcut-does-nothing)
+- [No clipboard tool found](/docs/troubleshooting/display/#no-clipboard-tool-found)
+
+## MCP server
+
+An AI client is an app that lets an AI use other programs. It cannot use purple or your hosts.
+
+- [The AI client does not show purple](/docs/troubleshooting/mcp-server/#the-ai-client-does-not-show-purple)
+- [purple did not run this: Read only](/docs/troubleshooting/mcp-server/#purple-did-not-run-this-read-only)
+- [AI access is paused](/docs/troubleshooting/mcp-server/#ai-access-is-paused)
+- [The limits file cannot be read](/docs/troubleshooting/mcp-server/#the-limits-file-cannot-be-read)
+- [It waits for the user's approval](/docs/troubleshooting/mcp-server/#it-waits-for-the-users-approval)
+- [The user declined it](/docs/troubleshooting/mcp-server/#the-user-declined-it)
+- [This client cannot ask for it](/docs/troubleshooting/mcp-server/#this-client-cannot-ask-for-it)
+- [Tool denied](/docs/troubleshooting/mcp-server/#tool-denied)
+- [inspect did not run this](/docs/troubleshooting/mcp-server/#inspect-did-not-run-this)
+- [SSH command timed out](/docs/troubleshooting/mcp-server/#ssh-command-timed-out)
+- [The host refused the login](/docs/troubleshooting/mcp-server/#the-host-refused-the-login)
+- [Host not found](/docs/troubleshooting/mcp-server/#host-not-found)
+- [purple writes no audit log](/docs/troubleshooting/mcp-server/#purple-writes-no-audit-log)
+
+## Updates
+
+purple does not update or still shows the old version.
+
+- [purple appears to be installed via Homebrew](/docs/troubleshooting/updates/#purple-appears-to-be-installed-via-homebrew)
+- [No write permission](/docs/troubleshooting/updates/#no-write-permission)
+- [Failed to fetch latest release](/docs/troubleshooting/updates/#failed-to-fetch-latest-release)
+- [Checksum mismatch](/docs/troubleshooting/updates/#checksum-mismatch)
+- [purple still shows the old version](/docs/troubleshooting/updates/#purple-still-shows-the-old-version)
+- [purple does not show a new version](/docs/troubleshooting/updates/#purple-does-not-show-a-new-version)
+- [My AI client still uses the old version](/docs/troubleshooting/updates/#my-ai-client-still-uses-the-old-version)
+
+## Demo mode
+
+purple shows example hosts and does not connect.
+
+- [Demo mode. Connection disabled.](/docs/troubleshooting/demo-mode/#demo-mode-connection-disabled)
+- [My own hosts are not in the list](/docs/troubleshooting/demo-mode/#my-own-hosts-are-not-in-the-list)
+- [My changes are gone](/docs/troubleshooting/demo-mode/#my-changes-are-gone)
+
+## Configuration files
+
+purple cannot read or save your SSH config, the file `~/.ssh/config` with your hosts.
+
+- [Config changed externally](/docs/troubleshooting/configuration-files/#config-changed-externally)
+- [Failed to save](/docs/troubleshooting/configuration-files/#failed-to-save)
+- [Failed to read SSH config](/docs/troubleshooting/configuration-files/#failed-to-read-ssh-config)
+- [SSH config not found](/docs/troubleshooting/configuration-files/#ssh-config-not-found)
+- [purple shows the wrong hosts](/docs/troubleshooting/configuration-files/#purple-shows-the-wrong-hosts)
+- [Hosts from an included file are missing](/docs/troubleshooting/configuration-files/#hosts-from-an-included-file-are-missing)
+- [Included file. Edit it there.](/docs/troubleshooting/configuration-files/#included-file-edit-it-there)
+- [Bad configuration option](/docs/troubleshooting/configuration-files/#bad-configuration-option)
+- [Too many recursive configuration includes](/docs/troubleshooting/configuration-files/#too-many-recursive-configuration-includes)
+- [purple uses plain ssh and not my own program](/docs/troubleshooting/configuration-files/#purple-uses-plain-ssh-and-not-my-own-program)
+- [I want my old SSH config back](/docs/troubleshooting/configuration-files/#i-want-my-old-ssh-config-back)
+- [Repaired SSH config](/docs/troubleshooting/configuration-files/#repaired-ssh-config)
+
+## Performance
+
+purple works, but you wait too much.
+
+- [purple starts slowly](/docs/troubleshooting/performance/#purple-starts-slowly)
+- [The online status comes late](/docs/troubleshooting/performance/#the-online-status-comes-late)
+- [The file explorer is slow](/docs/troubleshooting/performance/#the-file-explorer-is-slow)
+- [The list of containers takes a long time](/docs/troubleshooting/performance/#the-list-of-containers-takes-a-long-time)
+- [A sync takes a long time](/docs/troubleshooting/performance/#a-sync-takes-a-long-time)
+
+## Get help
+
+Is your problem not on this page? Then collect some facts and open an issue. An issue is a public message to the maker of purple on GitHub.
+
+<Steps>
+
+1. Start purple with a detailed log, the text file in which purple writes what it does:
+
+   ```bash
+   purple --verbose
+   ```
+
+2. Repeat what went wrong. Then quit purple with <kbd>q</kbd>.
+3. Look up where the log is:
+
+   ```bash
+   purple logs
+   ```
+
+4. Copy the last part of the log. Start at the last line that begins with `--- purple`. The lines below it show your version and your system.
+5. Remove everything that is private, such as names and addresses of hosts.
+6. Open an [issue on GitHub](https://github.com/erickochen/purple/issues). Write what you did, what you expected and what you saw. Add the part of the log.
+
+</Steps>
+
+<Aside type="caution">
+Everyone can read an issue. For a security problem, send a [private report](https://github.com/erickochen/purple/security/advisories/new) and do not open an issue.
+</Aside>
+
+More about the log is under [Logging](/docs/reference/logging/). Answers to general questions are in the [FAQ](/docs/start/faq/).

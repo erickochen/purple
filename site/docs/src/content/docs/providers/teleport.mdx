@@ -1,0 +1,104 @@
+---
+title: "Sync Teleport servers into your SSH config"
+description: "Log in with tsh and add Teleport to purple. Each server that you can reach through Teleport becomes a host."
+pageType: provider
+sidebar:
+  label: Teleport
+  order: 16
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the servers that you can reach through Teleport and makes a host of each one. Teleport is a gateway that gives people access to servers. It calls a server a node. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** `tsh`, the command line program of Teleport, on your computer. purple uses your login in `tsh`, so there is no token.
+- **What it must be allowed to do:** see the nodes and log in to them. Your Teleport user needs a role for this. purple gets the same list as `tsh ls`.
+- **Where you get it:** from the administrator of your Teleport. See [Using the tsh command line tool](https://goteleport.com/docs/connect-your-client/tsh/).
+
+Log in with your own address and user:
+
+```bash
+tsh login --proxy=teleport.example.com --user=you
+```
+
+Check that you see your servers:
+
+```bash
+tsh ls
+```
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Teleport** and press <kbd>Enter</kbd>. The form **Providers > Teleport** opens.
+3. The **User** field says `root`. This is the user that you log in with on your servers. If you log in as `root`, go to step 4. For another user, such as `ubuntu`, press <kbd>→</kbd> four times to go to the end of `root`. Delete `root` with <kbd>Backspace</kbd> and type the name. Teleport must allow you to log in with this user.
+4. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+5. Wait until purple shows a message with `Synced`.
+6. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command with your own user:
+
+```bash
+purple provider add teleport --user ubuntu
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync teleport
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every node in `tsh ls` that has a hostname |
+| **Address** | The hostname of the node. The connection goes through Teleport |
+| **Name of the host** | `tp-` and the hostname of the node. `web-1` becomes `tp-web-1` |
+| **Tags** | The labels of the node. The label `env` with the value `prod` becomes `env:prod` |
+| **Details in the panel on the right** | Cluster, address and type. A cluster is one Teleport setup |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Your login expires:** the sync then fails with a message that ends with ``Run `tsh login` and sync again.`` Do that in your terminal.
+- **One cluster:** purple syncs the cluster that you are logged in to. If you log in to another cluster and sync, the hosts of the first cluster become [stale](/docs/providers/#delete-hosts-whose-server-is-gone). They get a gray name. Log in to the first cluster and sync to undo that.
+- **No online status:** purple cannot check if these hosts are online, because the connection goes through Teleport.
+- **The SSH key:** you do not have to choose one. `tsh login` makes an SSH key with a certificate, a signed proof that you may log in. purple finds both by itself. Leave the **Identity File** field empty.
+- **The port:** purple takes the port from Teleport. If you change it in a host, the next sync changes it back.
+- **Vault:** the forms of other providers have fields for the HashiCorp Vault SSH secrets engine, a service that signs certificates. Teleport signs its own certificates. So you do not need these fields here.
+
+## Know what purple adds to your SSH config
+
+`tsh config` is a command of Teleport. It prints the SSH settings that send a connection through Teleport. purple runs it at each sync and adds the settings to each host. So `ssh tp-web-1` also works in your terminal. A host looks like this:
+
+```ssh-config title="~/.ssh/config"
+Host tp-web-1
+  HostName web-1
+  User ubuntu
+  Port 3022
+  ProxyCommand "/usr/local/bin/tsh" proxy ssh --cluster=example --proxy=teleport.example.com:443 %r@%h:%p
+```
+
+purple also adds lines for the key, the certificate and the list of known servers of `tsh`.
+
+## If something goes wrong
+
+- purple shows `Teleport CLI (tsh) not found.`: install `tsh`. If `tsh` works in your terminal, start purple from that same terminal.
+- purple shows a message that ends with ``Run `tsh login` and sync again.``: log in with `tsh login`. Then select **Teleport** in the list with providers and press <kbd>s</kbd>.
+- Hosts are missing: run `tsh ls`. If the server is not in that list, ask your Teleport administrator for access.
+- The sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

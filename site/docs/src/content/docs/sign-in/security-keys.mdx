@@ -1,0 +1,220 @@
+---
+title: "Sign in with a security key or smart card"
+description: "Use an SSH key on a security key or smart card with purple. Know when purple asks for the PIN and what to do after a wrong one."
+pageType: feature
+sidebar:
+  label: Security keys and smart cards
+  order: 2
+---
+
+import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+
+A security key is a small device that proves who you are, such as a YubiKey. It can hold an SSH key that nobody can copy. purple works with such keys and asks for the PIN when it needs one.
+
+There are two ways to keep an SSH key on a device:
+
+- **FIDO2:** the SSH key has a type that ends in `-sk`, such as `ed25519-sk`. You touch the device to sign in. Most of this page is about this way.
+- **PIV:** the device works as a smart card, a card with a chip that holds keys. Go to [Use a smart card or a PIV key](#use-a-smart-card-or-a-piv-key).
+
+## Quick start
+
+This example uses a FIDO2 key that the server already accepts. If you have no such key yet, [make one first](#make-an-ssh-key-on-a-security-key).
+
+<Steps>
+
+1. Plug in your security key.
+2. Select the host on the Hosts tab, the first tab of purple. Press <kbd>e</kbd> to edit the host.
+3. Press <kbd>Tab</kbd> until you are in the **Identity File** field. This field holds the SSH key of the host. If it has a path, press <kbd>Backspace</kbd> until it is empty.
+4. Press <kbd>Space</kbd>, select your key and press <kbd>Enter</kbd>. An example is `id_ed25519_sk`. purple saves the host.
+5. Press <kbd>Enter</kbd> to connect.
+6. If your terminal asks for the PIN of the key, type the PIN and press <kbd>Enter</kbd>.
+7. Touch the security key when it blinks.
+
+</Steps>
+
+## Make an SSH key on a security key
+
+You make the key in your terminal. purple cannot do this for you.
+
+<Tabs syncKey="os">
+  <TabItem label="macOS">
+    The `ssh` that comes with macOS cannot use a security key by itself. First install OpenSSH with Homebrew:
+
+    ```bash
+    brew install openssh
+    ```
+
+    Open a new terminal. Then plug in your security key and make the SSH key:
+
+    ```bash
+    ssh-keygen -t ed25519-sk
+    ```
+  </TabItem>
+  <TabItem label="Linux">
+    Plug in your security key and make the SSH key:
+
+    ```bash
+    ssh-keygen -t ed25519-sk
+    ```
+  </TabItem>
+</Tabs>
+
+The command makes two files in `~/.ssh`: `id_ed25519_sk` and `id_ed25519_sk.pub`. The second file is the public key. The server must have this public key before you can sign in with it.
+
+purple can add the public key to a host. For this, you must be able to sign in there in another way, such as a password.
+
+<Steps>
+
+1. Press <kbd>Tab</kbd> in purple until you are on the Keys tab.
+2. Select the key and press <kbd>p</kbd>.
+3. Select the host and press <kbd>Space</kbd> to mark it. Then press <kbd>Enter</kbd>.
+4. Press <kbd>y</kbd> to confirm.
+
+</Steps>
+
+Read more under [Keys](/docs/keys/).
+
+## Enter the PIN when purple asks for it
+
+Not every security key has a PIN. If yours has one, this table shows who asks for it:
+
+| What you do | Who asks for the PIN |
+| --- | --- |
+| Connect to a host | Your terminal |
+| Open the file explorer, start a tunnel or push an SSH key | purple, on the screen **Security Key** |
+| List, restart or stop containers or read their logs | Nobody. purple uses the PIN that you entered on the screen **Security Key** |
+| Open a shell in a container or run a command in it | Your terminal |
+| Run a snippet, a saved command, in purple | Nobody. purple uses the PIN that you entered on the screen **Security Key** |
+| Run a snippet in your terminal, with <kbd>!</kbd> or `purple snippet run` | Your terminal |
+| Let an AI client run a command | Nobody. An AI client cannot use a PIN |
+
+On the screen **Security Key**:
+
+<Steps>
+
+1. Check the name of the host and the file of the key.
+2. Type the PIN and press <kbd>Enter</kbd>.
+3. Touch the security key when it blinks.
+
+</Steps>
+
+If the PIN is right, purple remembers it until you quit. purple never writes the PIN to a file or to the keychain. You still touch the security key for every new connection. The exception is an SSH key that you made with the option `-O no-touch-required`.
+
+If you press <kbd>Esc</kbd>, purple stops what you started and shows `No security key PIN given for web-1. Skipped.`
+
+## Use containers on a host that needs a PIN
+
+A list of containers cannot ask for a PIN. purple then shows this message:
+
+```text
+This host signs in with a security key PIN. Enter it once from the file browser or a tunnel, then refresh.
+```
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>F</kbd>, a capital F. The file explorer opens.
+2. Type the PIN on the screen **Security Key** and press <kbd>Enter</kbd>.
+3. Touch the security key when it blinks.
+4. Press <kbd>Esc</kbd> to close the file explorer.
+5. Press <kbd>C</kbd>, a capital C, to open the containers of the host.
+
+</Steps>
+
+A PIN that you type in your terminal does not count here, because purple does not see that PIN.
+
+## Know what to do after a wrong PIN
+
+After a wrong PIN, purple forgets the PIN and opens the screen **Security Key** again. A message tells you the reason:
+
+| The message has | What to do |
+| --- | --- |
+| `Wrong PIN` | Type the right PIN |
+| `did not answer` | Touch the security key sooner. If that does not help, unplug it and plug it in again |
+| `No security key found` | Plug in the security key |
+| `could not sign` | Check that this is the security key you made the SSH key with |
+
+<Aside type="danger" title="Too many wrong PINs can cost you your SSH key">
+This is what a YubiKey does with a wrong FIDO2 PIN, the PIN for `-sk` keys:
+
+- **Three wrong PINs in a row:** it takes no PIN until you unplug it and plug it in again.
+- **Eight wrong PINs in a row:** it blocks FIDO2. You must reset it, and you lose all FIDO2 keys on it.
+</Aside>
+
+A PIN has at least 4 characters. purple does not send a shorter one, so a short PIN does not count as a wrong try.
+
+## Use a smart card or a PIV key
+
+`ssh` reads a smart card through PKCS#11, a standard for programs that talk to such devices. The maker of the device gives you a file for this, the PKCS#11 library. The path in this example is for a YubiKey on Fedora. Your path can be different.
+
+purple has no field for this library, so you add it in a text editor:
+
+<Steps>
+
+1. Add the line `PKCS11Provider` to the host in your SSH config:
+
+   ```ssh-config title="~/.ssh/config" ins={4}
+   Host web-1
+     HostName 10.0.0.12
+     User deploy
+     PKCS11Provider /usr/lib64/libykcs11.so.2
+   ```
+
+2. Add the device to `ssh-agent`, a program that keeps your SSH keys ready for use:
+
+   ```bash
+   ssh-add -s /usr/lib64/libykcs11.so.2
+   ```
+
+3. Type the PIN of the device. The command asks for a passphrase, which is the PIN.
+4. Start purple in the same terminal and connect to the host.
+
+</Steps>
+
+Do step 2 again after you restart your computer or unplug the device.
+
+<Aside type="caution">
+purple never enters the PIN of a smart card for you. You give the PIN to `ssh-agent` yourself, because you have only a few tries. After three wrong PIV PINs, a YubiKey locks the PIN. You then need the PUK, the code that unlocks it. The PIV PIN is not the FIDO2 PIN. Each has its own tries.
+</Aside>
+
+## Shortcuts
+
+These shortcuts work on the screen **Security Key**:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>Enter</kbd> | Continue with the PIN |
+| <kbd>Esc</kbd> | Stop without a PIN |
+
+These shortcuts work on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>e</kbd> | Edit the host to choose another SSH key |
+| <kbd>F</kbd> | Open the file explorer |
+| <kbd>T</kbd> | Open the tunnels of the host |
+| <kbd>C</kbd> | Open the containers of the host |
+
+<details>
+<summary>How it works</summary>
+
+purple uses a new PIN one time, for the action that asked for it. Only when that action works does purple use the PIN for other actions.
+
+You can start one action on several hosts with the same security key, such as a key push. purple then uses the PIN for one host first and waits up to two seconds. If the PIN is wrong, purple does not use it for the other hosts. The wrong PIN costs you one try, not one for each host.
+
+The screen **Security Key** needs OpenSSH 8.5 or newer. In older versions, a server could trick purple into sending your PIN to that server. purple then does not ask for the PIN, but you can still connect from the Hosts tab. Run `ssh -V` to see your version, and update OpenSSH if it is older.
+
+For a host with a PKCS#11 library, purple needs OpenSSH 8.4 or newer for the file explorer, tunnels and containers. On older versions, `ssh` can skip the smart card there.
+
+Does your SSH config have `SmartcardDevice`, or an `IdentityFile` that starts with `pkcs11:`? purple treats that host the same as a host with `PKCS11Provider`. You do not have to change it. The lines can also be in a host pattern or a `Match` block.
+
+A host can also have a [password source](/docs/sign-in/passwords/), a place where purple reads a password. purple never uses that password as a PIN.
+
+</details>
+
+## If something goes wrong
+
+- purple never asks for the PIN: see [purple does not ask for the PIN](/docs/troubleshooting/ssh-keys/#purple-does-not-ask-for-the-pin).
+- purple keeps asking for the PIN: see [Wrong PIN](/docs/troubleshooting/ssh-keys/#wrong-pin).
+- The security key does not react: see [The security key did not answer](/docs/troubleshooting/ssh-keys/#the-security-key-did-not-answer).
+- A host with a smart card shows `Permission denied`: see [A smart card or PIV key is refused](/docs/troubleshooting/ssh-keys/#a-smart-card-or-piv-key-is-refused).
+- purple shows `purple does not answer a PKCS#11 token PIN.`: add the device to `ssh-agent`, as in [Use a smart card or a PIV key](#use-a-smart-card-or-a-piv-key).

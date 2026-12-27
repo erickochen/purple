@@ -44,7 +44,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         && !is_ai_tab
         && matches!(return_screen, Screen::HostList | Screen::Welcome { .. });
     // All top-level tabs share the same overlay chrome: logo, version,
-    // wiki/issues info block, two-column body. Sub-screens use a
+    // docs/issues info block, two-column body. Sub-screens use a
     // smaller compact layout.
     let is_main_view = is_host_list
         || is_tunnels_tab
@@ -92,12 +92,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             Screen::HostDetail { .. } => host_detail_lines(),
             Screen::TagPicker => tag_picker_lines(),
             Screen::BulkTagEditor => bulk_tag_editor_lines(),
-            Screen::ThemePicker => vec![
-                help_line("j/k ↑↓", "up / down"),
-                help_line("Enter", "select theme"),
-                help_line("?", "help"),
-                help_line("Esc", "cancel"),
-            ],
+            Screen::ThemePicker => theme_picker_lines(),
             _ => vec![],
         };
         (lines, vec![])
@@ -148,7 +143,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             Constraint::Length(1), // gap after logo
             Constraint::Min(0),    // content cols
             Constraint::Length(2), // breathing above info
-            Constraint::Length(2), // wiki + issues info rows
+            Constraint::Length(2), // docs + issues info rows
             Constraint::Length(1), // bottom breathing
         ])
         .split(inner)
@@ -222,8 +217,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         frame.render_widget(para, content_row);
     }
 
-    // Wiki + issues info block. The wiki line clearly tells the user this
-    // overlay shows basic commands and the wiki has them all, while the
+    // Docs + issues info block. The docs line clearly tells the user this
+    // overlay shows basic commands and the docs have them all, while the
     // issues line stays the bug-report prompt. Both lines share the same
     // left margin as the content columns so everything is left-aligned on a
     // single imaginary vertical line. Main-view only (subscreen overlays
@@ -241,7 +236,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         let info_lines = vec![
             Line::from(vec![
                 Span::styled("All commands and docs:  ", theme::muted()),
-                Span::styled("github.com/erickochen/purple/wiki", theme::muted()),
+                Span::styled("getpurple.sh/docs", theme::muted()),
             ]),
             Line::from(vec![
                 Span::styled("Got an idea or a bug?   ", theme::muted()),
@@ -777,6 +772,15 @@ fn providers_lines() -> Vec<Line<'static>> {
     lines
 }
 
+fn theme_picker_lines() -> Vec<Line<'static>> {
+    vec![
+        help_line("j/k ↑↓", "up / down"),
+        help_line("Enter", "select theme"),
+        help_line("?", "help"),
+        help_line("Esc", "cancel"),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1030,6 +1034,7 @@ mod tests {
             ("host_detail", host_detail_lines()),
             ("tag_picker", tag_picker_lines()),
             ("providers", providers_lines()),
+            ("theme_picker", theme_picker_lines()),
         ];
         for (name, lines) in cases {
             let has_help_key = lines.iter().any(|l| {
@@ -1080,14 +1085,14 @@ mod tests {
     }
 
     #[test]
-    fn host_list_help_renders_wiki_link() {
-        // Feature 6: the redesigned host-list help overlay shows a wiki link
+    fn host_list_help_renders_docs_link() {
+        // Feature 6: the redesigned host-list help overlay shows a docs link
         // so users can discover the full command reference.
         let mut app = help_test_app(Screen::HostList);
         let text = render_to_text(&mut app, 100, 40);
         assert!(
-            text.contains("github.com/erickochen/purple/wiki"),
-            "host-list help should render wiki link in the info block"
+            text.contains("getpurple.sh/docs"),
+            "host-list help should render docs link in the info block"
         );
         assert!(
             text.contains("github.com/erickochen/purple/issues"),
@@ -1205,10 +1210,10 @@ mod tests {
     }
 
     #[test]
-    fn help_on_tunnels_tab_renders_logo_and_wiki_block_with_tab_columns() {
+    fn help_on_tunnels_tab_renders_logo_and_docs_block_with_tab_columns() {
         // Pressing ? from the Tunnels tab keeps `app.screen = Help` with
         // `return_screen = HostList`; the dispatcher uses `app.top_page`
-        // to render tunnel-specific columns. Chrome (logo + wiki) stays
+        // to render tunnel-specific columns. Chrome (logo + docs) stays
         // identical to the host-list overlay so the two tabs feel like
         // siblings.
         let mut app = help_test_app(Screen::HostList);
@@ -1227,8 +1232,8 @@ mod tests {
             "tunnels-tab help must not show host-list section headers"
         );
         assert!(
-            text.contains("github.com/erickochen/purple/wiki"),
-            "tunnels-tab help must render wiki info block"
+            text.contains("getpurple.sh/docs"),
+            "tunnels-tab help must render docs info block"
         );
         assert!(
             text.contains("github.com/erickochen/purple/issues"),
@@ -1340,14 +1345,120 @@ mod tests {
     }
 
     #[test]
-    fn subscreen_help_renders_without_wiki_block() {
-        // Sub-screen overlays are narrower and intentionally omit the wiki
+    fn subscreen_help_renders_without_docs_block() {
+        // Sub-screen overlays are narrower and intentionally omit the docs
         // and issues lines because the full URLs don't fit.
         let mut app = help_test_app(Screen::Providers);
         let text = render_to_text(&mut app, 80, 30);
         assert!(
-            !text.contains("github.com/erickochen/purple/wiki"),
-            "sub-screen help should not render wiki link"
+            !text.contains("getpurple.sh/docs"),
+            "sub-screen help should not render docs link"
+        );
+    }
+
+    // --- Docs shortcut guard ---
+
+    /// Labels that `help_line` renders but that are legend entries or list
+    /// numbers, not shortcuts.
+    const NOT_A_SHORTCUT: &[&str] = &[
+        "amber", "green", "red", "ok", "poor", "weak", "strong", "1.", "2.", "3.",
+    ];
+    const SHORTCUTS_PAGE: &str = "site/docs/src/content/docs/reference/keyboard-shortcuts.md";
+
+    /// Splits a help label such as `j/k ↑↓` or `q/Esc/#` into single keys.
+    fn key_tokens(label: &str) -> Vec<String> {
+        if label.chars().count() == 1 {
+            return vec![label.to_string()];
+        }
+        let mut tokens = Vec::new();
+        for part in label.split([' ', '/']).filter(|p| !p.is_empty()) {
+            if part.chars().all(|c| "↑↓←→".contains(c)) {
+                tokens.extend(part.chars().map(String::from));
+            } else {
+                tokens.push(part.to_string());
+            }
+        }
+        tokens
+    }
+
+    fn help_labels() -> Vec<String> {
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        for (left, right) in [
+            host_list_columns(),
+            tunnels_overview_columns(),
+            containers_overview_columns(),
+            keys_overview_columns(),
+            snippets_overview_columns(),
+            ai_overview_columns(),
+        ] {
+            lines.extend(left);
+            lines.extend(right);
+        }
+        for block in [
+            file_browser_lines(),
+            snippet_picker_lines(),
+            snippet_output_lines(),
+            containers_lines(),
+            tunnels_lines(),
+            key_list_lines(),
+            key_detail_lines(),
+            host_detail_lines(),
+            tag_picker_lines(),
+            bulk_tag_editor_lines(),
+            providers_lines(),
+            theme_picker_lines(),
+        ] {
+            lines.extend(block);
+        }
+        lines
+            .iter()
+            .filter(|line| line.spans.len() == 2)
+            .map(|line| line.spans[0].content.trim().to_string())
+            .filter(|label| !label.is_empty())
+            .filter(|label| !NOT_A_SHORTCUT.contains(&label.as_str()))
+            .collect()
+    }
+
+    /// Every `<kbd>` and every inline code span on the page.
+    fn page_keys(page: &str) -> std::collections::HashSet<String> {
+        let mut keys = std::collections::HashSet::new();
+        for (open, close) in [("<kbd>", "</kbd>"), ("`", "`")] {
+            let mut rest = page;
+            while let Some(start) = rest.find(open) {
+                let after = &rest[start + open.len()..];
+                let Some(end) = after.find(close) else { break };
+                keys.insert(after[..end].to_string());
+                rest = &after[end + close.len()..];
+            }
+        }
+        keys
+    }
+
+    #[test]
+    fn key_tokens_split_combined_labels() {
+        assert_eq!(key_tokens("/"), ["/"]);
+        assert_eq!(key_tokens("j/k ↑↓"), ["j", "k", "↑", "↓"]);
+        assert_eq!(key_tokens("q/Esc/#"), ["q", "Esc", "#"]);
+        assert_eq!(key_tokens("PgDn/PgUp"), ["PgDn", "PgUp"]);
+        assert_eq!(key_tokens("Ctrl+C"), ["Ctrl+C"]);
+    }
+
+    #[test]
+    fn docs_page_lists_every_shortcut_the_help_overlay_shows() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let page =
+            std::fs::read_to_string(root.join(SHORTCUTS_PAGE)).expect("shortcuts page exists");
+        let on_page = page_keys(&page);
+        let mut missing: Vec<String> = help_labels()
+            .iter()
+            .flat_map(|label| key_tokens(label))
+            .filter(|token| !on_page.contains(token))
+            .collect();
+        missing.sort();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "{SHORTCUTS_PAGE} lacks shortcuts the help overlay shows: {missing:?}"
         );
     }
 }

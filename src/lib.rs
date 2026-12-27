@@ -8,7 +8,7 @@
 //!
 //! - Website and live demo: <https://getpurple.sh>
 //! - Source: <https://github.com/erickochen/purple>
-//! - User guide: <https://github.com/erickochen/purple/wiki>
+//! - User guide: <https://getpurple.sh/docs/>
 
 // Library crate root. Hosts every module so the binary entry (src/main.rs)
 // becomes a thin shim and integration tests can reach the same surface.

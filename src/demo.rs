@@ -1406,6 +1406,93 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
     crate::mcp_feed::Feed { rows, cut: false }
 }
 
+/// Two calls that wait for an answer, for the approval screen. The plain demo
+/// has none, so a screen that needs them asks for them.
+pub fn seed_ai_requests(app: &mut App) {
+    // How long the calls wait, read against the fixed demo clock.
+    const WAITED_SECS: u64 = 120;
+    let requests = [
+        ("aws-api-staging", "sudo systemctl restart nginx", "Cursor"),
+        ("do-work-staging-ams", "sudo apt upgrade -y", "Codex CLI"),
+    ]
+    .into_iter()
+    .map(|(alias, command, client)| {
+        let mut request = crate::mcp_approvals::Request::open(
+            "run_command",
+            &serde_json::json!({"alias": alias, "command": command}),
+            std::path::Path::new("/demo/ssh/config"),
+            crate::demo_flag::now_secs() - WAITED_SECS,
+        );
+        request.verdict = "runs as root (sudo)".into();
+        request.limit = "ask-always".into();
+        request.tag = Some("staging".into());
+        request.client = Some(client.into());
+        request
+    })
+    .collect();
+    app.ai.set_requests(requests);
+}
+
+/// Open the file explorer on one host with fixed entries in both panes, so it
+/// reads neither the local disk nor a server.
+pub fn seed_file_browser(app: &mut App) {
+    use crate::file_browser::{BrowserPane, BrowserSort, FileBrowserSession, FileEntry};
+    use crate::key_activity::DEMO_NOW_SECS;
+
+    const HOUR: i64 = 3_600;
+    let entry = |name: &str, size: Option<u64>, hours_ago: i64| FileEntry {
+        name: name.to_string(),
+        is_dir: size.is_none(),
+        size,
+        modified: Some(DEMO_NOW_SECS as i64 - hours_ago * HOUR),
+    };
+    let alias = "bastion-ams".to_string();
+    // The first row of a pane is "..", so row 2 is the second entry.
+    let mut local_list_state = ratatui::widgets::ListState::default();
+    local_list_state.select(Some(2));
+    let mut remote_list_state = ratatui::widgets::ListState::default();
+    remote_list_state.select(Some(0));
+
+    app.file_browser_session = Some(FileBrowserSession {
+        alias: alias.clone(),
+        askpass: None,
+        active_pane: BrowserPane::Local,
+        local_path: PathBuf::from("/home/eric/infra"),
+        local_entries: vec![
+            entry("ansible", None, 26),
+            entry("scripts", None, 50),
+            entry("docker-compose.yml", Some(2_480), 3),
+            entry("nginx.conf", Some(5_312), 5),
+            entry("release-2.8.1.tar.gz", Some(48_734_208), 8),
+            entry("README.md", Some(1_204), 72),
+        ],
+        local_list_state,
+        local_selected: std::collections::HashSet::from(["nginx.conf".to_string()]),
+        local_error: None,
+        remote_path: "/srv/app".to_string(),
+        remote_entries: vec![
+            entry("config", None, 30),
+            entry("logs", None, 1),
+            entry("releases", None, 8),
+            entry(".env.example", Some(612), 200),
+            entry("docker-compose.yml", Some(2_391), 120),
+            entry("nginx.conf", Some(5_107), 120),
+            entry("healthcheck.sh", Some(894), 300),
+        ],
+        remote_list_state,
+        remote_selected: std::collections::HashSet::new(),
+        remote_error: None,
+        remote_loading: false,
+        show_hidden: false,
+        sort: BrowserSort::Name,
+        confirm_copy: None,
+        transferring: None,
+        transfer_error: None,
+        connection_recorded: true,
+    });
+    app.set_screen(crate::app::Screen::FileBrowser { alias });
+}
+
 fn seed_demo_snippet_runs(log: &mut crate::snippet_runs::SnippetRunLog) {
     use crate::key_activity::DEMO_NOW_SECS as NOW;
     use crate::snippet_runs::RunRecord;
@@ -2647,6 +2734,42 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let app = build_demo_app();
         (app, DemoGuard(lock))
+    }
+
+    #[test]
+    fn seeded_ai_requests_open_the_approval_screen() {
+        let (mut app, _guard) = demo_app();
+        assert!(
+            app.ai.requests().is_empty(),
+            "the plain demo has no calls waiting"
+        );
+        seed_ai_requests(&mut app);
+        app.ai_open_approval();
+        assert!(matches!(app.screen, crate::app::Screen::AiApproval));
+        for request in app.ai.requests() {
+            let alias = request.args["alias"].as_str().expect("alias");
+            assert!(
+                app.hosts_state.list().iter().any(|h| h.alias == alias),
+                "{alias} is a demo host"
+            );
+        }
+    }
+
+    #[test]
+    fn seeded_file_browser_fills_both_panes() {
+        let (mut app, _guard) = demo_app();
+        seed_file_browser(&mut app);
+        assert!(matches!(app.screen, crate::app::Screen::FileBrowser { .. }));
+        let session = app.file_browser_session.as_ref().expect("session");
+        assert!(!session.remote_loading);
+        for entries in [&session.local_entries, &session.remote_entries] {
+            assert!(entries.iter().any(|e| e.is_dir), "a folder");
+            assert!(entries.iter().any(|e| !e.is_dir), "a file");
+            assert!(
+                entries.iter().all(|e| e.is_dir || e.size.is_some()),
+                "every file has a size"
+            );
+        }
     }
 
     #[test]

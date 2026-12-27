@@ -1,0 +1,408 @@
+---
+title: "Fix certificates from Vault"
+description: "Look up the messages of the HashiCorp Vault SSH secrets engine in purple and get a certificate that works."
+pageType: troubleshooting
+sidebar:
+  label: Vault SSH certificates
+  order: 5
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+HashiCorp Vault is a server that keeps secrets. Its Vault SSH secrets engine signs your SSH key. You then get a certificate that lets you log in for a short time.
+
+This page is about those certificates. A password from Vault is another part, the Vault KV secrets engine. For that, see [Passwords](/docs/troubleshooting/passwords/#the-vault-kv-secrets-engine-gives-no-password).
+
+When you connect, a message about a certificate starts with `Vault SSH signing failed for` and the name of the host. To see only this error, sign the certificate in your terminal:
+
+```bash
+purple vault sign web-1
+```
+
+## Vault SSH permission denied
+
+**What you see**
+
+`Vault SSH permission denied. Check token and policy.`
+
+**Why**
+
+Vault answers but refuses the request. Your login to Vault has expired or you may not use this role. A role is a rule in Vault that says who can sign in.
+
+**What to do**
+
+<Steps>
+
+1. Log in to Vault in your terminal. Use the address of your own Vault server:
+
+   ```bash
+   vault login -address=https://vault.example.com:8200
+   ```
+
+2. Try again in purple.
+3. If it still fails, ask the administrator of Vault for the right `update` on the path of the role. An example of such a path is `ssh-client-signer/sign/engineer`.
+
+</Steps>
+
+The path is in the field **Vault SSH Role** of the host. If that field is empty, look at the same field of the provider.
+
+## Vault SSH token missing or expired
+
+**What you see**
+
+``Vault SSH token missing or expired. Run `vault login`.``
+
+**Why**
+
+Your login to Vault is a token, a secret text that works for a limited time. There is no token on your computer or its time is over.
+
+**What to do**
+
+<Steps>
+
+1. Log in to Vault in your terminal. Use the address of your own Vault server:
+
+   ```bash
+   vault login -address=https://vault.example.com:8200
+   ```
+
+2. Connect again in purple. You do not have to restart purple.
+
+</Steps>
+
+## Is vault installed and in PATH
+
+**What you see**
+
+`Failed to run vault CLI. Is vault installed and in PATH?`
+
+**Why**
+
+purple runs the program `vault` to get a certificate. purple cannot find that program.
+
+**What to do**
+
+<Steps>
+
+1. Run this command in your terminal:
+
+   ```bash
+   vault version
+   ```
+
+2. If you see an error, [install `vault`](https://developer.hashicorp.com/vault/install).
+3. Start purple in the terminal where `vault version` works.
+
+</Steps>
+
+## No Vault address set
+
+**What you see**
+
+`No Vault address set. Edit the host (e) or provider and fill in the Vault SSH Address field.` You see this after you press <kbd>V</kbd> to sign certificates.
+
+**Why**
+
+purple does not know the address of your Vault server.
+
+**What to do**
+
+First look where the role of the host comes from. A role is a rule in Vault that says who can sign in. Select the host on the Hosts tab and press <kbd>e</kbd>. Look at the field **Vault SSH Role**.
+
+If the field has a value, set the address in the host:
+
+<Steps>
+
+1. Press <kbd>Tab</kbd> until you are in the field **Vault SSH Address**. It is below **Vault SSH Role**.
+2. Type the address, for example `https://vault.example.com:8200`.
+3. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+If the field is empty, the role comes from the provider, such as AWS. The form of the host then has no field for the address. Set the address in the provider:
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close the form. Press <kbd>S</kbd> (capital S) on the Hosts tab.
+2. Select the provider and press <kbd>Enter</kbd>. If the provider has more than one account, <kbd>Enter</kbd> shows the accounts. Select one and press <kbd>Enter</kbd> again.
+3. Press <kbd>Tab</kbd> until you are in the field **Vault SSH Address**. Type the address.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+## No Vault SSH role configured
+
+**What you see**
+
+`No Vault SSH role configured` after you press <kbd>V</kbd> or run `purple vault sign`.
+
+**Why**
+
+A role is a rule in Vault that says who can sign in. purple looks for it in the host and then in its provider.
+
+- **After <kbd>V</kbd>:** none of your hosts has a role. If only some hosts have no role, purple skips those hosts without a message.
+- **After `purple vault sign web-1`:** this host and its provider have no role.
+
+**What to do**
+
+<Steps>
+
+1. Ask the administrator of Vault for the path of your role, for example `ssh-client-signer/sign/engineer`.
+2. Select the host on the Hosts tab and press <kbd>e</kbd>.
+3. Press <kbd>Tab</kbd> until you are in the field **Vault SSH Role**. Type the path.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+## Vault SSH connection refused
+
+**What you see**
+
+`Vault SSH connection refused.`
+
+**Why**
+
+There is no Vault at the address that purple uses. There are three possible reasons:
+
+- The address or the port is wrong.
+- Vault does not run.
+- You did not set an address anywhere. The program `vault` then tries to reach a Vault server on your own computer.
+
+**What to do**
+
+<Steps>
+
+1. Check the address in the field **Vault SSH Address**. It is in the form of the host if the host has its own **Vault SSH Role**. Otherwise it is in the form of the provider. Vault mostly uses port 8200.
+2. Test the address in your terminal:
+
+   ```bash
+   vault status -address=https://vault.example.com:8200
+   ```
+
+3. If this fails too, ask the administrator if Vault runs.
+
+</Steps>
+
+If the host and the provider both have an address, purple uses the one of the host. See [which address purple uses](/docs/sign-in/vault-ssh-certificates/#know-which-vault-address-purple-uses).
+
+## Vault SSH connection timed out
+
+**What you see**
+
+One of these messages:
+
+- `Vault SSH connection timed out.`
+- `Vault SSH timed out. Server unreachable.`
+
+**Why**
+
+purple gets no answer from Vault. A VPN is off, a firewall blocks the way or the name of the Vault server is wrong.
+
+**What to do**
+
+<Steps>
+
+1. Connect your VPN if you need one for Vault.
+2. Check the name in the field **Vault SSH Address** for a typing error. A name that does not exist gives this message too. The field is in the form of the host if the host has its own **Vault SSH Role**. Otherwise it is in the form of the provider.
+3. Test the address in your terminal:
+
+   ```bash
+   vault status -address=https://vault.example.com:8200
+   ```
+
+</Steps>
+
+## Vault SSH server uses HTTP
+
+**What you see**
+
+`Vault SSH server uses HTTP, not HTTPS. Set address to http://.`
+
+**Why**
+
+This Vault server only accepts `http://`, but purple uses `https://`. purple also does this for an address without `http://` or `https://`, such as `vault.example.com:8200`.
+
+**What to do**
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>.
+2. Press <kbd>Tab</kbd> to look for the field **Vault SSH Address**. If it is not there, press <kbd>Esc</kbd>. The address then comes from the provider: press <kbd>S</kbd> on the Hosts tab, select the provider and press <kbd>Enter</kbd>. If you now see accounts, select one and press <kbd>Enter</kbd> again.
+3. Write `http://` in front of the address in the field **Vault SSH Address**, for example `http://127.0.0.1:8200`.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+The form of a host only shows **Vault SSH Address** if its field **Vault SSH Role** has a value.
+
+<Aside type="caution">
+With `http://`, others on the network can read your Vault token. Use it only for a Vault server on your own computer or for a test.
+</Aside>
+
+## Vault SSH TLS error
+
+**What you see**
+
+`Vault SSH TLS error. Check certificate or use http://.`
+
+**Why**
+
+Vault proves its identity with a TLS certificate, the same kind that a website has. Your computer does not trust this certificate or it has expired. It is not the SSH certificate that you want to get.
+
+**What to do**
+
+<Steps>
+
+1. Ask the administrator of Vault for the CA certificate, the file that lets your computer trust Vault.
+2. Give the path of that file to `vault` in the terminal where you start purple:
+
+   ```bash
+   export VAULT_CACERT=/path/to/vault-ca.pem
+   ```
+
+3. Start purple in the same terminal and connect again.
+
+</Steps>
+
+## Vault SSH failed
+
+**What you see**
+
+`Vault SSH failed: <answer of Vault>`. For example, the answer ends with `Unknown role: engineer`.
+
+**Why**
+
+Vault refuses to sign. The text behind the colon is what Vault says.
+
+**What to do**
+
+| Text in the message | What to do |
+| --- | --- |
+| `Unknown role` | Correct the name of the role in the field **Vault SSH Role** of the host. If that field is empty, correct it in the provider |
+| `no handler for route` or `unsupported path` | Correct the path of the role. It has the form `ssh-client-signer/sign/engineer` |
+| `empty valid principals not allowed` | Ask the administrator of Vault to add `default_user` to the role |
+| `Check vault status and policy` | purple hides lines with a token or a secret. Run the command below to see the full answer |
+
+This command asks Vault for a certificate without purple. Use your own role and SSH key:
+
+```bash
+vault write -field=signed_key ssh-client-signer/sign/engineer public_key=@$HOME/.ssh/id_ed25519.pub
+```
+
+## Public key not found
+
+**What you see**
+
+`Public key not found: <path>. Set IdentityFile on the host or ensure ~/.ssh/id_ed25519.pub exists.`
+
+**Why**
+
+Vault signs the public part of your SSH key, a file that ends in `.pub`. That file is not at the path in the message.
+
+**What to do**
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>. Check the SSH key in the field **Identity File**.
+2. If only the `.pub` file is missing, make it again from the private key. Use the path of your own key:
+
+   ```bash
+   ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub
+   ```
+
+3. If you have no SSH key at all, make one with `ssh-keygen -t ed25519`.
+
+</Steps>
+
+## Vault SSH signing aborted
+
+**What you see**
+
+`Vault SSH signing aborted after 3 consecutive failures. Press V to retry. Last error: <reason>`
+
+**Why**
+
+You signed certificates for many hosts with <kbd>V</kbd>. Three hosts in a row failed, so purple stopped.
+
+**What to do**
+
+<Steps>
+
+1. Read the text behind `Last error:` and look it up on this page.
+2. Solve that problem. Most often, you must log in again with `vault login`.
+3. Press <kbd>V</kbd> again. purple asks how many certificates to sign and skips hosts with a valid certificate.
+4. Press <kbd>y</kbd> to start.
+
+</Steps>
+
+## The certificate is valid but the server refuses it
+
+**What you see**
+
+The panel on the right of the Hosts tab shows `Valid` under **VAULT SSH**. The connection still fails with `Permission denied`.
+
+**Why**
+
+The server does not trust your Vault server or the certificate is for another user. It can also be that `ssh` uses another certificate file.
+
+**What to do**
+
+<Steps>
+
+1. Look at the certificate. Use the name of your host:
+
+   ```bash
+   ssh-keygen -L -f ~/.purple/certs/web-1-cert.pub
+   ```
+
+2. Compare the name below `Principals:` with the field **User** of the host. They must be the same.
+3. Press <kbd>i</kbd> on the host. The line `CertificateFile` must end with the same file as in step 1.
+4. Ask the administrator of the server if it [trusts Vault](/docs/sign-in/vault-ssh-certificates/#set-up-vault-and-your-servers).
+
+</Steps>
+
+If the role in Vault changed, get a new certificate with `purple vault sign web-1`.
+
+## No CertificateFile written
+
+**What you see**
+
+A message with one of these texts:
+
+- `CertificateFile NOT written` or `CertificateFile not written`
+- `no CertificateFile written`
+- `names an old cert in a block purple cannot edit`
+
+**Why**
+
+purple has the certificate, but your SSH config does not name it yet. Your SSH config is the file `~/.ssh/config`. purple could not write the line `CertificateFile` there, so `ssh` does not use the certificate.
+
+**What to do**
+
+| Your situation | What to do |
+| --- | --- |
+| You or another program changed `~/.ssh/config` while purple was signing | Press <kbd>Enter</kbd> on the host to connect. purple writes the line again |
+| The host was deleted or got another name | Connect to the host under its new name. purple gets a new certificate |
+| The message has `names an old cert` | Change the line that is already there, as shown below |
+| The host is in an included file | Add the line yourself, as shown below |
+| The host shares its `Host` line with other hosts, such as `Host web-1 web-2` | Add a new `Host` part for this host only, with the line `CertificateFile` |
+
+An included file is another file with hosts, which your SSH config reads with an `Include` line. To see where a host is, select it on the Hosts tab. The panel on the right shows the name of an included file behind **Source**.
+
+**To change an old line:** connecting again does not help here. The line is in a part of the file that purple does not change. An example is a part for several hosts, such as `Host web-*`.
+
+<Steps>
+
+1. Copy the path between `Point it at` and `by hand` in the message. It ends in `-cert.pub`.
+2. Open your SSH config or the included file in a text editor.
+3. Find the line `CertificateFile` that counts for this host. Replace its path with the path from the message.
+
+</Steps>
+
+**To add a line:** open the included file in a text editor. Add the line to the host, with the path of your own certificate:
+
+```ssh-config ins={3}
+Host web-1
+  HostName 10.0.0.12
+  CertificateFile ~/.purple/certs/web-1-cert.pub
+```

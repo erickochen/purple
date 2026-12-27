@@ -1,0 +1,10 @@
+[
+  { "use": "host", "not": ["machine"] },
+  { "use": "server", "not": ["droplet"], "except": ["providers/digitalocean"] },
+  { "use": "provider", "not": ["vendor"] },
+  { "use": "shortcut", "not": ["hotkey", "keybinding", "keybindings"] },
+  { "use": "SSH config", "not": ["ssh_config", "config file"] },
+  { "use": "password source", "not": ["askpass", "credential provider"] },
+  { "use": "screen", "not": ["modal", "dialog"] },
+  { "use": "", "not": ["simply", "just", "easy", "easily", "obviously"] }
+]

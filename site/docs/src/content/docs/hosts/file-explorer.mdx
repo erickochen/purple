@@ -1,0 +1,149 @@
+---
+title: "Copy files to and from a host"
+description: "Open the file explorer to see your own files next to the files on a host. Copy files and folders in both directions."
+pageType: feature
+sidebar:
+  label: File explorer
+  order: 5
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+The file explorer shows your own files on the left and the files on a host on the right. You can copy files and folders in both directions.
+
+![The file explorer with files on your computer on the left and files on the host bastion-ams on the right](../../../assets/screens/file-explorer.png)
+
+## Quick start
+
+This example copies a file from your computer to a host.
+
+<Steps>
+
+1. Select the host on the Hosts tab, the first tab of purple.
+2. Press <kbd>F</kbd> (capital F). The file explorer opens on the left side, with your own files.
+3. Press <kbd>Tab</kbd> to go to the right side. Open the folder where the file must go. <kbd>Enter</kbd> opens a folder.
+4. Press <kbd>Tab</kbd> to go back to the left side. Select the file you want to copy.
+5. Press <kbd>Enter</kbd>. purple asks you to confirm.
+6. Press <kbd>y</kbd> to copy the file.
+
+</Steps>
+
+<Aside type="caution">
+If the other side has a file with the same name, the copy replaces that file. purple does not warn you.
+</Aside>
+
+## Open and move through folders
+
+Select a host on the Hosts tab and press <kbd>F</kbd> to open the file explorer. The left side opens the folder where you started purple. The right side opens your home folder on the host.
+
+- <kbd>Tab</kbd> goes to the other side.
+- <kbd>↓</kbd> and <kbd>↑</kbd> select a file or folder.
+- <kbd>Enter</kbd> on a folder opens it.
+- <kbd>Backspace</kbd> goes up one folder. <kbd>Enter</kbd> on `..` does the same.
+
+purple remembers the folders for each host until you quit purple.
+
+You can also open the file explorer while you search on the Hosts tab. Press <kbd>Ctrl+F</kbd> on a result.
+
+## Copy a file from a host to your computer
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>F</kbd> to open the file explorer.
+2. On the left side, open the folder where the file must go.
+3. Press <kbd>Tab</kbd> to go to the right side.
+4. Select the file and press <kbd>Enter</kbd>.
+5. Read the file name and the folder in the question. Press <kbd>y</kbd> to copy.
+
+</Steps>
+
+## Copy several files or a folder
+
+<Steps>
+
+1. In the file explorer, select a file or a folder and press <kbd>Space</kbd> to mark it.
+2. Mark the other files and folders. To mark everything in the folder, press <kbd>a</kbd>.
+3. Press <kbd>Enter</kbd>. The question shows what purple copies and where to.
+4. Press <kbd>y</kbd> to copy.
+
+</Steps>
+
+A marked file has a `*` in front of its name. A folder is copied with everything in it.
+
+If anything is marked on the side where you are, <kbd>Enter</kbd> copies everything that is marked there. This is also true when a folder is selected: the folder does not open. Only <kbd>Enter</kbd> on `..` still goes up one folder, which removes the marks.
+
+To open a folder, first remove all marks on that side. Press <kbd>Space</kbd> on a marked file or folder to remove its mark.
+
+## Show hidden files
+
+The file explorer does not show hidden files at first. Hidden files have a name that starts with a dot, such as `.bashrc`. Press <kbd>.</kbd> to show them on both sides. Press <kbd>.</kbd> again to hide them.
+
+## Sort the files
+
+Press <kbd>s</kbd> in the file explorer to change the order on both sides. Folders always come first. The line with shortcuts at the bottom shows a label for the order:
+
+| Label that purple shows | Order |
+| --- | --- |
+| `sort:name` | By name. The file explorer starts with this order |
+| `sort:date↓` | The newest file on top |
+| `sort:date↑` | The oldest file on top |
+
+## Answer a question from the host
+
+The file explorer can ask you something before it shows the files on a host:
+
+| Question | What to do |
+| --- | --- |
+| **Password** | Type your password and press <kbd>Enter</kbd> |
+| **New Host** | You connect to this server for the first time. Press <kbd>y</kbd> to trust it or <kbd>Esc</kbd> to stop |
+| **Security Key** | Type the PIN of your security key, a small device that proves who you are. Press <kbd>Enter</kbd> |
+
+After your answer, purple lists the files.
+
+Did you close a question with <kbd>Esc</kbd>? Then close the file explorer with <kbd>Esc</kbd> too. Press <kbd>F</kbd> on the host to open it again. purple connects again and asks the same question.
+
+If you choose **this session only** for a password, purple keeps it in memory until you quit. Read more under [Passwords](/docs/sign-in/passwords/#answer-when-purple-asks-for-a-password).
+
+purple makes a new connection for every folder you open on the host. A copy also makes one, unless your SSH config shares connections with `ControlMaster`. A security key can ask for a touch at each new connection. Touch it each time it blinks.
+
+## Shortcuts
+
+These shortcuts work in the file explorer:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>Tab</kbd> | Go to the other side |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>Enter</kbd> | Open the folder or copy the file |
+| <kbd>Backspace</kbd> | Go up one folder |
+| <kbd>Space</kbd> | Mark a file or folder |
+| <kbd>a</kbd> | Mark everything. Press again to remove all marks |
+| <kbd>.</kbd> | Show or hide hidden files |
+| <kbd>s</kbd> | Change the order |
+| <kbd>R</kbd> | List the files on both sides again |
+| <kbd>?</kbd> | Open help |
+| <kbd>Esc</kbd> | Close the file explorer |
+
+<details>
+<summary>How it works</summary>
+
+purple runs `ls` over `ssh` to list the files on the host. It uses `scp`, the copy program of SSH, to copy them. Both use the settings in your SSH config, such as your jump host and your SSH key.
+
+Every folder you open on the host needs a new connection, so a slow network makes this slow. The `ssh` setting `ControlMaster`, which shares one connection, does not make this faster. It does work for copies.
+
+Names with spaces and special characters work. There is one exception, for copies to a host. `scp` has an old and a new way to copy, and purple must know which one your `scp` uses. If purple cannot tell, it shows `Could not tell which protocol scp uses.` Then copy to a folder without spaces or special characters in its path.
+
+A symbolic link is a file that points to another file. On the right side, a link shows as the file it points to. A link that points to nothing does not show.
+
+</details>
+
+## If something goes wrong
+
+- A copy fails with `Permission denied`: see [Permission denied during a copy](/docs/troubleshooting/file-transfer/#permission-denied-during-a-copy).
+- A copy fails with another message: look it up under [File transfer](/docs/troubleshooting/file-transfer/).
+- The right side shows an error: see [The right side shows an error](/docs/troubleshooting/file-transfer/#the-right-side-shows-an-error).
+- The file explorer asks for a password: see [The file explorer asks for a password](/docs/troubleshooting/file-transfer/#the-file-explorer-asks-for-a-password).
+- purple shows `Terminal too narrow for file browser. Need 70+ columns.`: make your terminal wider.
+- Each folder takes some time to open: see [The file explorer is slow](/docs/troubleshooting/performance/#the-file-explorer-is-slow).

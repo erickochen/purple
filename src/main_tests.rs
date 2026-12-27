@@ -1155,7 +1155,7 @@ fn welcome_i_with_known_hosts_transitions_to_host_list() {
 #[test]
 fn cheat_sheet_k_before_s_in_tools() {
     // Niche shortcuts (I import known_hosts, m theme, V vault sign, X purge
-    // stale, A add pattern, etc.) were moved to the wiki. The TOOLS section
+    // stale, A add pattern, etc.) are listed in the docs. The TOOLS section
     // keeps primary entry points in a deliberate order: K before S.
     let source = include_str!("ui/help.rs");
     let k_pos = source
@@ -1336,6 +1336,24 @@ fn cli_gen_assets_hero_out_parsing() {
             assert_eq!(hero_out.as_deref(), Some("assets/hero.svg"));
         }
         _ => panic!("expected GenAssets"),
+    }
+}
+
+#[test]
+fn cli_gen_assets_docs_writes_nothing_but_the_docs_screens() {
+    use clap::Parser;
+    let cli = Cli::try_parse_from(["purple", "gen-assets", "/tmp/svgs", "--docs"]).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(Commands::GenAssets { docs: true, .. })
+    ));
+
+    for flag in ["--demo-out", "--hero-out"] {
+        assert!(
+            Cli::try_parse_from(["purple", "gen-assets", "/tmp/svgs", "--docs", flag, "x"])
+                .is_err(),
+            "--docs and {flag} exclude each other"
+        );
     }
 }
 

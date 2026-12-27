@@ -1,4 +1,4 @@
-//! Generate marketing SVG screenshots from the live TUI render path.
+//! Generate marketing and docs SVG screenshots from the live TUI render path.
 //!
 //! Reuses `demo::build_demo_app` and `ui::render` so the imagery is produced
 //! from the same code users run, then serialises each screen's ratatui buffer
@@ -15,8 +15,9 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 
 use crate::animation::AnimationState;
-use crate::app::{App, JumpMode, Screen, TopPage, ViewMode};
+use crate::app::{App, HostListItem, JumpMode, Screen, TopPage, ViewMode};
 use crate::demo;
+use crate::mcp_install::ClientId;
 use crate::ui;
 use crate::ui::svg_export::{AnimFrame, SvgOpts, buffer_to_svg, frames_to_animated_svg};
 
@@ -87,6 +88,47 @@ const SCENES: &[Scene] = &[
     },
 ];
 
+/// The terminal size of a docs screen, so the pages look alike.
+const DOC_SCENE_WIDTH: u16 = 120;
+const DOC_SCENE_HEIGHT: u16 = 36;
+/// For screens with a long footer or a side panel next to a list with text
+/// columns, which clip at the normal width.
+const DOC_SCENE_WIDE_WIDTH: u16 = 140;
+
+const fn doc_scene(name: &'static str, setup: fn(&mut App)) -> Scene {
+    Scene {
+        name,
+        width: DOC_SCENE_WIDTH,
+        height: DOC_SCENE_HEIGHT,
+        setup,
+    }
+}
+
+const fn wide_doc_scene(name: &'static str, setup: fn(&mut App)) -> Scene {
+    Scene {
+        width: DOC_SCENE_WIDE_WIDTH,
+        ..doc_scene(name, setup)
+    }
+}
+
+/// The screens on the docs pages, one per feature page.
+const DOC_SCENES: &[Scene] = &[
+    doc_scene("host-list", setup_hosts),
+    doc_scene("search-and-tags", setup_search_and_tags),
+    doc_scene("jump", setup_jump_query),
+    doc_scene("host-patterns", setup_host_patterns),
+    wide_doc_scene("file-explorer", demo::seed_file_browser),
+    doc_scene("ssh-config", setup_ssh_config),
+    doc_scene("tunnels", setup_tunnels),
+    doc_scene("containers", setup_doc_containers),
+    wide_doc_scene("snippets", setup_snippets),
+    doc_scene("keys", setup_keys),
+    doc_scene("ai-clients", setup_ai_clients),
+    doc_scene("ai-limits", setup_ai_limits),
+    doc_scene("ai-approval", setup_ai_approval),
+    doc_scene("providers", setup_providers),
+];
+
 /// Margin around every rendered screen, in pixels.
 const SCENE_PAD: u32 = 14;
 
@@ -140,11 +182,104 @@ fn setup_keys(app: &mut App) {
     app.keys.list_state_mut().select(Some(0));
 }
 
-/// Render every curated scene to an SVG file in `out_dir`. When `font_dir` is
+/// The host group the demo folds.
+const DEMO_FOLDED_HOST: &str = "aws-batch-us";
+
+/// A docs screen opens the folded group, so no group looks empty.
+fn setup_doc_containers(app: &mut App) {
+    if app
+        .containers_overview
+        .collapsed_hosts()
+        .contains(DEMO_FOLDED_HOST)
+    {
+        app.containers_overview
+            .toggle_host_collapsed(DEMO_FOLDED_HOST);
+    }
+    setup_containers(app);
+}
+
+fn setup_search_and_tags(app: &mut App) {
+    setup_hosts(app);
+    app.start_search_with("tag:production");
+}
+
+fn setup_jump_query(app: &mut App) {
+    setup_jump(app);
+    if let Some(jump) = app.jump.as_mut() {
+        for c in "prod".chars() {
+            jump.push_query(c);
+        }
+    }
+    app.recompute_jump_hits();
+}
+
+fn setup_host_patterns(app: &mut App) {
+    setup_hosts(app);
+    let pattern = app
+        .hosts_state
+        .display_list()
+        .iter()
+        .position(|item| matches!(item, HostListItem::Pattern { .. }));
+    app.ui.list_state_mut().select(pattern);
+}
+
+fn setup_ssh_config(app: &mut App) {
+    app.set_screen(Screen::HostDetail { index: 0 });
+}
+
+fn setup_ai_clients(app: &mut App) {
+    app.top_page = TopPage::Ai;
+    app.ai_open_connect();
+    // VS Code is found on the machine and not connected yet.
+    let row = ClientId::ALL.iter().position(|id| *id == ClientId::VsCode);
+    app.ai.picker_state_mut().select(row);
+    app.ai_toggle_connect_row();
+}
+
+fn setup_ai_limits(app: &mut App) {
+    app.top_page = TopPage::Ai;
+    app.ai_open_limits();
+}
+
+fn setup_ai_approval(app: &mut App) {
+    demo::seed_ai_requests(app);
+    app.ai_open_approval();
+}
+
+/// The text settings every screen is serialized with. Berkeley Mono is the
+/// brand face; JetBrains Mono (embedded) fills the symbol glyphs Berkeley lacks
+/// (✓ ⚠ ▲ ▸ ▾) the way a terminal's font fallback would. Box-drawing, blocks,
+/// braille and status icons render as crisp SVG shapes (see ui::svg_export), so
+/// they need no font. The rasterizer resolves Berkeley from the render
+/// environment.
+fn svg_opts(font_face_css: String) -> SvgOpts {
+    SvgOpts {
+        font_family: "'Berkeley Mono','JetBrains Mono',monospace".to_string(),
+        font_face_css,
+        rounded: true,
+        pad: SCENE_PAD,
+        ..SvgOpts::default()
+    }
+}
+
+/// Render every marketing scene to an SVG file in `out_dir`. When `font_dir` is
 /// `Some`, the embedded base64 `@font-face` is read from
 /// `ui-mono-regular.woff2` / `ui-mono-bold.woff2` there so box-drawing and
 /// glyphs render identically inside an `<img>`-embedded SVG.
 pub fn generate(out_dir: &Path, font_dir: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    render_scenes(SCENES, out_dir, font_dir)
+}
+
+/// Render the docs screens to `out_dir`, one SVG per scene.
+pub fn generate_docs(out_dir: &Path, font_dir: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    render_scenes(DOC_SCENES, out_dir, font_dir)
+}
+
+fn render_scenes(
+    scenes: &[Scene],
+    out_dir: &Path,
+    font_dir: Option<&Path>,
+) -> io::Result<Vec<PathBuf>> {
     fs::create_dir_all(out_dir)?;
 
     // Force the brand look regardless of the host terminal: truecolor + Purple.
@@ -156,8 +291,8 @@ pub fn generate(out_dir: &Path, font_dir: Option<&Path>) -> io::Result<Vec<PathB
         None => String::new(),
     };
 
-    let mut written = Vec::with_capacity(SCENES.len());
-    for scene in SCENES {
+    let mut written = Vec::with_capacity(scenes.len());
+    for scene in scenes {
         let mut app = demo::build_demo_app();
         (scene.setup)(&mut app);
 
@@ -169,19 +304,7 @@ pub fn generate(out_dir: &Path, font_dir: Option<&Path>) -> io::Result<Vec<PathB
             .map_err(|e| io::Error::other(e.to_string()))?;
         let buf = terminal.backend().buffer().clone();
 
-        // Berkeley Mono is the brand face; JetBrains Mono (embedded) fills the
-        // symbol glyphs Berkeley lacks (✓ ⚠ ▲ ▸ ▾) the way a terminal's font
-        // fallback would. Box-drawing, blocks, braille and status icons render
-        // as crisp SVG shapes (see ui::svg_export), so they need no font. The
-        // rasterizer resolves Berkeley from the render environment.
-        let opts = SvgOpts {
-            font_family: "'Berkeley Mono','JetBrains Mono',monospace".to_string(),
-            font_face_css: font_face_css.clone(),
-            rounded: true,
-            pad: SCENE_PAD,
-            ..SvgOpts::default()
-        };
-        let svg = buffer_to_svg(&buf, &opts);
+        let svg = buffer_to_svg(&buf, &svg_opts(font_face_css.clone()));
         let path = out_dir.join(format!("{}.svg", scene.name));
         crate::fs_util::atomic_write(&path, svg.as_bytes())?;
         log::debug!(
@@ -415,6 +538,242 @@ mod tests {
         );
 
         crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn doc_scene_names_are_unique() {
+        let names: std::collections::HashSet<_> = DOC_SCENES.iter().map(|s| s.name).collect();
+        assert_eq!(names.len(), DOC_SCENES.len(), "duplicate docs scene name");
+    }
+
+    #[test]
+    fn doc_scenes_use_the_named_sizes() {
+        for scene in DOC_SCENES {
+            assert!(
+                [DOC_SCENE_WIDTH, DOC_SCENE_WIDE_WIDTH].contains(&scene.width),
+                "{} has its own width",
+                scene.name
+            );
+            assert_eq!(scene.height, DOC_SCENE_HEIGHT, "{}", scene.name);
+        }
+    }
+
+    #[test]
+    fn generate_docs_writes_exactly_one_svg_per_scene() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let written = generate_docs(tmp.path(), None).expect("generate_docs");
+
+        let mut found: Vec<String> = fs::read_dir(tmp.path())
+            .expect("read dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+        let mut expected: Vec<String> = DOC_SCENES
+            .iter()
+            .map(|s| format!("{}.svg", s.name))
+            .collect();
+        expected.sort();
+        assert_eq!(found, expected, "one svg per scene and no other file");
+        assert_eq!(written.len(), DOC_SCENES.len());
+
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn every_doc_scene_has_content() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let written = generate_docs(tmp.path(), None).expect("generate_docs");
+        for (scene, path) in DOC_SCENES.iter().zip(&written) {
+            let area = ratatui::layout::Rect::new(0, 0, scene.width, scene.height);
+            let empty = buffer_to_svg(&Buffer::empty(area), &svg_opts(String::new()));
+            let body = fs::read_to_string(path).expect("read svg");
+            assert!(
+                body.len() > empty.len(),
+                "{} is no bigger than an empty frame",
+                path.display()
+            );
+        }
+
+        crate::demo_flag::disable();
+    }
+
+    fn selected_host_item(app: &App) -> Option<&HostListItem> {
+        let index = app.ui.list_state().selected()?;
+        app.hosts_state.display_list().get(index)
+    }
+
+    fn on_page(app: &App, page: TopPage) -> bool {
+        app.top_page == page && matches!(app.screen, Screen::HostList)
+    }
+
+    /// Fails unless the setup of the docs scene `name` produced its screen. A
+    /// scene without an arm here fails too.
+    fn assert_doc_scene_state(name: &str, app: &App) {
+        match name {
+            "host-list" => {
+                assert!(on_page(app, TopPage::Hosts), "{name}");
+                assert!(app.hosts_state.view_mode() == ViewMode::Detailed, "{name}");
+                assert!(app.search.query().is_none() && app.jump.is_none(), "{name}");
+            }
+            "search-and-tags" => {
+                assert!(on_page(app, TopPage::Hosts), "{name}");
+                assert_eq!(app.search.query(), Some("tag:production"));
+                let found = app.search.filtered_indices().len();
+                assert!(
+                    found > 0 && found < app.hosts_state.list().len(),
+                    "{name}: {found} hosts pass the filter"
+                );
+            }
+            "jump" => {
+                let jump = app.jump.as_ref().expect("jump is open");
+                assert_eq!(jump.query(), "prod");
+            }
+            "host-patterns" => {
+                assert!(on_page(app, TopPage::Hosts), "{name}");
+                assert!(
+                    matches!(selected_host_item(app), Some(HostListItem::Pattern { .. })),
+                    "{name}: a pattern is selected"
+                );
+            }
+            "file-explorer" => {
+                assert!(matches!(app.screen, Screen::FileBrowser { .. }), "{name}");
+                let session = app.file_browser_session.as_ref().expect("session");
+                assert!(!session.local_entries.is_empty(), "{name}: local pane");
+                assert!(!session.remote_entries.is_empty(), "{name}: remote pane");
+            }
+            "ssh-config" => {
+                let Screen::HostDetail { index } = app.screen else {
+                    panic!("{name}: not on the directives screen");
+                };
+                assert_eq!(app.hosts_state.list()[index].alias, "bastion-ams");
+            }
+            "tunnels" => {
+                assert!(on_page(app, TopPage::Tunnels), "{name}");
+                assert!(!app.tunnels.demo_live_snapshots().is_empty(), "{name}");
+            }
+            "containers" => {
+                assert!(on_page(app, TopPage::Containers), "{name}");
+                assert!(
+                    !app.containers_overview
+                        .collapsed_hosts()
+                        .contains(DEMO_FOLDED_HOST),
+                    "{name}: {DEMO_FOLDED_HOST} is open"
+                );
+                assert!(
+                    ui::containers_overview::visible_items(app)
+                        .iter()
+                        .filter_map(|item| item.as_container())
+                        .any(|row| row.alias == DEMO_FOLDED_HOST),
+                    "{name}: {DEMO_FOLDED_HOST} lists containers"
+                );
+            }
+            "snippets" => {
+                assert!(on_page(app, TopPage::Snippets), "{name}");
+                let index = app.snippets.list_state().selected().expect("selection");
+                assert_eq!(app.snippets.store().snippets[index].name, "deploy");
+            }
+            "keys" => {
+                assert!(on_page(app, TopPage::Keys), "{name}");
+                assert!(!app.keys.list().is_empty(), "{name}");
+                assert!(app.keys.list_state().selected().is_some(), "{name}");
+            }
+            "ai-clients" => {
+                assert!(matches!(app.screen, Screen::AiConnect), "{name}");
+                let row = app.ai.picker_state().selected().expect("selection");
+                assert!(ClientId::ALL[row] == ClientId::VsCode, "{name}: row");
+                assert!(app.ai.connect_checked() == [ClientId::VsCode], "{name}");
+            }
+            "ai-limits" => {
+                assert!(app.top_page == TopPage::Ai, "{name}");
+                assert!(matches!(app.screen, Screen::AiLimits), "{name}");
+                assert!(!app.ai.policy().tags.is_empty(), "{name}: limits");
+                assert!(app.ai.list_state().selected().is_some(), "{name}");
+            }
+            "ai-approval" => {
+                assert!(matches!(app.screen, Screen::AiApproval), "{name}");
+                assert!(!app.ai.requests().is_empty(), "{name}: calls waiting");
+            }
+            "providers" => {
+                assert!(matches!(app.screen, Screen::Providers), "{name}");
+            }
+            other => panic!("docs scene '{other}' has no state check"),
+        }
+    }
+
+    #[test]
+    fn every_doc_scene_reaches_its_screen() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        for scene in DOC_SCENES {
+            let mut app = demo::build_demo_app();
+            (scene.setup)(&mut app);
+            assert_doc_scene_state(scene.name, &app);
+        }
+
+        crate::demo_flag::disable();
+    }
+
+    /// One line per docs screen: its name and the hash of what purple draws.
+    const DOC_FINGERPRINTS: &str = "site/docs/src/assets/screens/fingerprints.txt";
+    /// Set by `scripts/render-docs-screens.sh` to write the file anew.
+    const UPDATE_DOC_FINGERPRINTS: &str = "UPDATE_DOC_FINGERPRINTS";
+
+    fn doc_fingerprints() -> String {
+        use sha2::{Digest, Sha256};
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let written = generate_docs(tmp.path(), None).expect("generate_docs");
+        let mut lines = String::new();
+        for (scene, path) in DOC_SCENES.iter().zip(&written) {
+            let hash = Sha256::digest(fs::read(path).expect("read svg"));
+            let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+            lines.push_str(&format!("{} {hex}\n", scene.name));
+        }
+        lines
+    }
+
+    /// Fails when a docs screen draws differently than the image on the docs
+    /// page shows it.
+    #[test]
+    fn docs_screens_match_their_fingerprints() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        let now = doc_fingerprints();
+        crate::demo_flag::disable();
+
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC_FINGERPRINTS);
+        if std::env::var_os(UPDATE_DOC_FINGERPRINTS).is_some() {
+            fs::write(&file, &now).expect("write fingerprints");
+            return;
+        }
+        let kept = fs::read_to_string(&file).expect("fingerprints file exists");
+        // A line that is in one of the two and not in the other.
+        let differs = |from: &str, other: &str| -> Vec<String> {
+            from.lines()
+                .filter(|line| !other.lines().any(|old| old == *line))
+                .filter_map(|line| line.split(' ').next())
+                .map(str::to_string)
+                .collect()
+        };
+        let changed = differs(&now, &kept);
+        let gone = differs(&kept, &now);
+        assert!(
+            changed.is_empty() && gone.is_empty(),
+            "the docs screens are out of date. Changed or new: {changed:?}. \
+             No scene for: {gone:?}. \
+             Run ./scripts/render-docs-screens.sh and commit the images"
+        );
     }
 
     #[test]

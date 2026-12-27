@@ -5,9 +5,9 @@ on:
     branches: [master]
     # Cargo.toml is left out on purpose: a version bump reaches the site
     # through the dispatch in release.yml, once its release is published.
-    paths: [site/**, llms.txt, llms-full.txt, assets/demo/demo.json, assets/fonts/**, scripts/site/build.mjs, .github/workflows/site.yml]
+    paths: [site/**, assets/demo/demo.json, assets/fonts/**, scripts/site/**, .github/workflows/site.yml]
   pull_request:
-    paths: [site/**, llms.txt, llms-full.txt, Cargo.toml, assets/demo/demo.json, assets/fonts/**, scripts/site/build.mjs, .github/workflows/site.yml]
+    paths: [site/**, Cargo.toml, assets/demo/demo.json, assets/fonts/**, scripts/site/**, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,20 @@ jobs:
     runs-on: ubuntu-latest
     name: Build worker from source
     steps:
+      # Full history: the "last updated" and sitemap dates come from git log.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Astro needs a newer Node than a runner image is sure to ship.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      # The docs build to site/dist/docs. build.mjs reads that output and
+      # fails on a page without a title, a canonical link or a markdown copy.
+      - name: Build the docs
+        run: ./scripts/site/build-docs.sh
 
       # build.mjs injects the Cargo.toml version + build date into the source
       # documents and embeds them into the worker template. It throws on an
@@ -36,7 +49,15 @@ jobs:
       group: site-deploy
       cancel-in-progress: false
     steps:
+      # Full history, for the page dates and the list of changed files.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Astro needs a newer Node than a runner image is sure to ship.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
 
       # The site always serves the latest published release, so the installer
       # never points at a version whose assets are still building.
@@ -64,6 +85,11 @@ jobs:
           esac
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
+      - name: Build the docs
+        env:
+          PURPLE_RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: ./scripts/site/build-docs.sh
+
       - name: Generate worker.generated.ts from source
         env:
           PURPLE_RELEASE_VERSION: ${{ steps.release.outputs.version }}
@@ -76,3 +102,21 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: site
+
+      # A push with a known earlier commit reports the pages that changed. Any
+      # other run reports the landing page alone, and a failure here leaves the
+      # job green because the site is already live.
+      - name: Report changed URLs through IndexNow
+        continue-on-error: true
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          files=""
+          # A new branch gives all zeros and a force push an unknown commit.
+          if [ "$EVENT" = "push" ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files="$(git diff --name-only "$BEFORE" "$AFTER" -- site)"
+          fi
+          # shellcheck disable=SC2086 # one argument per changed file
+          node scripts/site/indexnow.mjs "$(cat site/indexnow-key.txt)" $files

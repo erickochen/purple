@@ -1,0 +1,333 @@
+---
+title: "Fix problems with SSH keys and security keys"
+description: "Solve an SSH key that is refused, a key push that fails and a security key that does not work."
+pageType: troubleshooting
+sidebar:
+  label: SSH keys
+  order: 10
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+An SSH key lets you log in without a password. It has two files. The private key stays on your computer. The public key ends in `.pub` and goes on the servers.
+
+## Permissions are too open
+
+**What you see**
+
+A connection fails and the message has `UNPROTECTED PRIVATE KEY FILE` or `bad permissions`. For example: `Permissions 0644 for '/home/deploy/.ssh/id_ed25519' are too open.`
+
+**Why**
+
+Other users of your computer can read your private key. `ssh` does not use such a key.
+
+**What to do**
+
+<Steps>
+
+1. Make the private key readable for you only. Use the path from the message:
+
+   ```bash
+   chmod 600 ~/.ssh/id_ed25519
+   ```
+
+2. Close the folder for other users too:
+
+   ```bash
+   chmod 700 ~/.ssh
+   ```
+
+3. Connect again.
+
+</Steps>
+
+## Connecting works but the rest does not
+
+**What you see**
+
+You can connect to a host with <kbd>Enter</kbd> on the Hosts tab, the first tab of purple. The file explorer, tunnels, containers and snippets fail for that host with `Permission denied`.
+
+**Why**
+
+Your SSH key has a passphrase, a password for the key itself. When you connect, your terminal asks for it. The file explorer, tunnels, containers and snippets run without a terminal, so they cannot ask.
+
+**What to do**
+
+<Steps>
+
+1. Quit purple with <kbd>q</kbd>.
+2. Add the key to `ssh-agent`, a program that remembers your keys. Type the passphrase once:
+
+   ```bash
+   ssh-add ~/.ssh/id_ed25519
+   ```
+
+3. Start purple in the same terminal and try again.
+
+</Steps>
+
+If `ssh-add` shows `Could not open a connection to your authentication agent`, first run ``eval "$(ssh-agent)"``.
+
+Do this again after you restart your computer. On macOS, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` also saves the passphrase in your keychain.
+
+## No SSH keys in ~/.ssh/ yet
+
+**What you see**
+
+The Keys tab shows `No SSH keys in ~/.ssh/ yet.` Or one of your SSH keys is not in the list.
+
+**Why**
+
+The Keys tab only shows keys in the folder `~/.ssh`. Each key must also have a public key, a file that ends in `.pub`.
+
+**What to do**
+
+- **You have no SSH key:** make one in your terminal:
+
+  ```bash
+  ssh-keygen -t ed25519
+  ```
+
+- **You have a private key without a `.pub` file:** make the public key again. Use the name of your own key:
+
+  ```bash
+  ssh-keygen -y -f ~/.ssh/work_key > ~/.ssh/work_key.pub
+  ```
+
+- **Your key is in another folder:** you can still use it. Type its path in the field **Identity File** of the host.
+
+## The agent shows not loaded
+
+**What you see**
+
+The Keys tab shows `not loaded` behind **Agent**, although you ran `ssh-add`.
+
+**Why**
+
+`ssh-agent` is a program that remembers your keys. purple asks it which keys it has when you start purple and when a file in `~/.ssh` changes. After `ssh-add`, no file changes. The Keys tab then still shows the old answer. With <kbd>K</kbd> on the Hosts tab, purple asks again.
+
+**What to do**
+
+<Steps>
+
+1. Go to the Hosts tab and press <kbd>K</kbd> (capital K).
+2. Press <kbd>Esc</kbd> to close the list. Go back to the Keys tab and look again.
+3. If it still says `not loaded`, run `ssh-add -l` in the terminal where you start purple. If your key is not in that list, add it with `ssh-add`.
+
+</Steps>
+
+## Push failed
+
+**What you see**
+
+One of these messages after you put a public key on servers from the Keys tab:
+
+- `Push to <host> failed. <reason>`
+- `Pushed to <number> host(s). <number> failed. Failed: <hosts>.`
+- `Push failed for all <number> host(s). Check the host log for details.`
+
+**Why**
+
+purple logs in to each server to add the key. For these hosts, the login or the change of the file failed.
+
+**What to do**
+
+With more than one host, purple does not show the reason. Do the push again for only one of the failed hosts. The message then has the reason. The "host log" in the message is the [log of purple](/docs/reference/logging/). It also has the reason for each host.
+
+Look up the reason in this table:
+
+| Text in the message | What to do |
+| --- | --- |
+| `Permission denied (publickey)` | The server only accepts SSH keys and does not know yours yet. Follow the steps below |
+| `did not deliver a password` | See [The source did not deliver a password](/docs/troubleshooting/passwords/#the-source-did-not-deliver-a-password) |
+| `refused the login on the way there` | See [A jump host refused the login](/docs/troubleshooting/passwords/#a-jump-host-refused-the-login) |
+| `remote append failed (disk full, read-only mount?)` | Log in to the server. Check with `df -h` if the disk is full. Check that your user may write in `~/.ssh` |
+| Another text that starts with `ssh:` | See [Connections](/docs/troubleshooting/connections/) |
+
+If the server only accepts SSH keys, someone who can log in must add your key:
+
+<Steps>
+
+1. Select the key on the Keys tab and press <kbd>Enter</kbd>. purple copies the public key.
+2. Send the public key to the administrator of the server. A public key is not secret.
+3. The administrator adds it as one line to the file `~/.ssh/authorized_keys` of your user on the server.
+
+</Steps>
+
+## purple refuses the public key
+
+**What you see**
+
+One of these messages when you put a public key on servers:
+
+- `<key>.pub failed validation: <reason>. Push aborted.`
+- `<key>.pub is not a regular file. Symlinks are rejected.`
+- `<key>.pub is <number> bytes, larger than the 16 KiB push limit.`
+- `Certificates cannot be pushed as static keys. Sign with V instead.`
+
+**Why**
+
+purple checks the file before it logs in anywhere. It only sends a file with exactly one public key.
+
+**What to do**
+
+| Text in the message | What to do |
+| --- | --- |
+| `must be a single line` | The file has more than one key. Keep one line in the file |
+| `key algorithm not allowed` | purple does not know this type of key or the file has a certificate and not a public key. Use another key or make a new one with `ssh-keygen -t ed25519` |
+| `file is empty` or `base64 key body did not parse` | The file is damaged. Make it again with the command below |
+| `is not a regular file` | The file is a link to another file or you may not read it. Replace a link with a copy of the real file, as shown below |
+| `larger than the 16 KiB push limit` | The file is not a public key. Make it again with the command below |
+| `Certificates cannot be pushed` | A certificate works without a push. See [Vault SSH certificates](/docs/sign-in/vault-ssh-certificates/) |
+
+This command makes the public key again from the private key:
+
+```bash
+ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub
+```
+
+These steps replace a link with a copy of the real file. Use the name of your own key:
+
+<Steps>
+
+1. Make a copy of the real file. `cp` follows the link:
+
+   ```bash
+   cp ~/.ssh/work_key.pub ~/.ssh/work_key.copy
+   ```
+
+2. Put the copy in the place of the link:
+
+   ```bash
+   mv ~/.ssh/work_key.copy ~/.ssh/work_key.pub
+   ```
+
+</Steps>
+
+## Vault SSH host. Use V on the host list
+
+**What you see**
+
+`Vault SSH host. Use V on the host list to sign a cert instead.` when you mark a host for a push.
+
+**Why**
+
+You log in to this host with a certificate from HashiCorp Vault, a server that keeps secrets. The host does not need your public key.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close the list.
+2. Go to the Hosts tab and press <kbd>V</kbd> (capital V). purple asks how many certificates to sign.
+3. Press <kbd>y</kbd>. purple gets a certificate for the hosts that need one.
+
+</Steps>
+
+## Wrong PIN
+
+**What you see**
+
+`Wrong PIN for <key>. After three in a row the key needs a replug.` The screen **Security Key** opens again.
+
+**Why**
+
+Your SSH key is on a security key, a small device that proves who you are. The device refuses the PIN.
+
+**What to do**
+
+<Steps>
+
+1. Type the right PIN and press <kbd>Enter</kbd>. Touch the device when it blinks.
+2. After three wrong PINs in a row, unplug the device and plug it in again. It then accepts a PIN again.
+3. If you do not know the PIN, press <kbd>Esc</kbd> and stop. On a YubiKey, this command shows how many tries are left:
+
+   ```bash
+   ykman fido info
+   ```
+
+</Steps>
+
+<Aside type="danger">
+After eight wrong PINs in a row, a YubiKey blocks its FIDO2 part. You must then reset it and you lose the SSH keys on it.
+</Aside>
+
+## The security key did not answer
+
+**What you see**
+
+One of these messages:
+
+- `The key for <key> did not answer. Touch it sooner or replug it.`
+- `No security key found for <key>. Plug it in.`
+- `The security key for <key> could not sign.`
+
+**Why**
+
+`ssh` needs the device with your SSH key. You did not touch it in time or it is not plugged in. It can also be another device than the one with this key.
+
+**What to do**
+
+<Steps>
+
+1. Plug in the device that you made this SSH key with.
+2. Try again. Type the PIN if purple asks for it.
+3. Touch the device as soon as it blinks.
+4. If it does not blink, unplug it and plug it in again.
+
+</Steps>
+
+## purple does not ask for the PIN
+
+**What you see**
+
+You can connect to a host with a security key. The file explorer, tunnels and key pushes fail for that host with `Permission denied`. purple never asks for the PIN.
+
+**Why**
+
+purple only asks for the PIN of a security key with OpenSSH 8.5 or newer. OpenSSH is the software that `ssh` belongs to. A smart card has another rule, see [A smart card or PIV key is refused](#a-smart-card-or-piv-key-is-refused).
+
+**What to do**
+
+<Steps>
+
+1. Look up your version:
+
+   ```bash
+   ssh -V
+   ```
+
+2. If it is older than 8.5, update OpenSSH. On macOS, use `brew install openssh`. On Linux, use the package manager of your system.
+3. Open a new terminal and start purple again.
+
+</Steps>
+
+## A smart card or PIV key is refused
+
+**What you see**
+
+A host with a smart card fails with `Permission denied` or you see this message:
+
+`purple does not answer a PKCS#11 token PIN. Add the token to ssh-agent with ssh-add -s.`
+
+**Why**
+
+A smart card is a card or device with a chip that holds an SSH key. It wants its own PIN. purple never types that PIN, because the card locks after a few wrong tries.
+
+**What to do**
+
+<Steps>
+
+1. Quit purple with <kbd>q</kbd>.
+2. Add the card to `ssh-agent`, a program that keeps your SSH keys ready. Use the path in the line `PKCS11Provider` of your SSH config:
+
+   ```bash
+   ssh-add -s /usr/lib64/libykcs11.so.2
+   ```
+
+3. Type the PIN of the card. The command asks for a passphrase, which is the PIN.
+4. Start purple in the same terminal and connect again.
+
+</Steps>
+
+If the file explorer or a tunnel still fails, look up your version with `ssh -V`. For a smart card, purple needs OpenSSH 8.4 or newer. With version 8.5 or newer, both smart cards and security keys work.

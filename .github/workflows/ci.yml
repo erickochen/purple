@@ -146,6 +146,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Astro needs a newer Node than a runner image is sure to ship.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Build the docs
+        run: ./scripts/site/build-docs.sh
+
       # build.mjs assembles worker.generated.ts from the source docs and
       # throws on an unresolved placeholder or empty document.
       - name: Build site worker from source
@@ -155,7 +163,16 @@ jobs:
         run: ./tests/install_smoke.sh
 
       - name: Site tests
-        run: node --test tests/site/demo.test.cjs tests/site/build.test.mjs
+        run: >-
+          node --test
+          tests/site/demo.test.cjs
+          tests/site/build.test.mjs
+          tests/site/docs.test.mjs
+          tests/site/indexnow.test.mjs
+          tests/site/prose.test.mjs
+          tests/site/appends.test.mjs
+          tests/site/release-docs.test.mjs
+          tests/site/quotes.test.mjs
 
   design-checks:
     name: Design / messages / keybindings

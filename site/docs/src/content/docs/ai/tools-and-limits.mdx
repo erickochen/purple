@@ -1,0 +1,263 @@
+---
+title: "Set what an AI client may do on your hosts"
+description: "Set a limit for each group of hosts, pause all changes and see which tools an AI client has."
+pageType: feature
+sidebar:
+  label: Tools and limits
+  order: 2
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+An AI client is a program in which you talk to an AI model, such as Claude Code or Cursor. A limit says what it may do on a host: only read, ask you before each change or do everything. You set a limit for a tag, a label that you give to hosts.
+
+![The list of limits on the AI tab. The tag production is set to Read only, internal and staging to Ask always and personal to Never ask](../../../assets/screens/ai-limits.png)
+
+## Quick start
+
+In this example, an AI client may look at your production hosts but not change them. These hosts have the tag `production`. If your hosts have no tags yet, first [give them a tag](/docs/hosts/search-and-tags/#give-a-host-tags).
+
+<Steps>
+
+1. Press <kbd>Shift+Tab</kbd> on the Hosts tab, the first tab of purple. The AI tab opens.
+2. Press <kbd>e</kbd>. The list of limits opens.
+3. Press <kbd>a</kbd>. A list with your tags opens.
+4. Select `production` and press <kbd>Enter</kbd>. purple shows `production is now set to Ask always.`
+5. Press <kbd>Enter</kbd> a second time, now on the row `production`. The three limits appear.
+6. Select `Read only` and press <kbd>Enter</kbd>. purple shows `production: Ask always → Read only`.
+
+</Steps>
+
+The limit works at once. You do not have to restart your AI client.
+
+## Choose a limit
+
+There are three limits:
+
+| Limit | When a command only reads | When a command changes the host |
+| --- | --- | --- |
+| `Read only` | It runs at once | purple refuses it |
+| `Ask always` | It runs at once | purple asks you first |
+| `Never ask` | It runs at once | It runs at once |
+
+A host without a limit gets `Ask always`: reading runs at once and purple asks you before each change. To give these hosts another limit, select the row `All other hosts` in the list of limits and press <kbd>Enter</kbd>.
+
+<Aside type="caution">
+No limit stops all reading. An AI client can see all your hosts and read files on them without a question. This includes files with passwords and SSH keys. It can send what it reads to the company behind the AI model.
+</Aside>
+
+purple only stops some commands that show such a file. See [Know which files an AI client can read](#know-which-files-an-ai-client-can-read).
+
+To hide hosts from an AI client, [show it only some of your hosts](/docs/ai/connect-a-client/#show-an-ai-client-only-some-of-your-hosts).
+
+## Know which limit a host gets
+
+If a host has several tags with a limit, the strictest limit wins. `Read only` is the strictest, then `Ask always`, then `Never ask`. An example:
+
+| Tags of the host | Limits that you set | Limit of the host |
+| --- | --- | --- |
+| `production` and `web` | `production`: `Read only`, `web`: `Never ask` | `Read only` |
+| `test` | `test`: `Never ask` | `Never ask` |
+| `backup` | None for `backup` | The limit of `All other hosts` |
+
+These tags count:
+
+- Tags that you gave to the host.
+- Tags from a provider, a service that purple syncs servers from.
+- Tags from a [host pattern](/docs/hosts/search-and-tags/#tag-every-host-that-matches-a-pattern) or a [Match block](/docs/hosts/host-patterns/#read-your-match-blocks). Both are parts of your SSH config with settings for several hosts.
+
+The name of a provider, such as `aws`, does not count. The tag must be exactly the same, also in capital letters. A limit for `production` does nothing for a host with the tag `Production`.
+
+To see the limit of one host, select it on the Hosts tab. The panel on the right shows a line such as `AI  Read only (production)`. The tag between brackets is the one that set the limit. While all changes are paused, the line starts with `Paused`.
+
+The panel needs a terminal that is at least 95 columns wide. If your terminal is wide enough and you see no panel, press <kbd>v</kbd>.
+
+The panel has no line `AI` until you change something on the AI tab, such as a limit. Every host then has `Ask always`.
+
+## Change or remove a limit
+
+<Steps>
+
+1. Press <kbd>e</kbd> on the AI tab. The list of limits opens.
+2. Select the tag. Press <kbd>Enter</kbd> to choose another limit.
+3. To remove the limit instead, press <kbd>d</kbd>. purple asks you to confirm. Press <kbd>y</kbd>.
+
+</Steps>
+
+When you remove a limit, the hosts follow their other tags. If those have no limit, the hosts get the limit of `All other hosts`. You cannot remove the row `All other hosts`.
+
+These are the columns of the list:
+
+| Column | What it shows |
+| --- | --- |
+| **LIMIT** | The limit of the tag |
+| **TAG** | The tag |
+| **HOSTS** | How many hosts have the tag |
+| **WHAT IT DOES** | What the limit does, in one sentence |
+| **LAST** | How long ago an AI client last used a host with this tag. The row `All other hosts` shows the last use of any host |
+
+In a narrow terminal, purple hides **LAST** and then **WHAT IT DOES**.
+
+## Pause all changes
+
+Press <kbd>p</kbd> on the AI tab. To allow changes again, press <kbd>p</kbd> a second time.
+
+While changes are paused, purple refuses every change from every AI client, also on hosts with `Never ask`. Reading still works. purple shows:
+
+```text
+AI paused. Clients can still read. Nothing changes a host.
+```
+
+The title of the list then shows `paused`.
+
+## Know what counts as a change
+
+purple has a list of commands that only read. It looks at every part of a command. If one part is not on the list, the whole command counts as a change.
+
+| Command | Counts as | Why |
+| --- | --- | --- |
+| `df -h` | Reading | It is on the list |
+| `ps aux \| grep nginx` | Reading | Both parts are on the list |
+| `systemctl status nginx` | Reading | `systemctl` is on the list for showing a status |
+| `systemctl restart nginx` | A change | It restarts a service |
+| `sudo cat /etc/hosts` | A change | It runs as root, the user who may do everything |
+| `cat /srv/app/.env` | A change | `cat` shows a file with a name that looks secret. Other commands, such as `grep`, count as reading |
+| `find /etc -name hosts` | A change | `find` can also delete files, so it is not on the list |
+| `echo $HOME` | A change | `$HOME` is a variable, a name that the host replaces with a value. purple does not know that value, so it cannot check the command |
+
+How dangerous a change is makes no difference. With `Never ask`, `rm -rf /srv/app` also runs at once.
+
+## Know which files an AI client can read
+
+No limit protects passwords or SSH keys in files. An AI client can read every file that your SSH user can read, even with `Read only`.
+
+purple does stop a few common commands when the name of the file looks secret. Examples of such names are `.env`, `.pem`, `id_ed25519` and `/etc/shadow`. Other commands can still read the same file:
+
+| Command | `Read only` | `Ask always` | `Never ask` |
+| --- | --- | --- | --- |
+| `cat`, `head`, `tail`, `strings` or `hexdump` with a secret name, such as `cat /srv/app/.env` | purple refuses it | purple asks you first | It runs at once |
+| Another command that reads the same file, such as `grep . /srv/app/.env` | It runs at once | It runs at once | It runs at once |
+| A command that reads a file with any other name, such as `cat /srv/app/config.yml` | It runs at once | It runs at once | It runs at once |
+
+To protect a file, use an SSH user that may not read it. You can also [hide the host](/docs/ai/connect-a-client/#show-an-ai-client-only-some-of-your-hosts).
+
+## See which tools an AI client has
+
+A tool is one action that an AI client can ask purple to do. purple has six tools:
+
+| Tool | What it does | Can it change a host? |
+| --- | --- | --- |
+| `list_hosts` | Lists your hosts, or only hosts with a certain text in a tag or provider name. `production` also finds `preproduction` | No |
+| `get_host` | Shows the settings of one host | No |
+| `inspect` | Runs a command that only reads. purple refuses any other command | No |
+| `run_command` | Runs any command. For a change, the limit of the host decides | Yes |
+| `list_containers` | Lists the Docker or Podman containers of a host | No |
+| `container_action` | Starts, stops or restarts a container. The limit of the host decides | Yes |
+
+An AI client cannot add, edit or delete hosts in purple. It also cannot sync providers, start tunnels or copy files with purple.
+
+## Ask your AI client a question
+
+You do not have to know the tools. Ask in your own words and name a host or a tag. The AI client chooses the command. Some examples:
+
+| What you ask | What the AI client can run |
+| --- | --- |
+| Which of my hosts tagged `production` are low on disk space? | `df -h` on each host |
+| Is nginx running on every host tagged `web`? | `systemctl is-active nginx` on each host |
+| Which errors did `web-1` log in the last hour? | `journalctl -p err --since -1h --no-pager` |
+| Which of my hosts have updates waiting? | `apt list --upgradable` or `dnf check-update` |
+| When does the certificate of the website on `web-1` expire? | `openssl s_client` and `openssl x509` |
+| Restart the container `api` on `web-1`. | `container_action`. With `Ask always`, purple asks you first |
+
+## Make one AI client read only
+
+A limit counts for all AI clients. To refuse every change from one client only, start purple with the option `--read-only` in that client. See [how to add an option](/docs/ai/connect-a-client/#start-purple-with-extra-options).
+
+The client then does not have the tools `run_command` and `container_action`. It can still read with `inspect`.
+
+## Set the limits in a file
+
+purple keeps the limits in the file `~/.purple/mcp-policy.toml`. purple makes the file when you first change something on the AI tab. You can also write it yourself in a text editor, for example to use the same limits on another computer:
+
+```toml title="~/.purple/mcp-policy.toml"
+default = "ask-always"
+paused = false
+log_commands = true
+
+[tags]
+production = "read-only"
+test = "never-ask"
+```
+
+| Line | What it sets | Possible values |
+| --- | --- | --- |
+| `default` | The limit of `All other hosts` | `"read-only"`, `"ask-always"` or `"never-ask"` |
+| `paused` | If all changes are paused | `true` or `false` |
+| `log_commands` | If purple writes commands to the [audit log](/docs/ai/approval-and-audit-log/#find-the-audit-log), the file with everything AI clients did | `true` or `false` |
+| Lines below `[tags]` | The limit of each tag | `"read-only"`, `"ask-always"` or `"never-ask"` |
+
+<Aside type="note">
+If purple cannot read the file, for example after a typing error, it refuses every change on every host. Reading still works. Correct the file or delete it. Without the file, every host gets `Ask always`.
+</Aside>
+
+## Know the numbers
+
+purple also has fixed numbers that protect your hosts and the AI client:
+
+| What | Number |
+| --- | --- |
+| Time that a command may take | 30 seconds. An AI client can ask for up to 300 seconds |
+| Time to connect to a host | 10 seconds |
+| Output that the AI client gets from one command | 32 KB of normal output and 32 KB of errors. purple leaves out the middle of longer output |
+| Hosts in one answer of `list_hosts` | 200. An AI client can ask for up to 1000 and then for the next part |
+| Requests from one AI client | 120 at once, then 5 per second |
+
+purple handles one request at a time for each AI client. A command gets no terminal, so programs such as `top` in full screen or `vim` do not work. `sudo` only works if it does not ask for a password.
+
+## Know what limits do not stop
+
+Limits only count for commands that go through purple. They do not stop these things:
+
+- An AI client with its own terminal, such as Claude Code, can run `ssh` itself. Read its questions before you allow a command.
+- A program that can change files in your home folder can also change the file with your limits.
+- A log or file on a host can contain text that tries to give orders to the AI model. purple tells the AI client to ignore such orders, but a model can still follow them. The limits stay in force.
+- purple can be wrong about a command. For a host that must never change, also use an SSH user that has few rights.
+
+## Shortcuts
+
+These shortcuts work in the list of limits, which <kbd>e</kbd> opens on the AI tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the first or last row |
+| <kbd>Enter</kbd> or <kbd>e</kbd> | Choose another limit |
+| <kbd>a</kbd> | Add a limit for a tag |
+| <kbd>d</kbd> | Remove the limit |
+| <kbd>/</kbd> | Search for a tag. <kbd>Esc</kbd> stops the search |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the list |
+
+The shortcuts of the AI tab itself are under [Approval and audit log](/docs/ai/approval-and-audit-log/#shortcuts).
+
+<details>
+<summary>How it works</summary>
+
+purple reads the file with the limits again for each request of an AI client. That is why a new limit works at once.
+
+A Match block is a part of your SSH config that applies under a condition. purple cannot check some conditions, for example `exec`, which runs a command. A tag from such a block can make a limit stricter, but never less strict. For example, it can change `Ask always` to `Read only`, but not to `Never ask`.
+
+`ssh` can read your SSH config a second time. This happens with `Match final` or with `CanonicalizeHostname`, a setting that completes short host names. A tag from a block that only applies the second time can also only make a limit stricter.
+
+Your SSH config can have more than one block for the same host. The tags of all these blocks count.
+
+</details>
+
+## If something goes wrong
+
+- An AI client says `purple did not run this`: see [purple did not run this: Read only](/docs/troubleshooting/mcp-server/#purple-did-not-run-this-read-only).
+- An AI client says `inspect did not run this.` with a reason: see [inspect did not run this](/docs/troubleshooting/mcp-server/#inspect-did-not-run-this).
+- purple shows `Every tag has a limit already. Tag a host to add another.`: there is no tag left to add. You also see this if none of your hosts has a tag.
+- purple shows `mcp-policy.toml cannot be read, so every host is read only until it is fixed.`: correct or delete [the file with the limits](#set-the-limits-in-a-file).
+- A command stops after 30 seconds: see [SSH command timed out](/docs/troubleshooting/mcp-server/#ssh-command-timed-out).

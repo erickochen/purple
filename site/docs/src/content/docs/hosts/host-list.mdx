@@ -1,0 +1,322 @@
+---
+title: "Manage your SSH hosts in one list"
+description: "Read the host list, connect, add and edit hosts, check which hosts are online and sort or group the list."
+pageType: feature
+sidebar:
+  label: Host list
+  order: 1
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+The Hosts tab is the first tab of purple. It lists every host in your SSH config, the file `~/.ssh/config`. A host is an entry in that file: a name with an address and settings.
+
+![The Hosts tab with a list of hosts on the left and the details of the selected host on the right](../../../assets/screens/host-list.png)
+
+## Quick start
+
+<Steps>
+
+1. Start `purple`. The Hosts tab opens.
+2. Press <kbd>↓</kbd> or <kbd>↑</kbd> to select a host.
+3. Read the details of the host in the panel on the right.
+4. Press <kbd>Enter</kbd> to connect to the host.
+
+</Steps>
+
+To find a host in a long list, press <kbd>/</kbd> and type a part of the name. Read more under [Search and tags](/docs/hosts/search-and-tags/).
+
+## Read the symbols in the list
+
+The symbol in front of a host shows if the host answers. purple checks this when it starts.
+
+| Symbol | Meaning |
+| --- | --- |
+| `●` | Online |
+| `▲` | Online but slow. The answer took 200 milliseconds or more |
+| `✖` | Offline. There was no answer |
+| `○` | Not checked. This stays so for a host without an address |
+| No symbol | purple cannot check this host directly |
+
+The line above the list counts these symbols for all hosts. For example, `●12 ✖2` means that 12 hosts are online and two are offline. The heading of each provider does the same for its own hosts.
+
+A row can also have one of these symbols:
+
+| Symbol | Meaning |
+| --- | --- |
+| `↗` | You reach this host through a jump host, a server you connect through to reach another one |
+| `⇄` | This host has a tunnel. The symbol gets a brighter color when the tunnel runs. In the theme Purple, that color is purple |
+| `*` | This row is a [host pattern](/docs/hosts/host-patterns/) and not a host |
+| `~` | This row is a [Match block](/docs/hosts/host-patterns/#read-your-match-blocks) and not a host |
+
+A host with a gray name is stale. That means the server is gone at its provider.
+
+The column **LAST** shows how long ago you last connected. `3h` means three hours ago.
+
+## Add a host
+
+<Steps>
+
+1. Press <kbd>a</kbd> on the Hosts tab. The form **Add New Host** opens.
+2. Type a name in the **Name** field, for example `web-1`.
+3. Press <kbd>Tab</kbd> and type the address in the **Host / IP** field, for example `10.0.0.12`.
+4. Press <kbd>Tab</kbd> to open the other fields. Fill in what you need.
+5. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+You can also type `deploy@web-1.example.com:2222` in the **Name** field and press <kbd>Tab</kbd>. purple then fills in the name, the address, the user and the port.
+
+These are the other fields. All of them are optional.
+
+| Field | What to fill in |
+| --- | --- |
+| **User** | Your user name on the server |
+| **Port** | The SSH port, if it is not 22 |
+| **Identity File** | The SSH key to use. Press <kbd>Space</kbd> to pick one |
+| **Vault SSH Role** | The role that signs your certificate in the HashiCorp Vault SSH secrets engine |
+| **Vault SSH Address** | The address of the Vault server. You only see this field after you fill in a role |
+| **ProxyJump** | The jump host. Press <kbd>Space</kbd> to pick one |
+| **Password Source** | Where purple reads the password. Press <kbd>Space</kbd> to pick one |
+| **Tags** | Labels for this host, with commas between them |
+
+## Edit or copy a host
+
+<Steps>
+
+1. Select the host on the Hosts tab.
+2. Press <kbd>e</kbd> to edit the host. To make a copy of the host, press <kbd>c</kbd>.
+3. Change the fields. Press <kbd>Tab</kbd> to go to the next field.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+A copy gets the same name with `-copy` behind it. The copy gets only the fields that you see in the form. The Vault SSH fields stay empty.
+
+Settings without a field in the form are not in the copy. Examples are tunnels and `ServerAliveInterval`. If you need them, add them to your SSH config in a text editor.
+
+To close the form without saving, press <kbd>Esc</kbd>. If you changed something, purple asks if you want to discard it.
+
+## Delete a host
+
+<Steps>
+
+1. Select the host on the Hosts tab.
+2. Press <kbd>d</kbd>. purple asks you to confirm.
+3. Press <kbd>y</kbd> to delete the host from your SSH config.
+
+</Steps>
+
+To get the host back, press <kbd>u</kbd> right away. This shortcut works until you quit purple, save a host or save a tunnel. It also stops working after a sync that changes your SSH config. Read [what you can undo](/docs/hosts/ssh-config/#undo-a-change).
+
+If <kbd>u</kbd> does not work, use [a backup of your SSH config](/docs/hosts/ssh-config/#get-a-backup-of-your-ssh-config).
+
+A comment below the host in your SSH config goes too, even if it is about the next host. <kbd>u</kbd> brings that comment back with the host.
+
+## Check which hosts are online
+
+purple checks your hosts when it starts. It also checks a host when you select it and the last result is older than two minutes. purple can only check a host that has an address and that it can reach directly.
+
+To check by hand, use these shortcuts on the Hosts tab:
+
+- <kbd>p</kbd> checks the selected host.
+- <kbd>P</kbd>, a capital P, checks all hosts that purple can check.
+
+If the list already shows results, the first press of <kbd>p</kbd> or <kbd>P</kbd> clears the results of all hosts. Press the same shortcut again to start the check.
+
+A host behind a jump host gets the result of its jump host. For this, the **ProxyJump** field must hold only the name of a host in your list. purple must also reach that jump host directly. With another value, such as `deploy@bastion`, there is no result.
+
+purple does not check a host that connects through a `ProxyCommand`, another program that makes the connection.
+
+The panel on the right shows how long the answer took and when purple last checked. An example is `online (42ms)  checked 2m ago`. For a host that purple cannot check directly and that has no result, it shows `-- (proxied)`.
+
+To turn off the automatic checks, add this line to the file `~/.purple/preferences`:
+
+```ini title="~/.purple/preferences"
+auto_ping=false
+```
+
+## Show only the hosts that are offline
+
+<Steps>
+
+1. Check that the Hosts tab shows results, such as `●` or `✖`. If not, press <kbd>P</kbd>.
+2. Press <kbd>!</kbd>. The list now shows only hosts that do not answer.
+3. Press <kbd>!</kbd> again to see all hosts.
+
+</Steps>
+
+## Sort the list
+
+Press <kbd>s</kbd> on the Hosts tab to change the order. Each press goes to the next order in this table and shows its message.
+
+| Message in purple | Order |
+| --- | --- |
+| `Sorted by most recent.` | The host you connected to last is on top. purple starts with this order |
+| `Sorted by down first.` | Hosts that are offline are on top |
+| `Sorted by config order.` | The order in your SSH config |
+| `Sorted by A-Z alias.` | By name |
+| `Sorted by A-Z hostname.` | By address |
+| `Sorted by most used.` | Hosts you use often and used recently are on top |
+
+If the list has groups, purple sorts the hosts inside each group. Hosts without a provider stay on top. To sort all hosts together, press <kbd>g</kbd> until you see `Ungrouped.`
+
+Stale hosts, whose server is gone at the provider, are at the bottom of the list or of their group. The exception is `config order`.
+
+purple remembers the order for the next time.
+
+## Group the list by provider
+
+A provider is a service that purple syncs servers from, such as AWS or Proxmox VE. When you first use purple, it groups the hosts by provider. Hosts without a provider are on top.
+
+Press <kbd>g</kbd> on the Hosts tab to change the groups. Each press shows the next message in this list. After the last one, purple starts at the top again.
+
+1. `Grouped by provider.` The list has a group for each provider.
+2. `Grouped by tag.` The list has no groups in this step. You only see this message if your hosts have tags.
+3. `Ungrouped.` The list has no groups.
+
+## Use your own comments as headings
+
+purple can show a comment from your SSH config as a heading in the list. Here, `Web servers` becomes the heading above `web-1`:
+
+```ssh-config title="~/.ssh/config"
+# Web servers
+Host web-1
+  HostName 10.0.0.12
+```
+
+<Steps>
+
+1. Put the comment on the line directly above the host in your SSH config.
+2. Press <kbd>g</kbd> on the Hosts tab until you see `Ungrouped.`
+3. Press <kbd>s</kbd> until you see `Sorted by config order.`
+
+</Steps>
+
+## See all details of a host
+
+The panel on the right shows the selected host. It has the address, the settings, the tags, the tunnels and how often you connected. The panel needs a terminal that is at least 95 columns wide.
+
+- Press <kbd>v</kbd> to hide or show the panel.
+- Press <kbd>]</kbd> to scroll the panel down and <kbd>[</kbd> to scroll it up.
+- Press <kbd>i</kbd> to see the SSH settings of the host as they are in your SSH config.
+
+Without the panel, the list has more room. It then shows the address of each host and up to three tags.
+
+## Work with more than one host
+
+<Steps>
+
+1. Select a host on the Hosts tab and press <kbd>Space</kbd> to mark it.
+2. Go to the next host and press <kbd>Space</kbd> again. To mark all hosts in the list, press <kbd>Ctrl+A</kbd>.
+3. Press the shortcut for what you want to do with the marked hosts:
+
+   - <kbd>t</kbd> changes the tags.
+   - <kbd>r</kbd> runs a snippet, a saved command.
+
+</Steps>
+
+Press <kbd>Esc</kbd> to remove all marks. Sorting or grouping the list also removes the marks.
+
+## Copy the SSH command of a host
+
+Select the host on the Hosts tab. Then use one of these shortcuts:
+
+- <kbd>y</kbd> copies the command to connect, for example `ssh -- 'web-1'`.
+- <kbd>x</kbd> copies the lines of this host from your SSH config.
+
+<Aside type="note">
+On Linux, purple needs one of the programs `wl-copy`, `xclip` or `xsel` to copy.
+</Aside>
+
+## Import hosts from a file
+
+Make a text file with one host per line:
+
+```text title="hosts.txt"
+deploy@web-9.example.com:2222
+root@db-9.example.com
+app-9.example.com
+```
+
+Then run this command in your terminal:
+
+```bash
+purple import hosts.txt
+```
+
+purple adds the hosts to your SSH config and shows how many it added. The first part of the address becomes the name, so `web-9.example.com` becomes `web-9`. purple skips names that you already have.
+
+purple can also [import hosts you connected to before](/docs/start/first-steps/#import-hosts-you-connected-to-before).
+
+## Shortcuts
+
+These shortcuts work on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>Enter</kbd> | Connect to the host |
+| <kbd>a</kbd> | Add a host |
+| <kbd>A</kbd> | Add a host pattern |
+| <kbd>e</kbd> | Edit |
+| <kbd>c</kbd> | Copy to a new host |
+| <kbd>d</kbd> | Delete |
+| <kbd>u</kbd> | Undo a delete or a tag change on hosts you marked with <kbd>Space</kbd> |
+| <kbd>t</kbd> | Change tags |
+| <kbd>/</kbd> | Search |
+| <kbd>#</kbd> | Pick a tag to filter the list |
+| <kbd>s</kbd> | Change the order |
+| <kbd>g</kbd> | Change the groups |
+| <kbd>v</kbd> | Hide or show the panel with details |
+| <kbd>[</kbd> and <kbd>]</kbd> | Scroll the panel with details |
+| <kbd>i</kbd> | Show the SSH settings of the host |
+| <kbd>p</kbd> | Check the host. If there are results, clear them |
+| <kbd>P</kbd> | Check all hosts. If there are results, clear them |
+| <kbd>!</kbd> | Show only hosts that are offline |
+| <kbd>Space</kbd> | Mark a host |
+| <kbd>Ctrl+A</kbd> | Mark all hosts in the list |
+| <kbd>r</kbd> | Run a snippet on the host or the marked hosts |
+| <kbd>R</kbd> | Run a snippet on all hosts in the list |
+| <kbd>y</kbd> | Copy the SSH command |
+| <kbd>x</kbd> | Copy the lines from your SSH config |
+| <kbd>F</kbd> | Open the file explorer |
+| <kbd>T</kbd> | Open the tunnels of the host |
+| <kbd>C</kbd> | Open the containers of the host |
+| <kbd>K</kbd> | List your SSH keys |
+| <kbd>S</kbd> | Open the providers |
+| <kbd>X</kbd> | Delete all stale hosts. purple asks first |
+| <kbd>I</kbd> | Import hosts from `known_hosts` |
+| <kbd>V</kbd> | Sign Vault SSH certificates |
+| <kbd>m</kbd> | Pick a theme |
+| <kbd>:</kbd> | Open Jump |
+| <kbd>Esc</kbd> | Remove all marks |
+| <kbd>?</kbd> | Open help |
+| <kbd>q</kbd> | Quit purple |
+
+<details>
+<summary>How it works</summary>
+
+To check a host, purple opens a connection to its SSH port and closes it again. It does not log in. purple waits up to 3 seconds for an answer. If a name has more than one address, purple tries them one by one. The whole check takes 5 seconds at most. A host counts as offline when no address answers in that time. A firewall can also make a host look offline.
+
+You can change when a host counts as slow. Add the line `slow_threshold_ms=500` to `~/.purple/preferences` for half a second.
+
+purple counts a connection once `ssh` reached the host. The column **LAST**, the order `most used` and the chart in the panel use these counts. purple keeps them in `~/.purple/history.tsv`, with the times of the last 365 days.
+
+tmux is a program that splits a terminal into windows. Inside tmux, purple opens a connection in a new window. Such a connection does not count. A host with a password source connects in the same window, so that connection does count.
+
+The chart grows with your history. It covers 5 days at first and one year at most.
+
+</details>
+
+## If something goes wrong
+
+- A connection fails: look up the message under [Connections](/docs/troubleshooting/connections/).
+- purple shows the question **Host Key Changed**: see [Host Key Changed](/docs/troubleshooting/connections/#host-key-changed).
+- The order or the groups do not change: see [A shortcut does nothing](/docs/troubleshooting/display/#a-shortcut-does-nothing).
+- The order is back to the old one after a restart: see [Settings are gone after a restart](/docs/troubleshooting/preferences/#settings-are-gone-after-a-restart).
+- purple shows the wrong hosts: see [purple shows the wrong hosts](/docs/troubleshooting/configuration-files/#purple-shows-the-wrong-hosts).
+- purple cannot save a host: see [Failed to save](/docs/troubleshooting/configuration-files/#failed-to-save).
+- The panel on the right is missing: see [The panel on the right is missing](/docs/troubleshooting/display/#the-panel-on-the-right-is-missing).

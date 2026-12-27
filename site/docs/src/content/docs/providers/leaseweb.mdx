@@ -1,0 +1,72 @@
+---
+title: "Sync Leaseweb servers into your SSH config"
+description: "Make a Leaseweb API key that can only read, add it to purple and get a host for each server."
+pageType: provider
+sidebar:
+  label: Leaseweb
+  order: 8
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers at Leaseweb and makes a host of each one. It reads dedicated servers and Public Cloud servers. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** an API key. This is a code that lets a program use your account. In purple it goes in the field **Token**.
+- **What it must be allowed to do:** only read. A new key can do everything. Edit it with the pencil icon in the list of API keys. Leave only **GET** on. `GET` lets a program read. The other choices let it change things.
+- **Where you make it:** in the Customer Portal of Leaseweb. You need the role Master or Admin there. See [API Key Management](https://kb.leaseweb.com/customer-portal-api/api-key-management).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Leaseweb** and press <kbd>Enter</kbd>. The form **Providers > Leaseweb** opens.
+3. Paste the API key in the **Token** field.
+4. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`.
+7. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command. purple then waits for the API key, but does not ask for it. Paste the API key and press <kbd>Enter</kbd>. The API key is visible on your screen.
+
+```bash
+purple provider add leaseweb --token-stdin
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync leaseweb
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every dedicated server and Public Cloud server with a public or internal address, also when it is off |
+| **Address** | The public address. If there is none, the internal address |
+| **Name of the host** | `lsw-` and the reference, your own name for the server at Leaseweb. `web-1` becomes `lsw-web-1`. Without a reference, purple uses the ID |
+| **Tags** | None |
+| **Details in the panel on the right** | Dedicated: location, specs and state. Public Cloud: region, type, image and state |
+
+## Good to know
+
+- **The reference:** fill in the reference of each server in the Customer Portal. Otherwise the name of the host is only the ID of the server.
+- **The key expires:** a Leaseweb key works for one year. Put a new key in the **Token** field before that day.
+- **Internal address:** a server without a public address gets its internal one. There is one exception. If Leaseweb sends an empty public address for a dedicated server, purple leaves that server out. For an internal address, you can only connect from the same network, for example through a VPN.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

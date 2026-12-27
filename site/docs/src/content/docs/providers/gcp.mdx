@@ -1,0 +1,80 @@
+---
+title: "Sync Google Cloud servers into your SSH config"
+description: "Make a service account that can read Compute Engine and add its key file to purple. Each VM becomes a host."
+pageType: provider
+sidebar:
+  label: GCP
+  order: 5
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers in Google Cloud and makes a host of each one. purple uses the short name GCP, for Google Cloud Platform. GCP calls a server a VM instance. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** the key file of a service account and the ID of your project. A service account is an account for a program. The key file ends with `.json`.
+- **What it must be allowed to do:** `compute.instances.list` in the project. The role **Compute Viewer** has this permission.
+- **Where you make it:** in the Google Cloud console or with `gcloud`, the command line program of Google Cloud.
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **GCP** and press <kbd>Enter</kbd>. The form **Providers > GCP** opens.
+3. Type the full path of the key file in the **Token** field, such as `/home/deploy/purple-gcp.json`. A path that starts with `~` does not work in this field.
+4. Press <kbd>Tab</kbd> and type the ID of your project in the **Project ID** field, such as `my-project`.
+5. Press <kbd>Tab</kbd> to go to the **Zones** field. Leave it empty to get the servers of all zones.
+6. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `ubuntu`, delete `root` and type that name.
+7. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+8. Wait until purple shows a message with `Synced`.
+9. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command with your own file, project and user. In the terminal, a path with `~` does work. The option for zones is called `--regions`, for example `--regions us-central1-a`.
+
+```bash
+purple provider add gcp --token ~/purple-gcp.json --project my-project --user ubuntu
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync gcp
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every VM instance with an address in the project, also when it is stopped. If you choose zones, only the ones in those zones |
+| **Address** | The external IPv4 address. If there is none, the internal IPv4 address. If that is missing too, the external IPv6 address |
+| **Name of the host** | `gcp-` and the name of the VM instance. `web-1` becomes `gcp-web-1` |
+| **Tags** | The network tags and the labels that you set on the VM instance in Google Cloud. A network tag is a word for firewall rules, such as `web`. A label is a name with a value: `env` with the value `prod` becomes `env:prod` |
+| **Details in the panel on the right** | Zone, `Machine`, OS and state. `Machine` is the size of the VM instance |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Zones:** a zone is one location of Google Cloud, such as `us-central1-a`. To choose zones, press <kbd>Space</kbd> in the empty **Zones** field.
+- **The name of the file:** it must end with `.json`. Otherwise purple takes the text for an access token, a code that you can use in place of the file.
+- **Access tokens:** the command `gcloud auth print-access-token` prints one that you can paste in the **Token** field. Google Cloud makes it for a short time only. Use a key file if you sync more than once.
+- **A zone that does not answer:** Google Cloud then sends the list without the servers of that zone. purple shows no `⚠` and marks their hosts as [stale](/docs/providers/#delete-hosts-whose-server-is-gone). Sync again before you delete stale hosts.
+- **One project:** an account in purple reads one project. For a second project, [add a second account](/docs/providers/#use-several-accounts-of-one-provider).
+- **Internal address:** a VM instance without an external address gets its internal one. You can only connect from the same network, for example through a VPN.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- purple shows `Failed to read key file`: check that the **Token** field has the full path of the file.
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

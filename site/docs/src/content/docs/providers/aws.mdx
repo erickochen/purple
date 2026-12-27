@@ -1,0 +1,215 @@
+---
+title: "Sync AWS EC2 servers into your SSH config"
+description: "Give purple read access to EC2 with a profile or an access key and choose your regions. Each server becomes a host."
+pageType: provider
+sidebar:
+  label: AWS EC2
+  order: 2
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers in AWS EC2 and makes a host of each one. AWS calls a server an instance. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** a profile or an access key. A profile is a set of login data with a name, in the files `~/.aws/config` and `~/.aws/credentials`. The `aws` program uses the same files.
+- **What it must be allowed to do:** `ec2:DescribeInstances`, which reads the list of servers. `ec2:DescribeImages` is optional. Without it, purple does not show the OS of a server.
+- **Where you make it:** in IAM, the part of AWS where you manage who can do what. Attach the policy below to the user or role.
+
+This policy gives only the two permissions that purple needs:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["ec2:DescribeInstances", "ec2:DescribeImages"],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **AWS EC2** and press <kbd>Enter</kbd>. The form **Providers > AWS EC2** opens.
+3. Press <kbd>Tab</kbd> to skip the **Token** field. You are now in the **Profile** field.
+4. Press <kbd>Space</kbd>, select your profile and press <kbd>Enter</kbd>. If the profile has a region, purple also fills in the **Regions** field.
+5. Press <kbd>Tab</kbd> to go to the **Regions** field. If it is empty, press <kbd>Space</kbd> to open the list with regions.
+6. In that list, press <kbd>Space</kbd> on each region you use. A marked region has a `✓`. Then press <kbd>Enter</kbd>.
+7. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `ec2-user`, delete `root` and type that name.
+8. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+9. Wait until purple shows a message with `Synced`.
+10. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Use an access key without a profile
+
+There are two ways. In both, leave the **Profile** field empty. If it has a profile, purple does not look at the key.
+
+- **In the form:** type the two parts of the key in the **Token** field with a colon between them: `AccessKeyId:Secret`. For a temporary key, add another colon and the session token.
+- **In your terminal:** leave the **Token** field empty too. Set the variables `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` before you start purple. For a temporary key, also set `AWS_SESSION_TOKEN`.
+
+A temporary key starts with `ASIA` and stops working after a while. purple reads the variables only when it starts. After you change them, start purple again.
+
+### Add it from your terminal
+
+Run this command with your own profile, regions and user:
+
+```bash
+purple provider add aws --profile default --regions us-east-1,eu-west-1 --user ec2-user
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync aws
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every instance in the regions you chose, also when it is stopped. Terminated instances are left out |
+| **Address** | The public IPv4 address. If there is none, the private IPv4 address |
+| **Name of the host** | `aws-` and the tag `Name` of the instance. `web-1` becomes `aws-web-1`. Without that tag, purple uses the instance ID |
+| **Tags** | The other tags, but only their values. The tag `env` with the value `prod` becomes the tag `prod` in purple |
+| **Details in the panel on the right** | Region, instance type, OS and state. The OS is the name of the image that the instance started from |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Regions:** a region is one location of AWS, such as `eu-west-1`. You must choose at least one. The list has no regions of AWS China or AWS GovCloud.
+- **When you remove a region:** the next sync leaves out the servers there. Their hosts become [stale](/docs/providers/#delete-hosts-whose-server-is-gone): they get a gray name and stay in your SSH config.
+- **Private address:** an instance without a public address gets its private one. You can only connect from the same network, for example through a VPN. You can also [connect through Session Manager](#connect-through-session-manager).
+- **No address:** an instance without any address does not become a host. If it already is a host, purple leaves it as it is.
+- **Tags of AWS itself:** purple skips tags that start with `aws:`.
+
+## Sync several AWS accounts with one key
+
+Many companies have a separate AWS account for each team. You then have one access key and a role in each account. A role is a set of permissions that you can take on for a while.
+
+<Steps>
+
+1. Put the access key in a profile, here `base`:
+
+   ```ini title="~/.aws/credentials"
+   [base]
+   aws_access_key_id = YOUR_ACCESS_KEY_ID
+   aws_secret_access_key = YOUR_SECRET_ACCESS_KEY
+   ```
+
+2. Make a profile for each role. `source_profile` names the profile with the key:
+
+   ```ini title="~/.aws/config"
+   [profile prod]
+   role_arn = arn:aws:iam::111122223333:role/ReadServers
+   source_profile = base
+   region = eu-west-1
+
+   [profile dev]
+   role_arn = arn:aws:iam::444455556666:role/ReadServers
+   source_profile = base
+   region = eu-west-1
+   ```
+
+3. In purple, [add AWS EC2](#add-the-provider) with the profile `prod`.
+4. [Add a second account](/docs/providers/#use-several-accounts-of-one-provider) with the profile `dev`.
+
+</Steps>
+
+The user of the access key needs the permission `sts:AssumeRole` for each role. Each role needs the policy under [Before you start](#before-you-start). The role must also trust the account of that user. You set this in the trust policy of the role.
+
+## Know which profiles purple cannot use
+
+The list with profiles can show a note behind a profile. The note `assumes a role` is fine. With one of these notes, the sync fails:
+
+| Note | Why purple cannot use the profile |
+| --- | --- |
+| `Identity Center, not read` | It uses IAM Identity Center, the service of AWS to sign in through your browser |
+| `needs an MFA code` | A sync runs in the background and cannot ask for a code |
+| `credential_process, not run` | Another program gives the key and purple does not run it |
+| `credential_source, not read` | The key comes from the server or container that you work on |
+| `web identity token, not exchanged` | It signs in with a token file |
+| `no key pair` | It has no complete access key |
+
+These notes mean that a line in `~/.aws/config` or `~/.aws/credentials` is wrong:
+
+| Note | What to change |
+| --- | --- |
+| `role_arn without source_profile` | Add a line `source_profile` with the name of the profile that has the access key |
+| `source_profile is not there` | The profile behind `source_profile` does not exist. Correct the name |
+| `source_profile chain does not end` | The profiles point at each other or too many profiles follow one another. Point `source_profile` straight at the profile that has the access key |
+| `cannot be read` | Your user may not read one of the two files. Run `chmod 600` on both files |
+
+For a profile with IAM Identity Center, sign in with `aws sso login`. Then this command prints a temporary key, as lines that start with `export`:
+
+```bash
+aws configure export-credentials --profile my-profile --format env
+```
+
+Run those lines in your terminal and start purple in the same terminal. Leave the **Token** field and the **Profile** field empty. See [Use an access key without a profile](#use-an-access-key-without-a-profile).
+
+## Connect through Session Manager
+
+Session Manager is a service of AWS that opens a connection to an instance without an open port. SSH then also works for an instance without a public address.
+
+You need these things:
+
+- The programs `aws` and `session-manager-plugin` on your computer. See [Install the Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html).
+- SSM Agent, a program of AWS, on the instance. The role of the instance needs the policy `AmazonSSMManagedInstanceCore`.
+- The permission `ssm:StartSession` for the instance and for the document `AWS-StartSSHSession`.
+- The permission `ssm:DescribeInstanceInformation`, only for the choice `auto` in the table below.
+- An SSH key that the instance accepts. Session Manager carries the connection but does not log you in.
+
+<Steps>
+
+1. Press <kbd>S</kbd> on the Hosts tab, select **AWS EC2** and press <kbd>Enter</kbd>.
+2. Press <kbd>Tab</kbd> until you are in the **Session Manager** field.
+3. Press <kbd>Space</kbd> until it shows the choice you want.
+4. Press <kbd>Enter</kbd> to save. purple starts a sync.
+
+</Steps>
+
+| Choice | What purple does |
+| --- | --- |
+| `off` | Uses the IP address of each instance |
+| `auto` | Asks AWS which instances are online in Session Manager. Only those hosts use it |
+| `always` | Uses Session Manager for every instance and does not ask AWS |
+
+A host that uses Session Manager gets the instance ID as its address and a line with `ProxyCommand`:
+
+```ssh-config title="~/.ssh/config" ins={2,4}
+Host aws-web-1
+  HostName i-0a1b2c3d4e5f60003
+  User ec2-user
+  ProxyCommand sh -c "aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p' --profile prod --region eu-west-1"
+```
+
+<Aside type="caution">
+Fill in the **Profile** field too. The line with `ProxyCommand` cannot use the key from the **Token** field. Without a profile, the `aws` program uses its own login data.
+</Aside>
+
+Good to know about hosts that use Session Manager:
+
+- purple cannot check if these hosts are online.
+- If you go back to `off`, the hosts get their IP address back at the next sync. A `ProxyCommand` that you wrote yourself stays.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- A host that uses Session Manager does not connect: see [the steps for Session Manager](/docs/troubleshooting/connections/#a-host-with-aws-session-manager-does-not-connect).
+- purple shows a message that starts with `Profile`: the message says what to change in `~/.aws/config` or `~/.aws/credentials`.
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

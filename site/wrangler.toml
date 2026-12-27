@@ -12,3 +12,8 @@ routes = [
   { pattern = "purple-ssh.com", custom_domain = true },
   { pattern = "www.purple-ssh.com", custom_domain = true },
 ]
+
+# The docs build. A request that matches a file here never runs the Worker.
+[assets]
+directory = "./dist"
+binding = "ASSETS"

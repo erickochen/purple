@@ -1,0 +1,18 @@
+---
+// The default footer. The docs home page also carries the font credit.
+import Default from "@astrojs/starlight/components/Footer.astro";
+
+const isHome = !Astro.locals.starlightRoute.entry.id;
+---
+
+<Default><slot /></Default>
+{
+    isHome && (
+        <p class="font-credit">
+            Code and headings set in Berkeley Mono by{" "}
+            <a href="https://usgraphics.com/" rel="noopener">
+                U.S. Graphics Company
+            </a>
+        </p>
+    )
+}

@@ -77,8 +77,11 @@ pass
 
 step "smoke tests (TUI, shell exit codes, host key prompt, installer, site)"
 ./tests/smoke_tui.sh
+./scripts/site/build-docs.sh
 ./tests/install_smoke.sh
-node --test tests/site/demo.test.cjs tests/site/build.test.mjs
+node --test tests/site/demo.test.cjs tests/site/build.test.mjs tests/site/docs.test.mjs tests/site/indexnow.test.mjs tests/site/prose.test.mjs tests/site/appends.test.mjs tests/site/release-docs.test.mjs tests/site/quotes.test.mjs
+# Lists docs changes that only add text. It never fails the gate.
+node scripts/site/appends.mjs
 python3 tests/ssh_exit_tui_smoke.py target/debug/purple
 # The host key test starts a throwaway sshd. On Linux that also needs the
 # privilege separation directory, which CI creates before its run.

@@ -1,0 +1,207 @@
+---
+title: "Fix a theme that does not load or looks wrong"
+description: "Find out why your own theme is not in the list or why purple shows wrong colors or none."
+pageType: troubleshooting
+sidebar:
+  label: Themes
+  order: 11
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+A theme is a set of colors for purple. You choose one with <kbd>m</kbd> on the Hosts tab, the first tab of purple. Your own themes are files in the folder `~/.purple/themes`.
+
+## My own theme is not in the list
+
+**What you see**
+
+You made a theme file, but the list that <kbd>m</kbd> opens does not show it.
+
+**Why**
+
+purple cannot use the file. There are three possible reasons:
+
+- There is no line `name =` in the file.
+- The file name does not end in `.toml`.
+- The file is not in the folder `~/.purple/themes`.
+
+**What to do**
+
+<Steps>
+
+1. Run this command in your terminal. It lists all themes and names a file that purple cannot use:
+
+   ```bash
+   purple theme list
+   ```
+
+2. If you see `Invalid theme file:` with the path of your file, open that file. Check that it has a line such as `name = "Night Shift"`. Use double quotes.
+3. If you do not see your file at all, check that it is in `~/.purple/themes`. Its name must end in `.toml`.
+4. Close the list in purple with <kbd>Esc</kbd> and press <kbd>m</kbd> again.
+
+</Steps>
+
+If your theme has the same name as a built-in theme, purple uses the built-in one. Give yours another name.
+
+## A color in my own theme is wrong
+
+**What you see**
+
+Your theme works, but one of the colors is not the color that you wrote in the file.
+
+**Why**
+
+purple cannot read that color, so it uses the color of the theme `Purple`. Another possible reason is that your terminal only has 16 colors.
+
+**What to do**
+
+<Steps>
+
+1. Run this command in your terminal:
+
+   ```bash
+   purple theme list
+   ```
+
+2. If a line has `invalid` in it, that line also names the setting. Correct the setting in the theme file.
+3. Write a color as `#` with six digits or letters, such as `"#89b4fa"`. The short form `#fff` does not work. If the name of the setting ends in `_ansi`, write the name of a color, such as `"red"`.
+4. If you see no such line, go to [The colors look flat](#the-colors-look-flat).
+
+</Steps>
+
+All settings are under [The theme file](/docs/reference/themes/#the-theme-file).
+
+## Unknown theme
+
+**What you see**
+
+`Unknown theme: <name>` after `purple theme set` or `purple --theme`. For example: `Unknown theme: Tokyo`.
+
+**Why**
+
+There is no theme with this name. If the name has a space, it must be between quotes.
+
+**What to do**
+
+<Steps>
+
+1. Look up the name with `purple theme list`.
+2. Put quotes around the name. This example uses the built-in theme Tokyo Night:
+
+   ```bash
+   purple theme set "Tokyo Night"
+   ```
+
+</Steps>
+
+## The colors look flat
+
+**What you see**
+
+purple shows only a few colors, or the colors differ from those in another terminal.
+
+**Why**
+
+purple uses the exact colors of a theme only if your terminal says that it can show them. The terminal does this with the variable `COLORTERM`. Without it, purple uses the 16 standard colors.
+
+**What to do**
+
+<Steps>
+
+1. Run this command in the terminal where you start purple:
+
+   ```bash
+   echo $COLORTERM
+   ```
+
+2. If it prints `truecolor` or `24bit`, choose another theme with <kbd>m</kbd>.
+3. If it prints something else or nothing, start purple like this:
+
+   ```bash
+   COLORTERM=truecolor purple
+   ```
+
+4. If the colors are right now, add the line `export COLORTERM=truecolor` to `~/.zshrc` or `~/.bashrc`. If they are worse, your terminal cannot show these colors. Then leave the variable out.
+
+</Steps>
+
+The variable is often missing after you log in to another computer with `ssh` and start purple there.
+
+## purple shows no colors
+
+**What you see**
+
+purple only uses bold, dim and reversed text. In reversed text, the colors of the letters and the background are swapped. Another theme gives no colors.
+
+**Why**
+
+The variable `NO_COLOR` is set. purple then uses the theme `No Color` and ignores your choice.
+
+**What to do**
+
+<Steps>
+
+1. Check the variable in the terminal where you start purple:
+
+   ```bash
+   env | grep NO_COLOR
+   ```
+
+2. If you see a line, remove the variable and start purple again:
+
+   ```bash
+   unset NO_COLOR
+   ```
+
+3. If it comes back in a new terminal, look for a line with `NO_COLOR` in `~/.zshrc` or `~/.bashrc`. Remove that line.
+
+</Steps>
+
+## The text is hard to read
+
+**What you see**
+
+Text or lines are almost the same color as the background.
+
+**Why**
+
+Most themes are made for a dark terminal. On a light background, their colors are hard to see.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>m</kbd> on the Hosts tab.
+2. Select `Catppuccin Latte` or `Solarized Light`. These themes are for a light terminal. purple shows a theme as soon as you select it.
+3. Press <kbd>Enter</kbd> to keep the theme.
+
+</Steps>
+
+## The theme is gone after a restart
+
+**What you see**
+
+You choose a theme, but purple shows the old one the next time.
+
+**Why**
+
+There are two possible reasons:
+
+- purple could not save your choice. Step 1 and 2 are about this.
+- You start purple in a way that sets another theme. Step 3 is about this.
+
+**What to do**
+
+<Steps>
+
+1. Save the theme in your terminal. If this fails, the message says why:
+
+   ```bash
+   purple theme set Nord
+   ```
+
+2. If you see `Permission denied`, see [Settings are gone after a restart](/docs/troubleshooting/preferences/#settings-are-gone-after-a-restart).
+3. Check how you start purple. With a command such as `purple --theme Nord`, purple uses the theme in the command and not your saved choice. Leave out `--theme` and the name.
+4. If purple shows no colors at all, see [purple shows no colors](#purple-shows-no-colors).
+
+</Steps>

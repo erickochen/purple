@@ -35,13 +35,8 @@ purple is a TUI that reads and edits your real ~/.ssh/config and keeps your comm
 - Central team access with roles is required. Teleport or Boundary fit better. purple can list and connect to Teleport nodes
 - Configuration management or a CI/CD tool is required. Ansible or Terraform fit better
 
-## Docs
+## Links
 
-- [Full reference for LLMs](https://getpurple.sh/llms-full.txt): every feature, the CLI, the MCP tools, limits, comparisons and the FAQ in one file
 - [Website with a live demo](https://getpurple.sh)
-- [Wiki](https://github.com/erickochen/purple/wiki): the manual
-- [MCP Server](https://github.com/erickochen/purple/wiki/MCP-Server): connecting an AI client, limits, approval and the audit log
-- [Cloud Providers](https://github.com/erickochen/purple/wiki/Cloud-Providers): setup per provider
-- [FAQ](https://github.com/erickochen/purple/wiki/FAQ)
 - [Source on GitHub](https://github.com/erickochen/purple)
 - [Crate](https://crates.io/crates/purple-ssh)

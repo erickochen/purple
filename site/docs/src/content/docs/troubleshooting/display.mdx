@@ -1,0 +1,189 @@
+---
+title: "Fix how purple looks in your terminal"
+description: "Solve strange characters, a missing panel, text that is cut off and shortcuts or copying that do not work."
+pageType: troubleshooting
+sidebar:
+  label: Display
+  order: 13
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple runs in your terminal and uses its size, font and colors. For wrong or missing colors, see [Themes](/docs/troubleshooting/themes/).
+
+## Terminal too small. Need at least 50x14.
+
+**What you see**
+
+`Terminal too small. Need at least 50x14.` and nothing else.
+
+**Why**
+
+purple needs room for at least 50 characters next to each other and 14 lines.
+
+**What to do**
+
+<Steps>
+
+1. Make the window of your terminal larger or choose a smaller font.
+2. If you use a program that splits your terminal, such as tmux, make the part with purple larger.
+
+</Steps>
+
+purple appears as soon as there is enough room.
+
+## Text is cut off
+
+**What you see**
+
+A message or a name ends with `…`.
+
+**Why**
+
+The text does not fit in the width of your terminal.
+
+**What to do**
+
+<Steps>
+
+1. Make your terminal wider or choose a smaller font.
+2. For an error about a connection, run `ssh` with the name of your host in your terminal, for example `ssh web-1`. It shows the full error.
+3. For an error about a provider, a service such as AWS that gives purple your servers, run `purple sync --dry-run`. This asks the providers for your servers again and shows the full error. It does not change your hosts.
+
+</Steps>
+
+## The panel on the right is missing
+
+**What you see**
+
+The tab only shows the list. The panel with details is not there.
+
+**Why**
+
+The panel is turned off or your terminal is too narrow for it.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>v</kbd>. This hides or shows the panel on the Hosts, Containers and Snippets tabs.
+2. If nothing changes, make your terminal wider. The table below shows what each tab needs.
+
+</Steps>
+
+| Tab | Least width for the panel |
+| --- | --- |
+| Hosts | 95 characters |
+| Snippets | 120 characters |
+| Containers | 158 characters |
+
+To see the width of your terminal, run `tput cols`.
+
+## Strange characters instead of lines and symbols
+
+**What you see**
+
+Question marks, squares or letters such as `â` where you expect lines and symbols such as `●`.
+
+**Why**
+
+Your terminal does not use UTF-8, the standard for special characters. It can also be that your font does not have these symbols.
+
+**What to do**
+
+<Steps>
+
+1. Run this command in your terminal. It must show a line, a dot and a check mark:
+
+   ```bash
+   printf '─ ● ✓\n'
+   ```
+
+2. If you see squares, choose another font in the settings of your terminal, for example Menlo or DejaVu Sans Mono.
+3. If you see other characters, set your terminal to UTF-8. This setting is often called encoding.
+4. If this only happens inside tmux, a program that splits a terminal, start it with `tmux -u`.
+
+</Steps>
+
+## Old text stays on the screen
+
+**What you see**
+
+Parts of another program or of an older screen are mixed with purple.
+
+**Why**
+
+Another program wrote in the same terminal while purple was open.
+
+**What to do**
+
+<Steps>
+
+1. Change the size of your terminal window a little. purple then draws the whole screen again.
+2. If this does not help, quit purple with <kbd>q</kbd> and start it again.
+
+</Steps>
+
+## A shortcut does nothing
+
+**What you see**
+
+You press a shortcut, but nothing happens or purple does something else.
+
+**Why**
+
+There are three common reasons:
+
+- A search is open. Each letter then goes to the search.
+- Small and capital letters are different shortcuts. On the Hosts tab, <kbd>p</kbd> checks one host and <kbd>P</kbd> checks all hosts.
+- The shortcut belongs to another tab.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close a search, a form or a list.
+2. Check that Caps Lock is off. For a capital letter, hold the Shift key.
+3. Press <kbd>?</kbd>. purple shows the shortcuts of the current tab.
+
+</Steps>
+
+All shortcuts are under [Keyboard shortcuts](/docs/reference/keyboard-shortcuts/).
+
+## No clipboard tool found
+
+**What you see**
+
+A message that starts with `No clipboard tool found.` when you copy something.
+
+**Why**
+
+On Linux, purple copies with another program: `wl-copy`, `xclip` or `xsel`. None of them is installed. You need only one. `wl-copy` is for Wayland and is in the package `wl-clipboard`. `xclip` and `xsel` do the same thing for X11.
+
+**What to do**
+
+<Steps>
+
+1. Find out which system draws your desktop, Wayland or X11:
+
+   ```bash
+   echo $XDG_SESSION_TYPE
+   ```
+
+2. For `wayland`, install the package with `wl-copy`. On Debian and Ubuntu:
+
+   ```bash
+   sudo apt install wl-clipboard
+   ```
+
+3. For `x11`, install `xclip`:
+
+   ```bash
+   sudo apt install xclip
+   ```
+
+4. Start purple again and copy.
+
+</Steps>
+
+If purple runs on a server that you reach with `ssh`, there is no desktop and so no clipboard. Then select the text with your mouse and copy it with your terminal.

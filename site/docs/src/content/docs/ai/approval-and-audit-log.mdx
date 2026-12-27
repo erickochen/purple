@@ -1,0 +1,343 @@
+---
+title: "Approve changes and see what AI clients did"
+description: "Answer when an AI client wants to change a host, see every command it ran and find the audit log."
+pageType: feature
+sidebar:
+  label: Approval and audit log
+  order: 3
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+An AI client is a program in which you talk to an AI model, such as Claude Code or Cursor. When it wants to change a host, purple can ask you first. purple also writes everything that AI clients do to a file, the audit log.
+
+![The question of an AI client in purple. Cursor asks to run sudo systemctl restart nginx on the host aws-api-staging](../../../assets/screens/ai-approval.png)
+
+## Quick start
+
+This is what you do when an AI client waits for you and purple is open:
+
+<Steps>
+
+1. Look for a message such as `Press W: Cursor asks to change web-1`. It appears on every tab.
+2. Press <kbd>W</kbd>, a capital W. The question opens. If you are typing in a search, first press <kbd>Esc</kbd>.
+3. Read the name of the host and the command.
+4. Press <kbd>y</kbd> to run the command or <kbd>n</kbd> to refuse it.
+5. If the AI client says that it still waits, tell it to try the same command again. purple then uses the answer that you gave.
+
+</Steps>
+
+If you are not sure yet, press <kbd>Esc</kbd>. The question stays open and you can press <kbd>W</kbd> again later.
+
+A limit is a setting that says what AI clients may do on a host. purple only asks you for hosts with the limit `Ask always`. Every host has this limit until you [choose another one](/docs/ai/tools-and-limits/).
+
+## Know where the question appears
+
+Not every AI client can show the question. If a client cannot, purple asks you itself.
+
+| AI client | Where you answer |
+| --- | --- |
+| Claude Code | In Claude Code |
+| Claude Desktop | In purple, with <kbd>W</kbd> or with `purple mcp approve` in your terminal |
+| Codex CLI | In purple. You can [change this](/docs/ai/connect-a-client/#connect-a-client-from-your-terminal) |
+| Another client | In the client if it can show questions from an MCP server, the part of purple that answers AI clients. If not, in purple |
+
+If you close the question in the AI client without an answer, it moves to purple. You can then still answer it there.
+
+While questions are open in purple, the name of the AI tab shows how many, for example `ai (2)`. After an answer, press <kbd>W</kbd> again for the next one. purple never opens a question by itself. So you cannot approve a command by accident while you type.
+
+## Read the question
+
+A question in purple looks like this:
+
+```text
+Run this on web-1?
+
+│ $ sudo systemctl restart nginx
+
+Why purple asks: runs as root (sudo). Tag staging is set to
+Ask always.
+
+1 of 2 waiting
+```
+
+| Part | What it says |
+| --- | --- |
+| The title above it, such as `Cursor asks (2m ago)` | Which AI client asks and how long ago |
+| The first line | The host |
+| The line with `│` in front | The exact command. A long command has several of these lines |
+| `Why purple asks:` | What the command does, then the limit that made purple ask |
+| `1 of 2 waiting` | How many questions are open |
+
+If the reason says `effect not verified`, purple does not know what the command does. Then read the command extra carefully.
+
+Some characters in a command are hard to see. purple shows them as a symbol:
+
+| Symbol | Meaning |
+| --- | --- |
+| `↵` | A new line. What follows is another command |
+| `⇥` | A tab |
+| `␍` | A carriage return, another sign for the end of a line |
+| `␣` | A space at the start or end of a line |
+| A code such as `\u{e9}` | A letter with an accent or another special character |
+
+If a command does not fit on your screen, purple does not let you approve it there. Then [answer it in your terminal](#answer-in-your-terminal).
+
+## Answer in your terminal
+
+You can answer without opening purple. Run this command:
+
+```bash
+purple mcp approve
+```
+
+It shows the open questions one by one:
+
+```text
+Cursor asks:
+Run this on web-1?
+
+Why purple asks: 'systemctl reload': changes running state. All other hosts are set to Ask always.
+
+What runs is everything below this line:
+
+    systemctl reload nginx
+
+Run it? [y/n]
+```
+
+Type `y` or `n` and press <kbd>Enter</kbd>. If there are no open questions, you see `No call is waiting.`
+
+## Know how long a question stays open
+
+These times count when you answer in purple:
+
+| What | How long |
+| --- | --- |
+| An AI client that cannot show the question waits for your answer | 45 seconds. Then purple tells the client that the command did not run yet |
+| An AI client waits after you close its own question without an answer | It does not wait. purple tells the client at once that the command did not run yet |
+| The question stays open in purple | 1 hour |
+| Your answer stays valid after the AI client stops waiting | 10 minutes. In that time, the client must try the same command again |
+
+Your approval is for one command on one host, one time. If the AI client wants to run the command again, purple asks again.
+
+If you often need more than 45 seconds, start purple with the option `--approval-wait`. This example waits 120 seconds:
+
+```json title="~/.cursor/mcp.json" {5}
+{
+  "mcpServers": {
+    "purple": {
+      "command": "/opt/homebrew/bin/purple",
+      "args": ["mcp", "--approval-wait", "120"]
+    }
+  }
+}
+```
+
+The most you can set is 300 seconds. Many AI clients stop waiting after 60 seconds by themselves. See [how to add an option](/docs/ai/connect-a-client/#start-purple-with-extra-options) in your AI client.
+
+## See what AI clients did
+
+Press <kbd>Shift+Tab</kbd> on the Hosts tab to open the AI tab. The list has a row for each request of an AI client, with the newest on top:
+
+| Column | What it shows |
+| --- | --- |
+| The symbol in front | How the request ended. See the next table |
+| **AGE** | How long ago |
+| **HOST** | The host |
+| **COMMAND** | The command or the tool, the action that the AI client asked for |
+| **TOOK** | How long the host needed. A `·` means that nothing ran on the host. purple hides this column in a narrow terminal |
+
+| Symbol | Meaning |
+| --- | --- |
+| `✓` | It ran without an error |
+| `✖` | It ended with an error or the host did not answer |
+| `⚠` | purple refused it, for example because of a limit. Press <kbd>Enter</kbd> on the row to see why |
+| `○` | You refused it, or it stopped before it reached the host |
+| `◐` in color | It waits for your answer now |
+| `◐` without color | It waited for your answer earlier. All changes can also have been paused |
+| `·` | It only read your SSH config |
+
+Select a row and press <kbd>Enter</kbd> to see the result, the AI client, the exact time and the command. purple leaves out a field that has no value.
+
+- Press <kbd>↓</kbd> or <kbd>↑</kbd> to see the request below or above.
+- Press <kbd>W</kbd> to answer the request while it still waits for you.
+
+If the command is too long for your screen, purple shows how many rows are missing, for example `+3 rows`. Press <kbd>y</kbd> to copy the whole command. If you [hide commands](#keep-passwords-out-of-the-audit-log), you see `<redacted>` here.
+
+Back in the list, these keys help you find a request:
+
+- Press <kbd>b</kbd> to see only the problems: requests that failed, were refused or still wait. Press <kbd>b</kbd> again to see all.
+- Press <kbd>/</kbd> to search for a host, command, AI client or result.
+
+The title of the list counts the last 24 hours, for example `Activity (8 in 24h · 1 blocked · 2 failed)`. The list shows the last 500 requests at most. Older ones are in the audit log.
+
+## Find the audit log
+
+The audit log is the file `~/.purple/mcp-audit.log`. Only your own user can read it. To follow it in your terminal, run:
+
+```bash
+tail -f ~/.purple/mcp-audit.log
+```
+
+The file has one line for each request, in the format JSON. This is one line, split here so you can read it:
+
+```json title="~/.purple/mcp-audit.log"
+{
+  "ts": "2026-11-09T14:35:10Z",
+  "tool": "run_command",
+  "args": { "alias": "web-1", "command": "systemctl restart nginx" },
+  "outcome": "allowed",
+  "reason": null,
+  "decision": "approved",
+  "client": "Cursor",
+  "severity": "Elevated",
+  "category": "Service",
+  "limit": "ask-always",
+  "tag": "staging",
+  "exit": 0,
+  "ms": 412
+}
+```
+
+| Field | What it holds |
+| --- | --- |
+| `ts` | The date and time, in UTC |
+| `tool` | The [tool](/docs/ai/tools-and-limits/#see-which-tools-an-ai-client-has) that the AI client used |
+| `args` | What the AI client sent: the host as `alias` and the command |
+| `outcome` | `allowed`, `denied` or `error` |
+| `reason` | Why it did not run, for example `read-only limit`. Otherwise `null` or `approved in purple` |
+| `decision` | How it ended. See the next table |
+| `client` | The name of the AI client |
+| `severity` | What purple expects of the command: `ReadOnly`, `WritesState`, `Elevated` or `Critical` |
+| `category` | The kind of change, for example `Service` |
+| `limit` and `tag` | The limit of the host and the tag that set it |
+| `exit` | The exit code of the command. `0` means no error. `255` often means that `ssh` could not connect |
+| `ms` | How long the host needed, in milliseconds |
+
+A field is not there if it has no value. purple only writes `limit` and `tag` when it checks the limit for a change. A command that only reads has neither.
+
+If a change has a `limit` but no `tag`, the limit of `All other hosts` applied. No tag of the host has a limit then.
+
+These are the values of `decision`:
+
+| Value | Meaning |
+| --- | --- |
+| `ran` | It ran without a question |
+| `approved` | You approved it |
+| `declined` | You refused it |
+| `denied` | purple refused it |
+| `paused` | All changes were paused |
+| `waiting` | It waited for your answer |
+| `rejected` | It stopped before it reached the host, for example because the host does not exist |
+
+The audit log never has the output of a command.
+
+purple keeps the file small by itself. When an AI client starts purple and the file is larger than 5 MB, purple renames it to `mcp-audit.log.1`. It then starts a new `mcp-audit.log`. purple keeps one old file and replaces it the next time. Only your own user can read the old file.
+
+To empty the audit log yourself, run this command:
+
+```bash
+: > ~/.purple/mcp-audit.log
+```
+
+To remove the old lines too, delete `~/.purple/mcp-audit.log.1`.
+
+## Keep passwords out of the audit log
+
+purple replaces passwords in a command with `***` if it recognizes them. It recognizes these forms:
+
+- `password=`, `token=`, `secret=` and `api_key=`
+- `--password`, `--token`, `--secret` and `--api-key`
+- The header `Authorization:`
+- The password in `curl -u user:password`, `sshpass -p` and `mysql -p`
+
+purple does not recognize a password in another form. To be sure, do not write commands to the audit log at all:
+
+<Steps>
+
+1. Go to the AI tab.
+2. Press <kbd>H</kbd>, a capital H. purple shows `Commands are hidden in the AI log from now on.`
+
+</Steps>
+
+The audit log and the AI tab then show `<redacted>` for each new command.
+
+<Aside type="caution">
+<kbd>H</kbd> does not change old lines. Commands that are already in the audit log stay there. To remove them, [empty the file](#find-the-audit-log).
+</Aside>
+
+To write commands to the audit log again, press <kbd>H</kbd> again.
+
+## Move or turn off the audit log
+
+You set this with an option when an AI client starts purple. See [how to add an option](/docs/ai/connect-a-client/#start-purple-with-extra-options).
+
+| Option | What it does |
+| --- | --- |
+| `--audit-log` and a path | Writes the audit log to another file |
+| `--no-audit` | Writes no audit log |
+
+<Aside type="caution">
+The AI tab only reads `~/.purple/mcp-audit.log`. With one of these options, it does not show what this AI client did.
+</Aside>
+
+## Shortcuts
+
+These shortcuts work on the AI tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the newest or oldest request |
+| <kbd>Enter</kbd> | Show everything about the request |
+| <kbd>W</kbd> | Answer a question. Works on every tab, but not while you type in a search |
+| <kbd>/</kbd> | Search. <kbd>Esc</kbd> stops the search |
+| <kbd>b</kbd> | Show only the problems |
+| <kbd>e</kbd> | Open the list of limits |
+| <kbd>p</kbd> | Pause all changes or allow them again |
+| <kbd>c</kbd> | Connect an AI client |
+| <kbd>H</kbd> | Hide or show commands in the audit log |
+| <kbd>:</kbd> | Open Jump, the search that looks in all tabs |
+| <kbd>n</kbd> | Show what is new in purple |
+| <kbd>?</kbd> | Open help |
+| <kbd>q</kbd> | Quit purple |
+
+These shortcuts work in the question that <kbd>W</kbd> opens:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>y</kbd> | Run the command |
+| <kbd>n</kbd> | Refuse it |
+| <kbd>Esc</kbd> | Close the question and leave it open for later |
+
+These shortcuts work after you press <kbd>Enter</kbd> on a request:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Show the request below |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Show the request above |
+| <kbd>W</kbd> | Answer this request. Only works while it waits for your answer |
+| <kbd>y</kbd> | Copy the command |
+| <kbd>e</kbd> | Choose another limit. Only works for a request that purple refused |
+| <kbd>Esc</kbd>, <kbd>q</kbd> or <kbd>Enter</kbd> | Close |
+
+<details>
+<summary>How it works</summary>
+
+purple keeps each open question as a file in the folder `~/.purple/mcp-approvals`. Only your own user can read these files. A file with your answer stays until the AI client uses the answer, or until 10 minutes have passed. purple removes a question without an answer after 1 hour.
+
+If you answer in the AI client, purple closes its own question about the same command. The command never runs twice for one question.
+
+</details>
+
+## If something goes wrong
+
+- The AI client says `It waits for the user's approval.`: press <kbd>W</kbd> in purple and answer. Then tell the AI client to try again.
+- purple shows `No call is waiting.`: the question is answered or older than 1 hour. Let the AI client try again.
+- purple shows `This call is gone. Nothing changed.`: the question closed before your answer. Let the AI client try again.
+- purple does not write the audit log: see [purple writes no audit log](/docs/troubleshooting/mcp-server/#purple-writes-no-audit-log).
+- purple refuses a command and does not ask: the message in the AI client says why. Look up the message under [MCP server](/docs/troubleshooting/mcp-server/). The reason can be a limit, a pause, the option `--read-only` or a limits file with an error.
+- The AI client says `Too many tool calls in a short time`: it sent too many requests. Let it wait a second and try again.

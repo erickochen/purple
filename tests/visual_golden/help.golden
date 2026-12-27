@@ -22,7 +22,7 @@
 │   ● │                   v  detail panel                  Space  multi-select               │ now │
 │   ● │                                                                                      │─────╯
 │   ● │                                                                                      │─────╮
-│   ● │          All commands and docs:  github.com/erickochen/purple/wiki                   │     │
+│   ● │          All commands and docs:  getpurple.sh/docs                                   │     │
 │   ● │          Got an idea or a bug?   github.com/erickochen/purple/issues                 │─────╯
 │   ● │                                                                                      │─────╮
 │   ● ╰────────────────────────────────────────────────────── v0.0.0-test (built 1 Jan 2000) ╯     │
@@ -996,22 +996,6 @@
 (55,24) fg=Reset bg=Reset mod=DIM
 (56,24) fg=Reset bg=Reset mod=DIM
 (57,24) fg=Reset bg=Reset mod=DIM
-(58,24) fg=Reset bg=Reset mod=DIM
-(59,24) fg=Reset bg=Reset mod=DIM
-(60,24) fg=Reset bg=Reset mod=DIM
-(61,24) fg=Reset bg=Reset mod=DIM
-(62,24) fg=Reset bg=Reset mod=DIM
-(63,24) fg=Reset bg=Reset mod=DIM
-(64,24) fg=Reset bg=Reset mod=DIM
-(65,24) fg=Reset bg=Reset mod=DIM
-(66,24) fg=Reset bg=Reset mod=DIM
-(67,24) fg=Reset bg=Reset mod=DIM
-(68,24) fg=Reset bg=Reset mod=DIM
-(69,24) fg=Reset bg=Reset mod=DIM
-(70,24) fg=Reset bg=Reset mod=DIM
-(71,24) fg=Reset bg=Reset mod=DIM
-(72,24) fg=Reset bg=Reset mod=DIM
-(73,24) fg=Reset bg=Reset mod=DIM
 (93,24) fg=Reset bg=Reset mod=DIM
 (94,24) fg=DarkGray bg=Reset mod=DIM
 (95,24) fg=DarkGray bg=Reset mod=DIM

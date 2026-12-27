@@ -378,25 +378,30 @@ mod tests {
         ("vultr", ProviderKind::Vultr),
     ];
 
-    /// Marketing copy hardcodes the provider count in prose ("17 cloud
-    /// providers"). This guard fails when a provider is added to `ALL`
-    /// without updating the headline count in `llms.txt`, `llms-full.txt`
-    /// and `site/page.html`, so the marketing sweep cannot be silently
-    /// skipped.
+    /// Fails when `ALL` and the provider count in the prose differ. The count
+    /// is read from `site/docs/llms-intro.md`, the providers overview page of
+    /// the docs and `site/page.html`.
     #[test]
     fn marketing_provider_count_matches_all() {
         let phrase = format!("{} cloud provider", ALL.len());
-        let llms = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/llms.txt"));
-        let llms_full = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/llms-full.txt"));
+        let docs_phrase = format!("{} providers", ALL.len());
+        let intro = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/site/docs/llms-intro.md"
+        ));
+        let providers = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/site/docs/src/content/docs/providers/index.mdx"
+        ));
         let page = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/site/page.html"));
         assert!(
-            llms.contains(&phrase),
-            "llms.txt must mention \"{phrase}\" (ProviderKind has {} variants); update marketing when adding a provider",
+            intro.contains(&phrase),
+            "site/docs/llms-intro.md must mention \"{phrase}\" (ProviderKind has {} variants); update marketing when adding a provider",
             ALL.len()
         );
         assert!(
-            llms_full.contains(&phrase),
-            "llms-full.txt must mention \"{phrase}\" (ProviderKind has {} variants); update marketing when adding a provider",
+            providers.contains(&docs_phrase),
+            "site/docs/src/content/docs/providers/index.mdx must mention \"{docs_phrase}\" (ProviderKind has {} variants); update marketing when adding a provider",
             ALL.len()
         );
         assert!(
@@ -404,6 +409,28 @@ mod tests {
             "site/page.html must mention \"{phrase}\" (ProviderKind has {} variants); update marketing when adding a provider",
             ALL.len()
         );
+    }
+
+    /// Every provider has a docs page named after its slug. The overview page
+    /// links to each of them.
+    #[test]
+    fn every_provider_has_a_docs_page() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("site/docs/src/content/docs/providers");
+        let overview = std::fs::read_to_string(dir.join("index.mdx")).expect("providers overview");
+        for (name, kind) in ALL {
+            assert!(
+                ["mdx", "md"]
+                    .iter()
+                    .any(|ext| dir.join(format!("{name}.{ext}")).is_file()),
+                "{kind:?} has no docs page {name}.mdx in {}",
+                dir.display()
+            );
+            assert!(
+                overview.contains(&format!("/docs/providers/{name}/")),
+                "the providers overview page does not link to {name}"
+            );
+        }
     }
 
     #[test]

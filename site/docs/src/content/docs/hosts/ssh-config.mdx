@@ -1,0 +1,266 @@
+---
+title: "Know how purple edits your SSH config"
+description: "See which lines purple adds to your SSH config and what it leaves alone. Undo a change or use a separate file for purple."
+pageType: feature
+sidebar:
+  label: How purple edits your SSH config
+  order: 6
+---
+
+import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+
+purple keeps your hosts in your SSH config, the file `~/.ssh/config` that `ssh` also uses. This page shows what purple writes in that file and what it leaves alone.
+
+![The SSH settings of the host bastion-ams, such as HostName and User, as they are in the SSH config](../../../assets/screens/ssh-config.png)
+
+## Quick start
+
+<Steps>
+
+1. Select a host on the Hosts tab, the first tab of purple.
+2. Press <kbd>i</kbd>. purple shows the settings of this host as they are in your SSH config.
+3. Press <kbd>e</kbd> to change them. The form to edit the host opens.
+4. Change a field and press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+purple makes a backup of your SSH config before it saves.
+
+## See what an edit changes
+
+purple changes only the lines that you change in the form. This example changes the user of `web-1` to `deploy` and adds the tag `production`:
+
+```ssh-config title="~/.ssh/config" del={4} ins={5,8}
+# Web servers
+Host web-1
+  HostName 10.0.0.12
+  User root  # my note
+  User deploy  # my note
+  # ask Kim before a reboot
+  ServerAliveInterval 30
+  # purple:tags production
+```
+
+The comments, the order and the indentation stay the same. So does `ServerAliveInterval`, although purple has no field for it. A line that you wrote with a `=`, such as `User = root`, keeps the `=`.
+
+Empty lines are the exception. When purple saves, it changes them in the whole file:
+
+- Several empty lines in a row become one empty line.
+- Two blocks without an empty line between them get one. If a comment is directly above the second block, nothing changes there.
+
+purple also makes all line endings in the file the same. A line ending is the invisible mark at the end of a line. purple uses the kind that most lines already have: Windows (CRLF) or Unix (LF). So a file with Windows line endings keeps them. The file always ends with a line ending.
+
+## Know the comment lines that purple adds
+
+purple keeps its own information in comment lines that start with `# purple:`. `ssh` ignores comments, so these lines do not change your connections.
+
+```ssh-config title="~/.ssh/config" ins={4-7}
+Host do-web-1
+  HostName 10.0.0.12
+  User root
+  # purple:provider digitalocean:12345
+  # purple:provider_tags web,frontend
+  # purple:tags production
+  # purple:askpass keychain
+```
+
+| Line starts with | What it holds |
+| --- | --- |
+| `# purple:tags` | Your tags |
+| `# purple:askpass` | The password source: where purple reads the password. The password itself is not in the file |
+| `# purple:vault-ssh` | The role for the HashiCorp Vault SSH secrets engine, which signs certificates |
+| `# purple:vault-addr` | The address of the Vault server |
+| `# purple:provider` | The provider and the ID of the server there |
+| `# purple:provider_tags` | The tags from the provider |
+| `# purple:provider_user`, `# purple:provider_key` and `# purple:provider_port` | The values that the last sync wrote |
+| `# purple:meta` | Details from the provider, such as the region |
+| `# purple:stale` | The time a sync found that the server is gone at the provider |
+| `# purple:group` | A heading above the hosts of a provider |
+
+A sync needs the lines from a provider to find the host again. Do not change them by hand.
+
+## Know what purple leaves alone
+
+- **Your comments:** purple keeps them where they are when you edit a host. Deleting a host is different, see below.
+- **Settings without a field in purple:** purple keeps them as they are.
+- **`Include` lines:** purple reads the files behind them but never changes those files.
+- **`Match` blocks:** purple shows these blocks, with settings that apply under a condition, but never changes them. Read more about [Match blocks](/docs/hosts/host-patterns/#read-your-match-blocks).
+
+Around these lines, only the empty lines and the line endings can change.
+
+<Aside type="caution">
+If you delete a host with <kbd>d</kbd>, purple also deletes the comments below it, up to the next `Host` line. That can be a heading above the next host. Press <kbd>u</kbd> to get the host and the comments back.
+</Aside>
+
+## Use hosts from an included file
+
+An `Include` line in your SSH config reads another file with hosts:
+
+```ssh-config title="~/.ssh/config"
+Include ~/.ssh/work_config
+```
+
+purple shows the hosts from that file on the Hosts tab. You can connect to them, but you cannot edit, tag, copy or delete them in purple. Edit the other file in a text editor. The panel on the right shows the name of the file behind **Source**.
+
+One `Include` line can read several files. Use a `*` in the path, which stands for any text. For example, `Include ~/.ssh/work/*` reads all files in the folder `work`.
+
+<Aside type="caution">
+Put an `Include` line above the first `Host` line. For `ssh`, an `Include` line inside a `Host` block only counts for that host. purple shows the hosts from the file in both cases.
+</Aside>
+
+## Undo a change
+
+Press <kbd>u</kbd> on the Hosts tab to undo one of these changes:
+
+- You deleted a host or a pattern. Press <kbd>u</kbd> again for the one before that.
+- You changed the tags of marked hosts, the hosts you marked with <kbd>Space</kbd>. You can undo only the last change.
+
+For other changes, such as an edit in the form, use a backup.
+
+purple forgets what you can undo when you quit. It forgets deleted hosts and patterns earlier, when one of these things happens:
+
+- You save the form of a host, a pattern or a tunnel.
+- You delete all stale hosts, the hosts whose server is gone at the provider.
+- A sync changes your SSH config.
+- Another program changes your SSH config.
+
+Press <kbd>u</kbd> right after you delete something by mistake.
+
+## Get a backup of your SSH config
+
+Before each change, purple copies your SSH config to a file such as `~/.ssh/config.bak.1798304440564`. The number is the time of the backup. purple keeps the last five backups.
+
+The first time you open the app, purple also saves a copy as `~/.purple/config.original`. purple does not replace that copy. There is no copy if you first used a command that makes a file in `~/.purple`, such as `purple provider add`.
+
+To use a backup, follow the steps under [How do I get my old SSH config back?](/docs/start/faq/#how-do-i-get-my-old-ssh-config-back)
+
+## Edit your SSH config in a text editor
+
+You can change your SSH config in a text editor while purple runs. purple checks the file every four seconds and shows the new hosts. If you have a form open, purple waits until you close it.
+
+If the file changes while a form is open, purple does not save the form. It shows `Config changed externally.` Follow the steps under [Config changed externally](/docs/troubleshooting/configuration-files/#config-changed-externally). If you open the form again too soon, you can overwrite the other change.
+
+## Use a separate SSH config for purple
+
+purple can use another file than `~/.ssh/config`. This example uses `~/.ssh/purple_config`.
+
+<Steps>
+
+1. Add this line to the file `~/.purple/preferences`:
+
+   ```ini title="~/.purple/preferences"
+   ssh_config=~/.ssh/purple_config
+   ```
+
+2. Add this line at the top of `~/.ssh/config`, so `ssh` can also find the hosts from purple:
+
+   ```ssh-config title="~/.ssh/config" ins={1}
+   Include ~/.ssh/purple_config
+   ```
+
+3. Start `purple`. If the file does not exist yet, purple tells you. It makes the file when you add the first host.
+4. Add your first host with <kbd>a</kbd>.
+
+</Steps>
+
+Start the path with `~/` or write the full path.
+
+purple tells `ssh` to read only this file. Settings in `~/.ssh/config` do not count for connections from purple. If you need such a setting, put it in a `Host *` block in the new file. Add your first host in purple before you do this. Then put the block below that host:
+
+```ssh-config title="~/.ssh/purple_config" ins={4-5}
+Host web-1
+  HostName 10.0.0.12
+
+Host *
+  ServerAliveInterval 30
+```
+
+When you add more hosts in the form, purple puts them between `web-1` and the `Host *` block. This order matters, because `ssh` uses the first value it finds. The values of a host then win over the values in the `Host *` block.
+
+A sync puts the first host of a provider below the `Host *` block. The next hosts of that provider go next to it. For these hosts, the values in the `Host *` block win. After the first sync, move the block to the end of the file in a text editor.
+
+To use another file one time, give its path when you start purple:
+
+```bash
+purple --config ~/other/ssh_config
+```
+
+You can also set the path in the variable `PURPLE_SSH_CONFIG`. The option `--config` wins over the variable, and the variable wins over `preferences`.
+
+## Use another program instead of ssh
+
+purple can start another program when you connect to a host. The program must take the same options as `ssh`. An example is `kitten ssh`, which comes with the terminal kitty and only works in kitty.
+
+<Tabs syncKey="ssh-command">
+  <TabItem label="Only in kitty">
+    Add this line to `kitty.conf`. Then restart kitty.
+
+    ```text title="kitty.conf"
+    env PURPLE_SSH_COMMAND=kitten ssh
+    ```
+  </TabItem>
+  <TabItem label="In every terminal">
+    Add this line to the file `~/.purple/preferences`:
+
+    ```ini title="~/.purple/preferences"
+    ssh_command=kitten ssh
+    ```
+
+    Do this only if you always start purple in kitty or if your program works in every terminal.
+  </TabItem>
+</Tabs>
+
+If you set both, the variable `PURPLE_SSH_COMMAND` wins.
+
+You can add options behind the command. Put quotes around a path with spaces:
+
+```ini title="~/.purple/preferences"
+ssh_command="/Applications/kitty.app/Contents/MacOS/kitten" ssh --kitten interpreter=python
+```
+
+purple uses the program when you connect to a host and when you open a shell in a container. The command that you copy with <kbd>y</kbd> also has it. Tunnels, snippets, file copies and AI clients always use `ssh`.
+
+## Shortcuts
+
+These shortcuts work on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>i</kbd> | Show the SSH settings of the host |
+| <kbd>e</kbd> | Edit the host |
+| <kbd>x</kbd> | Copy the lines of the host from your SSH config |
+| <kbd>u</kbd> | Undo a delete or a tag change on hosts you marked with <kbd>Space</kbd> |
+
+These shortcuts work on the screen that opens with <kbd>i</kbd>:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>e</kbd> | Edit the host |
+| <kbd>T</kbd> | Open the tunnels of the host |
+| <kbd>r</kbd> | Run a snippet on the host |
+| <kbd>Esc</kbd> | Go back to the Hosts tab |
+
+<details>
+<summary>How it works</summary>
+
+purple first writes a new file and then puts it in the place of the old one. Your SSH config is never half written. A new file is only readable for you. An existing file keeps its permissions.
+
+If `~/.ssh/config` is a link to another file, purple changes the file behind the link. The backups are next to that file. If the other file does not exist, purple replaces the link with a normal file.
+
+purple starts `ssh` with the option `-F` and the path of your SSH config. `ssh` then does not read the settings for all users in `/etc/ssh/ssh_config`.
+
+An included file can include other files, up to 16 levels deep. An `Include` line without a folder means a file in `~/.ssh`. For example, `Include work_config` reads the file `~/.ssh/work_config`.
+
+A signed certificate from the Vault SSH secrets engine also adds a `CertificateFile` line to the host.
+
+</details>
+
+## If something goes wrong
+
+- You want your old SSH config back: follow the steps under [How do I get my old SSH config back?](/docs/start/faq/#how-do-i-get-my-old-ssh-config-back)
+- purple shows `Failed to save`: see [Failed to save](/docs/troubleshooting/configuration-files/#failed-to-save).
+- purple shows `Config changed externally.`: see [Config changed externally](/docs/troubleshooting/configuration-files/#config-changed-externally).
+- purple shows the wrong hosts: see [purple shows the wrong hosts](/docs/troubleshooting/configuration-files/#purple-shows-the-wrong-hosts).
+- Hosts from an included file are missing: see [Hosts from an included file are missing](/docs/troubleshooting/configuration-files/#hosts-from-an-included-file-are-missing).
+- purple does not use your other program: see [purple uses plain ssh](/docs/troubleshooting/configuration-files/#purple-uses-plain-ssh-and-not-my-own-program).
+- For another message, look it up under [Configuration files](/docs/troubleshooting/configuration-files/).

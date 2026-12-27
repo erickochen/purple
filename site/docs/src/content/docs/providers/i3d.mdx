@@ -1,0 +1,72 @@
+---
+title: "Sync i3D.net servers into your SSH config"
+description: "Make an i3D.net API key, add it to purple and get a host for each dedicated, game and FlexMetal server."
+pageType: provider
+sidebar:
+  label: i3D.net
+  order: 7
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers at i3D.net and makes a host of each one. It reads three kinds: dedicated servers, game servers and FlexMetal servers. FlexMetal is the name for servers that you rent on demand. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** an API key. This is a code that lets a program use your account. In purple it goes in the field **Token**.
+- **What it must be allowed to do:** read the list of dedicated servers and the list of FlexMetal servers. purple asks for both lists, even if you use only one kind.
+- **Where you make it:** in the control panel of i3D.net. You can limit the key to certain IP addresses. The address of your computer must be one of them. See [API v3 authentication](https://docs.i3d.net/game-hosting/overview/apiv3-authentication).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **i3D.net** and press <kbd>Enter</kbd>. The form **Providers > i3D.net** opens.
+3. Paste the API key in the **Token** field.
+4. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`.
+7. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command. purple then waits for the API key, but does not ask for it. Paste the API key and press <kbd>Enter</kbd>. The API key is visible on your screen.
+
+```bash
+purple provider add i3d --token-stdin
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync i3d
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every dedicated server, game server and FlexMetal server with an address |
+| **Address** | The public IPv4 address. If there is none, the public IPv6 address. If that is missing too, a private IPv4 address |
+| **Name of the host** | `i3d-` and the name of the server. `game-1` becomes `i3d-game-1`. Without a name, purple uses the ID that i3D.net gave the server |
+| **Tags** | The tags of a FlexMetal server. Other servers get no tags |
+| **Details in the panel on the right** | FlexMetal: location, type, OS and state. Other servers: type and specs. The specs are the number and the kind of processors, such as `8x Intel Xeon E-2288G` |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Private address:** a server without a public address gets its private IPv4 address. You can only connect from the same network, for example through a VPN.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

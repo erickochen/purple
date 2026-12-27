@@ -1,0 +1,330 @@
+---
+title: "Fix a provider that does not sync"
+description: "Find out why a provider shows a warning or why hosts are missing after a sync and solve it."
+pageType: troubleshooting
+sidebar:
+  label: Provider sync
+  order: 3
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+A provider is a service that knows your servers, such as AWS or Proxmox VE. A sync reads your servers there and makes hosts of them.
+
+To see why a sync failed, press <kbd>S</kbd> (capital S) on the Hosts tab, the first tab of purple. The list with providers opens. A provider with a problem has a `⚠` and the reason behind it. If the reason does not fit on your screen, run this command. It shows the full reason and changes nothing:
+
+```bash
+purple sync --dry-run
+```
+
+**More than one account of the same provider?** The list then shows one line for the provider, for example with `(2 configs)`. This line has no `⚠` and no reason. Select it and press <kbd>Enter</kbd> to show the accounts. In the steps on this page, select the account and not the provider.
+
+## Authentication failed. Check your API token.
+
+**What you see**
+
+`Authentication failed. Check your API token.` behind the `⚠` in the list with providers.
+
+**Why**
+
+The provider refuses the token, the code that lets purple use your account. The token is wrong, has expired or lacks a permission.
+
+**What to do**
+
+<Steps>
+
+1. Open the page of your provider under [Providers](/docs/providers/#choose-your-provider). It says how to make a token and which permissions it needs.
+2. Make a new token at the provider.
+3. In purple, press <kbd>S</kbd> on the Hosts tab. Select the provider and press <kbd>Enter</kbd>.
+4. Replace the token in the form.
+5. Press <kbd>Enter</kbd> to save. purple syncs at once.
+
+</Steps>
+
+You do not have to remove the provider first. Your other settings stay.
+
+For AWS, a key that starts with `ASIA` is temporary and stops working after a while. Get a new one from AWS.
+
+## Rate limited. Try again in a moment.
+
+**What you see**
+
+`Rate limited. Try again in a moment.` behind the `⚠` in the list with providers.
+
+**Why**
+
+The provider got too many requests from your account in a short time. Other programs that use the same account also count.
+
+**What to do**
+
+<Steps>
+
+1. Wait a few minutes. Your hosts stay as they are.
+2. Press <kbd>S</kbd> on the Hosts tab and select the provider.
+3. Press <kbd>s</kbd> (small s) to sync again.
+
+</Steps>
+
+## Some servers failed
+
+**What you see**
+
+`(<number> of <total> failed)` behind the `⚠` in the list with providers. For example: `12 servers (+2 ~1) (3 of 15 failed)`.
+
+**Why**
+
+A part of the sync failed. The two numbers do not always count servers. For AWS and Oracle Cloud they count regions, for Scaleway zones and for some other providers pages of the list. purple keeps the hosts it did get and marks no host as gone.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>s</kbd> on the provider in the list with providers to sync again. This is enough if the provider had a short problem.
+2. If the same number fails again, check the permissions of the token on the [page of your provider](/docs/providers/#choose-your-provider).
+3. For Proxmox VE, give the role to the token for all VMs. See [the permissions for Proxmox VE](/docs/providers/proxmox/#before-you-start).
+
+</Steps>
+
+For Proxmox VE, the [log](/docs/reference/logging/) names each VM that failed. Look for lines with `Proxmox resolve failed`.
+
+## The sync finds 0 servers
+
+**What you see**
+
+`0 servers` behind the name of the provider, although you have servers there.
+
+**Why**
+
+The token works, but purple found no servers to add. There are four possible reasons:
+
+- The token belongs to another project or account.
+- The token lacks a permission.
+- Your servers are in a region that you did not choose.
+- Your servers have no address, for example because they are off. purple does not count them.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>S</kbd> on the Hosts tab. Select the provider and press <kbd>Enter</kbd>.
+2. Check the fields for the region, zone, project or filter. Not every provider has these fields.
+3. Check at the provider that the token belongs to the right project or account. Then check that your servers are on and have an IP address.
+4. Press <kbd>Enter</kbd> to save. purple syncs again.
+
+</Steps>
+
+For Proxmox VE, both the user and the token need the role. See [the permissions for Proxmox VE](/docs/providers/proxmox/#before-you-start).
+
+## A server is missing after the sync
+
+**What you see**
+
+The sync works, but one of your servers is not in the list of hosts.
+
+**Why**
+
+purple can only make a host of a server with an address. A server without one is left out. With some providers this also happens to a server that is off.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>/</kbd> on the Hosts tab and type the name of the server. Its host can have another start, such as `aws-web-1`.
+2. Check at the provider that the server is on and has an IP address.
+3. Check that the region of the server is chosen in the form of the provider.
+4. Read **What you get** and **Good to know** on the [page of your provider](/docs/providers/#choose-your-provider). They say which servers are left out.
+
+</Steps>
+
+## Sync failed
+
+**What you see**
+
+`<provider>: sync failed` in the list with providers. For example: `Hetzner: sync failed`.
+
+**Why**
+
+The provider answered, but purple could not save the hosts in your SSH config, the file `~/.ssh/config`. Most often, you or another program changed that file while the sync was running. purple does not write over that change. It saves nothing and you can sync again.
+
+**What to do**
+
+<Steps>
+
+1. Close other programs that change `~/.ssh/config`.
+2. Press <kbd>s</kbd> on the provider in the list with providers.
+3. If it fails again, purple probably cannot write the file. See [Failed to save](/docs/troubleshooting/configuration-files/#failed-to-save).
+
+</Steps>
+
+## HTTP error
+
+**What you see**
+
+A reason that starts with `HTTP error:` behind the `⚠` in the list with providers. For example: `HTTP error: HTTP 503`.
+
+**Why**
+
+purple got no usable answer from the provider. The words behind `HTTP error:` say what happened.
+
+**What to do**
+
+| Words in the message | What it means | What to do |
+| --- | --- | --- |
+| `HTTP 500` or a higher number | The provider has a problem | Wait and press <kbd>s</kbd> again |
+| `HTTP 404` | The address or the project does not exist | Check the fields **URL** and **Project ID**. Not every provider has them |
+| `Authentication failed for all` | The Proxmox VE token may not read your VMs | Give the role to the token. See [the permissions for Proxmox VE](/docs/providers/proxmox/#before-you-start) |
+| `failed to lookup address` | Your computer cannot find the provider | Check your internet connection, your VPN and the field **URL** |
+| `Connection refused` | The address or the port is wrong | Check the field **URL**, for example `https://pve.example.com:8006` |
+| `timeout` | There is no answer in time | Check your VPN and firewall |
+| `certificate` | purple does not trust the certificate of the server | See the steps below |
+| `Failed to read` and a path | For some providers, such as GCP and Azure, the field **Token** has the path of a file. purple cannot open that file | Correct the path in the field **Token** |
+
+Proxmox VE and NetBox often use a certificate that they made themselves. If you trust the network between you and that server, turn off the check:
+
+<Steps>
+
+1. Press <kbd>Enter</kbd> on the provider in the list with providers.
+2. Press <kbd>Tab</kbd> until you are in the field **Verify TLS**.
+3. Press <kbd>Space</kbd> to change it to `no (accept self-signed)`.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+<Aside type="caution">
+Without this check, someone between you and the server can read your token. A certificate that your computer trusts is safer.
+</Aside>
+
+## CLI not found
+
+**What you see**
+
+One of these messages behind the `⚠` in the list with providers:
+
+- `Tailscale CLI not found. Install from https://tailscale.com/download or add it to PATH.`
+- `Teleport CLI (tsh) not found. Install it from https://goteleport.com/download or add it to PATH.`
+
+**Why**
+
+purple reads these two providers through a program on your computer, `tailscale` or `tsh`. purple cannot find that program.
+
+**What to do**
+
+<Steps>
+
+1. Install the program from the web address in the message.
+2. Run `tailscale status` or `tsh status` in your terminal to check that it works.
+3. Start purple in that same terminal and sync again.
+
+</Steps>
+
+For Tailscale you can also use a token. purple then does not need the program. See [Tailscale](/docs/providers/tailscale/#before-you-start).
+
+## Run tsh login and sync again
+
+**What you see**
+
+A message that starts with `Teleport:` and ends with ``Run `tsh login` and sync again.``
+
+**Why**
+
+Your login to Teleport has ended or you did not log in yet.
+
+**What to do**
+
+<Steps>
+
+1. Log in to Teleport in your terminal. Use the address of your own Teleport server:
+
+   ```bash
+   tsh login --proxy=teleport.example.com
+   ```
+
+2. In purple, press <kbd>S</kbd> on the Hosts tab and select **Teleport**.
+3. Press <kbd>s</kbd> to sync again.
+
+</Steps>
+
+## Stale host
+
+**What you see**
+
+`Stale host. Gone from <provider>.` when you do something with a host that has a gray name. For example: `Stale host. Gone from AWS EC2.`
+
+**Why**
+
+The last sync did not get the server of this host from the provider. The server is deleted or your token cannot see it. purple keeps the host in your SSH config.
+
+**What to do**
+
+- **The server is gone:** delete the host with <kbd>d</kbd> on the Hosts tab. To delete all such hosts, see [Delete hosts whose server is gone](/docs/providers/#delete-hosts-whose-server-is-gone).
+- **The server still exists:** check the token, the regions and the project in the form of the provider. After the next good sync, the host is normal again.
+
+## Skipping config write due to sync failures
+
+**What you see**
+
+`! Skipping config write due to sync failures. Fix the errors and re-run.` after you run `purple sync` in your terminal.
+
+**Why**
+
+One of your providers failed. `purple sync` then saves nothing, also not for the providers that worked.
+
+**What to do**
+
+<Steps>
+
+1. Read the lines that start with `!`. They name the provider and the reason.
+2. Look up the reason on this page.
+3. Until you solve it, sync the other providers by name, for example `purple sync hetzner`.
+
+</Steps>
+
+## Skipping unknown provider
+
+**What you see**
+
+`Skipping unknown provider '<name>'.` after you run `purple sync` in your terminal. For example: `Skipping unknown provider 'hetznr'.`
+
+**Why**
+
+The file `~/.purple/providers` has a name between `[` and `]` that is not a provider of purple. It can be a typing error.
+
+**What to do**
+
+<Steps>
+
+1. Open `~/.purple/providers` in a text editor.
+2. Find the name from the message, for example `[hetznr]`.
+3. Correct it to a name from the list in the message, for example `[hetzner]`. Save the file.
+4. Run `purple sync` again.
+
+</Steps>
+
+## I cannot log in to a new host
+
+**What you see**
+
+The sync added a host, but connecting to it fails with `Permission denied`.
+
+**Why**
+
+The settings of each provider have a field **User**. purple gives every new host that user. The field starts with `root`, but many servers do not let `root` log in.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>S</kbd> on the Hosts tab. Select the provider and press <kbd>Enter</kbd>. The form with its settings opens.
+2. Press <kbd>Tab</kbd> until you are in the field **User**. Delete the old name, such as `root`, with <kbd>Backspace</kbd>. Type the user of your servers, for example `ubuntu`.
+3. Check the field **Identity File**, the SSH key for these hosts.
+4. Press <kbd>Enter</kbd> to save. purple syncs and changes the user in the hosts that still have the old user of the provider.
+5. Connect to the host again.
+
+</Steps>
+
+The sync does not change these hosts:
+
+- A host whose user you changed yourself.
+- A host without a user.
+
+For such a host, select it on the Hosts tab and press <kbd>e</kbd>. Change the field **User** there and press <kbd>Enter</kbd> to save.

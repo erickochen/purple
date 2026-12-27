@@ -71,6 +71,7 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
         hero_out,
         demo_out,
         demo_pages,
+        docs,
     }) = &cli.command
     {
         let font = if font_dir.is_empty() {
@@ -78,6 +79,11 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
         } else {
             Some(Path::new(font_dir))
         };
+        if *docs {
+            let written = crate::asset_gen::generate_docs(Path::new(out_dir), font)?;
+            println!("{}", messages::cli::gen_assets_done(written.len(), out_dir));
+            return Ok(());
+        }
         // Resolve the page filter first, so a wrong name writes nothing.
         let pages = crate::demo_bundle::pages_by_name(demo_pages).map_err(anyhow::Error::msg)?;
         let written = crate::asset_gen::generate(Path::new(out_dir), font)?;
@@ -745,6 +751,34 @@ mod tests {
             "empty font-dir embeds no font: {}",
             svgs[0].path().display()
         );
+
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn gen_assets_dispatch_writes_the_docs_screens() {
+        use clap::Parser;
+
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let out_dir = tmp.path().join("svg");
+        let cli = Cli::try_parse_from([
+            "purple",
+            "gen-assets",
+            out_dir.to_str().expect("utf8"),
+            "--font-dir",
+            "",
+            "--docs",
+        ])
+        .expect("parse gen-assets");
+        let env = std::sync::Arc::new(crate::runtime::env::Env::for_test(tmp.path()));
+
+        run(cli, env).expect("gen-assets dispatch");
+
+        assert!(out_dir.join("ai-approval.svg").exists(), "docs set written");
+        assert!(!out_dir.join("og-card.svg").exists(), "no marketing set");
 
         crate::demo_flag::disable();
     }

@@ -1,0 +1,398 @@
+---
+title: "Connect an AI client to your SSH hosts"
+description: "Connect Claude Code, Claude Desktop, Codex CLI, Cursor, VS Code or another AI client to purple."
+pageType: feature
+sidebar:
+  label: Connect a client
+  order: 1
+---
+
+import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+
+An AI client is a program in which you talk to an AI model, such as Claude Code or Cursor. When you connect it to purple, it can look at your SSH hosts and run commands on them. A host is an entry in your SSH config, the file `~/.ssh/config`.
+
+You stay in control. purple asks you before an AI client changes a host, until you [choose another limit](/docs/ai/tools-and-limits/). A limit can also refuse every change or allow every change without a question.
+
+![The list of AI clients on the AI tab. Codex CLI and Cursor are connected, VS Code is marked and two clients are not installed](../../../assets/screens/ai-clients.png)
+
+## Quick start
+
+<Steps>
+
+1. Press <kbd>Shift+Tab</kbd> on the Hosts tab, the first tab of purple. The AI tab opens.
+2. Press <kbd>c</kbd>. The list of AI clients opens.
+3. Select your AI client with <kbd>↓</kbd> and press <kbd>Space</kbd> to mark it with `[x]`.
+4. Press <kbd>Enter</kbd>. purple connects the client and shows a message such as `Connected Claude Code.`
+5. For some clients, the list opens again with a next step. Do what it says.
+6. If your AI client was open, such as Cursor, restart it. Close it and open it again.
+7. Ask your AI client: `Which of my hosts is low on disk space?`
+
+</Steps>
+
+The AI tab then lists the commands that the AI client ran. Next, [set what the AI client may do](/docs/ai/tools-and-limits/) on each group of hosts.
+
+## Read the list of AI clients
+
+The mark in front of a client shows if you can connect it:
+
+| Mark | Meaning |
+| --- | --- |
+| `[ ]` | purple found this client on your computer. You can mark it with <kbd>Space</kbd> |
+| `[x]` | You marked this client. <kbd>Enter</kbd> connects it |
+| `[-]` | purple did not find this client on your computer. You cannot mark or connect it |
+
+Behind the name, purple can show one of these notes:
+
+| Note | Meaning |
+| --- | --- |
+| No note | The client is on your computer and is not connected |
+| `(connected)` | The client is connected |
+| `(not installed)` | purple did not find the client. See [Connect a client from your terminal](#connect-a-client-from-your-terminal) for what purple looks for |
+| `(connected under another path)` | The client starts purple from another place on your disk. Connect it again to correct this |
+| `(connected, update available)` | Claude Desktop starts the right purple but shows an older version number. Connect it again to [update the number](#restart-your-ai-clients-after-an-update) |
+| `(connected twice)` | Claude Desktop has two connections to purple. Connect it again to remove one |
+| `(did not answer)` | purple asked the client but got no answer |
+| `(checking)` | purple is still looking |
+
+For the first client in the list, `(connected)` does not say that the path is right. purple cannot see its path. If that client cannot start purple, connect it again.
+
+## Connect a client from your terminal
+
+You can also connect a client with a command. For each client, this part also says where you approve a change to a host and how to disconnect. Choose your client:
+
+<Tabs syncKey="mcp-client">
+  <TabItem label="Claude Code">
+    ```bash
+    purple mcp install claude
+    ```
+
+    purple finds Claude Code if the command `claude` works in your terminal. The connection works in all your projects.
+
+    When a change to a host needs your approval, you answer in Claude Code.
+
+    To disconnect it, run `purple mcp uninstall claude`.
+  </TabItem>
+  <TabItem label="Claude Desktop">
+    ```bash
+    purple mcp install claude-desktop
+    ```
+
+    purple finds Claude Desktop if you have opened it at least once.
+
+    On macOS, the command opens Claude Desktop with a question. Choose **Install** there. purple waits 90 seconds for this. If you need more time, choose **Install** later and run the command again.
+
+    In a script, there is no question. purple then changes the settings file of Claude Desktop. It also does this if you added settings of your own for purple to that file, such as `env`. Quit Claude Desktop after that and open it again.
+
+    Claude Desktop shows `Unknown developer` for purple. It shows this for every program that is not in the plugin list of Claude Desktop itself. It does not mean that something is wrong.
+
+    On Linux, there is no question. Quit Claude Desktop and open it again.
+
+    When a change to a host needs your approval, you answer in [purple](/docs/ai/approval-and-audit-log/). Claude Desktop cannot show the question.
+
+    To disconnect Claude Desktop on macOS, open **Settings**, **Plugins**, **purple** in Claude Desktop. Choose **Uninstall** from the menu. On Linux, run `purple mcp uninstall claude-desktop`.
+  </TabItem>
+  <TabItem label="Codex CLI">
+    ```bash
+    purple mcp install codex
+    ```
+
+    purple finds Codex CLI if the command `codex` works in your terminal.
+
+    When a change to a host needs your approval, you answer in [purple](/docs/ai/approval-and-audit-log/). If you want to answer in Codex CLI, add these lines at the end of its settings file:
+
+    ```toml title="~/.codex/config.toml"
+    [approval_policy.granular]
+    mcp_elicitations = true
+    sandbox_approval = true
+    rules = true
+    request_permissions = true
+    skill_approval = true
+    ```
+
+    Add all these lines. The line with `mcp_elicitations` is for questions from purple. The others let Codex CLI ask its own questions.
+
+    purple itself shows a message that only names `mcp_elicitations`. Do not add only that line, because Codex CLI then gives an error and does not start.
+
+    If the file already has a line that starts with `approval_policy`, remove that line.
+
+    To disconnect Codex CLI, run `purple mcp uninstall codex`.
+  </TabItem>
+  <TabItem label="Cursor">
+    ```bash
+    purple mcp install cursor
+    ```
+
+    purple finds Cursor if the folder `~/.cursor` exists. Cursor makes this folder when you first open it.
+
+    purple adds itself to the file `~/.cursor/mcp.json`. Everything else in that file stays. Before the first change, purple saves a copy as `~/.cursor/mcp.json.purple-backup`.
+
+    Restart Cursor if it does not show purple.
+
+    When a change to a host needs your approval, Cursor asks you if it can. If not, you answer in [purple](/docs/ai/approval-and-audit-log/).
+
+    To disconnect Cursor, run `purple mcp uninstall cursor`.
+  </TabItem>
+  <TabItem label="VS Code">
+    ```bash
+    purple mcp install vscode
+    ```
+
+    purple finds VS Code if the command `code` works in your terminal. On macOS, you may have to add that command first. In VS Code, press <kbd>Cmd+Shift+P</kbd>, type `shell command` and choose the line that installs `code`.
+
+    purple cannot ask VS Code if it is connected. The list only shows what you did in purple.
+
+    When a change to a host needs your approval, VS Code asks you if it can. If not, you answer in [purple](/docs/ai/approval-and-audit-log/).
+
+    You disconnect VS Code by hand:
+
+    1. In VS Code, press <kbd>Cmd+Shift+P</kbd> on macOS or <kbd>Ctrl+Shift+P</kbd> on Linux.
+    2. Run `MCP: List Servers`.
+    3. Select `purple` and choose `Uninstall`.
+    4. In your terminal, run `purple mcp uninstall vscode`. purple then shows VS Code as not connected.
+  </TabItem>
+</Tabs>
+
+To connect every AI client on your computer at once, use `--all`:
+
+```bash
+purple mcp install --all
+```
+
+To disconnect every client that you connected with purple, run the command below. For VS Code and for Claude Desktop on macOS, purple then shows the steps to do by hand.
+
+```bash
+purple mcp uninstall --all
+```
+
+## Connect another AI client
+
+Other AI clients work too if they support MCP. MCP is a standard that lets AI clients use other programs. purple contains an MCP server, the part that answers AI clients. The client starts this server itself and talks to it directly. This kind of connection is often called `stdio`.
+
+<Steps>
+
+1. Run this command. It shows the settings for your computer, with the full path of purple:
+
+   ```bash
+   purple mcp install
+   ```
+
+2. Copy the part that starts with `{` and ends with `}`. It looks like this:
+
+   ```json
+   {
+     "mcpServers": {
+       "purple": {
+         "command": "/opt/homebrew/bin/purple",
+         "args": ["mcp"]
+       }
+     }
+   }
+   ```
+
+3. Paste it in the MCP settings of your AI client. The help of the client says where these are.
+4. Restart the AI client.
+
+</Steps>
+
+In purple, you can copy the same settings with <kbd>y</kbd> in the list of AI clients.
+
+Keep the full path. Many AI clients cannot find a program by its name alone.
+
+## Check which clients are connected
+
+Run this command in your terminal:
+
+```bash
+purple mcp status
+```
+
+It shows a row for each client that purple knows:
+
+```text
+claude          Claude Code     found      connected
+claude-desktop  Claude Desktop  not found  not connected
+codex           Codex CLI       found      not connected
+cursor          Cursor          found      connected
+vscode          VS Code         not found  not connected
+```
+
+The first column is the name that you use in commands. `found` means that the client is on your computer.
+
+The title of the list on the AI tab shows the connected clients, each with a green `●`. This does not mean that the client is open now.
+
+## Check that a host works for AI clients
+
+An AI client can only use a host that lets you in without a question. purple does not type a password or a PIN for it. A [password source](/docs/sign-in/passwords/), the place where purple reads a password, does not help here. To test this for the host `web-1`, run:
+
+```bash
+ssh -o BatchMode=yes web-1 uptime
+```
+
+If you see how long the server has been running, AI clients can use the host. If you see an error, look for it here:
+
+| Error | What to do |
+| --- | --- |
+| `Permission denied` | Use an SSH key for this host. purple can [copy your public key to the server](/docs/keys/). If the SSH key has a passphrase, first run `ssh-add` |
+| `Host key verification failed` | Connect to the host once in purple and answer the question about the host key |
+
+A host that uses the HashiCorp Vault SSH secrets engine needs a valid certificate, a signed SSH key that expires. An AI client does not renew it. [Sign the certificate](/docs/sign-in/vault-ssh-certificates/) in purple first.
+
+## Show an AI client only some of your hosts
+
+An AI client can see every host in your SSH config. To show it fewer hosts, make a second SSH config. Copy the blocks of those hosts from `~/.ssh/config` to the new file. If they use a jump host, a server you connect through to reach another one, copy that block too.
+
+Then give purple this file with the option `--config`. It goes before the word `mcp`:
+
+```json title="~/.cursor/mcp.json" {5}
+{
+  "mcpServers": {
+    "purple": {
+      "command": "/opt/homebrew/bin/purple",
+      "args": ["--config", "/home/deploy/.ssh/ai_config", "mcp"]
+    }
+  }
+}
+```
+
+Use the full path of the file. For the other AI clients, see the example with `--config` under [Start purple with extra options](#start-purple-with-extra-options).
+
+## Start purple with extra options
+
+`purple mcp install` connects a client without extra options. If you need an option, add purple to the client yourself. This example uses `--read-only`, which [refuses every change](/docs/ai/tools-and-limits/#make-one-ai-client-read-only).
+
+<Tabs syncKey="mcp-client">
+  <TabItem label="Claude Code">
+    First disconnect Claude Code:
+
+    ```bash
+    purple mcp uninstall claude
+    ```
+
+    Then add purple with the option:
+
+    ```bash
+    claude mcp add --scope user purple -- "$(which purple)" mcp --read-only
+    ```
+  </TabItem>
+  <TabItem label="Claude Desktop">
+    On macOS, first disconnect Claude Desktop. Then open its settings file:
+
+    - On macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+    - On Linux: `~/.config/Claude/claude_desktop_config.json`
+
+    Add purple under `mcpServers`. Replace the path with the output of `which purple`:
+
+    ```json title="claude_desktop_config.json" {5}
+    {
+      "mcpServers": {
+        "purple": {
+          "command": "/opt/homebrew/bin/purple",
+          "args": ["mcp", "--read-only"]
+        }
+      }
+    }
+    ```
+
+    Quit Claude Desktop and open it again.
+  </TabItem>
+  <TabItem label="Codex CLI">
+    ```bash
+    codex mcp add purple -- "$(which purple)" mcp --read-only
+    ```
+  </TabItem>
+  <TabItem label="Cursor">
+    Open the file `~/.cursor/mcp.json` and add the option to `args`:
+
+    ```json title="~/.cursor/mcp.json" {5}
+    {
+      "mcpServers": {
+        "purple": {
+          "command": "/opt/homebrew/bin/purple",
+          "args": ["mcp", "--read-only"]
+        }
+      }
+    }
+    ```
+
+    Restart Cursor.
+  </TabItem>
+  <TabItem label="VS Code">
+    Replace the path in this command with the output of `which purple`:
+
+    ```bash
+    code --add-mcp '{"name":"purple","type":"stdio","command":"/opt/homebrew/bin/purple","args":["mcp","--read-only"]}'
+    ```
+  </TabItem>
+</Tabs>
+
+For another option, replace `mcp --read-only` in the command or the values of `args` in the file:
+
+| What you want | In a command | In `args` |
+| --- | --- | --- |
+| Refuse every change | `mcp --read-only` | `["mcp", "--read-only"]` |
+| Use another SSH config | `--config /home/deploy/.ssh/ai_config mcp` | `["--config", "/home/deploy/.ssh/ai_config", "mcp"]` |
+| Wait 120 seconds for [your approval](/docs/ai/approval-and-audit-log/#know-how-long-a-question-stays-open) | `mcp --approval-wait 120` | `["mcp", "--approval-wait", "120"]` |
+
+For example, this gives Claude Code another SSH config:
+
+```bash
+claude mcp add --scope user purple -- "$(which purple)" --config /home/deploy/.ssh/ai_config mcp
+```
+
+After this, `purple mcp install` does not replace your version. For Claude Code, it shows `Claude Code has a purple entry of its own shape, so it was left alone.`
+
+<Aside type="danger" title="Your options in VS Code can disappear">
+VS Code is the exception. If you connect it again with purple, purple replaces your version with one without options, such as `--read-only`. The commands `purple mcp install vscode` and `purple mcp install --all` both do this. The list of AI clients in purple does it too. Add your option again after that.
+</Aside>
+
+## Restart your AI clients after an update
+
+An AI client keeps using the version of purple that it started with. After you update purple, close your AI clients and open them again.
+
+If you installed a `.mcpb` file from GitHub in Claude Desktop, this is not enough. That file has its own copy of purple. Download the new file from the [latest release on GitHub](https://github.com/erickochen/purple/releases/latest) and install it.
+
+If `purple update` installs the new version itself, it names the clients. For example: `Restart to use the new version: Claude Code, Cursor.`
+
+On a Mac, Claude Desktop keeps showing the version of purple that you connected. This is only the number on the screen. After a restart, Claude Desktop uses the new version.
+
+In your terminal, `purple update` asks if you want to update the number too. Press <kbd>Enter</kbd> and choose **Install** in Claude Desktop.
+
+In a script or with `sudo`, `purple update` does not ask. If you update another way, for example with Homebrew, there is no question either. Then run this command yourself:
+
+```bash
+purple mcp install claude-desktop
+```
+
+## Shortcuts
+
+These shortcuts work in the list that <kbd>c</kbd> opens on the AI tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>Space</kbd> | Mark the client. Press again to remove the mark |
+| <kbd>a</kbd> | Mark every client on your computer |
+| <kbd>Enter</kbd> | Connect the marked clients |
+| <kbd>y</kbd> | Copy the settings for another AI client |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the list |
+
+<details>
+<summary>How it works</summary>
+
+For Claude Code, Codex CLI and VS Code, purple runs the command of the client, for example `claude mcp add`. purple waits 15 seconds for each command.
+
+For Cursor, purple changes the settings file. For Claude Desktop on macOS, purple makes a small package that Claude Desktop installs. The package starts the purple that is already on your computer. On Linux, purple changes the settings file.
+
+purple remembers which clients you connected in the file `~/.purple/mcp-clients.json`.
+
+</details>
+
+## If something goes wrong
+
+- purple shows `Cursor is not on this machine. Skipped.`: see [what purple looks for](#connect-a-client-from-your-terminal).
+- purple shows `did not answer in time.`: open the client once, close it and run the command again.
+- purple shows `is not JSON purple can change, so it was left alone.`: the settings file of the client has an error. Correct the file or add purple by hand.
+- Claude Desktop `already has another purple bundle`: you installed a `.mcpb` file from GitHub before. First remove purple in Claude Desktop.
+- The AI client cannot start purple: connect it again, so it gets the right path. See [The AI client does not show purple](/docs/troubleshooting/mcp-server/#the-ai-client-does-not-show-purple).
+- The AI client starts purple but a command fails: look up the message under [MCP server](/docs/troubleshooting/mcp-server/).

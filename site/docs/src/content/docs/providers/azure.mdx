@@ -1,0 +1,91 @@
+---
+title: "Sync Azure VMs into your SSH config"
+description: "Make an Azure service principal with the role Reader and add it to purple. Each VM becomes a host."
+pageType: provider
+sidebar:
+  label: Azure
+  order: 3
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers in Azure and makes a host of each one. Azure calls a server a VM. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** a service principal and the ID of your subscription. A service principal is an account for a program. A subscription is the part of Azure that holds your VMs.
+- **What it must be allowed to do:** read VMs, network interfaces and public IP addresses. The role **Reader** on the subscription is enough.
+- **Where you make it:** in your terminal with `az`, the command line program of Azure. See the command below.
+
+Log in with `az login`. Then run this command with the ID of your own subscription. It makes the service principal and saves its login data in a file:
+
+```bash
+az ad sp create-for-rbac --name purple-sync --role Reader --scopes /subscriptions/00000000-0000-0000-0000-000000000000 > ~/purple-azure.json
+```
+
+The file holds a password. Make sure that only you can read it:
+
+```bash
+chmod 600 ~/purple-azure.json
+```
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Azure** and press <kbd>Enter</kbd>. The form **Providers > Azure** opens.
+3. Type the full path of the file in the **Token** field, such as `/home/deploy/purple-azure.json`. The name must end with `.json`. A path that starts with `~` does not work in this field.
+4. Press <kbd>Tab</kbd> to go to the **Subscriptions** field. Type the ID of your subscription. Put a comma between two IDs.
+5. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `azureuser`, delete `root` and type that name.
+6. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+7. Wait until purple shows a message with `Synced`.
+8. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command with your own subscription ID and user. The subscription IDs go behind the option `--regions`, although its name says something else. In the terminal, a path with `~` does work.
+
+```bash
+purple provider add azure --token ~/purple-azure.json --regions 00000000-0000-0000-0000-000000000000 --user azureuser
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync azure
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every VM with an address in the subscriptions, also when it is stopped |
+| **Address** | The public address of the primary network interface. If there is none, the private address |
+| **Name of the host** | `az-` and the name of the VM. `web-1` becomes `az-web-1` |
+| **Tags** | The tags of the VM. The tag `env` with the value `prod` becomes `env:prod` |
+| **Details in the panel on the right** | Region, VM size, image and state |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **The name of the file:** it must end with `.json`. Otherwise purple takes the text for an access token, a code that you can use in place of the file.
+- **Other files:** the file from the command above has the fields `appId`, `password` and `tenant`. A JSON file with the fields `clientId`, `clientSecret` and `tenantId` works too.
+- **Access tokens:** the command `az account get-access-token` prints one that you can paste in the **Token** field. Azure makes it for a short time only. Use a service principal if you sync more than once.
+- **Private address:** a VM without a public address gets its private one. You can only connect from the same network, for example through a VPN.
+- **Several subscriptions:** the service principal needs the role **Reader** on each of them. If it may not read one, the whole sync fails and purple adds nothing. If one subscription has another problem, purple still adds the VMs of the others. The list with providers then shows a `⚠`.
+- **Many VMs:** Azure sends a long list in parts. If a later part fails, purple shows no `⚠`. It then marks hosts that were in the missing part as [stale](/docs/providers/#delete-hosts-whose-server-is-gone). Sync again before you delete stale hosts.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- purple shows `Failed to read SP file`: check that the **Token** field has the full path of the file.
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

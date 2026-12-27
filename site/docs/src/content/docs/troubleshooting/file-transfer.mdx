@@ -1,0 +1,235 @@
+---
+title: "Fix the file explorer or a file copy"
+description: "Solve a copy that fails or a list of files that does not open in the file explorer of purple."
+pageType: troubleshooting
+sidebar:
+  label: File transfer
+  order: 8
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+The file explorer copies files between your computer and a host. You open it with <kbd>F</kbd> (capital F) on the Hosts tab, the first tab of purple. Your own files are on the left and the files on the host are on the right.
+
+If a copy fails, the error stays on the screen. Press <kbd>Esc</kbd> to close it.
+
+## Permission denied during a copy
+
+**What you see**
+
+A copy fails with `Permission denied`. For example: `scp: dest open "/etc/app/config.yml": Permission denied`.
+
+**Why**
+
+You are logged in to the server, but your user may not write in that folder or read that file.
+
+**What to do**
+
+<Steps>
+
+1. Copy the file to a folder where your user may write, such as your home folder on the host.
+2. Connect to the host with <kbd>Enter</kbd> on the Hosts tab.
+3. Move the file to the right place on the server, for example:
+
+   ```bash
+   sudo mv ~/config.yml /etc/app/config.yml
+   ```
+
+</Steps>
+
+If you copy from the host to your computer, first make the file readable for your user. Or ask the administrator for a copy.
+
+## No such file or directory
+
+**What you see**
+
+A copy fails with `No such file or directory`.
+
+**Why**
+
+The file or folder has a new name or does not exist now. The list in the file explorer is from the moment you opened the folder.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close the error.
+2. Press <kbd>R</kbd> (capital R) to list the files on both sides again.
+3. Select the file and copy it again.
+
+</Steps>
+
+## The copy stops halfway
+
+**What you see**
+
+A copy starts and then fails. The error has `Failure`, `No space left on device` or `Connection closed`.
+
+**Why**
+
+The disk on the other side is full or the connection was lost. The word `Failure` alone often means a full disk.
+
+**What to do**
+
+<Steps>
+
+1. Connect to the host with <kbd>Enter</kbd> on the Hosts tab. Check the free space with this command:
+
+   ```bash
+   df -h
+   ```
+
+2. Free some space or choose a folder on another disk.
+3. If there is enough space, check your network and copy again. The copy starts from the beginning.
+
+</Steps>
+
+An incomplete file can stay behind on the side where you copied to. A new copy replaces it. If you do not copy again, delete it.
+
+## subsystem request failed
+
+**What you see**
+
+A copy fails with `subsystem request failed on channel 0`.
+
+**Why**
+
+purple copies with `scp`, the copy program of SSH. New versions of `scp` need the SFTP service on the server. This server does not have it or it is turned off.
+
+**What to do**
+
+Ask the administrator of the server to turn on SFTP. On Debian and Ubuntu, these are the steps:
+
+<Steps>
+
+1. Install the package:
+
+   ```bash
+   sudo apt install openssh-sftp-server
+   ```
+
+2. Check that `/etc/ssh/sshd_config` has this line:
+
+   ```text title="/etc/ssh/sshd_config"
+   Subsystem sftp /usr/lib/openssh/sftp-server
+   ```
+
+3. Reload the SSH service:
+
+   ```bash
+   sudo systemctl reload ssh
+   ```
+
+</Steps>
+
+If you cannot change the server, copy the file in your terminal. The option `-O` uses the old way, which does not need SFTP:
+
+```bash
+scp -O report.pdf web-1:
+```
+
+## Could not tell which protocol scp uses
+
+**What you see**
+
+`Could not tell which protocol scp uses. Upload to a folder with a plain name.`
+
+**Why**
+
+The path on the host has a space or a special character. purple copies with the program `scp`. Old and new versions of `scp` read such a path differently. purple could not see which version you have. It does not copy, because the file could end up in the wrong place.
+
+**What to do**
+
+<Steps>
+
+1. On the right side, open a folder without spaces or special characters in its path, such as your home folder.
+2. Copy the file to that folder.
+3. Connect to the host and move the file to the right folder.
+
+</Steps>
+
+## The right side shows an error
+
+**What you see**
+
+The right side of the file explorer shows an error and `R to retry`. For example: `ssh: connect to host 10.0.0.12 port 22: Connection refused`.
+
+**Why**
+
+purple could not list the files on the host. The connection failed or your user may not read that folder.
+
+**What to do**
+
+| Text in the error | What to do |
+| --- | --- |
+| `ls:` and `Permission denied` | Your user may not read this folder. Press <kbd>Backspace</kbd> on the right side to go up one folder |
+| `Permission denied (` | The login failed. See [Permission denied](/docs/troubleshooting/connections/#permission-denied) |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` | See [Host Key Changed](/docs/troubleshooting/connections/#host-key-changed) |
+| `Host key verification failed` | Open the file explorer again and answer the question about the host key. The steps are below |
+| `did not deliver a password` | See [The source did not deliver a password](/docs/troubleshooting/passwords/#the-source-did-not-deliver-a-password) |
+| Another text that starts with `ssh:` | See [Connections](/docs/troubleshooting/connections/) |
+
+After you solved it, press <kbd>R</kbd> (capital R) to try again. This works if purple already knows the folder on the host. If the first connection failed, it often does not know the folder and <kbd>R</kbd> does nothing on the right side. Then open the file explorer again:
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close the file explorer.
+2. Press <kbd>F</kbd> (capital F) on the host. purple connects again.
+
+</Steps>
+
+## The file explorer asks for a password
+
+**What you see**
+
+The screen **Password** with the name of the host opens when you open the file explorer.
+
+**Why**
+
+Nothing is wrong. The host needs a password and has no password source, a place where purple reads the password. It can also be that the password in your keychain is wrong.
+
+**What to do**
+
+<Steps>
+
+1. Type the password of your user on the server.
+2. Press <kbd>Tab</kbd> to go to **remember**. Press <kbd>Space</kbd> to choose `in keychain` or `this session only`.
+3. Press <kbd>Enter</kbd>.
+
+</Steps>
+
+With `in keychain`, purple does not ask again. The keychain is the safe place of your operating system for passwords.
+
+## purple asks if you trust a new host
+
+**What you see**
+
+The question **New Host** with `Trust <address> on first contact?` For example: `Trust 10.0.0.12 on first contact?`
+
+**Why**
+
+You never connected to this server from this computer. purple asks if you trust it before it lists the files.
+
+**What to do**
+
+<Steps>
+
+1. If you know that the address is right, press <kbd>y</kbd>. purple remembers the server and lists the files.
+2. If you want to check the server first, press <kbd>Esc</kbd>.
+3. Connect with <kbd>Enter</kbd> on the Hosts tab. Your terminal shows the fingerprint, a short code that identifies the server. Compare it with the one from your administrator.
+
+</Steps>
+
+## Terminal too narrow for file browser
+
+**What you see**
+
+`Terminal too narrow for file browser. Need 70+ columns.`
+
+**Why**
+
+The file explorer shows two lists next to each other. Your terminal is too narrow for that.
+
+**What to do**
+
+Make the window of your terminal wider or choose a smaller font. The file explorer appears as soon as there is room for 70 characters.

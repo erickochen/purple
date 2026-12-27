@@ -1,0 +1,280 @@
+---
+title: "Sync servers from a provider into your SSH config"
+description: "Connect purple to AWS, Hetzner, Proxmox VE or another provider and keep your list of hosts up to date."
+pageType: plain
+sidebar:
+  label: Overview
+  order: 1
+---
+
+import { Aside, CardGrid, LinkCard, Steps } from "@astrojs/starlight/components";
+
+A provider is a service that knows your servers, such as AWS or Proxmox VE. purple reads the list of servers from the provider and makes a host of each one. This is called a sync. A host is an entry in your SSH config, the file `~/.ssh/config`.
+
+purple only reads. It changes nothing at the provider.
+
+![The list with providers on top of the Hosts tab. AWS EC2, NetBox, Proxmox VE and Teleport are set up, DigitalOcean has two accounts](../../../assets/screens/providers.png)
+
+## Choose your provider
+
+purple supports 18 providers. Each one has its own page with the token to make, the permissions it needs and the steps:
+
+<CardGrid>
+  <LinkCard title="AWS EC2" href="/docs/providers/aws/" description="Needs a profile or an access key." />
+  <LinkCard title="Azure" href="/docs/providers/azure/" description="Needs the file of a service principal." />
+  <LinkCard title="DigitalOcean" href="/docs/providers/digitalocean/" description="Needs a token." />
+  <LinkCard title="GCP" href="/docs/providers/gcp/" description="Needs the key file of a service account." />
+  <LinkCard title="Hetzner" href="/docs/providers/hetzner/" description="Needs a token." />
+  <LinkCard title="i3D.net" href="/docs/providers/i3d/" description="Needs an API key." />
+  <LinkCard title="Leaseweb" href="/docs/providers/leaseweb/" description="Needs an API key." />
+  <LinkCard title="Linode" href="/docs/providers/linode/" description="Needs a token." />
+  <LinkCard title="NetBox" href="/docs/providers/netbox/" description="Needs a web address and a token." />
+  <LinkCard title="Oracle Cloud" href="/docs/providers/oracle/" description="Needs the file ~/.oci/config." />
+  <LinkCard title="OVHcloud" href="/docs/providers/ovh/" description="Needs three API keys." />
+  <LinkCard title="Proxmox VE" href="/docs/providers/proxmox/" description="Needs a web address and a token." />
+  <LinkCard title="Scaleway" href="/docs/providers/scaleway/" description="Needs a secret key." />
+  <LinkCard title="Tailscale" href="/docs/providers/tailscale/" description="Needs the Tailscale program or a token." />
+  <LinkCard title="Teleport" href="/docs/providers/teleport/" description="Needs the program tsh." />
+  <LinkCard title="TransIP" href="/docs/providers/transip/" description="Needs a private key." />
+  <LinkCard title="UpCloud" href="/docs/providers/upcloud/" description="Needs a token." />
+  <LinkCard title="Vultr" href="/docs/providers/vultr/" description="Needs an API key." />
+</CardGrid>
+
+## Add a provider
+
+A token is a code that lets a program use your account at the provider. The page of your provider says how to make one.
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select your provider and press <kbd>Enter</kbd>. A form opens.
+3. Fill in the fields. A `*` behind the name means that you must fill in the field.
+4. Press <kbd>Tab</kbd> in the last field to see more fields. Check the **User** field: it is the user that you log in with on the servers.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`. After that, press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+A `✖` in front of `Synced` means that the sync failed or missed a part. The list with providers then shows a `⚠` next to the name of the provider. If the sync failed, the text next to the `⚠` is the reason. If it missed a part, the text says how much, such as `(3 of 15 failed)`.
+
+<Aside type="caution">
+If you press <kbd>Esc</kbd> or <kbd>q</kbd> in the list with providers while a sync runs, the sync stops.
+</Aside>
+
+purple also connects once to each new host to list its [containers](/docs/containers/).
+
+## Fill in the other fields
+
+These fields are in the form of almost every provider. Press <kbd>Tab</kbd> until you see them.
+
+| Field | What it does |
+| --- | --- |
+| **Alias Prefix** | The start of each host name. With `do`, the server `web-1` becomes the host `do-web-1` |
+| **User** | The user that you log in with. It starts with `root` |
+| **Identity File** | The SSH key for all hosts. Press <kbd>Space</kbd> to choose one. Leave it empty to let `ssh` choose |
+| **Vault SSH Role** and **Vault SSH Address** | For [certificates](/docs/sign-in/vault-ssh-certificates/#use-one-role-for-all-hosts-of-a-provider) from the HashiCorp Vault SSH secrets engine. You see **Vault SSH Address** only after you fill in **Vault SSH Role** |
+| **Auto Sync** | `yes` means that purple syncs each time you start it. Press <kbd>Space</kbd> to change it |
+
+You can change the **User** or **Identity File** field later. The next sync then changes it in the hosts of this account. There are three exceptions:
+
+- A host that you gave another user or SSH key with <kbd>e</kbd> on the Hosts tab keeps it.
+- A host without a user or SSH key does not get one. Fill it in with <kbd>e</kbd> on the Hosts tab.
+- If you make the **Identity File** field empty, the hosts keep the SSH key that they have.
+
+If you make the **User** field empty, purple fills in `root` again.
+
+## Sync again
+
+A sync does not run all the time. There are three ways to start one:
+
+- **Start purple.** purple then syncs each provider with **Auto Sync** on `yes`. That is the default for every provider except Proxmox VE and NetBox. For those two, press <kbd>s</kbd> in the list with providers or change **Auto Sync** to `yes`.
+- **Press <kbd>s</kbd>** on a provider in the list with providers.
+- **Run a command** in your terminal. See [Use providers from your terminal](#use-providers-from-your-terminal).
+
+While a sync runs, a line at the bottom shows how far it is. An example is `Syncing AWS EC2, Hetzner · 1/3 (+12 ~3 -1)`:
+
+| Part | Meaning |
+| --- | --- |
+| `AWS EC2, Hetzner` | The providers that still run |
+| `1/3` | One of three providers is ready |
+| `+12` | New hosts |
+| `~3` | Hosts that changed |
+| `-1` | Hosts whose server is gone. purple does not delete them |
+
+## Read the list with providers
+
+Press <kbd>S</kbd> on the Hosts tab to open the list. Providers that you set up are on top.
+
+| In the list | Meaning |
+| --- | --- |
+| Only a name | You did not set up this provider |
+| `✓` | The provider is set up and its last sync did not fail |
+| `⚠` | The last sync failed. The text behind it says why |
+| `⚠` with `(3 of 15 failed)` | The last sync missed a part, here 3 of 15. See [Some servers failed](/docs/troubleshooting/provider-sync/#some-servers-failed) |
+| `(manual)` | **Auto Sync** is off |
+| `(2 configs)` | You use two accounts of this provider. Press <kbd>Enter</kbd> to see them. The other marks, such as `⚠` and `1 stale`, are only behind the accounts |
+| `6 servers (+2 ~1)` | The last sync found six servers, added two hosts and changed one |
+| `1 stale` | The server of one host is gone |
+
+If a sync misses a part, purple still adds and changes the hosts that it did get. It marks no host as stale.
+
+<Aside type="caution">
+With Azure and GCP, a sync can miss servers without a `⚠`. purple then marks their hosts as stale, although the servers still exist. Sync again before you delete stale hosts or run `purple sync --remove`, which deletes such hosts at once.
+</Aside>
+
+## Know what a sync changes
+
+| Part of a host | What a sync does |
+| --- | --- |
+| Name | It is always the prefix and the name at the provider. If you rename a host in purple, the next sync changes the name back |
+| Address | It is always the address at the provider |
+| User and SSH key | They change only if you change them in the form of the provider |
+| Provider tags | They are always the same as at the provider |
+| Your own tags | They stay. If the provider has the same tag, purple keeps only the provider tag |
+| Settings that the provider gives | They are always the same as at the provider. Examples are the port with [Teleport](/docs/providers/teleport/) and the `ProxyCommand` of Session Manager with [AWS](/docs/providers/aws/). For the port with NetBox, see [NetBox](/docs/providers/netbox/) |
+| Other settings, such as a jump host or a password source | They stay |
+
+purple writes the name in lowercase and replaces spaces and other symbols with a `-`. So `Web Server_1` becomes `do-web-server-1`. If that name is taken, purple adds a number: `do-web-server-1-2`.
+
+Provider tags are the tags or labels that you gave a server at the provider. You can [search for them](/docs/hosts/search-and-tags/) like your own tags.
+
+The panel on the right of the Hosts tab shows more details, such as the region and the size. The panel also has a line **State**, such as `running`. This state can be old. A sync saves it only when another detail in the panel also changed, such as the region or the size.
+
+## Delete hosts whose server is gone
+
+When a server is gone at the provider, purple does not delete its host. The host becomes stale: it gets a gray name and stays in your SSH config. If the server comes back, the next sync makes the host normal again.
+
+Follow these steps to delete the stale hosts of a provider. You cannot undo this. It works on all accounts of the provider at once:
+
+<Steps>
+
+1. Press <kbd>S</kbd> on the Hosts tab and select the provider. Behind its name you see how many hosts are stale. With several accounts, press <kbd>Enter</kbd> to see the number for each account.
+2. Press <kbd>X</kbd>, a capital X. purple shows the names of at most six hosts and how many more there are.
+3. Press <kbd>y</kbd> to delete them from your SSH config.
+
+</Steps>
+
+<Aside type="caution">
+Do you use several accounts of one provider? If you select one account and press <kbd>X</kbd>, purple lists only the stale hosts of that account. But <kbd>y</kbd> also deletes the stale hosts of the other accounts. The shortcut <kbd>u</kbd> on the Hosts tab, which brings back a deleted host, does not work for this.
+</Aside>
+
+To see all stale hosts first, press <kbd>/</kbd> on the Hosts tab and type `tag:stale`. To delete the stale hosts of all providers, press <kbd>X</kbd> on the Hosts tab.
+
+## Use several accounts of one provider
+
+You can add the same provider more than once, for example for work and for home. Each account has its own name, token and prefix.
+
+<Steps>
+
+1. Press <kbd>S</kbd> on the Hosts tab and select the provider that you already set up.
+2. Press <kbd>a</kbd>. purple asks for two names.
+3. The first field is the name for the account that you already have. Leave `default` or type another name.
+4. Press <kbd>Tab</kbd> and type a name for the new account, such as `work`. Press <kbd>Enter</kbd>.
+5. Fill in the form for the new account and press <kbd>Enter</kbd>.
+
+</Steps>
+
+<Aside type="caution">
+The hosts of your first account get a new prefix at their next sync. For example, `do-web-1` becomes `do-default-web-1`. To keep the old names, open the first account and change its **Alias Prefix** back to `do`.
+</Aside>
+
+A name can have lowercase letters, digits and `-`. It cannot start or end with a `-`. It has at most 32 characters. For a third account, press <kbd>a</kbd> again. The form then starts with the **Name** field.
+
+With two or more accounts, the list has a line for the provider. Below it is a line for each account. What a shortcut does depends on the line that you select:
+
+| Selected line | <kbd>Enter</kbd> | <kbd>s</kbd> | <kbd>d</kbd> |
+| --- | --- | --- | --- |
+| The provider | Shows or hides its accounts | Syncs all its accounts | Only shows a message |
+| An account | Opens the form | Syncs this account | Removes this account |
+
+## Remove a provider
+
+<Steps>
+
+1. Press <kbd>S</kbd> on the Hosts tab and select the provider. If it has several accounts, press <kbd>Enter</kbd> and select one account.
+2. Press <kbd>d</kbd>. purple asks you to confirm. Press <kbd>y</kbd>.
+
+</Steps>
+
+purple removes the token and the settings. The hosts stay in your SSH config, but purple does not update them.
+
+## Use providers from your terminal
+
+Add a provider. After this command, purple waits for the token, but does not ask for it. Paste the token and press <kbd>Enter</kbd>. The token is visible on your screen, but it does not end up in the history of your terminal:
+
+```bash
+purple provider add hetzner --token-stdin
+```
+
+The command only saves the provider. This command syncs all providers:
+
+```bash
+purple sync
+```
+
+| Command | What it does |
+| --- | --- |
+| `purple sync hetzner` | Syncs all accounts of one provider |
+| `purple sync hetzner:work` | Syncs the account `work` |
+| `purple sync --dry-run` | Shows how many hosts would change, without changing them |
+| `purple sync --remove` | Syncs and deletes hosts whose server is gone. purple does not ask first |
+| `purple provider list` | Lists the providers that you set up |
+| `purple provider remove hetzner` | Removes the provider with all its accounts |
+| `purple provider remove hetzner:work` | Removes the account `work` |
+
+If one provider fails completely, `purple sync` saves nothing, also not for the other providers. If a provider only misses a part, purple saves what it did get. In the app, each provider is saved on its own.
+
+<Aside type="caution">
+`purple provider add` for a provider or account that you already have changes it. It also empties the **Vault SSH Role** and **Vault SSH Address** fields. Use the form in the app if you filled in those fields.
+</Aside>
+
+For several accounts, each account needs a name. The option `--label` gives it: `purple provider add hetzner --label home --token-stdin` adds or changes the account `home`. This works in two cases:
+
+- You have no account of this provider yet.
+- Your accounts already have names. The command then only works with `--label`.
+
+If you have one account without a name, purple refuses `--label`. Add the second account [in the app](#use-several-accounts-of-one-provider). That also gives your first account a name.
+
+All options are in the [CLI reference](/docs/reference/cli/#purple-provider-add).
+
+## Shortcuts
+
+These shortcuts work in the list with providers:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>Enter</kbd> on an account or on a provider with one account | Open the form |
+| <kbd>Enter</kbd> on a provider with several accounts | Show or hide its accounts |
+| <kbd>Space</kbd> | Show or hide the accounts of a provider |
+| <kbd>a</kbd> | Add an account |
+| <kbd>s</kbd> | Sync |
+| <kbd>d</kbd> | Remove the provider or account |
+| <kbd>X</kbd> | Delete stale hosts |
+| <kbd>?</kbd> | Open help |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the list and stop all syncs |
+
+<details>
+<summary>How it works</summary>
+
+purple keeps the settings of your providers in `~/.purple/providers`. A variable in your terminal can [move this file](/docs/reference/files-and-paths/). The tokens are in that file as plain text. Only your own user can read the file.
+
+In that file, the settings of a provider are below its name, such as `[hetzner]`. With several accounts, each account has its own part, such as `[hetzner:work]`.
+
+In your SSH config, each host from a provider has a comment line with the ID of the server. An example is `# purple:provider hetzner:12345`. purple uses this ID to find the host again, also after you rename the server. Read more about [the comment lines of purple](/docs/hosts/ssh-config/#know-the-comment-lines-that-purple-adds).
+
+purple does not change hosts in a file that your SSH config includes.
+
+If your SSH config changes on disk during a sync, purple does not save the sync. The list with providers then shows `Hetzner: sync failed` with the name of your provider. Press <kbd>s</kbd> to sync again.
+
+</details>
+
+## If something goes wrong
+
+- The list shows `⚠` or hosts are missing: look up the text behind the `⚠` under [Provider sync](/docs/troubleshooting/provider-sync/).
+- purple shows `Authentication failed. Check your API token.`: the token is wrong, has expired or lacks a permission. See [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- purple shows `Rate limited. Try again in a moment.`: the provider got too many questions. Wait and press <kbd>s</kbd> again.
+- You cannot log in to a new host: check the **User** field of the provider. See [I cannot log in to a new host](/docs/troubleshooting/provider-sync/#i-cannot-log-in-to-a-new-host).
+- purple is slow during a sync: see [A sync takes a long time](/docs/troubleshooting/performance/#a-sync-takes-a-long-time).

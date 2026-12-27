@@ -1,0 +1,73 @@
+---
+title: "Sync DigitalOcean servers into your SSH config"
+description: "Make a DigitalOcean token that can only read, add it to purple and get a host for each Droplet."
+pageType: provider
+sidebar:
+  label: DigitalOcean
+  order: 4
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers at DigitalOcean and makes a host of each one. DigitalOcean calls a server a Droplet. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** a personal access token. This is a code that lets a program use your account.
+- **What it must be allowed to do:** read Droplets. Under **Scopes**, choose **Custom Scopes** and select `droplet:read`. A scope is one permission of a token. DigitalOcean needs five more scopes with it: `regions:read`, `sizes:read`, `actions:read`, `image:read` and `snapshot:read`.
+- **Where you make it:** in the control panel of DigitalOcean, on the page **API**. See [How to Create a Personal Access Token](https://docs.digitalocean.com/reference/api/create-personal-access-token/).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **DigitalOcean** and press <kbd>Enter</kbd>. The form **Providers > DigitalOcean** opens.
+3. Paste the token in the **Token** field.
+4. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`.
+7. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command. purple then waits for the token, but does not ask for it. Paste the token and press <kbd>Enter</kbd>. The token is visible on your screen.
+
+```bash
+purple provider add digitalocean --token-stdin
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync digitalocean
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every Droplet with a public address, also when it is off |
+| **Address** | The public IPv4 address. If there is none, the public IPv6 address |
+| **Name of the host** | `do-` and the name of the Droplet. `web-1` becomes `do-web-1` |
+| **Tags** | The tags of the Droplet |
+| **Details in the panel on the right** | Region, size, image and state |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Private addresses:** a Droplet with only a private address does not become a host.
+- **The wrong scope:** if a scope is missing, purple shows `Authentication failed. Check your API token.`
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

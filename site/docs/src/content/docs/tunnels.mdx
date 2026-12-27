@@ -1,0 +1,291 @@
+---
+title: "Reach a port through an SSH tunnel"
+description: "Add, start and stop SSH tunnels. Use a database or website that is only open on a remote network."
+pageType: feature
+sidebar:
+  label: Tunnels
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+A tunnel sends network traffic through an SSH connection. With a tunnel you can use a database or website that you cannot reach directly. The Tunnels tab shows the tunnels of all your hosts.
+
+![The Tunnels tab with a list of running tunnels at the top and the programs that use the selected tunnel below it](../../assets/screens/tunnels.png)
+
+## Quick start
+
+In this example, the host `db-1` runs a database on port 5432. That port only accepts connections from the server itself. The tunnel makes the database available on your own computer.
+
+<Steps>
+
+1. Press <kbd>Tab</kbd> on the Hosts tab, the first tab of purple. The Tunnels tab opens.
+2. Press <kbd>a</kbd>. purple asks which host the tunnel is for.
+3. Type `db-1` and press <kbd>Enter</kbd>. A form opens. The field **Type** says `Local`, which is right for this example.
+4. Press <kbd>Tab</kbd> and type `5432` in the field **Bind Port**. This is the port on your own computer.
+5. Press <kbd>Tab</kbd>. Leave `localhost` in the field **Remote Host**. Here it means the server itself.
+6. Press <kbd>Tab</kbd> and type `5432` in the field **Remote Port**. This is the port of the database.
+7. Press <kbd>Enter</kbd> to save the tunnel.
+8. Select the tunnel and press <kbd>Enter</kbd>. This starts all tunnels of `db-1`, here only this one. The row now starts with a green `●`.
+9. Connect your database program to `localhost`, port `5432`.
+
+</Steps>
+
+## Choose the type of tunnel
+
+In the form of a tunnel, press <kbd>Space</kbd> on the field **Type** to go to the next type. There are three types:
+
+| Type | Also called | Opens a port on | Sends the traffic to | Use it to |
+| --- | --- | --- | --- | --- |
+| `Local` | Local forward | Your computer | One address that the server can reach | Use a remote database or website |
+| `Remote` | Remote forward | The server | One address that your computer can reach | Let the server use a program on your computer |
+| `Dynamic` | Dynamic forward | Your computer | Any address that the server can reach | Visit many websites through the server |
+
+A dynamic forward works as a SOCKS proxy, a service that passes on traffic for other programs. In your browser, set the SOCKS proxy to `localhost` and the port of the tunnel.
+
+These are the other fields of the form:
+
+| Field | What to fill in |
+| --- | --- |
+| **Bind Port** | The port that the tunnel opens. For `Remote`, this port is on the server |
+| **Remote Host** | The address that gets the traffic, seen from the other end of the tunnel. See the next table for `localhost` |
+| **Remote Port** | The port at that address |
+
+`Dynamic` only needs the **Bind Port**.
+
+`localhost` always means "this computer itself". In the field **Remote Host**, the type of tunnel decides which computer that is:
+
+| Type | `localhost` in **Remote Host** is |
+| --- | --- |
+| `Local` | The server, because the traffic comes out there |
+| `Remote` | Your own computer, because the traffic comes out there |
+
+The column **FORWARD** on the Tunnels tab shows the type with an arrow:
+
+| Example in the list | Meaning |
+| --- | --- |
+| `8080 → localhost:80` | `Local`: port 8080 on your computer goes to port 80 on the server |
+| `9090 ← localhost:3000` | `Remote`: port 9090 on the server goes to port 3000 on your computer |
+| `1080 → any` | `Dynamic`: port 1080 on your computer goes to any address |
+
+## Start or stop a tunnel
+
+Select the tunnel on the Tunnels tab and press <kbd>Enter</kbd>. purple shows `Tunnel for db-1 started.` Press <kbd>Enter</kbd> again to stop it.
+
+<Aside type="caution">
+All tunnels of one host start and stop together. purple does not ask first. If you stop one tunnel, programs that use another tunnel of that host also lose their connection.
+</Aside>
+
+A tunnel keeps running when you go to another tab or connect to a host. When you quit purple, all tunnels that you started in purple stop. purple does not warn you.
+
+purple cannot ask for a password when a tunnel starts. For a host that needs one, first [set a password source](/docs/sign-in/passwords/), a place where purple reads the password. For a security key with a PIN, purple does [ask for the PIN](/docs/sign-in/security-keys/#enter-the-pin-when-purple-asks-for-it).
+
+## Check that a tunnel works
+
+A green `●` appears as soon as purple starts `ssh` for the tunnel. At that moment, `ssh` can still be connecting. If the connection fails, the `●` goes away and purple shows the error.
+
+A `●` that stays does not mean that the port works. If another program already uses the **Bind Port**, the tunnel cannot open that port. purple still shows `●` and gives no message.
+
+To check port 5432 on your own computer, run this command in your terminal while the tunnel runs:
+
+```bash
+lsof -nP -iTCP:5432 -sTCP:LISTEN
+```
+
+If the first column says `ssh`, the port is mostly open for the tunnel. It can also be another SSH connection. If the first column shows another program, that program has the port. In that case:
+
+<Steps>
+
+1. Select the tunnel on the Tunnels tab and press <kbd>Enter</kbd> to stop it.
+2. Press <kbd>e</kbd> and then <kbd>Tab</kbd> to go to the field **Bind Port**. Delete the old number and type another one, for example `15432`.
+3. Press <kbd>Enter</kbd> to save. Press <kbd>Enter</kbd> again to start the tunnel.
+
+</Steps>
+
+## Read the columns of the list
+
+| Column | What it shows |
+| --- | --- |
+| **NAME** | The host of the tunnel |
+| **FORWARD** | The port and the address, as in [Choose the type of tunnel](#choose-the-type-of-tunnel) |
+| **SPEED** | How much traffic goes through all tunnels of the host together |
+| **UPTIME** | How long the tunnel has been running |
+| **LAST** | How long ago you last connected to the host. A connection in a new tmux window does not count. A tunnel that runs shows `now` |
+
+**SPEED** can also show one of these:
+
+| In the column | Meaning |
+| --- | --- |
+| `sampling…` | No program has used the tunnel yet. A host with only `Remote` tunnels always shows this |
+| `idle` | A program used the tunnel, but there is no traffic now |
+| A dash | The tunnel does not run |
+
+## See which programs use a tunnel
+
+Select a tunnel that runs. A panel with two parts opens below the list. If nothing used the tunnel yet, the panel shows `waiting for first connection`.
+
+The first part shows the programs on your computer that use a tunnel of this host. Each connection of a program has its own row:
+
+| Example | Meaning |
+| --- | --- |
+| `Ghostty → psql` | The program `psql`, started from the app Ghostty |
+| `Safari → 2 conn` | Two connections of the browser Safari. purple puts the connections of some apps, such as browsers, in one row |
+| `:54321 · 4s` | The port that the program uses for this connection, then how long the connection exists |
+| `[pid 8123]` | The process ID, the number your computer gave to the program |
+| `500.0 KB/s` | The traffic of this row |
+
+A row for several connections has no port and no process ID.
+
+A row disappears when the program closes the connection. A connection that is open for 5 minutes or more is only in the panel while it has traffic.
+
+The second part has a row for each connection of the last 20 seconds:
+
+| Example | Meaning |
+| --- | --- |
+| `ch#25` | The number of the connection |
+| `direct`, `fwd-in` or `socks` | The type of tunnel: `Local`, `Remote` or `Dynamic` |
+| A line that ends with `▸` | The connection is open |
+| A line that ends with `┤` | The connection is closed |
+| `38s` at the end of the row | How long the connection was open |
+
+## Edit or delete a tunnel
+
+If you edit a tunnel while it runs, purple saves the change but the tunnel keeps using the old ports. The change works after you stop and start the tunnel. So first stop the tunnel with <kbd>Enter</kbd>.
+
+<Steps>
+
+1. Select the tunnel on the Tunnels tab.
+2. Press <kbd>e</kbd> to edit the tunnel. Change the fields and press <kbd>Enter</kbd> to save.
+3. To delete the tunnel instead, press <kbd>d</kbd>. purple asks you to confirm. Press <kbd>y</kbd>.
+
+</Steps>
+
+<Aside type="caution">
+You cannot undo a change or a delete with <kbd>u</kbd>. If you delete a tunnel while it runs, its port stays open. To close it, select the host on the Hosts tab, press <kbd>T</kbd> and then <kbd>Enter</kbd>. This stops all tunnels of the host.
+</Aside>
+
+A host can come from another file that your SSH config includes. purple then shows `Included host. Tunnels are read-only.` Change the tunnel in that file with a text editor.
+
+## See the tunnels of one host
+
+<Steps>
+
+1. Select the host on the Hosts tab. A host with tunnels has the symbol `⇄` behind its name.
+2. Press <kbd>T</kbd>, a capital T. A list with the tunnels of this host opens.
+3. Use <kbd>a</kbd>, <kbd>e</kbd>, <kbd>d</kbd> and <kbd>Enter</kbd> here in the same way as on the Tunnels tab.
+4. Press <kbd>Esc</kbd> to close the list.
+
+</Steps>
+
+The title of the list shows `[running]` when the tunnels of the host run.
+
+## Find or sort tunnels
+
+- Press <kbd>/</kbd> on the Tunnels tab and type a part of the host name, the port or the address. <kbd>Enter</kbd> starts the selected tunnel. If it runs, <kbd>Enter</kbd> stops it. <kbd>Esc</kbd> closes the search.
+- Press <kbd>s</kbd> to sort by host name. Press <kbd>s</kbd> again to put running tunnels on top, then the hosts you used last. purple starts with this second order.
+
+## Use tunnels from your terminal
+
+These commands work without opening purple. This one adds the tunnel of the quick start:
+
+```bash
+purple tunnel add db-1 L:5432:localhost:5432
+```
+
+The last part of the command describes the tunnel:
+
+| Example | Tunnel |
+| --- | --- |
+| `L:5432:localhost:5432` | `Local`: the port on your computer, the address and the port there |
+| `R:9090:localhost:3000` | `Remote`: the port on the server, the address and the port there |
+| `D:1080` | `Dynamic`: the port on your computer |
+
+List the tunnels of all hosts:
+
+```bash
+purple tunnel list
+```
+
+Start all tunnels of a host. They run until you press <kbd>Ctrl+C</kbd>:
+
+```bash
+purple tunnel start db-1
+```
+
+Remove a tunnel from your SSH config. purple does not ask you to confirm:
+
+```bash
+purple tunnel remove db-1 L:5432:localhost:5432
+```
+
+`purple tunnel start` does not use the password source of the host. If the host needs a password, your terminal asks for it.
+
+## Know what purple adds to your SSH config
+
+A tunnel is one line in your SSH config, the file `~/.ssh/config`:
+
+```ssh-config title="~/.ssh/config" ins={4}
+Host db-1
+  HostName 10.0.0.20
+  User deploy
+  LocalForward 5432 localhost:5432
+```
+
+A remote forward is a line with `RemoteForward`. A dynamic forward is a line with `DynamicForward`.
+
+`ssh` reads these lines too. So `ssh db-1` in your terminal also opens the port, for as long as you are connected. The same happens when you connect in purple while the tunnel does not run.
+
+Only programs on your own computer can use the port of a `Local` or `Dynamic` tunnel. To let other computers use it, put `0.0.0.0:` in front of the port with a text editor. The line is then `LocalForward 0.0.0.0:5432 localhost:5432`. The form in purple does not show `0.0.0.0`, but purple keeps it when you edit the tunnel.
+
+## Shortcuts
+
+These shortcuts work on the Tunnels tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the first or last tunnel |
+| <kbd>Enter</kbd> | Start all tunnels of the host. If they run, stop them |
+| <kbd>a</kbd> | Add a tunnel |
+| <kbd>e</kbd> | Edit |
+| <kbd>d</kbd> | Delete |
+| <kbd>s</kbd> | Change the order |
+| <kbd>/</kbd> | Search |
+| <kbd>:</kbd> | Open Jump, the search that looks in all tabs |
+| <kbd>?</kbd> | Open help |
+
+These shortcuts work in the list that <kbd>T</kbd> opens on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>Enter</kbd> | Start all tunnels of the host. If they run, stop them |
+| <kbd>a</kbd> | Add a tunnel |
+| <kbd>e</kbd> | Edit |
+| <kbd>d</kbd> | Delete |
+| <kbd>?</kbd> | Open help |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the list |
+
+<details>
+<summary>How it works</summary>
+
+purple runs one `ssh` command in the background for each host with running tunnels. The command opens all tunnels of the host and starts no shell.
+
+When you connect to a host while its tunnels run, purple tells `ssh` not to open them a second time.
+
+purple reads the speed and the programs with `lsof`, a program that lists open connections. If `lsof` is not installed, the tunnels work but purple shows no programs and no speed.
+
+In your SSH config, one block of settings can be for several hosts. Such a block starts with a line like `Host web-1 web-2`. These hosts share the tunnels in that block. If you edit such a tunnel, it changes for all of them.
+
+</details>
+
+## If something goes wrong
+
+- purple shows `Tunnel for db-1:` with an error from `ssh`: see [The tunnel does not start](/docs/troubleshooting/tunnels/#the-tunnel-does-not-start).
+- The tunnel stops by itself: see [The tunnel stops by itself](/docs/troubleshooting/tunnels/#the-tunnel-stops-by-itself).
+- The tunnel shows `●` but you get no answer: see [The tunnel is active but the port does not work](/docs/troubleshooting/tunnels/#the-tunnel-is-active-but-the-port-does-not-work).
+- The port works but the database or website does not answer: check the **Remote Host** and **Remote Port**. See [the steps for this problem](/docs/troubleshooting/tunnels/#the-tunnel-works-but-the-service-does-not-answer).
+- For another message, look it up under [Tunnels](/docs/troubleshooting/tunnels/) in the troubleshooting part.

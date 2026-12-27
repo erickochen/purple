@@ -9,6 +9,10 @@
 /site/worker.generated.ts
 # Local state from a wrangler run in site/.
 /site/.wrangler/
+# Output of the docs build and what wrangler uploads as static assets.
+/site/dist/
+/site/docs/node_modules/
+/site/docs/.astro/
 
 # macOS
 .DS_Store
@@ -57,7 +61,7 @@ tests/visual_golden/*.actual
 # Claude Code
 CLAUDE.md
 .claude/
-docs/
+/docs/
 .superpowers/
 
 # Nix

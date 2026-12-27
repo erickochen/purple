@@ -1,0 +1,230 @@
+---
+title: "See your SSH keys and copy them to your hosts"
+description: "Check how strong your SSH keys are, see which hosts use them and put a public key on your servers."
+pageType: feature
+sidebar:
+  label: Keys
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+An SSH key lets you log in without a password. It has two files: a private key that you keep secret and a public key that you put on servers. The Keys tab shows every SSH key in the folder `~/.ssh` that has a public key file.
+
+![The Keys tab with a list of SSH keys, the details of the selected key and the hosts that use it](../../assets/screens/keys.png)
+
+## Quick start
+
+This example puts your public key on two servers, so you can log in with that key. You must already be able to log in to both servers in another way, for example with a password.
+
+<Steps>
+
+1. Press <kbd>Tab</kbd> four times on the Hosts tab, the first tab of purple. The Keys tab opens.
+2. Press <kbd>↓</kbd> or <kbd>↑</kbd> to select the SSH key.
+3. Press <kbd>p</kbd>. A list with your hosts opens.
+4. Select a host and press <kbd>Space</kbd> to mark it with `[x]`. Mark the second host in the same way.
+5. Press <kbd>Enter</kbd>. purple asks you to confirm.
+6. Press <kbd>y</kbd>. If a server needs a password, purple asks for it.
+7. Read the message. `Pushed to 2 host(s).` means that both servers have the key.
+
+</Steps>
+
+If the list is empty, you have no SSH key with a public key file yet. Make one in your terminal with `ssh-keygen -t ed25519`. purple cannot make a key for you.
+
+## Read the details of an SSH key
+
+Select an SSH key on the Keys tab. The panel on the right shows these details:
+
+| Label | What it shows |
+| --- | --- |
+| **Strength** | A score from 0 to 100. Higher is better |
+| **Passphrase** | `encrypted` if the key has a passphrase, a password for the key itself. `none` if anyone who has the file can use the key |
+| **Agent** | `loaded` if the key is in `ssh-agent`, a program that remembers your keys so you type the passphrase once |
+| **Modified** | The date of the key file. It is yellow after 2 years and red after 4 years |
+| **Type** | The kind of key and its size, such as `ED25519 256` |
+| **Fingerprint** | A short code that is different for every key |
+| **Path** | Where the private key is |
+| **Comment** | The text at the end of the public key, often your name and computer |
+| **Linked** | How many hosts use this key |
+| **Used** | When you last used a host with this key |
+
+If there is no private key file at **Path**, **Passphrase** also shows `none`. To see which of the two it is, check in your terminal if that file exists.
+
+The picture next to the details is a drawing of the fingerprint. Every key has its own picture, so you can tell two keys apart at a glance.
+
+The score for **Strength** depends on the type of the key and on the passphrase:
+
+| Type of key | With a passphrase | Without a passphrase |
+| --- | --- | --- |
+| ED25519 | 95 | 80 |
+| ECDSA with 521 bits | 90 | 75 |
+| ECDSA with 384 bits | 85 | 70 |
+| ECDSA with 256 bits | 75 | 60 |
+| RSA with 4096 bits | 85 | 70 |
+| RSA with 3072 bits | 80 | 65 |
+| RSA with 2048 bits | 60 | 45 |
+| A key on a security key, a small device that holds the key | 55 | 40 |
+| DSA | 10 | 0 |
+
+The score is green from 70, yellow from 40 and red below 40. For a red key, make a new one with `ssh-keygen -t ed25519`.
+
+A key on a security key gets a low score, but it is not a weak key. Nobody can copy it from the device. You do not need to replace it.
+
+**Agent** can be out of date after you use `ssh-add`, the command that puts a key in `ssh-agent`. To update it, press <kbd>K</kbd>, a capital K, on the Hosts tab. Then go back to the Keys tab.
+
+## See which hosts use an SSH key
+
+Select an SSH key on the Keys tab. The part **LINKED HOSTS** at the bottom shows the hosts that use it. The host you used last is on top. Hosts that you did not connect to yet are below the line `never connected`.
+
+Your SSH config is the file `~/.ssh/config` with all your hosts. A host is only in this list if that file names the key for the host. In purple, that is the field **Identity File** of the host.
+
+The key can also come from a [host pattern](/docs/hosts/host-patterns/). That is a name with a `*`, such as `web-*`, that gives the same settings to all hosts that fit.
+
+So a host can be missing here and still accept the key. When no key is named, `ssh` tries your keys itself.
+
+## See when you used an SSH key
+
+The chart at the bottom of the details shows how often you used the hosts of this key. The text on the left below the chart shows how far back it goes, such as `5d` for 5 days. The chart starts with 5 days. If your oldest use is longer ago, the chart goes further back, for example to `10d` or `30d`.
+
+purple counts a use when you do one of these things in purple:
+
+- connect to the host
+- start a tunnel to the host
+- run a snippet, a saved command, on the host
+- copy files or open the file explorer
+- open a shell, a command line, in one of its containers
+
+If `ssh` does not reach the host, purple does not count a connection. A snippet only counts if the command worked on the host. A tunnel counts when you start it, also if it fails after that.
+
+purple does not count what you do outside purple. purple counts per host and not per key. So if you give a host another key, the uses of that host move to the other key. purple keeps the last 90 days in `~/.purple/key_activity.json`.
+
+## Copy a public key to your clipboard
+
+Select the SSH key on the Keys tab and press <kbd>Enter</kbd>. purple shows `Copied id_ed25519.pub to clipboard.` You can now paste the public key on a website that asks for it. purple never copies the private key.
+
+<Aside type="note">
+On Linux, purple needs one of the programs `wl-copy`, `xclip` or `xsel` to copy.
+</Aside>
+
+## Put a public key on your servers
+
+The [quick start](#quick-start) has the steps. In the list with hosts, <kbd>a</kbd> marks all hosts. Press <kbd>a</kbd> again to remove all marks.
+
+purple adds one line to the file `~/.ssh/authorized_keys` on each server, the list of keys that may log in. If the key is already there, nothing changes. purple goes to one server after another and shows a message at the end:
+
+| Message | Meaning |
+| --- | --- |
+| `Pushed to 2 host(s).` | The key is new on both servers |
+| `Pushed to 1 host(s). Already present on 1.` | One server already had the key |
+| `Key already present on 2 host(s). Nothing to do.` | Both servers already had the key |
+| `Pushed to 1 host(s). 1 failed. Failed: web-2.` | One server has the key now. `web-2` does not |
+| `1 host(s) need an answer.` | purple asks you a question for that host |
+
+purple can ask you three things. If you press <kbd>Esc</kbd> on a question, purple skips that host.
+
+- **The password of the host.** Type it and press <kbd>Enter</kbd>.
+- **If you trust a new server.** Press <kbd>y</kbd> if you do.
+- **The PIN of your security key.** Type it and press <kbd>Enter</kbd>.
+
+To stop, press <kbd>Esc</kbd> on the Keys tab. purple shows how many servers it tried. That number includes servers where it failed or where purple still had a question. To be sure, do the same steps again for all servers. Nothing changes on a server that already has the key.
+
+To log in with this key, pick it in the field **Identity File** of the host. See [Edit or copy a host](/docs/hosts/host-list/#edit-or-copy-a-host). purple does not fill in this field for you.
+
+<Aside type="note">
+purple cannot remove a key from a server. To do that, log in and delete the line from `~/.ssh/authorized_keys`.
+</Aside>
+
+## Know which hosts you cannot mark
+
+You sign in to a host with `[-]` and `(vault)` with a certificate from HashiCorp Vault. Vault is a program that keeps passwords and keys for a team. The part of Vault that makes these certificates is the Vault SSH secrets engine. A certificate is a signed file that lets you log in for a short time. Such a host does not need your public key, so purple skips it.
+
+If at least one host uses such certificates, the part **VAULT SSH** is at the top of the Keys tab. It has a row for each certificate that purple checked and found valid. A host without a certificate or with an expired one can be missing. The row shows how long the certificate still works:
+
+| Color of the bar | Time left |
+| --- | --- |
+| Green | 5 minutes or more |
+| Yellow | 2 to 5 minutes |
+| Red | Less than 2 minutes |
+
+Press <kbd>V</kbd>, a capital V, to sign certificates for all these hosts. Read more under [Vault SSH certificates](/docs/sign-in/vault-ssh-certificates/).
+
+## Find an SSH key
+
+Press <kbd>/</kbd> on the Keys tab and type a part of the name or the comment. Then use one of these shortcuts:
+
+- <kbd>Enter</kbd> copies the public key of the selected result and closes the search.
+- <kbd>Esc</kbd> closes the search and selects the first key of the full list.
+
+After <kbd>Enter</kbd>, purple can also have another key selected than the one you found. To put the key you found on servers, close the search and select the key again. While the search is open, <kbd>p</kbd> only adds a letter to your search.
+
+## See your SSH keys from the Hosts tab
+
+Press <kbd>K</kbd>, a capital K, on the Hosts tab. A list opens with the type, the comment and the number of hosts of each key. Press <kbd>Enter</kbd> on a key to see its hosts. You can only read here.
+
+## Shortcuts
+
+These shortcuts work on the Keys tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the first or last key |
+| <kbd>Enter</kbd> or <kbd>c</kbd> | Copy the public key to your clipboard |
+| <kbd>p</kbd> | Put the public key on servers |
+| <kbd>V</kbd> | Sign Vault SSH certificates |
+| <kbd>/</kbd> | Search |
+| <kbd>Esc</kbd> | Stop putting a key on servers |
+| <kbd>:</kbd> | Open Jump, the search that looks in all tabs |
+| <kbd>?</kbd> | Open help |
+
+These shortcuts work in the list with hosts that <kbd>p</kbd> opens:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>g</kbd> and <kbd>G</kbd> | Go to the first or last host |
+| <kbd>Space</kbd> | Mark the host |
+| <kbd>a</kbd> | Mark all hosts. If all are marked, remove the marks |
+| <kbd>Enter</kbd> | Go on with the marked hosts |
+| <kbd>Esc</kbd> | Close the list |
+
+These shortcuts work in the list that <kbd>K</kbd> opens on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>Enter</kbd> | See the hosts of the key |
+| <kbd>?</kbd> | Open help |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the list |
+
+<details>
+<summary>How it works</summary>
+
+purple reads the files in `~/.ssh` that end in `.pub`. A private key without such a file is not in the list. When a file in this folder changes, purple reads the folder again.
+
+If the server has no `~/.ssh/authorized_keys` yet, purple makes the file. It also makes the folder if that is missing. Only your user can then read them. The new folder has the permissions `700` and the new file `600`. purple does not change the permissions of a folder or file that is already there.
+
+If `authorized_keys` has Windows line endings, purple still sees that your key is already there. It does not add the key twice.
+
+purple refuses to put a file on a server in these cases:
+
+- The `.pub` file is larger than 16 KiB.
+- The `.pub` file is a symbolic link, a file that points to another file.
+- The `.pub` file has more than one key.
+- The `.pub` file is a certificate. A certificate stops working by itself, but a key in `authorized_keys` does not.
+
+</details>
+
+## If something goes wrong
+
+- A server does not get the key: see [Push failed](/docs/troubleshooting/ssh-keys/#push-failed).
+- purple refuses the file: see [purple refuses the public key](/docs/troubleshooting/ssh-keys/#purple-refuses-the-public-key).
+- purple asks for a password you do not expect: see [Answer when purple asks for a password](/docs/sign-in/passwords/#answer-when-purple-asks-for-a-password).
+- You can connect to a host, but tunnels and snippets fail: see [Connecting works but the rest does not](/docs/troubleshooting/ssh-keys/#connecting-works-but-the-rest-does-not).
+- The server has the key but still asks for a password: check the field **Identity File** of the host.
+- `ssh` says that the permissions of your key are too open: see [Permissions are too open](/docs/troubleshooting/ssh-keys/#permissions-are-too-open).

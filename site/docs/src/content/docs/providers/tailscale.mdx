@@ -1,0 +1,89 @@
+---
+title: "Sync Tailscale devices into your SSH config"
+description: "Let purple read the devices in your Tailscale network. You do not need a token. Each device becomes a host."
+pageType: provider
+sidebar:
+  label: Tailscale
+  order: 15
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the devices in your Tailscale network and makes a host of each one. Tailscale connects your own computers and servers in a private network. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** the Tailscale program on your computer, logged in to your network. You do not need a token.
+- **What it must be allowed to do:** if Tailscale runs on your computer, you need no token. Then there is nothing to allow. If you use a token, it must be allowed to read devices. That is the scope `devices:core:read`. A scope is one permission of a token.
+- **Where you make it:** only if you want a token: in the admin console of Tailscale. See [Tailscale API](https://tailscale.com/kb/1101/api).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Tailscale** and press <kbd>Enter</kbd>. The form **Providers > Tailscale** opens.
+3. Leave the **Token** field empty. purple then asks the Tailscale program on your computer.
+4. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`.
+7. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Use a token instead
+
+Use a token if the Tailscale program is not on the computer where you run purple. Without the program, a sync without a token fails. Paste the token in the **Token** field. There are two kinds:
+
+| Token | What it can do | How long it works |
+| --- | --- | --- |
+| API access token, starts with `tskey-api-` | Everything in your network | 1 to 90 days, you choose |
+| Access token of an OAuth client | Only the scopes you give it, here `devices:core:read` | 1 hour |
+
+When a token expires, the sync fails until you paste another one.
+
+An auth key, which starts with `tskey-auth-`, does not work here. Such a key adds a new device to your network but cannot read the list of devices. Use an API access token, which starts with `tskey-api-`, in its place. An access token of an OAuth client works too.
+
+### Add it from your terminal
+
+Run this command to add Tailscale without a token:
+
+```bash
+purple provider add tailscale
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync tailscale
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every device in your network, also phones and devices that are offline. Without a token, your own computer is left out |
+| **Address** | The Tailscale IPv4 address, which starts with `100.`. If there is none, the IPv6 address |
+| **Name of the host** | `ts-` and the hostname of the device. `web-1` becomes `ts-web-1` |
+| **Tags** | The tags of the device without `tag:`. The tag `tag:web` becomes `web` |
+| **Details in the panel on the right** | OS and state. The state is `online` or `offline` |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Phones and laptops:** these devices become hosts too. purple has no setting to leave out a device.
+- **Connecting:** the addresses only work while Tailscale runs on your computer.
+- **New devices:** in some networks, an administrator must approve each new device in the admin console of Tailscale. With a token, purple skips a device that still waits for this. See [Device approval](https://tailscale.com/kb/1099/device-approval).
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- purple shows `Tailscale CLI not found.`: install Tailscale or use a token.
+- purple shows `This is a device auth key, not an API key.`: use a token that starts with `tskey-api-`.
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

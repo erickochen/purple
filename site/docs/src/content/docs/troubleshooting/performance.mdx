@@ -1,0 +1,150 @@
+---
+title: "Make purple faster"
+description: "Find out why purple starts slowly or why a list takes a long time and what you can do."
+pageType: troubleshooting
+sidebar:
+  label: Performance
+  order: 18
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+Many hosts do not make purple slow. An SSH config with 10,000 hosts still opens and searches fast. When you wait, it is mostly for your network, for a server or for another program.
+
+## purple starts slowly
+
+**What you see**
+
+After you type `purple`, you wait before you see the list of hosts.
+
+**Why**
+
+At each start, purple asks `ssh` for its version and waits at most two seconds for the answer. Some companies replace `ssh` with a program of their own, which can be slow. A home folder on a network disk also takes more time.
+
+**What to do**
+
+<Steps>
+
+1. See how much time `ssh` needs. The answer should come at once:
+
+   ```bash
+   time ssh -V
+   ```
+
+2. If this is slow, find out which program it is with `command -v ssh`. Ask the administrator of your computer about it.
+3. If `ssh` is fast, check if your home folder is on a network disk:
+
+   ```bash
+   df -h ~
+   ```
+
+4. If the first column shows a network address, the network disk is the cause. Other programs then start slowly too. Ask the administrator of your computer about it.
+
+</Steps>
+
+## The online status comes late
+
+**What you see**
+
+The hosts have no `●` (online) or `✖` (offline) yet, or the symbols appear one after another.
+
+**Why**
+
+purple checks 10 hosts at the same time. It waits a few seconds for each host that does not answer. With many offline hosts, the last ones have to wait. You can use purple in the meantime.
+
+**What to do**
+
+To check hosts only when you want to:
+
+<Steps>
+
+1. Quit purple with <kbd>q</kbd>.
+2. Add this line to the file `~/.purple/preferences`:
+
+   ```ini title="~/.purple/preferences"
+   auto_ping=false
+   ```
+
+3. Start purple. Press <kbd>p</kbd> on the Hosts tab to check one host or <kbd>P</kbd> (capital P) to check all hosts.
+
+</Steps>
+
+## The file explorer is slow
+
+**What you see**
+
+Each folder on the host takes some time to open.
+
+**Why**
+
+purple makes a new SSH connection for every folder you open. If a connection to this server is slow, every folder is slow. A jump host, a server you connect through, adds more time.
+
+**What to do**
+
+<Steps>
+
+1. Measure one connection. Use the name of your host:
+
+   ```bash
+   time ssh web-1 true
+   ```
+
+2. If this is slow too, the server or the network is the cause. Ask the administrator of the server to look at it.
+3. For work in many folders, connect to the host with <kbd>Enter</kbd> on the Hosts tab. One connection is then enough.
+
+</Steps>
+
+## The list of containers takes a long time
+
+**What you see**
+
+The message `Refreshing 3/40 hosts…` stays on the screen.
+
+**Why**
+
+purple lists the containers of several hosts. This happens in two cases:
+
+- You pressed <kbd>R</kbd> (capital R) on the Containers tab. purple updates every host whose containers it listed before.
+- There are new hosts, for example after a sync. purple lists their containers by itself.
+
+purple connects to four hosts at the same time. A host that does not answer takes 10 seconds.
+
+**What to do**
+
+<Steps>
+
+1. Keep working. purple updates the list in the background.
+2. If you only need one host, select it on the Containers tab next time. Press <kbd>r</kbd> (small r) to update only that host.
+
+</Steps>
+
+## A sync takes a long time
+
+**What you see**
+
+A message such as `Proxmox VE: Resolving IPs (12/200)...` stays at the bottom of the screen.
+
+**Why**
+
+Some providers do not give all details at once. For Proxmox VE, purple asks for the details of each VM, a virtual server, one by one.
+
+**What to do**
+
+<Steps>
+
+1. Keep working. The sync runs in the background and purple saves the hosts when it is ready.
+2. If the list with providers is open, leave it open until the sync is ready. If you press <kbd>Esc</kbd> there, the sync itself stops.
+
+</Steps>
+
+Does this happen each time you start purple? Then **Auto Sync** is on for this provider. For Proxmox VE and NetBox it is off, unless you turned it on. To turn it off:
+
+<Steps>
+
+1. Press <kbd>S</kbd> (capital S) on the Hosts tab. Select the provider and press <kbd>Enter</kbd>. If the provider has more than one account, <kbd>Enter</kbd> shows the accounts. Select one and press <kbd>Enter</kbd> again.
+2. Press <kbd>Tab</kbd> until you are in the field **Auto Sync**.
+3. If the field shows `yes`, press <kbd>Space</kbd> to change it to `no`. If it already shows `no`, do not change it.
+4. Press <kbd>Enter</kbd> to save. purple syncs one more time now.
+5. From then on, press <kbd>s</kbd> (small s) on the provider when you want to sync.
+
+</Steps>

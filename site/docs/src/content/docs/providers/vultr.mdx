@@ -1,0 +1,73 @@
+---
+title: "Sync Vultr servers into your SSH config"
+description: "Make a Vultr API key, add it to purple and get a host for each server with a public address."
+pageType: provider
+sidebar:
+  label: Vultr
+  order: 19
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers at Vultr and makes a host of each one. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** an API key. This is a code that lets a program use your account. In purple it goes in the field **Token**.
+- **What it must be allowed to do:** read your servers. Vultr has no API key that can only read. Keep the key secret, because it can also change and delete servers.
+- **Where you make it:** in the Vultr Console. Vultr can limit the key to a list of IP addresses. The address of your computer must be on that list. See [Manage API access control](https://docs.vultr.com/platform/other/api/manage-api-access-control).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Vultr** and press <kbd>Enter</kbd>. The form **Providers > Vultr** opens.
+3. Paste the API key in the **Token** field.
+4. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`.
+7. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command. purple then waits for the API key, but does not ask for it. Paste the API key and press <kbd>Enter</kbd>. The API key is visible on your screen.
+
+```bash
+purple provider add vultr --token-stdin
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync vultr
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every server with a public address, also when it is off |
+| **Address** | The main IPv4 address, the one that the Vultr Console shows for the server. If there is none, the main IPv6 address |
+| **Name of the host** | `vultr-` and the label of the server. `web-1` becomes `vultr-web-1` |
+| **Tags** | The tags of the server. A tag is a word that you give a server in the Vultr Console |
+| **Details in the panel on the right** | Region, plan, OS and state |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Servers without a label:** purple calls them `vultr-server`, `vultr-server-2` and so on. A label is the name of a server in the Vultr Console. Open the server there and give it a label.
+- **New servers:** a server that Vultr is still making can have no address yet. It becomes a host at a later sync.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

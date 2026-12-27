@@ -1,0 +1,234 @@
+---
+title: "Connect through a jump host"
+description: "Pick a jump host for a host in purple. See the route and the online status, and give each jump host its own password."
+pageType: feature
+sidebar:
+  label: Jump hosts
+  order: 4
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+A jump host is a server you connect through to reach another one. You use it when you cannot reach a server directly. purple stores the jump host as `ProxyJump`, the setting of `ssh` that names the jump host.
+
+## Quick start
+
+This example uses the jump host `bastion` to reach `web-1`.
+
+<Steps>
+
+1. Look for `bastion` on the Hosts tab, the first tab of purple. If it is not there, press <kbd>a</kbd> and add it as a host.
+2. Select `web-1` and press <kbd>e</kbd> to edit the host.
+3. Press <kbd>Tab</kbd> until you are in the **ProxyJump** field. If you typed a name there before, press <kbd>Backspace</kbd> until the field is empty.
+4. Press <kbd>Space</kbd>. The list with your other hosts opens.
+5. Select `bastion` and press <kbd>Enter</kbd>. purple saves the host and closes the form.
+6. Press <kbd>Enter</kbd> to connect to `web-1` through `bastion`.
+
+</Steps>
+
+purple adds one line to your SSH config:
+
+```ssh-config title="~/.ssh/config" ins={7}
+Host bastion
+  HostName bastion.example.com
+
+Host web-1
+  HostName 10.0.0.12
+  User deploy
+  ProxyJump bastion
+```
+
+On the Hosts tab, `web-1` now has the symbol `↗` behind its name. It means that you reach the host through a jump host.
+
+Everything in purple uses the jump host: connections, tunnels, containers, snippets and the file explorer.
+
+## Pick from the suggestions
+
+The list in the **ProxyJump** field can start with **SUGGESTIONS**. These are at most three hosts that are probably jump hosts. All other hosts are below them, in alphabetical order.
+
+purple suggests a host for one of these reasons:
+
+- Other hosts already use it as their jump host.
+- Its name or address has `jump`, `bastion`, `gateway`, `proxy` or `gw` in it.
+- Its address ends in the same domain as the host you edit, such as `example.com`.
+
+## Use one jump host for many hosts
+
+You can set the jump host once in a host pattern, a name with a `*` that fits many hosts.
+
+<Steps>
+
+1. Press <kbd>A</kbd>, a capital A, on the Hosts tab.
+2. Type a pattern in the **Pattern** field, for example `web-*`.
+3. Press <kbd>Tab</kbd> until you are in the **ProxyJump** field. Type the name of the jump host.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+If the pattern also fits the jump host itself, you must leave the jump host out. Read [Fix a jump host that points to itself](/docs/hosts/host-patterns/#fix-a-jump-host-that-points-to-itself).
+
+## Go through more than one jump host
+
+Sometimes you need a jump host to reach the next jump host. Give each host its own jump host. In this example, you reach `web-1` through `bastion` and then `gateway`:
+
+```ssh-config title="~/.ssh/config"
+Host bastion
+  HostName bastion.example.com
+
+Host gateway
+  HostName 10.0.0.5
+  ProxyJump bastion
+
+Host web-1
+  HostName 10.0.0.12
+  ProxyJump gateway
+```
+
+You can set this in the **ProxyJump** field of `gateway` and of `web-1`.
+
+You can also type `bastion,gateway` in the **ProxyJump** field of `web-1`. `ssh` uses the names from left to right.
+
+## See the route to a host
+
+Select the host on the Hosts tab and look at the panel on the right. If you do not see the panel, press <kbd>v</kbd>. The part **ROUTE** starts with `you`, lists each jump host and ends with the host.
+
+If the name of a jump host is red, purple has no host with that name. Check the name for a typing error. If the name is right, add the jump host with <kbd>a</kbd>.
+
+## Know the online status behind a jump host
+
+purple cannot check a host behind a jump host directly. It checks the jump host and gives the host the same result. A `●` in front of `web-1` means that `bastion` answers. It does not tell you if `web-1` itself is online.
+
+purple follows only one jump host. This table shows what you see in front of the host:
+
+| Route to the host | Status in the list |
+| --- | --- |
+| One jump host that you reach directly | The status of the jump host |
+| A jump host that has a jump host itself | No symbol |
+| Two or more names in the **ProxyJump** field | No symbol |
+| A jump host that is not a host in purple | No symbol |
+| A `ProxyCommand`, another program that makes the connection | No symbol |
+
+For a host without a symbol, the panel on the right shows `-- (proxied)`. You can still connect to it.
+
+The shortcut <kbd>p</kbd>, which checks one host, does not help for such a host. What you see depends on the route:
+
+| Route to the host | What <kbd>p</kbd> does |
+| --- | --- |
+| A jump host that has a jump host itself | purple tries to reach the jump host directly. It can show `✖` although you can connect |
+| Two or more names in the **ProxyJump** field | No check. purple shows `Bastion bastion,gateway not found in config.` |
+| A jump host that is not a host in purple | No check. purple shows `Bastion gateway not found in config.` |
+| A `ProxyCommand` | No check. purple shows `web-1 connects through a ProxyCommand. Ping skipped.` |
+
+## Give each jump host its own password
+
+`ssh` logs in to the jump host first and then to the host behind it. Each one can need its own password. For each one, set a [password source](/docs/sign-in/passwords/), the place where purple reads the password.
+
+<Steps>
+
+1. Select the jump host on the Hosts tab and press <kbd>e</kbd>.
+2. Press <kbd>Tab</kbd> until you are in the **Password Source** field. If the field is not empty, the host already has a source.
+3. In an empty field, press <kbd>Space</kbd>, select a source and save the host.
+4. Do the same for the host behind the jump host.
+
+</Steps>
+
+The two sources can be different, for example the keychain for `bastion` and 1Password for `web-1`.
+
+<Aside type="caution">
+With the keychain, purple asks only for the password of the host you connect to. Store the password of the jump host first. Run `purple password set bastion`, or connect to the jump host once.
+</Aside>
+
+The host behind the jump host must have a password source too, even if it uses an SSH key. If it has none, your terminal asks for the password of the jump host when you connect.
+
+The jump host must also be a host in purple. When a server asks for a password, `ssh` shows its address, for example `ops@bastion.example.com's password:`. purple looks for a host with that name or address and uses its password source. If there is no such host, purple gives no password.
+
+## Use certificates with a jump host
+
+The HashiCorp Vault SSH secrets engine can sign short-lived [certificates](/docs/sign-in/vault-ssh-certificates/) that let you sign in. For this, a host needs a role, a rule in Vault. When you connect, purple gets a certificate for the host and for each jump host with a role.
+
+The role of the jump host must allow forwarding, which means that the server may pass on your connection. An administrator of Vault adds this line to `default_extensions` in the role:
+
+```json
+"permit-port-forwarding": ""
+```
+
+Read more under [Set up Vault and your servers](/docs/sign-in/vault-ssh-certificates/#set-up-vault-and-your-servers).
+
+## Remove the jump host of a host
+
+Do this if you set the jump host in the host itself:
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>.
+2. Press <kbd>Tab</kbd> until you are in the **ProxyJump** field.
+3. Press <kbd>Backspace</kbd> until the field is empty.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+## Skip the jump host of a pattern for one host
+
+If the **ProxyJump** field shows a name in gray, the jump host comes from a host pattern. An empty field does not remove it.
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>.
+2. Press <kbd>Tab</kbd> until you are in the **ProxyJump** field.
+3. Type `none` and press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+You now connect to this host without a jump host. purple shows no online status for it.
+
+This only works if the host is above the pattern in your SSH config. `ssh` uses the first value it reads. purple puts new hosts above the patterns at the end of the file. Your own file can have another order.
+
+If the pattern is above the host, `none` has no effect. Then leave the host out of the pattern:
+
+<Steps>
+
+1. Select the pattern at the bottom of the Hosts tab and press <kbd>e</kbd>.
+2. Add a space, a `!` and the name of the host to the **Pattern** field. For example, change `web-*` to `web-* !web-1`.
+3. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+The host then gets none of the settings of this pattern.
+
+## Shortcuts
+
+These shortcuts work in the list with jump hosts:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
+| <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
+| <kbd>Enter</kbd> | Use the host as jump host |
+| <kbd>Esc</kbd> | Close the list |
+
+These shortcuts work on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>e</kbd> | Edit the host |
+| <kbd>v</kbd> | Hide or show the panel with the route |
+| <kbd>p</kbd> | Check the host. If there are results, clear them |
+
+<details>
+<summary>How it works</summary>
+
+purple does not make the route itself. It starts `ssh` with your SSH config, and `ssh` reads the `ProxyJump` line.
+
+The list only opens when the **ProxyJump** field is empty. If there is a name in the field, <kbd>Space</kbd> types a space.
+
+Some servers ask only `Password:`, without an address. Behind a jump host, purple cannot tell which server asks this, so it gives no password. This keeps the password of one server away from the other.
+
+</details>
+
+## If something goes wrong
+
+- purple shows `Bastion gateway not found in config.`: purple has no host with exactly the text of the **ProxyJump** field. You may still be able to connect. See [Bastion not found in config](/docs/troubleshooting/connections/#bastion-not-found-in-config).
+- purple shows `refused the login on the way there`: see [A jump host refused the login](/docs/troubleshooting/passwords/#a-jump-host-refused-the-login).
+- purple shows `could not tell which machine asked for the password`: see [the steps for this message](/docs/troubleshooting/passwords/#purple-cannot-tell-which-server-asks-for-the-password).
+- The panel shows `ProxyJump loop`: see [Fix a jump host that points to itself](/docs/hosts/host-patterns/#fix-a-jump-host-that-points-to-itself).
+- The connection does not start: see [The connection does not start](/docs/troubleshooting/connections/#the-connection-does-not-start).

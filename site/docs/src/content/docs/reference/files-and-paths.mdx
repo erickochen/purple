@@ -1,0 +1,201 @@
+---
+title: "Files and paths"
+description: "Look up every file that purple reads or writes, if you can delete it and how to move it."
+pageType: reference
+sidebar:
+  label: Files and paths
+  order: 4
+---
+
+import { Aside, FileTree } from "@astrojs/starlight/components";
+
+purple keeps your hosts in your SSH config, with backups next to it. Its other files are in the folder `.purple` in your home folder. A file appears when purple first needs it.
+
+<FileTree>
+
+- ~/.ssh
+  - config your hosts
+  - config.bak.1798304440564 a backup of your SSH config
+  - config.purple_lock stops two purple programs from writing at once
+- ~/.purple
+  - preferences your choices in the app
+  - providers your providers and their tokens
+  - snippets your saved commands
+  - themes
+    - night-shift.toml a theme of your own
+  - mcp-policy.toml the limits for AI clients
+  - certs
+    - web-1-cert.pub a signed certificate
+  - config.original the first copy of your SSH config
+  - history.tsv when and how often you connected
+  - recents.json what you last opened with Jump
+  - key_activity.json the activity on the Keys tab
+  - snippet_runs.json the last runs of your snippets
+  - sync_history.tsv the last sync of each provider
+  - purple.log the log
+  - purple.log.1 the old log
+  - mcp-audit.log what AI clients did
+  - mcp-audit.log.1 the old audit log
+  - mcp-clients.json the AI clients that purple connected
+  - mcp-approvals/ open requests of AI clients
+  - container_cache.jsonl the last list of containers of each host
+  - last_version_check the latest version of purple
+
+</FileTree>
+
+## Who can read the files
+
+This table lists who can read each file on your computer:
+
+| Files | Who can read them |
+| --- | --- |
+| `config.bak.` and a number, `config.original`, `mcp-audit.log` and `mcp-audit.log.1` | Only your own user. purple sets this each time |
+| `mcp-approvals/` | Only your own user can open the folder |
+| `config`, `config.purple_lock`, `preferences`, `providers`, `snippets`, `mcp-policy.toml` and the files in `certs/` | Only your own user, if purple made the file. A file that you made keeps its permissions |
+| `history.tsv`, `sync_history.tsv`, `container_cache.jsonl`, `last_version_check` and all `.json` files | Only your own user, if purple made the file. A file that you made keeps its permissions |
+| `.askpass_` and a name | Only your own user. The empty files that start with `.askpass_pin.lock` can be readable for others |
+| `purple.log` and `purple.log.1` | It depends on your system. Other users may be able to read them |
+| `themes/` | You make these files, so you decide |
+
+## Files next to your SSH config
+
+This table lists your SSH config and the files that purple puts next to it, in `~/.ssh`:
+
+| File | What is in it | Can you delete it? |
+| --- | --- | --- |
+| `config` | Your hosts. Read [how purple edits your SSH config](/docs/hosts/ssh-config/) | No |
+| `config.bak.` and a number | A backup. purple makes one before each change. It keeps the five newest files whose name starts with `config.bak.`, also your own | Yes, but you lose the backup |
+| `config.purple_lock` | Nothing. It stops two purple programs from writing at the same time | Yes, when purple is closed |
+
+If you use another SSH config, the backups and the lock are next to that file.
+
+## Settings files
+
+These files hold what you set up yourself. They are in `~/.purple`.
+
+| File | What is in it | If you delete it |
+| --- | --- | --- |
+| `preferences` | Your choices in the app. See [Settings in preferences](#settings-in-preferences) | purple starts with the default choices |
+| `providers` | Your [providers](/docs/providers/), with their tokens as plain text | You must add your providers again |
+| `snippets` | Your [snippets](/docs/snippets/) | Your snippets are gone |
+| `themes/` | [Themes](/docs/reference/themes/) that you wrote | Your own themes are gone |
+| `mcp-policy.toml` | The [limits for AI clients](/docs/ai/tools-and-limits/) | Every host gets the limit **Ask always** |
+
+## Data files
+
+These files hold data that purple cannot always make again. They are in `~/.purple`.
+
+| File | What is in it | If you delete it |
+| --- | --- | --- |
+| `certs/` | Certificates from the [Vault SSH secrets engine](/docs/sign-in/vault-ssh-certificates/), one for each host | purple signs a new one when you connect |
+| `config.original` | Your SSH config from the first time you opened the app. The file is not there if you used a command such as `purple theme set` first | You lose this copy |
+
+## State files
+
+These files hold what happened in purple. They are in `~/.purple`.
+
+| File | What is in it | If you delete it |
+| --- | --- | --- |
+| `history.tsv` | For each host: the last time you connected, the number of times and a list of times. The list goes back one year and has at most 10,000 times | The orders by last and most used start again |
+| `recents.json` | The last 50 things you opened with [Jump](/docs/hosts/jump/) | Jump shows no recent items |
+| `key_activity.json` | When you used each host, for 90 days. The Keys tab shows it | The activity on the Keys tab starts again |
+| `snippet_runs.json` | The last 30 runs of each snippet, without the output | The results on the Snippets tab start again |
+| `sync_history.tsv` | The last sync result of each provider | The list with providers shows no last sync |
+| `purple.log` | The [log](/docs/reference/logging/) | purple makes a new one |
+| `purple.log.1` | The log before the current one | Nothing changes |
+| `mcp-audit.log` | What [AI clients](/docs/ai/approval-and-audit-log/#find-the-audit-log) did | The AI tab is empty. First close your AI clients |
+| `mcp-audit.log.1` | The audit log before the current one. purple makes it when the audit log passes 5 MB | The AI tab can show fewer old requests |
+| `mcp-clients.json` | Which AI clients purple connected | VS Code shows as not connected. `purple update` does not name the clients to restart |
+| `mcp-approvals/` | Requests of AI clients that wait for your answer | The open requests are gone |
+| `.askpass_` and a name | Notes that stop purple from giving a wrong password or PIN again. They never hold the password or the PIN | You can delete them when purple is closed |
+
+If `key_activity.json` or `snippet_runs.json` is damaged, purple starts a new file. It keeps the old one with `.corrupt-` and a number behind the name.
+
+## Cache files
+
+purple makes these files again when it needs them. They are in `~/.purple`.
+
+| File | What is in it | If you delete it |
+| --- | --- | --- |
+| `container_cache.jsonl` | The last list of containers of each host | The Containers tab is empty until you add your hosts again |
+| `last_version_check` | The latest version on GitHub and the first line of its news. purple uses it for one hour | purple asks GitHub at the next start |
+
+## Variables that move the files
+
+This table lists the variables that move a group of files out of `~/.purple`. purple uses the first column that is set.
+
+| Files | 1. Folder of your choice | 2. Folder of the XDG standard | 3. Without variables |
+| --- | --- | --- | --- |
+| Settings files | `PURPLE_CONFIG_DIR` | `$XDG_CONFIG_HOME/purple` | `~/.purple` |
+| Data files | `PURPLE_DATA_DIR` | `$XDG_DATA_HOME/purple` | `~/.purple` |
+| State files | `PURPLE_STATE_DIR` | `$XDG_STATE_HOME/purple` | `~/.purple` |
+| Cache files | `PURPLE_CACHE_DIR` | `$XDG_CACHE_HOME/purple` | `~/.purple` |
+
+XDG is a standard for the places where programs keep their files. purple ignores an XDG variable that is not a full path. Each group moves on its own. If you only set `XDG_CONFIG_HOME`, only the settings files move.
+
+When a group moves, purple copies its files to the new folder at the next start. It does this only if none of these files are there yet. If a copy fails, purple tries again at the next start, under the same condition. If purple makes the new folder, only your own user can open it. The old files stay in `~/.purple`. If you remove the variable, purple uses the old files again.
+
+<Aside type="caution">
+purple does not copy `mcp-policy.toml`, `mcp-clients.json`, `mcp-approvals/` and `purple.log.1`. Copy `mcp-policy.toml` yourself. Without it, your limits for AI clients do not count.
+</Aside>
+
+A host with a signed certificate keeps the old path in its `CertificateFile` line. To see where your files are, run `purple logs`. It shows the path of the log. The start of [the log](/docs/reference/logging/#the-start-of-a-session) lists all four folders.
+
+## Other variables
+
+This table lists other variables that you can set:
+
+| Variable | What it does |
+| --- | --- |
+| `PURPLE_SSH_CONFIG` | The path of [another SSH config](/docs/hosts/ssh-config/#use-a-separate-ssh-config-for-purple) |
+| `PURPLE_SSH_COMMAND` | [Another program](/docs/hosts/ssh-config/#use-another-program-instead-of-ssh) to connect with, instead of `ssh` |
+| `PURPLE_LOG` | The [level of the log](/docs/reference/logging/#levels) |
+| `PURPLE_NO_UPDATE_CHECK` | With any value that is not empty: the app does not ask GitHub for the latest release when it starts |
+| `PURPLE_TOKEN` | The token for `purple provider add`, if you use neither `--token` nor `--token-stdin` |
+| `NO_COLOR` | With any value, also an empty one: [no colors](/docs/reference/themes/#how-many-colors-purple-uses) |
+| `COLORTERM` | Most terminals set it. purple uses it to [choose the colors](/docs/reference/themes/#how-many-colors-purple-uses) |
+| `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` | The proxy, a server that passes on network traffic, for GitHub and the providers |
+| `VAULT_ADDR` | The address of HashiCorp Vault, if you did not set one in purple |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` | Your AWS credentials, if you did not set them in purple |
+| `AWS_SHARED_CREDENTIALS_FILE` | The path of your AWS credentials, instead of `~/.aws/credentials` |
+| `AWS_CONFIG_FILE` | The path of your AWS settings, instead of `~/.aws/config` |
+
+## Settings in preferences
+
+The file `preferences` has one setting on each line, such as `auto_ping=false`. A line that starts with `#` is a comment. This table lists every setting:
+
+| Setting | What it sets | Values, the default first |
+| --- | --- | --- |
+| `theme` | The [theme](/docs/reference/themes/) | `Purple` or the name of another theme |
+| `sort_mode` | The order of the Hosts tab | `most_recent`, `status`, `original`, `alpha_alias`, `alpha_hostname`, `frecency` |
+| `group_by` | The groups on the Hosts tab | `provider`, `none`, `tag:` |
+| `view_mode` | The panel with details on the Hosts tab | `detailed`, `compact` |
+| `containers_sort_mode` | The order of the Containers tab | `alpha_host`, `alpha_container` |
+| `containers_view_mode` | The panel with details on the Containers tab | `detailed`, `compact` |
+| `containers_collapsed_hosts` | Hosts whose containers are hidden | Empty, or names with commas between them |
+| `askpass` | The [password source](/docs/sign-in/passwords/) when you connect to a host without one. The file explorer, tunnels and the list of containers do not use it | Empty or a password source, such as `keychain` |
+| `auto_ping` | Checks if hosts are online, without a command from you | `true`, `false` |
+| `slow_threshold_ms` | A host is slow if its answer takes this many milliseconds or more | `200` or another number |
+| `update_check` | Asks GitHub for the latest release when you start purple | `true`, `false` |
+| `ssh_config` | The path of your SSH config | `~/.ssh/config` or another path |
+| `ssh_command` | The program to connect with | `ssh` or another command |
+| `last_seen_version` | The version whose news you last saw | purple writes this itself |
+
+## Files of other programs
+
+This table lists files outside `~/.purple` that purple uses:
+
+| File | What purple does with it |
+| --- | --- |
+| Files on an `Include` line of your SSH config | Reads the hosts in them |
+| `~/.ssh/known_hosts` | Reads hosts for the import. After a server got a new host key, removes the old one if you agree. `ssh` adds the keys of new hosts |
+| `~/.ssh/*.pub` and the private keys that belong to them | Reads them for the Keys tab. From a private key, purple only reads if it has a passphrase |
+| `~/.aws/credentials` and `~/.aws/config` | Reads your AWS profiles |
+| A file that you name in the form of a provider | Reads the key or the settings for the provider |
+| `~/.cursor/mcp.json` | Adds purple when you connect Cursor |
+| `~/Library/Application Support/Claude/claude_desktop_config.json` | Adds purple when you connect Claude Desktop on macOS |
+| `~/.config/Claude/claude_desktop_config.json` | Adds purple when you connect Claude Desktop on Linux |
+| The program `purple` itself | `purple update` replaces it, if you used the install script |
+| `~/.ssh/authorized_keys` on a server | Adds your public key when you put it there from the Keys tab |
+
+Before purple first changes a file of an AI client, it makes a copy. The copy has `.purple-backup` behind the name.

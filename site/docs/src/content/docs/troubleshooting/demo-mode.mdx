@@ -1,0 +1,91 @@
+---
+title: "Leave demo mode"
+description: "Know why purple shows hosts that are not yours, refuses to connect or forgets your changes in demo mode."
+pageType: troubleshooting
+sidebar:
+  label: Demo mode
+  order: 16
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+Demo mode shows purple with example hosts. It starts with the command `purple --demo`. Nothing you do there changes your own files or servers.
+
+## Demo mode. Connection disabled.
+
+**What you see**
+
+A message that starts with `Demo mode` when you do something. For example:
+
+- `Demo mode. Connection disabled.`
+- `Demo mode. Sync disabled.`
+- `Demo mode. Tunnels disabled.`
+- `Demo mode. File browser disabled.`
+- `Demo mode. Provider config changes disabled.`
+
+**Why**
+
+You started purple with the option `--demo`. The hosts are examples, so purple does not connect to them. Each message names the action that does not work in demo mode. The solution is the same for all of them.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>q</kbd> to quit.
+2. Start purple without the option:
+
+   ```bash
+   purple
+   ```
+
+</Steps>
+
+## My own hosts are not in the list
+
+**What you see**
+
+The Hosts tab shows hosts that you do not know, such as `bastion-ams` and `db-primary`. Your own hosts are missing.
+
+**Why**
+
+You started purple with the option `--demo`. Your own hosts are safe in your SSH config, the file `~/.ssh/config`. purple does not read or change that file in demo mode.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>q</kbd> to quit.
+2. Run `purple` without `--demo`.
+3. If you still see the example hosts, run this command. It shows what your terminal starts when you type `purple`:
+
+   ```bash
+   type purple
+   ```
+
+4. A path such as `purple is /opt/homebrew/bin/purple` is fine. If you see `--demo` in the answer, you have an alias, a short name for a longer command. Remove it from `~/.zshrc` or `~/.bashrc` and open a new terminal.
+
+</Steps>
+
+If you see no hosts or other hosts, see [purple shows the wrong hosts](/docs/troubleshooting/configuration-files/#purple-shows-the-wrong-hosts).
+
+## My changes are gone
+
+**What you see**
+
+You added a host or chose a theme, but it is gone after you start purple again.
+
+**Why**
+
+Demo mode does not save hosts, settings or your history. It can only write lines to its log, the file `~/.purple/purple.log`. You see a change as long as this purple is open. When you press <kbd>q</kbd>, it is gone. A purple in another terminal never sees it.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>q</kbd> to quit.
+2. Run `purple` without `--demo`.
+3. Make the change again. purple now saves it.
+
+</Steps>
+
+If a change is also gone without demo mode, see [Failed to save](/docs/troubleshooting/configuration-files/#failed-to-save).

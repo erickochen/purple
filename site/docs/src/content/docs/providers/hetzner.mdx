@@ -1,0 +1,74 @@
+---
+title: "Sync Hetzner Cloud servers into your SSH config"
+description: "Make a Hetzner token that can only read and add it to purple. Each server of your project becomes a host."
+pageType: provider
+sidebar:
+  label: Hetzner
+  order: 6
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the list of your servers at Hetzner Cloud and makes a host of each one. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** an API token. This is a code that lets a program use your project.
+- **What it must be allowed to do:** only read. Choose the permission **Read** when you make the token.
+- **Where you make it:** in your project in the Hetzner Console. See [Generating an API token](https://docs.hetzner.com/cloud/api/getting-started/generating-api-token/).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **Hetzner** and press <kbd>Enter</kbd>. The form **Providers > Hetzner** opens.
+3. Paste the token in the **Token** field.
+4. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+5. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+6. Wait until purple shows a message with `Synced`.
+7. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command. purple then waits for the token, but does not ask for it. Paste the token and press <kbd>Enter</kbd>. The token is visible on your screen.
+
+```bash
+purple provider add hetzner --token-stdin
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync hetzner
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every server of the project with a public address, also when it is off |
+| **Address** | The public IPv4 address. If there is none, the public IPv6 address |
+| **Name of the host** | `hetzner-` and the name of the server. `web-1` becomes `hetzner-web-1` |
+| **Tags** | The labels of the server. A label is a name with a value that you give a server in the Hetzner Console. The label `env` with the value `prod` becomes `env=prod` |
+| **Details in the panel on the right** | Location, type, image and state |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **One project:** a token belongs to one project. For a second project, make a token there and [add a second account](/docs/providers/#use-several-accounts-of-one-provider).
+- **Private addresses:** a server with only a private address does not become a host.
+- **Only IPv6:** Hetzner gives purple a block of many addresses and not the one address of the server. An example is `2001:db8::/64`. purple then uses the first address of the block, `2001:db8::`. If you cannot connect, run `ip -6 addr` on the server to see its address. Then [add a host](/docs/hosts/host-list/#add-a-host) by hand with that address.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

@@ -1,0 +1,144 @@
+---
+title: "Fix settings that purple does not keep or use"
+description: "Solve choices that are gone after a restart and lines in the file preferences that do nothing."
+pageType: troubleshooting
+sidebar:
+  label: Preferences
+  order: 12
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple keeps your choices in the file `~/.purple/preferences`. Examples are the theme and the order of the list. You can also change this file yourself in a text editor.
+
+## Settings are gone after a restart
+
+**What you see**
+
+One of these signs:
+
+- `(save failed: <reason>)` behind a message. For example, a message that starts with `Sorted by down first. (save failed: Failed to create temp file`.
+- `Failed to save default: <reason>`.
+- No message, but your theme or order is back to the old one after a restart.
+
+**Why**
+
+purple could not write the file `~/.purple/preferences`. Most often, the folder `~/.purple` belongs to another user or the disk is full. The folder can belong to root, the administrator, after you ran purple with `sudo`.
+
+**What to do**
+
+<Steps>
+
+1. Look who owns the folder:
+
+   ```bash
+   ls -ld ~/.purple
+   ```
+
+2. If you do not see your own user name, make yourself the owner:
+
+   ```bash
+   sudo chown -R "$(id -un)" ~/.purple
+   ```
+
+3. Make sure that you may write in the folder:
+
+   ```bash
+   chmod 700 ~/.purple
+   ```
+
+4. Check the free space on your disk with `df -h ~`.
+5. Start purple and make your choice again. Do not start purple with `sudo`.
+
+</Steps>
+
+If you started purple with `--demo`, it never saves your choices. See [Demo mode](/docs/troubleshooting/demo-mode/).
+
+## A line in preferences does nothing
+
+**What you see**
+
+You added a line to `~/.purple/preferences`, but purple does not use it.
+
+**Why**
+
+purple reads each line as a name, a `=` and a value. It says nothing about a line that it does not understand. purple reads most lines only when it starts. The exceptions are `askpass` and `ssh_command`, which count from the next connection.
+
+**What to do**
+
+<Steps>
+
+1. Quit purple with <kbd>q</kbd>.
+2. Open the file in a text editor. Check the line with the table below.
+3. Save the file and start purple again.
+
+</Steps>
+
+| Check | Example |
+| --- | --- |
+| The name is exactly right, in small letters. See [all names and values](/docs/reference/files-and-paths/#settings-in-preferences) | `auto_ping=false` |
+| The value has no quotes around it | `theme=Tokyo Night` |
+| The line does not start with `#`. purple skips such a line | `sort_mode=alpha_alias` |
+| The name is in the file only once. purple uses the first line | One line with `theme=` |
+
+## purple uses another preferences file
+
+**What you see**
+
+You change `~/.purple/preferences`, but purple does not see any of your changes.
+
+**Why**
+
+An environment variable is a value that your terminal gives to every program it starts. Two of them can move the files of purple to another folder: `PURPLE_CONFIG_DIR` and `XDG_CONFIG_HOME`. They are often set with a line such as `export XDG_CONFIG_HOME=...` in `~/.zshrc` or `~/.bashrc`.
+
+**What to do**
+
+<Steps>
+
+1. Check if one of them is set in the terminal where you start purple:
+
+   ```bash
+   env | grep -E 'PURPLE_|XDG_CONFIG_HOME'
+   ```
+
+2. If you see `PURPLE_CONFIG_DIR`, the file `preferences` is in that folder.
+3. If you only see `XDG_CONFIG_HOME`, the file is in the folder `purple` inside that folder.
+4. Change the file there. Or remove the line with the variable and open a new terminal. purple then uses `~/.purple` again.
+
+</Steps>
+
+## I want the default settings back
+
+**What you see**
+
+purple looks different from what you expect and you do not know which setting does this.
+
+**Why**
+
+The file `~/.purple/preferences` holds every choice that you made. Without the file, purple uses its default settings.
+
+**What to do**
+
+<Steps>
+
+1. Quit purple with <kbd>q</kbd>.
+2. Give the file another name, so you keep a copy:
+
+   ```bash
+   mv ~/.purple/preferences ~/.purple/preferences.old
+   ```
+
+3. Start purple again.
+
+</Steps>
+
+This does not change your hosts, providers or snippets. But the old file can have lines that you still need:
+
+| Line starts with | What it does |
+| --- | --- |
+| `ssh_config=` | purple reads your hosts from another file than `~/.ssh/config` |
+| `askpass=` | The default password source, the place where purple reads passwords |
+| `ssh_command=` | purple connects with another program than `ssh` |
+| `update_check=` | Turns the check for a new version on or off |
+
+If you need such a line, quit purple and copy the line to the file `~/.purple/preferences`. If that file does not exist, make it.

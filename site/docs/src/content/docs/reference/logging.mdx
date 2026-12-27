@@ -1,0 +1,151 @@
+---
+title: "The log of purple"
+description: "Look up where the log is, how to get more detail and how to read a line."
+pageType: reference
+sidebar:
+  label: Logging
+  order: 5
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+The log is a text file in which purple writes problems. If you ask for more detail, it also has the steps that purple takes.
+
+This table lists the commands for the log:
+
+| Command | What it does |
+| --- | --- |
+| `purple logs` | Shows the path of the log |
+| `purple logs --tail` | Shows the last lines and new lines as they come in. Press <kbd>Ctrl+C</kbd> to stop |
+| `purple logs --clear` | Deletes the log |
+| `purple --verbose` | Starts purple with a more detailed log |
+
+## The log file
+
+This table lists the facts about the file:
+
+| Property | Value |
+| --- | --- |
+| Path | `~/.purple/purple.log`. You can [move it](/docs/reference/files-and-paths/#variables-that-move-the-files) |
+| Largest size | When purple starts and the file is over 5 MB, purple begins a new file |
+| Old log | `~/.purple/purple.log.1`. purple keeps one old file. `purple logs --clear` does not delete it |
+| Time zone | UTC |
+| Who writes to it | The app, the commands in your terminal and purple when an AI client starts it |
+
+A command such as `purple sync` also shows its log lines on your screen. The app does not. AI clients have [a log of their own](/docs/ai/approval-and-audit-log/#find-the-audit-log), the audit log.
+
+If purple cannot write to its folder, it works without a log.
+
+## Levels
+
+A level says how much purple writes to the log. This table lists the levels, from the least to the most detail. Each level also has the lines of the levels above it.
+
+| Level | What it adds to the log |
+| --- | --- |
+| `off` | Nothing, except [the start of a session](#the-start-of-a-session) |
+| `error` | Things that failed |
+| `warn` | Things that went wrong but did not stop purple. purple uses this level by default |
+| `info` | The main steps, such as a connection that starts |
+| `debug` | Every step. Use this level to find a problem |
+| `trace` | The raw data that purple exchanges with providers and GitHub |
+
+This table lists how you set the level. The first row wins.
+
+| Way | Level |
+| --- | --- |
+| The variable `PURPLE_LOG` with the name of a level, such as `PURPLE_LOG=info purple` | That level |
+| The option `--verbose` | `debug` |
+| Nothing | `warn` |
+
+<Aside type="danger">
+With the level `trace`, the log holds the tokens of your providers. Do not share such a log. When you are done, run `purple logs --clear` and delete `~/.purple/purple.log.1` if it is there.
+</Aside>
+
+## How to read a line
+
+This is a line from the log:
+
+```text title="~/.purple/purple.log"
+2026-12-27T07:59:35.947654Z [WARN] [config] Invalid theme file: /home/sam/.purple/themes/bad.toml
+```
+
+A line has the time, the level, a label and the message. The label says where the problem is. This table lists the labels:
+
+| Label | Where the problem is | Examples |
+| --- | --- | --- |
+| `[external]` | Outside purple: a server, a provider or another program | `ssh` failed, a provider refused the token, Vault did not answer |
+| `[config]` | In your own files and settings | A wrong color in a theme, an SSH key that others can read |
+| `[purple]` | In purple itself | purple could not put a new file in place |
+
+Lines with the level `INFO` or `DEBUG` have the same labels. There, a label does not mean that something is wrong. On the levels `debug` and `trace`, lines about web requests have no label.
+
+## The start of a session
+
+purple writes these lines on every level, even `off`. This table lists what writes them:
+
+| Writes the lines | Does not write them |
+| --- | --- |
+| The app: `purple` and `purple` with a name | `purple --demo` |
+| `purple --connect` and `purple --list` | `purple --completions` |
+| `purple add`, `import`, `sync`, `tunnel`, `snippet` and `vault sign` | `purple provider`, `password`, `theme`, `logs`, `update` and `whats-new` |
+| | `purple mcp` and its commands, also when an AI client starts it |
+
+This is an example:
+
+```text title="~/.purple/purple.log"
+--- purple v4.1.0 started at 2026-12-27 07:55:26Z ---
+    os=macos arch=aarch64 config=/Users/sam/.ssh/config
+    ssh=OpenSSH_9.9p2, LibreSSL 3.3.6
+    term=xterm-256color colorterm=truecolor
+    theme=Purple
+    hosts=42 patterns=3 snippets=7
+    providers=aws,hetzner
+    askpass=keychain
+    proxy_env=none
+    vault_ssh=enabled (addr=https://vault.example.com:8200)
+    dirs: config=/Users/sam/.purple data=/Users/sam/.purple state=/Users/sam/.purple cache=/Users/sam/.purple
+    log_level=warn
+```
+
+This table lists what each part means:
+
+| Part | What it shows |
+| --- | --- |
+| `os` and `arch` | Your operating system and the type of your processor |
+| `config` | The path of the SSH config that purple reads |
+| `ssh` | The version of your `ssh` program |
+| `term` and `colorterm` | What your terminal says about itself. purple uses `colorterm` to [choose the colors](/docs/reference/themes/#how-many-colors-purple-uses) |
+| `theme` | The theme that you saved. A theme that you choose with `--theme` does not show here |
+| `hosts`, `patterns` and `snippets` | How many of each purple found |
+| `providers` | The providers that you set up |
+| `askpass` | The [password sources](/docs/sign-in/passwords/) that are set on your hosts, without the passwords |
+| `proxy_env` | The names of the proxy variables that are set, without their values. A proxy is a server that passes on your network traffic |
+| `vault_ssh` | The address of the [Vault SSH secrets engine](/docs/sign-in/vault-ssh-certificates/). This line is only there if a host or a provider has a role for it |
+| `dirs` | The [four folders](/docs/reference/files-and-paths/#variables-that-move-the-files) with the files of purple |
+| `log_level` | The level of this session |
+
+## What purple keeps out of the log
+
+purple does not write these things to the log. The level `trace` is the exception, because it holds the raw web requests.
+
+| Kept out | What the log has instead |
+| --- | --- |
+| Tokens of providers | The name of the provider |
+| The password of a host and the PIN of a security key | The name of the host. For a password also the password source |
+| The normal output of snippets and of commands on a host | On `debug`, how a snippet in the app ended |
+| The text that you copy | Nothing |
+| The values of proxy variables | The names of the variables |
+| Lines from the `vault` program with the word token or secret, when it signs a certificate | The other lines of the message |
+
+The log does have other things that you may want to remove before you share it:
+
+| In the log | On which level |
+| --- | --- |
+| Paths and names of providers | All, also `off` |
+| Names of hosts | `error` and every level below it in the table of levels |
+| The password source of a host. If you wrote a secret in a command of your own, it is there too | All, also `off` |
+| The address of Vault | All, also `off` |
+| The address of a host that does not answer in time | `warn`, `info`, `debug` and `trace` |
+| The addresses of other hosts and what you type in a search | `debug` and `trace` |
+| The commands that you run in a container with <kbd>e</kbd> | `debug` and `trace` |
+| Error messages of `ssh`, password managers and other programs. purple does not remove secrets from all of them | `warn`, `info`, `debug` and `trace` |

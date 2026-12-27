@@ -1,0 +1,318 @@
+---
+title: "Sign in with short-lived certificates from Vault"
+description: "Let purple get an SSH certificate from the HashiCorp Vault SSH secrets engine when you connect. Set the role and sign many hosts at once."
+pageType: feature
+sidebar:
+  label: Vault SSH certificates
+  order: 3
+---
+
+import { Aside, Badge, Steps } from "@astrojs/starlight/components";
+
+HashiCorp Vault is a server that keeps secrets. Its Vault SSH secrets engine can sign your SSH key. You then get an SSH certificate: your public SSH key with the signature of Vault and an end time. Servers that trust Vault let you in until that time.
+
+purple asks Vault for a certificate when you connect and gets a new one when it is almost expired.
+
+You need three things:
+
+- <Badge text="needs the vault CLI" variant="caution" /> The CLI is `vault`, the command line program of HashiCorp Vault. purple runs it to get a certificate.
+- An SSH key on your computer. To make one, run `ssh-keygen -t ed25519`.
+- Servers that trust your Vault server. If nobody has set that up yet, start with [Set up Vault and your servers](#set-up-vault-and-your-servers).
+
+## Quick start
+
+You need the name of a role. A role is a rule in Vault that says who can sign in and how long a certificate is valid. Ask the administrator of Vault for it. This example uses the role `ssh-client-signer/sign/engineer`.
+
+<Steps>
+
+1. Log in to Vault in your terminal. Use the address of your own Vault server:
+
+   ```bash
+   vault login -address=https://vault.example.com:8200
+   ```
+
+2. Start `purple` and select a host on the Hosts tab, the first tab.
+3. Press <kbd>e</kbd> to edit the host.
+4. Press <kbd>Tab</kbd> until you are in the **Vault SSH Role** field. Type `ssh-client-signer/sign/engineer`.
+5. Press <kbd>Tab</kbd> to go to the **Vault SSH Address** field. Type the address of Vault, for example `https://vault.example.com:8200`.
+6. Press <kbd>Enter</kbd> to save.
+7. Press <kbd>Enter</kbd> to connect.
+
+</Steps>
+
+purple gets the certificate and connects. If purple signed a new certificate, it shows `Signed Vault SSH cert for web-1.` when you come back.
+
+If you used the role before, press <kbd>Space</kbd> in the empty **Vault SSH Role** field. You can then pick the role from a list.
+
+<Aside type="note">
+The field **Password Source** has a choice with the name **HashiCorp Vault KV**. That is another part of Vault, the Vault KV secrets engine. It stores [passwords](/docs/sign-in/passwords/#read-a-password-from-the-vault-kv-secrets-engine) and does not sign certificates. One host can use both.
+</Aside>
+
+## Set up Vault and your servers
+
+An administrator of Vault does this once. Skip this part if you already have a role.
+
+First set the address of Vault in your terminal. Then log in with `vault login`.
+
+```bash
+export VAULT_ADDR=https://vault.example.com:8200
+```
+
+<Steps>
+
+1. Turn on the Vault SSH secrets engine. This example gives it the path `ssh-client-signer`:
+
+   ```bash
+   vault secrets enable -path=ssh-client-signer ssh
+   ```
+
+2. Let Vault make the key that signs the certificates:
+
+   ```bash
+   vault write ssh-client-signer/config/ca generate_signing_key=true
+   ```
+
+3. Save the public part of that key in a file:
+
+   ```bash
+   vault read -field=public_key ssh-client-signer/config/ca > vault-ssh-ca.pub
+   ```
+
+4. Make a file for the role `engineer`. This example lets people sign in as the user `deploy` for 60 minutes:
+
+   ```json title="engineer.json"
+   {
+     "key_type": "ca",
+     "allow_user_certificates": true,
+     "allowed_users": "deploy",
+     "default_user": "deploy",
+     "default_extensions": {
+       "permit-pty": "",
+       "permit-port-forwarding": ""
+     },
+     "ttl": "60m",
+     "max_ttl": "60m"
+   }
+   ```
+
+5. Make the role in Vault from that file:
+
+   ```bash
+   vault write ssh-client-signer/roles/engineer @engineer.json
+   ```
+
+6. Copy `vault-ssh-ca.pub` to `/etc/ssh/vault-ssh-ca.pub` on every server.
+7. Add this line to the file `/etc/ssh/sshd_config` on every server. The server then trusts certificates from Vault:
+
+   ```text title="/etc/ssh/sshd_config"
+   TrustedUserCAKeys /etc/ssh/vault-ssh-ca.pub
+   ```
+
+8. Reload the SSH service on every server. On most Linux systems, the command is one of these: `sudo systemctl reload sshd` or `sudo systemctl reload ssh`.
+
+</Steps>
+
+These settings of the role matter most:
+
+| Setting | Which roles need it | What it does |
+| --- | --- | --- |
+| `default_user` | Every role | The user name that the certificate is for. purple does not send one, so Vault does not sign without this setting. The **User** field of your host must have the same name |
+| `permit-pty` | Roles for hosts where you work in a terminal | Lets you type commands on the server |
+| `permit-port-forwarding` | Roles for jump hosts and for hosts with tunnels | Lets the server pass on a connection |
+
+A [jump host](/docs/sign-in/jump-hosts/) is a server you connect through to reach another one. The role of a jump host needs both `default_user` and `permit-port-forwarding`. To log in to the jump host itself too, it also needs `permit-pty`. The example above has all three.
+
+Each person who uses the role also needs a policy, a list of rights in Vault. The policy must allow `update` on the path of the role:
+
+```hcl title="engineer-policy.hcl"
+path "ssh-client-signer/sign/engineer" {
+  capabilities = ["update"]
+}
+```
+
+To test the setup without purple, run this command. It must print a certificate:
+
+```bash
+vault write -field=signed_key ssh-client-signer/sign/engineer public_key=@$HOME/.ssh/id_ed25519.pub
+```
+
+## Use one role for all hosts of a provider
+
+A provider is a service that purple syncs servers from, such as AWS or Proxmox VE. All hosts of a provider can share a role.
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab. The list with providers opens.
+2. Select the provider and press <kbd>Enter</kbd>. If the provider has more than one account, <kbd>Enter</kbd> shows the accounts. Select one and press <kbd>Enter</kbd> again.
+3. Press <kbd>Tab</kbd> until you are in the **Vault SSH Role** field. Type the role.
+4. Press <kbd>Tab</kbd> and type the address of Vault in the **Vault SSH Address** field.
+5. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+You do not have to change the hosts. A role or address in the host itself wins over the one from the provider. You can set only the role in the host and keep the address from the provider.
+
+## Know which Vault address purple uses
+
+purple looks for the address of Vault in this order. It uses the first one it finds:
+
+1. The **Vault SSH Address** field of the host. In your SSH config, this is the line `# purple:vault-addr`.
+2. The **Vault SSH Address** field of the provider. In the file `~/.purple/providers`, this is the line `vault_addr=`.
+3. The settings of the `vault` program itself, such as the variable `VAULT_ADDR` in your terminal.
+
+The option `--vault-addr` of the command `purple vault sign` wins over all three.
+
+An address without `https://` or `http://` gets `https://`. If it also has no port, purple uses port 8200. So `vault.example.com` becomes `https://vault.example.com:8200`. An address that starts with `https://` or `http://` stays as you typed it.
+
+Vault Enterprise can have namespaces, separate parts of one Vault server. If you use one, set the variable `VAULT_NAMESPACE` before you start purple.
+
+## Sign certificates for many hosts at once
+
+Press <kbd>V</kbd>, a capital V, on the Hosts tab or the Keys tab. This is useful after `vault login` at the start of the day.
+
+<Steps>
+
+1. Press <kbd>V</kbd>. purple asks how many certificates to sign. It leaves out hosts with a certificate that is still valid.
+2. Press <kbd>y</kbd> to start.
+3. Read the result at the bottom of the screen, for example `Signed 12 of 12 certificates.`
+
+</Steps>
+
+To stop, press <kbd>V</kbd> again while purple is signing. purple finishes the host it is working on and skips the rest.
+
+After three failures in a row, purple stops and shows an error. Solve the problem and press <kbd>V</kbd> to start again.
+
+If every certificate is still valid, purple shows `All Vault SSH certificates are still valid.`
+
+## Sign certificates from your terminal
+
+Sign the certificate of one host:
+
+```bash
+purple vault sign web-1
+```
+
+Sign the certificates of all hosts with a role. This skips certificates that are still valid:
+
+```bash
+purple vault sign --all
+```
+
+Use another Vault server for one command:
+
+```bash
+purple vault sign web-1 --vault-addr https://vault-test.example.com:8200
+```
+
+## See if a certificate is valid
+
+Select a host on the Hosts tab and look at the panel on the right. If you do not see the panel, press <kbd>v</kbd>. The part **VAULT SSH** shows the role and the status:
+
+| Status | Meaning |
+| --- | --- |
+| `Valid (42m)` | You can use the certificate for 42 more minutes |
+| `Expired` | The time is over |
+| `Not signed` | There is no certificate yet |
+| `Invalid` | purple cannot read the certificate |
+
+You do not have to do anything for `Expired`, `Not signed` or `Invalid`. purple gets a new certificate when you connect. To get it now, press <kbd>V</kbd>.
+
+Behind the role you can see the provider that it comes from, for example `engineer (from aws)`.
+
+To see only hosts with a role, press <kbd>/</kbd> and type `tag:vault-ssh`.
+
+## Know when purple signs a certificate
+
+purple gets a new certificate if there is none or if the old one is almost expired. When that is depends on how long a new certificate from your role is valid:
+
+| A new certificate is valid for | purple gets the next one when |
+| --- | --- |
+| More than 5 minutes | Less than 5 minutes are left |
+| 5 minutes or shorter | Less than half of the time is left. For 4 minutes, that is less than 2 minutes |
+
+Not everything you do in purple signs a certificate:
+
+| What you do | purple signs if needed |
+| --- | --- |
+| Connect to a host | Yes |
+| Use the file explorer | Yes |
+| Use containers | Yes |
+| Start a tunnel | No |
+| Run a snippet, a saved command, in purple | No |
+| Run a snippet in your terminal, with <kbd>!</kbd> or `purple snippet run` | Yes |
+| Let an AI client run a command | No |
+
+Before you start a tunnel, run a snippet in purple or let an AI client work, press <kbd>V</kbd>. You can also connect to the host once.
+
+A connection that is open stays open when its certificate expires.
+
+If the host is behind a jump host with a role, purple also signs the certificate of the jump host.
+
+purple also connects to a host by itself, to list its containers for the first time. This can happen after you add or edit a host and after a sync adds one. If the host has a role, purple signs a certificate then too.
+
+## Get a new certificate before the old one expires
+
+You need this after a change in the role, for example another user name. Run this command:
+
+```bash
+purple vault sign web-1
+```
+
+This command always gets a new certificate, also when the old one is still valid. <kbd>V</kbd> and `--all` do not.
+
+## Shortcuts
+
+These shortcuts work on the Hosts tab:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>V</kbd> | Sign certificates for all hosts with a role. Press again to stop |
+| <kbd>e</kbd> | Edit the host to change the role or the address |
+| <kbd>v</kbd> | Hide or show the panel with the status |
+| <kbd>S</kbd> | Open the providers |
+
+<kbd>V</kbd> also works on the Keys tab.
+
+<details>
+<summary>How it works</summary>
+
+purple runs the `vault` program with your own login. Your login is a Vault token, a secret text that proves to Vault who you are. `vault login` saves it for the `vault` program. purple does not read or store it. Vault gets 30 seconds to answer.
+
+Vault signs the public part of your SSH key. purple takes the key from the **Identity File** field of the host and adds `.pub` to its name. If the field is empty or the key is outside your home folder, purple uses `~/.ssh/id_ed25519.pub`. purple does not make SSH keys.
+
+purple saves the certificate in the folder `~/.purple/certs`, in a file such as `web-1-cert.pub`. It also adds a line to the host, so `ssh` finds the certificate:
+
+```ssh-config title="~/.ssh/config" ins={4-6}
+Host web-1
+  HostName 10.0.0.12
+  User deploy
+  # purple:vault-ssh ssh-client-signer/sign/engineer
+  # purple:vault-addr https://vault.example.com:8200
+  CertificateFile /home/kim/.purple/certs/web-1-cert.pub
+```
+
+If the host already has a `CertificateFile` line to a file in another folder, purple does not change that line. `ssh` then uses your own file and not the certificate from purple.
+
+purple cannot change a host from an included file. Add the `CertificateFile` line to such a host yourself.
+
+If you give a host another name in purple, the certificate gets the new name too.
+
+To see what is in a certificate, run this command:
+
+```bash
+ssh-keygen -L -f ~/.purple/certs/web-1-cert.pub
+```
+
+</details>
+
+## If something goes wrong
+
+- purple shows `No Vault address set.`: fill in the **Vault SSH Address** field. A host only has this field if its own **Vault SSH Role** is filled in. See [No Vault address set](/docs/troubleshooting/vault-ssh-certificates/#no-vault-address-set).
+- purple shows `Public key not found:` and a path: check the **Identity File** field of the host. The file with `.pub` behind the name must exist.
+- Vault says `empty valid principals not allowed`: add `default_user` to the role, as in [Set up Vault and your servers](#set-up-vault-and-your-servers).
+- The certificate is valid, but the server asks for a password: check that the server trusts Vault. See step 6, 7 and 8 of [Set up Vault and your servers](#set-up-vault-and-your-servers).
+- purple cannot reach Vault: see [Vault SSH connection refused](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-connection-refused) or [Vault SSH connection timed out](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-connection-timed-out).
+- purple shows `Vault SSH permission denied.`: see [Vault SSH permission denied](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-permission-denied).
+- purple shows a message about a token: see [Vault SSH token missing or expired](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-token-missing-or-expired).
+- Vault does not know the role: see [Vault SSH failed](/docs/troubleshooting/vault-ssh-certificates/#vault-ssh-failed).
+- For another message, see [Fix certificates from Vault](/docs/troubleshooting/vault-ssh-certificates/).

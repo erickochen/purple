@@ -1,0 +1,100 @@
+---
+title: "Sync NetBox devices and VMs into your SSH config"
+description: "Make a NetBox token that can only read and add it to purple. Each device and each VM becomes a host."
+pageType: provider
+sidebar:
+  label: NetBox
+  order: 10
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+purple reads the devices and VMs in your NetBox and makes a host of each one. A VM is a virtual server. NetBox is a program you run yourself that keeps a list of your network. A host is an entry in your SSH config, the file `~/.ssh/config`. Reading the list and updating your hosts is called a sync.
+
+## Before you start
+
+- **What you need:** the web address of your NetBox and an API token. The token is a code that lets a program use your NetBox user.
+- **What it must be allowed to do:** only read, so turn off write access for the token. Your NetBox user must be allowed to view devices and VMs. If you use the **Interface** field, also IP addresses.
+- **Where you make it:** in the profile of your NetBox user. You can limit the token to certain IP addresses. The address of your computer must be one of them. See [Tokens](https://netboxlabs.com/docs/netbox/models/users/token).
+
+## Add the provider
+
+<Steps>
+
+1. Press <kbd>S</kbd>, a capital S, on the Hosts tab, the first tab of purple. The list with providers opens.
+2. Select **NetBox** and press <kbd>Enter</kbd>. The form **Providers > NetBox** opens.
+3. Type the web address of your NetBox in the **URL** field, such as `https://netbox.example.com`. It must start with `https://`.
+4. Press <kbd>Tab</kbd>. Paste the token in the **Token** field.
+5. Press <kbd>Tab</kbd> until you are in the **User** field. This is the user that you log in with on your servers. The field says `root`. If you log in as another user, such as `deploy`, delete `root` and type that name.
+6. Does your NetBox have a self-signed certificate, one that no known authority has signed? Then press <kbd>Tab</kbd> until you are in the **Verify TLS** field. Press <kbd>Space</kbd> to change it to `no (accept self-signed)`.
+7. Press <kbd>Enter</kbd> to save. purple starts the first sync at once.
+8. Wait until purple shows a message with `Synced`.
+9. Press <kbd>Esc</kbd> to go to your hosts.
+
+</Steps>
+
+If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front of `Synced` means that the sync failed or missed a part. See [If something goes wrong](#if-something-goes-wrong).
+
+For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
+
+### Add it from your terminal
+
+Run this command with your own web address. purple then waits for the token, but does not ask for it. Paste the token and press <kbd>Enter</kbd>. The token is visible on your screen. For a self-signed certificate, add `--no-verify-tls`.
+
+```bash
+purple provider add netbox --url https://netbox.example.com --token-stdin
+```
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync netbox
+```
+
+## What you get
+
+| Part | What purple does |
+| --- | --- |
+| **Servers** | Every device and VM that has a name, an address and the status `active`. With the **Filter** field you can change this |
+| **Address** | The primary IPv4 address. If there is none, the primary IPv6 address |
+| **Name of the host** | `nb-` and the name in NetBox. `web-1` becomes `nb-web-1` |
+| **Tags** | The slugs of the tags. A slug is the short form of a name in NetBox, such as `web-server` |
+| **Details in the panel on the right** | Location, role, OS and state. For a device also the type, for a VM also the cluster |
+
+You see the tags in the panel on the right of the Hosts tab. To find all hosts with the tag `web`, press <kbd>/</kbd> on the Hosts tab and type `tag:web`.
+
+## Good to know
+
+- **Auto sync is off:** auto sync means that purple syncs each time you start it. For NetBox this is off by default, because your NetBox may only work on your own network. There are two ways to sync. Press <kbd>s</kbd> on this provider in the list with providers to sync once. Or change the **Auto Sync** field in the form to `yes` to sync at each start.
+- **No primary address:** a device or VM without a primary address does not become a host. It does if you choose an interface that has an address.
+
+## Choose what purple syncs from NetBox
+
+These fields are only in the form of NetBox. Press <kbd>Tab</kbd> in the **Token** field to see them.
+
+| Field | What to fill in | When empty |
+| --- | --- | --- |
+| **Filter** | Which devices and VMs you want, such as `status=active&tag=ssh` | `status=active` |
+| **Interface** | The network interface whose address you want, such as `mgmt0` | The primary address |
+| **SSH Port** | The port for all hosts, such as `2222` | `22` for new hosts |
+
+A **Filter** has one or more conditions with `&` between them. A condition is a property in NetBox, a `=` and a value, such as `site=ams1`. Your text replaces the default `status=active`. If you still want only active devices, also type `status=active`.
+
+- With `tag=ssh&tag=web` you get only what has both tags.
+- NetBox ignores a filter that it does not know. After a typing error, you can get too many hosts. Check the number of servers after you change the filter.
+
+With **Interface**, purple uses the lowest IPv4 address of that interface. Without one, it uses the lowest IPv6 address. purple skips addresses that are not in use or that several devices share. If nothing is left, the host gets its primary address.
+
+This is what **SSH Port** does:
+
+- A new host gets the port in this field.
+- If you change the number, the next sync gives the new port to the hosts you already have.
+- If you changed the port of one host yourself, that host keeps your port.
+- If you empty the field, all hosts keep the port they have.
+
+## If something goes wrong
+
+- purple shows `Authentication failed. Check your API token.`: see [Authentication failed](/docs/troubleshooting/provider-sync/#authentication-failed-check-your-api-token).
+- The token is right but purple still shows `Authentication failed. Check your API token.`: check the allowed IP addresses of the token in NetBox.
+- Hosts are missing or the sync fails with another message: see [Provider sync](/docs/troubleshooting/provider-sync/).
+- For everything that works the same for all providers, see [Providers](/docs/providers/). It explains auto sync, hosts whose server is gone and several accounts.

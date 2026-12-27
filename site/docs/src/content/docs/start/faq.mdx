@@ -1,0 +1,202 @@
+---
+title: "Get answers to general questions"
+description: "Read what purple costs, where it runs, when it changes your SSH config and how to remove it."
+pageType: plain
+sidebar:
+  label: FAQ
+  order: 4
+---
+
+import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+
+This page answers general questions about purple, a program that manages your SSH hosts in the terminal. A host is an entry in your SSH config, the file `~/.ssh/config`.
+
+## What does purple cost?
+
+purple is free. You do not need an account or a subscription. purple is open source under the MIT license, so you may use it at work too.
+
+## Where does purple run?
+
+purple runs on macOS and Linux, on 64-bit Intel, AMD and ARM processors. It runs in your terminal and has no desktop app.
+
+There is no version for Windows itself. On Windows, install purple inside WSL, the Linux system for Windows.
+
+## Does purple change my SSH config when I only look around?
+
+No, with two exceptions. You can start purple, search and look at your hosts without a change to your SSH config.
+
+- **Providers:** a provider with auto sync can change your hosts when you start purple. A provider is a service that knows your servers, such as AWS.
+- **The Containers tab:** purple connects to the host you select there. If the host uses SSH certificates from HashiCorp Vault, purple can sign a new one. It can then add a `CertificateFile` line to the host.
+
+purple writes to your SSH config when you do one of these things:
+
+- You add, edit, delete or import a host.
+- You change a tag, a tunnel or a password source, the place where purple reads a password.
+- You sync a provider.
+- You sign an SSH certificate, a signed SSH key that expires. This also happens when purple connects to a host that uses such certificates.
+
+<Aside type="caution">
+A provider can sync by itself each time you start purple. This is on by default for a provider that you add, except for Proxmox VE and NetBox. Without a provider, nothing syncs.
+</Aside>
+
+To stop a provider from syncing by itself, turn off **Auto Sync** in its settings:
+
+<Steps>
+
+1. Press <kbd>S</kbd> on the Hosts tab to open the list of providers.
+2. Select the provider and press <kbd>Enter</kbd>. If the provider has more than one account, <kbd>Enter</kbd> shows the accounts. Select one and press <kbd>Enter</kbd> again.
+3. Press <kbd>↓</kbd> until you are in the **Auto Sync** field.
+4. Press <kbd>Space</kbd> to change `yes` to `no`.
+5. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+## Does purple keep my comments and formatting?
+
+Yes. purple keeps your comments and your indentation. SSH options that purple has no field for also stay as they are. There is one exception: if you delete a host, the comments below it go too.
+
+purple does change empty lines when it saves your SSH config. Several empty lines in a row become one. purple also adds an empty line between two blocks that have none.
+
+## How do I get my old SSH config back?
+
+purple makes a backup of your SSH config before each change. It keeps the last five backups next to your SSH config, normally in the folder `~/.ssh`.
+
+In two cases the backups are in another folder. Use that folder in the commands below:
+
+- `~/.ssh/config` is a link to another file. The backups are next to that other file.
+- You use [a separate SSH config for purple](/docs/hosts/ssh-config/#use-a-separate-ssh-config-for-purple). The backups are next to that file.
+
+<Steps>
+
+1. Press <kbd>q</kbd> to quit purple.
+2. If you want to keep your current SSH config, save a copy first:
+
+   ```bash
+   cp ~/.ssh/config ~/.ssh/config.mine
+   ```
+
+3. List the backups, the newest first:
+
+   ```bash
+   ls -t ~/.ssh/config.bak.*
+   ```
+
+4. Copy the backup you want over your SSH config. This command replaces your current SSH config. Use the file name from your own list:
+
+   ```bash
+   cp ~/.ssh/config.bak.1798304440564 ~/.ssh/config
+   ```
+
+</Steps>
+
+purple also makes a copy the first time you open the app: `~/.purple/config.original`. purple does not replace it. The copy has your SSH config as it was at that moment, with any host you added before with `purple add`.
+
+There is no such copy if you first used a command that makes a file in `~/.purple`. An example is `purple provider add`.
+
+## Does purple send my data anywhere?
+
+No. purple does not collect usage data and does not send your SSH config to anyone.
+
+purple does use the network. These connections happen without a command from you:
+
+| When | Connection |
+| --- | --- |
+| You start purple | purple asks GitHub for the latest release. After an answer, it does not ask again for one hour. |
+| You start purple or select a host | purple checks whether your hosts answer on their SSH port. |
+| You start purple | purple syncs the providers that have auto sync turned on. |
+| You save a host or a sync adds one | purple connects to the host once over SSH to look for containers. It does not do this for hosts that you import with <kbd>I</kbd>. |
+| You press a shortcut on the Containers tab, also <kbd>↓</kbd> or <kbd>↑</kbd> | purple connects to the selected host over SSH. It reads the containers, their settings and their logs again if they are older than 30 seconds. |
+
+To turn off the release check and the host check, add these lines to the file `~/.purple/preferences`:
+
+```ini title="~/.purple/preferences"
+update_check=false
+auto_ping=false
+```
+
+An AI client that you connect to purple receives the results of the commands it runs. The [privacy policy](/docs/reference/privacy/) has the full list.
+
+## Does purple run in the background?
+
+No. purple stops when you press <kbd>q</kbd>. Tunnels that you started in purple stop too.
+
+There is one exception. An AI client, such as an app that chats with an AI, starts `purple` by itself after you connect it.
+
+## Which terminal do I need?
+
+Use any terminal program that supports ANSI escape codes. Programs use these codes to show colors and move the cursor.
+
+purple uses fewer colors if your terminal has fewer colors. To turn colors off, set the variable `NO_COLOR` before you start purple:
+
+```bash
+NO_COLOR=1 purple
+```
+
+For strange characters or wrong colors, see [Display](/docs/troubleshooting/display/) and [Themes](/docs/troubleshooting/themes/).
+
+## Where do I get help?
+
+- **In the app:** press <kbd>?</kbd> on any tab to see its shortcuts.
+- **For a problem:** look up the message you see under [Troubleshooting](/docs/troubleshooting/).
+- **For a bug or an idea:** open an [issue on GitHub](https://github.com/erickochen/purple/issues).
+- **For a security problem:** send a [private report on GitHub](https://github.com/erickochen/purple/security/advisories/new). Do not open a public issue.
+
+## How do I remove purple?
+
+<Aside type="danger">
+The last step deletes the folder `~/.purple`. This folder holds your snippets, your provider settings and your signed SSH certificates. It also holds `config.original`, the first copy of your SSH config. You cannot get these files back after you delete the folder.
+</Aside>
+
+You can tell purple to use other folders, for example with the variable `XDG_CONFIG_HOME`. If you did, look up your folders under [Files and paths](/docs/reference/files-and-paths/) before you start.
+
+<Steps>
+
+1. If you connected an AI client to purple, disconnect it:
+
+   ```bash
+   purple mcp uninstall --all
+   ```
+
+2. Remove the program. Use the method you installed purple with:
+
+   <Tabs syncKey="install">
+     <TabItem label="Homebrew">
+       ```bash
+       brew uninstall erickochen/purple/purple
+       ```
+     </TabItem>
+     <TabItem label="Install script">
+       ```bash
+       rm "$(command -v purple)"
+       ```
+     </TabItem>
+     <TabItem label="crates.io">
+       ```bash
+       cargo uninstall purple-ssh
+       ```
+     </TabItem>
+     <TabItem label="Nix">
+       ```bash
+       nix profile remove purple
+       ```
+     </TabItem>
+     <TabItem label="AUR">
+       ```bash
+       paru -R purple-bin
+       ```
+     </TabItem>
+   </Tabs>
+
+3. Delete the folder with the files of purple:
+
+   ```bash
+   rm -r ~/.purple
+   ```
+
+   If purple uses other folders on your computer, delete those too.
+
+</Steps>
+
+Your SSH config stays as it is, so you can still connect with `ssh`. A host that needs a signed SSH certificate is the exception, because purple renewed that certificate for you. The comments that start with `# purple:` do no harm. You can leave them or delete them.
+
+Passwords that you saved in your system keychain also stay. Look for `purple-ssh` in the keychain to delete them.

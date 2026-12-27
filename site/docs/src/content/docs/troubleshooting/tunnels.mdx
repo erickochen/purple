@@ -1,0 +1,278 @@
+---
+title: "Fix a tunnel that does not work"
+description: "Solve an SSH tunnel that does not start, stops by itself or runs without giving an answer on its port."
+pageType: troubleshooting
+sidebar:
+  label: Tunnels
+  order: 7
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+A tunnel sends network traffic through an SSH connection. You start and stop tunnels with <kbd>Enter</kbd> on the Tunnels tab, the second tab of purple.
+
+## The tunnel does not start
+
+**What you see**
+
+A message that starts with `Tunnel for <host>:` and an error of `ssh`. For example: `Tunnel for db-1: deploy@10.0.0.20: Permission denied (publickey).`
+
+The message can be too long for your screen. It then ends with `…`. To read all of it, run this command in your terminal with the name of your host. Like a tunnel, it cannot ask you anything, so it gives the same kind of error:
+
+```bash
+ssh -o BatchMode=yes db-1 true
+```
+
+**Why**
+
+The SSH connection of the tunnel fails. A tunnel works in the background and cannot ask you for a password or about a new server.
+
+**What to do**
+
+| Text in the message | What to do |
+| --- | --- |
+| `Permission denied` | Use an SSH key or give the host a [password source](/docs/sign-in/passwords/), a place where purple reads the password |
+| `Host key verification failed` | Connect to the host once with <kbd>Enter</kbd> on the Hosts tab. Your terminal asks if you trust the server |
+| `Connection refused`, `timed out` or `Could not resolve hostname` | See [Connections](/docs/troubleshooting/connections/) |
+
+Then select the tunnel on the Tunnels tab and press <kbd>Enter</kbd> to start it again.
+
+If your SSH key has a passphrase, first run `ssh-add` in the terminal where you start purple. It keeps the key ready, so nothing has to ask you.
+
+## The tunnel is active but the port does not work
+
+**What you see**
+
+The tunnel has a green `●`, but your program gets no answer on the port. Or your program reaches something else than you expect.
+
+**Why**
+
+Another program on your computer already uses the port. The tunnel then cannot open it. purple still shows `●` and gives no message. There is one exception. If your SSH config has `ExitOnForwardFailure yes` for this host, the tunnel stops with an error.
+
+**What to do**
+
+<Steps>
+
+1. Check who uses the port while the tunnel runs. Replace `5432` with the port in the field **Bind Port**:
+
+   ```bash
+   lsof -nP -iTCP:5432 -sTCP:LISTEN
+   ```
+
+2. If the first column shows another program than `ssh`, that program has the port. Stop it or choose another port with the steps below.
+3. If the first column says `ssh`, press <kbd>Enter</kbd> on the tunnel to stop it. Run the command again.
+4. If `ssh` is still there, another SSH connection has the port. Close that connection or choose another port.
+5. If `ssh` is gone, the port is fine. Start the tunnel again with <kbd>Enter</kbd>. Go to [The tunnel works but the service does not answer](#the-tunnel-works-but-the-service-does-not-answer).
+
+</Steps>
+
+To choose another port:
+
+<Steps>
+
+1. Select the tunnel on the Tunnels tab. If it runs, press <kbd>Enter</kbd> to stop it.
+2. Press <kbd>e</kbd>. Press <kbd>Tab</kbd> to go to the field **Bind Port**.
+3. Delete the old number with <kbd>Backspace</kbd> and type another one. Press <kbd>Enter</kbd> to save.
+4. Press <kbd>Enter</kbd> again to start the tunnel. Use the new port in your program.
+
+</Steps>
+
+On Linux, run the command with `sudo` to also see programs of other users.
+
+## The tunnel works but the service does not answer
+
+**What you see**
+
+`lsof` shows `ssh` on the port, but your database or website does not answer.
+
+**Why**
+
+The tunnel ends at the server. From there, the server connects to the address in the field **Remote Host** and the port in **Remote Port**. There are two possible reasons for the problem:
+
+- The server cannot reach that address and port. Step 2 and 3 solve this.
+- The SSH service on the server does not allow tunnels. Step 4 solves this.
+
+**What to do**
+
+<Steps>
+
+1. Select the tunnel on the Tunnels tab and press <kbd>e</kbd>. For a tunnel of the type `Local`, `localhost` in the field **Remote Host** means the server itself.
+2. Log in to the server and check that the service listens on the port. Use the address and port from the form:
+
+   ```bash
+   nc -vz localhost 5432
+   ```
+
+3. If this fails, correct **Remote Host** and **Remote Port** or start the service.
+4. If it works, ask the administrator if the SSH service allows tunnels. The setting is `AllowTcpForwarding` in `/etc/ssh/sshd_config`.
+
+</Steps>
+
+After a change in the form, stop and start the tunnel.
+
+## The tunnel stops by itself
+
+**What you see**
+
+A tunnel was running and then stops. purple shows one of these messages:
+
+- `Tunnel for <host>:` and the last line that `ssh` wrote. This can be a technical line that starts with `debug1:` and does not say the reason
+- `Tunnel for <host> closed.`
+
+**Why**
+
+The SSH connection of the tunnel ended. The network was gone for a while, your computer slept or the server restarted. Some servers also close a connection without traffic.
+
+**What to do**
+
+<Steps>
+
+1. Select the tunnel on the Tunnels tab and press <kbd>Enter</kbd> to start it again. purple does not do this by itself.
+2. If it stops often, open `~/.ssh/config` in a text editor. Add `ServerAliveInterval 30` to the host. `ssh` then sends a small message every 30 seconds:
+
+   ```ssh-config title="~/.ssh/config" ins={4}
+   Host db-1
+     HostName 10.0.0.20
+     User deploy
+     ServerAliveInterval 30
+     LocalForward 5432 localhost:5432
+   ```
+
+3. Start the tunnel again.
+
+</Steps>
+
+Tunnels also stop when you quit purple. Keep purple open while you use a tunnel.
+
+## The tunnel needs a security key PIN
+
+**What you see**
+
+`Tunnel for <host> needs the PIN of security key <key>. Start it again to enter it.`
+
+**Why**
+
+The SSH key of the host is on a security key, a small device that wants a PIN. purple could not ask for the PIN, because another screen was open.
+
+**What to do**
+
+<Steps>
+
+1. Close the open screen with <kbd>Esc</kbd>.
+2. Select the tunnel on the Tunnels tab and press <kbd>Enter</kbd>.
+3. Type the PIN and press <kbd>Enter</kbd>. Touch the device when it blinks.
+
+</Steps>
+
+For a wrong PIN, see [Wrong PIN](/docs/troubleshooting/ssh-keys/#wrong-pin).
+
+## Included host. Tunnels are read-only.
+
+**What you see**
+
+One of these messages when you add, edit or delete a tunnel:
+
+- `Included host. Tunnels are read-only.`
+- `This tunnel comes from an included file. Edit it there.`
+
+**Why**
+
+The host or the tunnel is in an included file. That is another file with hosts, which your SSH config reads. Your SSH config is the file `~/.ssh/config`. It then has a line such as `Include ~/.ssh/work_config`. purple never changes an included file.
+
+**What to do**
+
+<Steps>
+
+1. Find the file with the tunnel. This command shows the lines with a tunnel in the folder `~/.ssh` and the file of each line:
+
+   ```bash
+   grep -rni 'forward' ~/.ssh
+   ```
+
+2. If the file is not in that list, select the host on the Hosts tab. For a host from an included file, the panel on the right names the file behind **Source**.
+3. Open the file in a text editor.
+4. Add or change the line of the tunnel, for example `LocalForward 5432 localhost:5432`. Save the file.
+
+</Steps>
+
+purple shows the change within a few seconds.
+
+## Duplicate tunnel already configured
+
+**What you see**
+
+`Duplicate tunnel already configured.` when you save a tunnel.
+
+**Why**
+
+The host already has a tunnel with the same type, ports and address.
+
+**What to do**
+
+<Steps>
+
+1. Press <kbd>Esc</kbd> to close the form. If purple asks to discard your changes, press <kbd>y</kbd>.
+2. Press <kbd>/</kbd> on the Tunnels tab and type the name of the host. The tunnel is in the list.
+3. To make a second tunnel, use another number in the field **Bind Port**.
+
+</Steps>
+
+## No forwarding directives configured
+
+**What you see**
+
+`No forwarding directives configured for '<host>'.` after you run `purple tunnel start` in your terminal.
+
+**Why**
+
+This host has no tunnel yet.
+
+**What to do**
+
+<Steps>
+
+1. Add a tunnel. This example opens port 5432 for the host `db-1`:
+
+   ```bash
+   purple tunnel add db-1 L:5432:localhost:5432
+   ```
+
+2. Start it:
+
+   ```bash
+   purple tunnel start db-1
+   ```
+
+</Steps>
+
+This is what the parts of `L:5432:localhost:5432` mean:
+
+| Part | Meaning |
+| --- | --- |
+| `L` | The type of tunnel, here `Local`: a port on your computer goes to the server |
+| The first `5432` | The port on your computer |
+| `localhost` | The address that gets the traffic, seen from the server. Here it is the server itself |
+| The last `5432` | The port at that address |
+
+For the other types, see [Use tunnels from your terminal](/docs/tunnels/#use-tunnels-from-your-terminal).
+
+## A deleted tunnel still has its port open
+
+**What you see**
+
+You deleted a tunnel, but `lsof` still shows `ssh` on its port.
+
+**Why**
+
+You deleted the tunnel while it was running. purple removes it from your SSH config but does not stop the connection.
+
+**What to do**
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>T</kbd> (capital T). The list with the tunnels of this host opens. It can be empty.
+2. Press <kbd>Enter</kbd>. purple stops the connection and shows `Tunnel for <host> stopped.`
+
+</Steps>
+
+If the host has other tunnels, they stop too. Press <kbd>Enter</kbd> again in the list to start them.

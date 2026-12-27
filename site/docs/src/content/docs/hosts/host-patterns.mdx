@@ -1,0 +1,220 @@
+---
+title: "Share SSH settings between hosts with a pattern"
+description: "Add a host pattern to give many hosts the same user, port or jump host. See which settings a host gets from it."
+pageType: feature
+sidebar:
+  label: Host patterns
+  order: 4
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+A host pattern is a name with a `*` or `?` in it, such as `*.example`. It gives the same SSH settings to every host with a name that fits.
+
+![The Hosts tab with the pattern pve-* selected and its settings in the panel on the right](../../../assets/screens/host-patterns.png)
+
+## Quick start
+
+This example logs in as `deploy` on every host with a name that starts with `web-`.
+
+<Steps>
+
+1. Press <kbd>A</kbd>, a capital A, on the Hosts tab. The form **Add Pattern** opens.
+2. Type `web-*` in the **Pattern** field.
+3. Press <kbd>Tab</kbd> until you are in the **User** field and type `deploy`.
+4. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+purple adds these lines to your SSH config:
+
+```ssh-config title="~/.ssh/config" ins={1-2}
+Host web-*
+  User deploy
+```
+
+You find the pattern at the bottom of the Hosts tab, under **PATTERNS**.
+
+## Write a pattern
+
+| Write | Meaning | Example |
+| --- | --- | --- |
+| `*` | Any number of characters | `*.example` fits `web.example` and `db.example` |
+| `?` | One character | `web-?` fits `web-1` but not `web-10` |
+| A space | Use two patterns in one line | `web-* db-*` fits `web-1` and `db-1` |
+| `!` | Leave out this name | `*.example !db.example` fits `web.example` but not `db.example` |
+
+Do not put a comma between patterns. Use `!` only together with another pattern, because `!db.example` alone fits no host.
+
+A pattern looks at the name of the host and not at its address. The pattern `10.0.0.*` does not fit a host with the name `web-1` and the address `10.0.0.12`.
+
+## See which hosts a pattern fits
+
+<Steps>
+
+1. Go to the bottom of the Hosts tab and select the pattern.
+2. Look at the panel on the right. If you do not see the panel, press <kbd>v</kbd>.
+3. Read the names under **MATCHES**. Press <kbd>]</kbd> to scroll down.
+
+</Steps>
+
+## See which settings a host gets from a pattern
+
+Select a host on the Hosts tab and look at the panel on the right. Each pattern that fits has its own block with the title **PATTERN MATCH**. The block lists the settings of the pattern.
+
+The form to edit a host shows four of these values too: **User**, **Port**, **Identity File** and **ProxyJump**. Press <kbd>e</kbd> on the host. In an empty field you see the value in gray, with the pattern behind it, such as `deploy  ← web-*`.
+
+## Give one host another value
+
+<Steps>
+
+1. Select the host on the Hosts tab and press <kbd>e</kbd>.
+2. Type the new value in the field.
+3. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+To use the value of the pattern again, make the field empty and save.
+
+<Aside type="note">
+`ssh` uses the first value it finds in your SSH config. Your host must be above the pattern in the file. When you add a host in the form, purple puts it above the patterns at the end of the file.
+
+A sync puts the first host of a provider at the end of the file, below your patterns. The next hosts of that provider go next to it. For these hosts, the value of the pattern wins. To change that, move the pattern to the end of the file in a text editor.
+</Aside>
+
+## Change, copy or delete a pattern
+
+Select the pattern at the bottom of the Hosts tab. Then use one of these shortcuts:
+
+- <kbd>e</kbd> changes the pattern.
+- <kbd>c</kbd> makes a new pattern with the fields of the form. Type a new pattern and press <kbd>Enter</kbd>. Settings without a field, such as `ForwardAgent`, are not in the copy.
+- <kbd>d</kbd> deletes the pattern. Press <kbd>y</kbd> to confirm.
+- <kbd>u</kbd> brings a deleted pattern back. Press it right away, because [some actions end the undo](/docs/hosts/ssh-config/#undo-a-change).
+
+The hosts that fit the pattern stay. They only lose the settings of the pattern.
+
+## Use more than one name for a host
+
+A `Host` line in your SSH config can have more than one name:
+
+```ssh-config title="~/.ssh/config"
+Host web-1 web-1.example
+  HostName 10.0.0.12
+```
+
+You can use both names with `ssh`. purple shows such a line as one row under **PATTERNS**. You cannot connect to that row from the Hosts tab. If you edit or delete the row, the change is for all names on the line.
+
+To see each name as a host of its own, give each name its own `Host` line:
+
+```ssh-config title="~/.ssh/config" del={1} ins={2,5-6}
+Host web-1 web-1.example
+Host web-1
+  HostName 10.0.0.12
+
+Host web-1.example
+  HostName 10.0.0.12
+```
+
+## Fix a jump host that points to itself
+
+A jump host is a server you connect through to reach another one. If the pattern `*` sets a jump host, the pattern also fits the jump host itself. `ssh` then tries to reach the jump host through itself.
+
+You see this in three places:
+
+- The symbol `↗` behind the jump host on the Hosts tab is red.
+- The panel on the right shows `ProxyJump loop`.
+- The form to edit the jump host shows `loops via *` in the **ProxyJump** field.
+
+Leave the jump host out of the pattern. This example does that for the jump host `bastion`:
+
+<Steps>
+
+1. Select the pattern `*` at the bottom of the Hosts tab and press <kbd>e</kbd>.
+2. Change the **Pattern** field to `* !bastion`.
+3. Press <kbd>Enter</kbd> to save.
+
+</Steps>
+
+## Read your Match blocks
+
+A `Match` block in your SSH config holds settings that apply under a condition. An example is `Match user root`, for connections as `root`. purple lists these blocks at the bottom of the Hosts tab, under **MATCH BLOCKS**.
+
+You can read a Match block in purple but not change it. To change it, edit your SSH config in a text editor.
+
+Select a Match block and look at the panel on the right:
+
+- **MATCHES** lists the hosts that the block applies to.
+- **MAY MATCH** lists the hosts that purple cannot be sure about.
+
+Select a host to see its Match blocks. Each block has the title **MATCH BLOCK** and a line for each condition:
+
+| Result | Meaning |
+| --- | --- |
+| `yes` | The condition is true for this host |
+| `not checked here` | purple cannot tell from your SSH config alone |
+| `runs a command, not checked here` | The condition runs a command. purple never runs it |
+
+purple does not show a block on a host if one of the conditions is false.
+
+To see the settings that `ssh` really uses for the host `web-1`, run this command in your terminal:
+
+```bash
+ssh -G web-1
+```
+
+`ssh -G` does run the commands in your Match blocks.
+
+## Give tags to hosts with a Tag line
+
+`Tag` is a setting of `ssh`. A Match block with `tagged` applies to every host with that tag. If you add a `# purple:tags` line to the block, those hosts also get a tag in purple.
+
+```ssh-config title="~/.ssh/config"
+Host web-1
+  HostName 10.0.0.12
+  Tag prod
+
+Match tagged prod
+  ForwardAgent no
+  # purple:tags production
+```
+
+In this example, `web-1` gets the setting `ForwardAgent no` and the purple tag `production`. Put the `Match` block below the hosts with the `Tag` line. Edit these lines in a text editor.
+
+## Shortcuts
+
+These shortcuts work on the Hosts tab when you select a pattern:
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>A</kbd> | Add a pattern |
+| <kbd>e</kbd> | Edit the pattern |
+| <kbd>c</kbd> | Copy to a new pattern |
+| <kbd>d</kbd> | Delete the pattern |
+| <kbd>u</kbd> | Undo a delete |
+| <kbd>v</kbd> | Hide or show the panel with details |
+| <kbd>[</kbd> and <kbd>]</kbd> | Scroll the panel with details |
+
+<details>
+<summary>How it works</summary>
+
+`ssh` reads your SSH config from top to bottom. For each setting, it keeps the first value it finds. That is why the settings of a host go above a pattern such as `*`. purple puts a new pattern above the patterns at the end of the file. The new pattern then wins over the others.
+
+The same rule holds for a Match block. If the block is above a host, `ssh` reads its value first, so the value of the block wins. If the block is below the host, the value of the host wins. When a block wins, the panel can show the note `Wins over this host's own User (earlier in file)`. You only see this note for `HostName`, `User`, `Port`, `ProxyJump` and `ProxyCommand`.
+
+purple checks the conditions `all`, `host`, `originalhost`, `user` and `tagged`. For `host`, it uses the address that `ssh` knows at that point in the file. For `user`, a user must be set above the block. purple shows all other conditions of a Match block, such as `exec` and `final`, but does not check them.
+
+For `tagged`, a host has one tag: the first `Tag` line that `ssh` reads for the host. Capital letters count in a tag. `Match tagged ""` fits only hosts without a tag.
+
+Capital letters do not count in the names behind `host` and `originalhost`. They do count in the user name behind `user`.
+
+Square brackets have no special meaning in a pattern. `web-[1]` fits only the name `web-[1]`.
+
+If you copy a host with <kbd>c</kbd>, the copy gets the values of the pattern as its own values.
+
+</details>
+
+## If something goes wrong
+
+- purple shows `Pattern needs a wildcard (*, ?) or multiple hosts.`: add a `*` or a `?` to the pattern. For one host, press <kbd>a</kbd> and add a host.
+- A host does not use the value of the pattern: check that the host has no value of its own. Then run `ssh -G` with the name of the host.
+- purple cannot save the pattern: see [Failed to save](/docs/troubleshooting/configuration-files/#failed-to-save).
