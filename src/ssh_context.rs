@@ -6,7 +6,7 @@ pub struct SshContext<'a> {
     pub config_path: &'a Path,
     pub askpass: Option<&'a str>,
     /// Password typed in the TUI for this session only. Reaches ssh through
-    /// the one-shot askpass channel and is never written to disk.
+    /// the one-shot askpass channel. purple never writes it to a file.
     pub session_password: Option<&'a str>,
     pub bw_session: Option<&'a str>,
     pub has_tunnel: bool,
@@ -27,7 +27,7 @@ pub struct OwnedSshContext {
     pub alias: String,
     pub config_path: PathBuf,
     pub askpass: Option<String>,
-    pub session_password: Option<String>,
+    pub session_password: Option<crate::secret::Secret>,
     pub bw_session: Option<String>,
     pub has_tunnel: bool,
     pub trust_new_host_key: bool,
@@ -43,7 +43,10 @@ impl OwnedSshContext {
             alias: &self.alias,
             config_path: &self.config_path,
             askpass: self.askpass.as_deref(),
-            session_password: self.session_password.as_deref(),
+            session_password: self
+                .session_password
+                .as_ref()
+                .map(crate::secret::Secret::as_str),
             bw_session: self.bw_session.as_deref(),
             has_tunnel: self.has_tunnel,
             trust_new_host_key: self.trust_new_host_key,

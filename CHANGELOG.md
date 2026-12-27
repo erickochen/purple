@@ -1,3 +1,8 @@
+## 4.1.2 - 2026-12-27
+
+- change: A session password is wiped from memory when purple lets go.
+- Thanks to @mortezashojaei for reporting this in #199
+
 ## 4.1.1 - 2026-12-26
 
 - change: `purple update` names the AI clients to restart.

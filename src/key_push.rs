@@ -60,7 +60,7 @@ pub enum KeyPushOutcome {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct PushAuth {
     pub askpass: Option<String>,
-    pub session_password: Option<String>,
+    pub session_password: Option<crate::secret::Secret>,
     pub bw_session: Option<String>,
     pub trust_new_host_key: bool,
     pub security_key: crate::security_key::SecurityKeyRun,
@@ -266,7 +266,9 @@ pub(crate) fn build_push_command(alias: &str, config_path: &Path, auth: &PushAut
         .arg(crate::askpass_env::SINGLE_PASSWORD_PROMPT_OPT);
     if crate::askpass_env::needs_batch_mode(
         auth.askpass.as_deref(),
-        auth.session_password.as_deref(),
+        auth.session_password
+            .as_ref()
+            .map(crate::secret::Secret::as_str),
         auth.skip_batch_mode,
     ) {
         cmd.arg("-o").arg(crate::askpass_env::BATCH_MODE_OPT);
@@ -283,7 +285,9 @@ pub(crate) fn build_push_command(alias: &str, config_path: &Path, auth: &PushAut
         alias,
         config_path,
         auth.askpass.as_deref(),
-        auth.session_password.as_deref(),
+        auth.session_password
+            .as_ref()
+            .map(crate::secret::Secret::as_str),
         auth.bw_session.as_deref(),
         true,
     );

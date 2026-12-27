@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use super::App;
+use crate::secret::Secret;
 
 /// Longest password the prompt accepts. Far above any real password and
 /// keeps a held-down key from growing the buffer without bound.
@@ -81,7 +82,7 @@ pub struct PasswordPromptState {
     /// True when the alias already resolves to `keychain`, so a "remember"
     /// submit stores the password without writing the config again.
     pub source_is_keychain: bool,
-    pub input: String,
+    pub input: Secret,
     pub remember: bool,
     pub focus: PasswordPromptField,
     pub retry: PendingRetry,
@@ -100,7 +101,7 @@ impl std::fmt::Debug for PasswordPromptState {
         f.debug_struct("PasswordPromptState")
             .field("alias", &self.alias)
             .field("source_is_keychain", &self.source_is_keychain)
-            .field("input_len", &self.input.chars().count())
+            .field("input_len", &self.input.char_count())
             .field("remember", &self.remember)
             .field("focus", &self.focus)
             .field("retry", &self.retry)
@@ -115,7 +116,7 @@ impl PasswordPromptState {
         Self {
             alias,
             source_is_keychain,
-            input: String::new(),
+            input: Secret::for_input(),
             remember: true,
             focus: PasswordPromptField::Password,
             retry,
@@ -136,8 +137,10 @@ impl PasswordPromptState {
 
 /// Passwords typed with "remember" off, keyed by alias, kept until purple
 /// exits. Every later background operation on the alias uses the entry
-/// through the one-shot askpass channel. Nothing here reaches disk.
-pub type SessionPasswords = HashMap<String, String>;
+/// through the one-shot askpass channel. purple writes none of them to a
+/// file and each stored copy is overwritten when dropped. The ssh child
+/// receives the password in its environment.
+pub type SessionPasswords = HashMap<String, Secret>;
 
 /// True when a password prompt may open for a host with this source: no
 /// source at all, or the OS keychain. Any other source failing means the
@@ -298,7 +301,7 @@ impl App {
     /// store it. Handed to every later background ssh for that host through
     /// the one-shot askpass channel, so a host is asked once and not once
     /// per directory.
-    pub(crate) fn session_password_for(&self, alias: &str) -> Option<String> {
+    pub(crate) fn session_password_for(&self, alias: &str) -> Option<Secret> {
         self.session_passwords.get(alias).cloned()
     }
 
@@ -464,7 +467,7 @@ mod tests {
     fn open_password_prompt_sets_state_screen_and_drops_rejected_password() {
         let mut app = app_with("Host h\n  HostName 1.1.1.1\n  # purple:askpass keychain\n");
         app.session_passwords
-            .insert("h".to_string(), "wrong".to_string());
+            .insert("h".to_string(), "wrong".into());
         let retry = PendingRetry::KeyPush {
             key_path: "~/.ssh/id_test".into(),
             alias: "h".into(),
@@ -510,7 +513,7 @@ mod tests {
     fn a_reopened_prompt_says_the_last_password_was_refused() {
         let mut app = app_with("Host h\n  HostName 1.1.1.1\n");
         app.session_passwords
-            .insert("h".to_string(), "wrong".to_string());
+            .insert("h".to_string(), "wrong".into());
         assert!(app.password_was_supplied_for("h"));
         let supplied = app.password_was_supplied_for("h");
         app.open_password_prompt(
@@ -539,11 +542,14 @@ mod tests {
     fn ssh_context_for_carries_the_session_password_and_defaults_to_strict_checking() {
         let mut app = app_with("Host h\n  HostName 1.1.1.1\n");
         app.session_passwords
-            .insert("h".to_string(), "hunter2".to_string());
+            .insert("h".to_string(), "hunter2".into());
         let ctx = app.ssh_context_for("h", Some("keychain".to_string()));
         assert_eq!(ctx.alias, "h");
         assert_eq!(ctx.askpass.as_deref(), Some("keychain"));
-        assert_eq!(ctx.session_password.as_deref(), Some("hunter2"));
+        assert_eq!(
+            ctx.session_password.as_ref().map(Secret::as_str),
+            Some("hunter2")
+        );
         assert!(!ctx.trust_new_host_key);
         assert!(!ctx.has_tunnel);
     }
@@ -570,7 +576,7 @@ mod tests {
     fn ssh_context_for_leaves_the_password_empty_for_another_host() {
         let mut app = app_with("Host h\n  HostName 1.1.1.1\n");
         app.session_passwords
-            .insert("other".to_string(), "hunter2".to_string());
+            .insert("other".to_string(), "hunter2".into());
         assert!(app.ssh_context_for("h", None).session_password.is_none());
     }
 

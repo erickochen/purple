@@ -1,6 +1,6 @@
 [package]
 name = "purple-ssh"
-version = "4.1.1"
+version = "4.1.2"
 edition = "2024"
 description = "Free, open-source terminal SSH manager and SSH config editor for macOS and Linux. Syncs ~/.ssh/config with 18 cloud providers, monitors SSH tunnels, manages Docker and Podman containers over SSH and has an MCP server for AI agents. Single Rust binary, MIT licensed."
 license = "MIT"
@@ -48,6 +48,8 @@ log = "0.4"
 simplelog = "0.12"
 semver = "1"
 nucleo-matcher = "0.3"
+# Overwrites a typed password in memory once it is dropped.
+zeroize = "1.8"
 
 # Linux-only: per-socket TCP byte counters via NETLINK_SOCK_DIAG. Used
 # by src/tcp_diag.rs to populate live tunnel throughput on the Tunnels

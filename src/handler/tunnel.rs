@@ -150,7 +150,10 @@ impl TunnelCtx<'_> {
             self.ssh_forces_askpass,
         )
         .skips(alias);
-        let session_password = self.session_passwords.get(alias).map(String::as_str);
+        let session_password = self
+            .session_passwords
+            .get(alias)
+            .map(crate::secret::Secret::as_str);
         let security_key = if self.security_key_allowed {
             self.security_key_pins
                 .run_for(self.paths, alias, crate::security_key::PinFlow::Tunnel)

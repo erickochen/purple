@@ -13,7 +13,7 @@ pub struct RefreshQueueItem {
     pub askpass: Option<String>,
     /// Password typed in the TUI for this host this session, resolved when
     /// the item was queued so the worker needs no App access.
-    pub session_password: Option<String>,
+    pub session_password: Option<crate::secret::Secret>,
     pub cached_runtime: Option<ContainerRuntime>,
     pub has_tunnel: bool,
     /// Leave BatchMode out, see `askpass_env::BatchModeGate`.

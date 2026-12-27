@@ -2243,7 +2243,7 @@ fn visual_password_prompt() {
             alias: "bastion-ams".to_string(),
         },
     );
-    state.input = "hunter2".to_string();
+    state.input = "hunter2".into();
     app.password_prompt = Some(state);
     app.screen = Screen::PasswordPrompt;
     let actual = render_screen(&mut app);
@@ -2261,7 +2261,7 @@ fn visual_security_key_pin_prompt() {
             alias: "bastion-ams".to_string(),
         },
     );
-    state.input = "4242".to_string();
+    state.input = "4242".into();
     app.password_prompt = Some(state);
     app.screen = Screen::PasswordPrompt;
     let actual = render_screen(&mut app);

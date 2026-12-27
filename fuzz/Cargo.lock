@@ -1749,7 +1749,7 @@ dependencies = [
 
 [[package]]
 name = "purple-ssh"
-version = "4.1.1"
+version = "4.1.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1778,6 +1778,7 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-width",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]

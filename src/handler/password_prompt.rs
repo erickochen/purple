@@ -66,7 +66,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<
 /// input past the single-line field, and the buffer is capped. A PIN stops
 /// at the CTAP2 limit.
 fn insert_char(state: &mut crate::app::PasswordPromptState, c: char) {
-    if c.is_control() || state.input.chars().count() >= PASSWORD_MAX_CHARS {
+    if c.is_control() || state.input.char_count() >= PASSWORD_MAX_CHARS {
         return;
     }
     if state.security_key.is_some()
@@ -133,7 +133,7 @@ fn submit(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
 
     // Keep the password for this session unless it is provably reachable
     // through the keychain on the next run.
-    let stored = remember && store_in_keychain(app, &alias, &input, source_is_keychain);
+    let stored = remember && store_in_keychain(app, &alias, input.as_str(), source_is_keychain);
     if stored {
         app.session_passwords.remove(&alias);
     } else {
@@ -162,7 +162,7 @@ fn submit_security_key_pin(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
     let too_short = app
         .password_prompt
         .as_ref()
-        .is_some_and(|s| s.input.chars().count() < crate::security_key::PIN_MIN_CHARS);
+        .is_some_and(|s| s.input.char_count() < crate::security_key::PIN_MIN_CHARS);
     if too_short {
         app.notify_warning(crate::messages::askpass::pin_too_short());
         return;
@@ -196,7 +196,7 @@ fn submit_security_key_pin(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
     app.security_key_pins.start_trial(crate::app::PinTrial {
         alias: alias.clone(),
         key_path,
-        pin: input,
+        pin: input.as_str().to_string(),
         flow,
     });
     app.set_screen(back);
@@ -494,8 +494,53 @@ mod tests {
             press(&mut app, KeyCode::Char('x'));
         }
         assert_eq!(
-            app.password_prompt.as_ref().unwrap().input.chars().count(),
+            app.password_prompt.as_ref().unwrap().input.char_count(),
             PASSWORD_MAX_CHARS
+        );
+    }
+
+    #[test]
+    fn typing_up_to_the_cap_keeps_the_password_in_one_buffer() {
+        // The wipe on drop covers one buffer, so the password has to stay
+        // in the one it started in.
+        let mut app = app_with("Host h\n  HostName 1.1.1.1\n");
+        open_prompt(&mut app, "h");
+        let start = app
+            .password_prompt
+            .as_ref()
+            .unwrap()
+            .input
+            .as_str()
+            .as_ptr();
+        for _ in 0..PASSWORD_MAX_CHARS {
+            press(&mut app, KeyCode::Char('\u{1F512}'));
+        }
+        let state = app.password_prompt.as_ref().unwrap();
+        assert_eq!(state.input.char_count(), PASSWORD_MAX_CHARS);
+        assert_eq!(state.input.as_str().as_ptr(), start);
+    }
+
+    #[test]
+    fn a_session_password_is_stored_in_the_buffer_it_was_typed_into() {
+        let mut app = app_with("Host h\n  HostName 1.1.1.1\n");
+        open_prompt(&mut app, "h");
+        for c in "hunter2".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        let typed = app
+            .password_prompt
+            .as_ref()
+            .unwrap()
+            .input
+            .as_str()
+            .as_ptr();
+        app.password_prompt.as_mut().unwrap().remember = false;
+        press(&mut app, KeyCode::Enter);
+        let stored = app.session_passwords.get("h").expect("session password");
+        assert_eq!(
+            stored.as_str().as_ptr(),
+            typed,
+            "submitting must not copy it"
         );
     }
 
@@ -615,7 +660,9 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert!(app.password_prompt.is_none());
         assert_eq!(
-            app.session_passwords.get("h").map(String::as_str),
+            app.session_passwords
+                .get("h")
+                .map(crate::secret::Secret::as_str),
             Some("hunter2")
         );
         // Nothing was written to the config.

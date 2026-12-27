@@ -1461,10 +1461,15 @@ mod key_push_confirm_tests {
         let mut app = App::new(config);
         app.bw_session = Some("tok".into());
         app.session_passwords
-            .insert("h1".to_string(), "hunter2".to_string());
+            .insert("h1".to_string(), "hunter2".into());
         let auth = push_auth_for(&app, "h1", false);
         assert_eq!(auth.askpass.as_deref(), Some("keychain"));
-        assert_eq!(auth.session_password.as_deref(), Some("hunter2"));
+        assert_eq!(
+            auth.session_password
+                .as_ref()
+                .map(crate::secret::Secret::as_str),
+            Some("hunter2")
+        );
         assert_eq!(auth.bw_session.as_deref(), Some("tok"));
         assert!(!auth.trust_new_host_key);
         // A host purple knows nothing about carries nothing.

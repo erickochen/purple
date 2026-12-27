@@ -34,7 +34,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     if let Some(key_path) = state.security_key.as_deref() {
         let label =
             super::file_browser::truncate_left(&app.security_key_label(key_path), KEY_PATH_W);
-        render_security_key_pin(frame, &state.alias, &label, state.input.chars().count());
+        render_security_key_pin(frame, &state.alias, &label, state.input.char_count());
         return;
     }
 
@@ -52,7 +52,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let password_focused = state.focus == PasswordPromptField::Password;
     let mut password_row = vec![
         label_span(msg::PROMPT_FIELD_PASSWORD, password_focused),
-        Span::styled("*".repeat(state.input.chars().count()), theme::bold()),
+        Span::styled("*".repeat(state.input.char_count()), theme::bold()),
     ];
     if password_focused {
         password_row.push(Span::styled("\u{2588}", theme::accent_bold()));

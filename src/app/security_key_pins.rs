@@ -387,7 +387,7 @@ impl App {
             state.return_to_tunnel_list = Some(list_alias.clone());
         }
         if let Some(pin) = prefill {
-            state.input = pin;
+            state.input = pin.into();
         }
         self.password_prompt = Some(state);
         self.set_screen(Screen::PasswordPrompt);
