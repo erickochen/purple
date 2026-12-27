@@ -159,22 +159,6 @@ pub const CONNECTING: &str = "Connecting...";
 /// The progress line while the desktop app may show its install dialog.
 pub const CONNECTING_DESKTOP: &str = "Connecting... If Claude Desktop asks, choose Install there.";
 pub const CONNECT_NOT_INSTALLED: &str = "not installed";
-/// The label in the title of the strip under the tab bar.
-pub const STRIP_TITLE: &str = "AI";
-
-/// How many hosts the limits cover, in front of the bar of the strip.
-pub fn fleet_hosts(count: usize) -> String {
-    match count {
-        1 => "1 host".to_string(),
-        n => format!("{n} hosts"),
-    }
-}
-
-/// One share of the bar of the strip, such as `11 read only`.
-pub fn fleet_share(count: usize, limit: &str) -> String {
-    format!("{count} {}", limit.to_lowercase())
-}
-
 pub const LIMITS_HEADER_LIMIT: &str = "LIMIT";
 pub const LIMITS_HEADER_TAG: &str = "TAG";
 pub const LIMITS_HEADER_HOSTS: &str = "HOSTS";
@@ -185,18 +169,6 @@ pub const LIMITS_HEADER_LAST: &str = "LAST";
 
 /// The rule the limits list follows, shown in its bottom border.
 pub const LIMITS_RULE: &str = "strictest limit wins";
-
-pub const CARD_LIMIT: &str = "Limit";
-pub const CARD_HOSTS: &str = "Hosts";
-pub const CARD_HOSTS_NONE: &str = "No hosts";
-pub const CARD_ACTIVITY: &str = "Activity";
-/// What the activity card of the row for all other hosts covers.
-pub const ACTIVITY_ALL_HOSTS: &str = "all hosts";
-
-/// Closes the hosts card when not every host fits.
-pub fn hosts_more(count: usize) -> String {
-    format!("+{count}")
-}
 
 /// Closes the line about a waiting call when more calls wait behind it.
 pub fn approval_more(count: usize) -> String {
@@ -218,6 +190,19 @@ pub fn container_call(action: &str, container: &str) -> String {
 pub fn clients_more(count: usize) -> String {
     format!("+{count}")
 }
+
+/// How many clients are connected, for a title too narrow to name one.
+pub fn clients_count(count: usize) -> String {
+    match count {
+        1 => "1 client".to_string(),
+        _ => format!("{count} clients"),
+    }
+}
+
+/// The title of the activity list when nothing longer fits.
+pub const ACTIVITY_TITLE_SHORT: &str = "Activity";
+/// The title while the problems filter is on and nothing longer fits.
+pub const ACTIVITY_PROBLEMS_SHORT: &str = "problems only";
 
 /// The toast after a connect run. The CLI line also names the command the
 /// client starts. In the TUI the client name is enough.
@@ -245,19 +230,80 @@ pub fn fragment_copy_failed(error: &str) -> String {
 pub const DECIDING_TAG_GONE: &str = "The tag that decided has no limit of its own by now.";
 pub const DETAIL_TITLE: &str = "Call";
 pub const DETAIL_NONE: &str = "(none)";
-pub const DETAIL_ALL_OTHER_HOSTS: &str = "none, the limit for all other hosts decided";
 pub const DETAIL_LABEL_HOST: &str = "Host";
 pub const DETAIL_LABEL_CLIENT: &str = "Client";
 pub const DETAIL_LABEL_TIME: &str = "Time";
 pub const DETAIL_LABEL_RESULT: &str = "Result";
 pub const DETAIL_LABEL_EFFECT: &str = "Effect";
 pub const DETAIL_LABEL_LIMIT: &str = "Limit";
-pub const DETAIL_LABEL_TAG: &str = "Tag";
 
 pub const ACTIVITY_HEADER_AGE: &str = "AGE";
 pub const ACTIVITY_HEADER_HOST: &str = "HOST";
 pub const ACTIVITY_HEADER_COMMAND: &str = "COMMAND";
-pub const ACTIVITY_HEADER_RESULT: &str = "RESULT";
+pub const ACTIVITY_HEADER_TOOK: &str = "TOOK";
+/// The order of the activity list, shown in its bottom border.
+pub const ACTIVITY_NEWEST_FIRST: &str = "newest first";
+pub const ACTIVITY_NO_MATCH: &str = "No call matches the search.";
+pub const ACTIVITY_NO_PROBLEMS: &str = "No call was blocked, declined or failed.";
+pub const DETAIL_LABEL_TOOK: &str = "Took";
+pub const COMMAND_COPIED: &str = "Copied the command to the clipboard.";
+pub const NO_COMMAND_TO_COPY: &str = "This call has no command to copy.";
+
+/// Closes the command in the call detail when not every row fits. `rows`
+/// counts the rows of the command that are left out. `can_copy` says whether
+/// `y` has a command to copy. Short enough for the narrowest detail.
+pub fn detail_more_rows(rows: usize, can_copy: bool) -> String {
+    let left_out = match rows {
+        1 => "+1 row".to_string(),
+        n => format!("+{n} rows"),
+    };
+    if can_copy {
+        format!("{left_out}. y copies the whole command.")
+    } else {
+        format!("{left_out} left out.")
+    }
+}
+
+/// The title of the activity list: the calls of the last 24 hours and how
+/// many of them were blocked or failed. `at_least` marks a count the log
+/// may hold more of.
+pub fn activity_page_title(calls: usize, blocked: usize, failed: usize, at_least: bool) -> String {
+    let more = if at_least { "+" } else { "" };
+    let mut title = format!("Activity ({calls}{more} in 24h");
+    if blocked > 0 {
+        title.push_str(&format!(" \u{b7} {blocked} blocked"));
+    }
+    if failed > 0 {
+        title.push_str(&format!(" \u{b7} {failed} failed"));
+    }
+    title.push(')');
+    title
+}
+
+/// The title of the activity list while it shows only the calls that did
+/// not run cleanly.
+pub fn activity_problems_title(shown: usize, total: usize) -> String {
+    format!("Activity \u{2500} problems only ({shown} of {total})")
+}
+
+/// The time of a call in the detail: how long ago and the time in UTC.
+/// `ts` is the time as the log holds it.
+pub fn detail_time(age: &str, ts: &str) -> String {
+    let utc = match ts.strip_suffix('Z') {
+        Some(time) => format!("{} UTC", time.replace('T', " ")),
+        None => ts.to_string(),
+    };
+    if age.is_empty() {
+        utc
+    } else {
+        format!("{age} ago \u{b7} {utc}")
+    }
+}
+
+/// The limit that decided a call with the tag it came from.
+pub fn detail_limit(limit: &str, tag: &str) -> String {
+    format!("{limit} ({tag})")
+}
 
 /// What happened to a call, as the activity list shows it. `decision` is the
 /// word the audit log holds. A word this version does not know is shown as
@@ -266,6 +312,67 @@ pub fn decision_words(decision: &str) -> &str {
     match decision {
         "denied" => "blocked",
         other => other,
+    }
+}
+
+/// How a call ended, in words, with what the host answered.
+pub fn result_words(decision: &str, result: crate::mcp_feed::CallResult) -> String {
+    use crate::mcp_feed::CallResult;
+    let word = decision_words(decision);
+    match result {
+        CallResult::Failed(code) => format!("{word}, failed with exit code {code}"),
+        CallResult::SshFailed => format!(
+            "{word}, failed with exit code {}",
+            crate::mcp_feed::EXIT_SSH_FAILED
+        ),
+        CallResult::NoAnswer => format!("{word}, failed without an answer from the host"),
+        _ => word.to_string(),
+    }
+}
+
+const MS_PER_SECOND: u64 = 1_000;
+const MS_PER_MINUTE: u64 = 60 * MS_PER_SECOND;
+const MS_PER_HOUR: u64 = 60 * MS_PER_MINUTE;
+/// Under this a duration shows a tenth of a second.
+const TOOK_TENTHS_BELOW_MS: u64 = 10 * MS_PER_SECOND;
+const MS_PER_TENTH: u64 = MS_PER_SECOND / 10;
+
+/// The most hours the duration column shows as a number.
+const TOOK_HOURS_MAX: u64 = 99;
+
+/// How long a call took, short enough for a column: `0.4s`, `12s`, `2m`, `3h`.
+pub fn took(ms: u64) -> String {
+    if ms / MS_PER_HOUR > TOOK_HOURS_MAX {
+        format!(">{TOOK_HOURS_MAX}h")
+    } else if ms < TOOK_TENTHS_BELOW_MS {
+        format!(
+            "{}.{}s",
+            ms / MS_PER_SECOND,
+            ms % MS_PER_SECOND / MS_PER_TENTH
+        )
+    } else if ms < MS_PER_MINUTE {
+        format!("{}s", ms / MS_PER_SECOND)
+    } else if ms < MS_PER_HOUR {
+        format!("{}m", ms / MS_PER_MINUTE)
+    } else {
+        format!("{}h", ms / MS_PER_HOUR)
+    }
+}
+
+/// How long a call took, as the call detail shows it: `12.4s`, `2m 5s`.
+pub fn took_exact(ms: u64) -> String {
+    if ms < MS_PER_MINUTE {
+        format!(
+            "{}.{}s",
+            ms / MS_PER_SECOND,
+            ms % MS_PER_SECOND / MS_PER_TENTH
+        )
+    } else {
+        format!(
+            "{}m {}s",
+            ms / MS_PER_MINUTE,
+            ms % MS_PER_MINUTE / MS_PER_SECOND
+        )
     }
 }
 
@@ -296,18 +403,12 @@ pub fn severity_words(severity: &str) -> &str {
     }
 }
 
-pub const ACTIVITY_TITLE_ALL: &str = "Activity";
-pub const ACTIVITY_ONLY_LOOKUPS: &str = "No call reached a host yet. Press l to see the lookups.";
 pub const ACTIVITY_EMPTY: &str = "No calls yet. Try asking your AI client:";
 pub const ACTIVITY_EXAMPLES: [&str; 3] = [
     "Which of my hosts is low on disk space?",
     "What changed on web-1 in the last hour?",
     "Is nginx running everywhere it should?",
 ];
-
-pub fn activity_title(tag: &str) -> String {
-    format!("Activity: {tag}")
-}
 
 pub fn policy_not_saved(error: &str) -> String {
     format!("The limits were not saved: {error}")

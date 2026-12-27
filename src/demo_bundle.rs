@@ -383,8 +383,8 @@ mod tests {
     const KEYS_PAGE: usize = 4;
     /// The SSH keys the demo defines, one row each on the Keys page.
     const DEMO_KEY_COUNT: usize = 5;
-    /// The Ai page: a short list with a view toggle.
-    const AI_PAGE: usize = 5;
+    /// The Snippets page: a short list with a view toggle.
+    const SNIPPETS_PAGE: usize = 3;
 
     fn lock() -> std::sync::MutexGuard<'static, ()> {
         crate::demo_flag::GLOBAL_TEST_LOCK
@@ -520,8 +520,8 @@ mod tests {
     #[test]
     fn the_view_key_leads_somewhere_on_a_page_that_has_it() {
         let _lock = lock();
-        let walked = walk_page(AI_PAGE, MAX_STATES_PER_PAGE).expect("walk");
-        assert_ne!(walked[0].next[2], 0, "v changes the Ai page");
+        let walked = walk_page(SNIPPETS_PAGE, MAX_STATES_PER_PAGE).expect("walk");
+        assert_ne!(walked[0].next[2], 0, "v changes the Snippets page");
         crate::demo_flag::disable();
     }
 

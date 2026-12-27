@@ -55,10 +55,10 @@ const LINK_HOPS_MAX: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ClientId {
     ClaudeCli,
-    Codex,
-    VsCode,
     ClaudeDesktop,
+    Codex,
     Cursor,
+    VsCode,
 }
 
 /// How purple reaches a client.
@@ -87,25 +87,18 @@ const TABLE: [Row; 5] = [
         note: None,
     },
     Row {
-        id: ClientId::Codex,
-        name: "codex",
-        label: messages::ai::CLIENT_LABEL_CODEX,
-        route: Route::Command("codex"),
-        note: Some(messages::ai::CLIENT_NOTE_CODEX),
-    },
-    Row {
-        id: ClientId::VsCode,
-        name: "vscode",
-        label: messages::ai::CLIENT_LABEL_VSCODE,
-        route: Route::Command("code"),
-        note: None,
-    },
-    Row {
         id: ClientId::ClaudeDesktop,
         name: "claude-desktop",
         label: messages::ai::CLIENT_LABEL_CLAUDE_DESKTOP,
         route: Route::File,
         note: Some(messages::ai::CLIENT_NOTE_CLAUDE_DESKTOP),
+    },
+    Row {
+        id: ClientId::Codex,
+        name: "codex",
+        label: messages::ai::CLIENT_LABEL_CODEX,
+        route: Route::Command("codex"),
+        note: Some(messages::ai::CLIENT_NOTE_CODEX),
     },
     Row {
         id: ClientId::Cursor,
@@ -114,15 +107,22 @@ const TABLE: [Row; 5] = [
         route: Route::File,
         note: Some(messages::ai::CLIENT_NOTE_CURSOR),
     },
+    Row {
+        id: ClientId::VsCode,
+        name: "vscode",
+        label: messages::ai::CLIENT_LABEL_VSCODE,
+        route: Route::Command("code"),
+        note: None,
+    },
 ];
 
 impl ClientId {
     pub const ALL: [ClientId; 5] = [
         ClientId::ClaudeCli,
-        ClientId::Codex,
-        ClientId::VsCode,
         ClientId::ClaudeDesktop,
+        ClientId::Codex,
         ClientId::Cursor,
+        ClientId::VsCode,
     ];
 
     fn row(self) -> &'static Row {

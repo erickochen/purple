@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ratatui::widgets::ListState;
 
-use crate::app::{App, ViewMode};
+use crate::app::App;
 use crate::mcp_approvals::{self, Request};
 use crate::mcp_feed::{self, Feed, FeedRow};
 use crate::mcp_install::{ClientId, ClientState, Connected, InstallReport, NoStateDir};
@@ -26,8 +26,8 @@ pub struct AiState {
     pub(in crate::app) policy: Policy,
     /// The policy file exists but could not be used. Every host is read only.
     pub(in crate::app) unreadable: bool,
+    /// Cursor of the limits overlay.
     pub(in crate::app) list_state: ListState,
-    pub(in crate::app) view_mode: ViewMode,
     /// The newest calls from the audit log.
     pub(in crate::app) feed: Feed,
     /// The modification time of the audit log when `feed` was read.
@@ -42,12 +42,14 @@ pub struct AiState {
     pub(in crate::app) tag_choices: Vec<String>,
     /// The tag whose removal waits for a yes or no.
     pub(in crate::app) pending_remove: Option<String>,
-    /// Cursor of the activity overlay.
+    /// Cursor of the activity list on the page.
     pub(in crate::app) activity_state: ListState,
-    /// The row the activity overlay is open for. `None` is the default row.
-    pub(in crate::app) activity_tag: Option<String>,
-    /// The search typed in the activity overlay. `None` when it is closed.
-    pub(in crate::app) activity_query: Option<String>,
+    /// The page shows only the calls that did not run cleanly.
+    pub(in crate::app) problems_only: bool,
+    /// The search typed in the limits overlay. `None` when it is closed.
+    pub(in crate::app) limits_query: Option<String>,
+    /// The limit picker was opened from the call detail and goes back there.
+    pub(in crate::app) picker_from_detail: bool,
     /// The call the activity detail shows.
     pub(in crate::app) detail: Option<FeedRow>,
     /// The calls that wait for a yes or no, oldest first.
@@ -107,11 +109,12 @@ impl Default for AiState {
     fn default() -> Self {
         let mut list_state = ListState::default();
         list_state.select(Some(0));
+        let mut activity_state = ListState::default();
+        activity_state.select(Some(0));
         Self {
             policy: Policy::default(),
             unreadable: false,
             list_state,
-            view_mode: ViewMode::Detailed,
             feed: Feed::default(),
             feed_mtime: None,
             feed_checked: None,
@@ -119,9 +122,10 @@ impl Default for AiState {
             picker_tag: None,
             tag_choices: Vec::new(),
             pending_remove: None,
-            activity_state: ListState::default(),
-            activity_tag: None,
-            activity_query: None,
+            activity_state,
+            problems_only: false,
+            limits_query: None,
+            picker_from_detail: false,
             detail: None,
             requests: Vec::new(),
             requests_checked: None,
@@ -177,10 +181,6 @@ impl AiState {
         &mut self.list_state
     }
 
-    pub fn view_mode(&self) -> ViewMode {
-        self.view_mode
-    }
-
     pub fn feed(&self) -> &Feed {
         &self.feed
     }
@@ -214,17 +214,35 @@ impl AiState {
         &mut self.activity_state
     }
 
-    /// The row the activity overlay is open for. `None` is the default row.
-    pub fn activity_tag(&self) -> Option<&str> {
-        self.activity_tag.as_deref()
+    /// The search typed in the limits overlay. `None` when it is closed.
+    pub fn limits_query(&self) -> Option<&str> {
+        self.limits_query.as_deref()
     }
 
-    pub fn activity_query(&self) -> Option<&str> {
-        self.activity_query.as_deref()
+    pub fn set_limits_query(&mut self, query: Option<String>) {
+        self.limits_query = query;
     }
 
-    pub fn set_activity_query(&mut self, query: Option<String>) {
-        self.activity_query = query;
+    /// Whether the page shows only the calls that did not run cleanly.
+    pub fn problems_only(&self) -> bool {
+        self.problems_only
+    }
+
+    /// Flips the filter on the calls that did not run cleanly. The cursor
+    /// starts over at the newest call.
+    pub fn toggle_problems(&mut self) {
+        self.problems_only = !self.problems_only;
+        self.activity_state.select(Some(0));
+        log::debug!("[purple] AI activity: problems_only={}", self.problems_only);
+    }
+
+    /// The screen the limit picker goes back to.
+    pub fn picker_return(&self) -> crate::app::Screen {
+        if self.picker_from_detail {
+            crate::app::Screen::AiActivityDetail
+        } else {
+            crate::app::Screen::AiLimits
+        }
     }
 
     /// The call the activity detail shows.
@@ -302,13 +320,39 @@ impl AiState {
     pub fn set_feed(&mut self, feed: Feed) {
         self.feed = feed;
     }
+}
 
-    pub fn toggle_view_mode(&mut self) {
-        self.view_mode = match self.view_mode {
-            ViewMode::Detailed => ViewMode::Compact,
-            ViewMode::Compact => ViewMode::Detailed,
-        };
+/// What the title of the activity list counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RecentCounts {
+    pub calls: usize,
+    pub blocked: usize,
+    pub failed: usize,
+    /// The feed was cut inside the window, so there may be more.
+    pub at_least: bool,
+}
+
+/// The window the title of the activity list counts over.
+pub const RECENT_WINDOW_SECS: u64 = 24 * 60 * 60;
+
+/// Counts the calls of the last `RECENT_WINDOW_SECS` before `now`.
+pub fn recent_counts(feed: &Feed, now: u64) -> RecentCounts {
+    use crate::mcp_feed::CallResult;
+    let since = now.saturating_sub(RECENT_WINDOW_SECS);
+    let mut counts = RecentCounts::default();
+    for call in feed.rows.iter().filter(|call| call.at >= since) {
+        counts.calls += 1;
+        match call.result() {
+            CallResult::Blocked => counts.blocked += 1,
+            CallResult::Failed(_) | CallResult::SshFailed | CallResult::NoAnswer => {
+                counts.failed += 1;
+            }
+            _ => {}
+        }
     }
+    // The oldest row that was read still falls inside the window.
+    counts.at_least = feed.cut && feed.rows.last().is_some_and(|call| call.at >= since);
+    counts
 }
 
 /// The rows of the limits list: one row per tag that has an entry, the
@@ -336,19 +380,6 @@ pub fn limit_rows(policy: &Policy, host_tags: &[HostTags]) -> Vec<LimitRow> {
         limit: policy.default,
     });
     rows
-}
-
-/// How many hosts fall under each limit, in the order of `Limit::ALL`. A
-/// host counts once, under the limit that applies to it.
-pub fn fleet_counts(policy: &Policy, host_tags: &[HostTags]) -> [usize; Limit::ALL.len()] {
-    let mut counts = [0; Limit::ALL.len()];
-    for tags in host_tags {
-        let (limit, _) = policy.limit_for_host(tags);
-        if let Some(index) = Limit::ALL.iter().position(|l| *l == limit) {
-            counts[index] += 1;
-        }
-    }
-    counts
 }
 
 /// What a toast or the AI tab says about a call that waits, safe to print.
@@ -408,7 +439,7 @@ impl App {
     /// The limits list as shown. A search narrows it to the matching tag rows.
     pub fn ai_limit_rows(&self) -> Vec<LimitRow> {
         let rows = limit_rows(self.ai.policy(), &self.ai_host_tags());
-        let Some(query) = self.search.query().filter(|query| !query.is_empty()) else {
+        let Some(query) = self.ai.limits_query().filter(|query| !query.is_empty()) else {
             return rows;
         };
         let needle = query.to_lowercase();
@@ -421,31 +452,9 @@ impl App {
             .collect()
     }
 
-    /// How many hosts fall under each limit, in the order of `Limit::ALL`.
-    pub fn ai_fleet_counts(&self) -> [usize; Limit::ALL.len()] {
-        fleet_counts(self.ai.policy(), &self.ai_host_tags())
-    }
-
-    /// The hosts a row of the limits list counts: the ones carrying the tag
-    /// for a tag row, the ones no tag decides for on the default row.
-    pub fn ai_hosts_for(&self, row: &LimitRow) -> Vec<String> {
-        let policy = self.ai.policy();
-        self.hosts_state
-            .list()
-            .iter()
-            .zip(self.ai_host_tags())
-            .filter(|(_, tags)| match &row.tag {
-                Some(tag) => tags.carries(tag),
-                None => policy.limit_for_host(tags).1.is_none(),
-            })
-            .map(|(host, _)| host.alias.clone())
-            .collect()
-    }
-
     /// When the newest call reached a host of each row, in the order of
     /// `rows`, in seconds since the epoch. 0 for a row without one. The
-    /// same calls as `ai_feed_for` gives per row, with the hosts of the
-    /// feed looked up once for all rows.
+    /// hosts of the feed are looked up once for all rows.
     pub fn ai_last_calls(&self, rows: &[LimitRow]) -> Vec<u64> {
         use std::collections::{HashMap, HashSet};
         let calls: Vec<&FeedRow> = self
@@ -511,37 +520,32 @@ impl App {
             return;
         }
         self.ai.feed_mtime = mtime;
-        self.ai.feed = mcp_feed::read_tail(
+        let feed = mcp_feed::read_tail(
             &path,
             mcp_feed::AI_FEED_TAIL_BYTES,
             mcp_feed::AI_FEED_MAX_ROWS,
         );
+        self.ai_take_feed(feed);
         log::debug!("[purple] MCP feed: {} calls read", self.ai.feed.rows.len());
     }
 
-    /// The calls a row of the limits list stands for: all of them for the
-    /// default row, the ones on hosts carrying the tag for a tag row.
-    pub fn ai_feed_for(&self, row: &LimitRow) -> Vec<&FeedRow> {
-        let Some(tag) = &row.tag else {
-            return self.ai.feed.rows.iter().collect();
+    /// Replaces the feed and keeps the cursor of the page on the call it
+    /// stood on, so a new call on top moves nothing under the user. A cursor
+    /// on the newest call stays there and shows what comes in.
+    pub fn ai_take_feed(&mut self, feed: Feed) {
+        let at = self.ai.activity_state.selected().filter(|index| *index > 0);
+        let under_cursor = at.and_then(|_| self.ai_selected_call().cloned());
+        self.ai.feed = feed;
+        let Some(call) = under_cursor else {
+            return;
         };
-        let tagged: std::collections::HashSet<&str> = self
-            .hosts_state
-            .list()
+        let moved_to = self
+            .ai_page_rows()
             .iter()
-            .filter(|host| host.limit_tags().contains(tag) || host.possible_tags.contains(tag))
-            .map(|host| host.alias.as_str())
-            .collect();
-        self.ai
-            .feed
-            .rows
-            .iter()
-            .filter(|call| {
-                call.host
-                    .as_deref()
-                    .is_some_and(|host| tagged.contains(host))
-            })
-            .collect()
+            .position(|candidate| **candidate == call);
+        if let Some(index) = moved_to {
+            self.ai.activity_state.select(Some(index));
+        }
     }
 
     /// Looks for calls that wait for a yes or no. Called on every tick of
@@ -885,56 +889,72 @@ impl App {
         self.ai_request_client_check();
     }
 
-    /// Opens the activity overlay for the row under the cursor.
-    pub fn ai_open_activity(&mut self) {
-        let Some(row) = self.ai_selected_row() else {
-            return;
-        };
-        self.ai.activity_tag = row.tag;
-        self.ai.activity_query = None;
-        self.ai.activity_state.select(Some(0));
-        self.set_screen(crate::app::Screen::AiActivity);
-    }
-
-    /// The calls the activity overlay lists: those of its row, narrowed by
-    /// its search over host, command and client.
-    pub fn ai_activity_rows(&self) -> Vec<FeedRow> {
-        let row = LimitRow {
-            tag: self.ai.activity_tag.clone(),
-            hosts: 0,
-            limit: self.ai.policy.default,
-        };
-        let needle = self
-            .ai
-            .activity_query
-            .as_deref()
-            .unwrap_or("")
-            .to_lowercase();
-        self.ai_feed_for(&row)
-            .into_iter()
+    /// The calls the page lists, newest first: the feed, narrowed by the
+    /// search over host, command, client and the words for the result, then
+    /// by the filter on calls that did not run cleanly.
+    pub fn ai_page_rows(&self) -> Vec<&FeedRow> {
+        let needle = self.search.query().unwrap_or("").to_lowercase();
+        let problems_only = self.ai.problems_only;
+        self.ai
+            .feed
+            .rows
+            .iter()
+            .filter(|call| !problems_only || call.needs_a_look())
             .filter(|call| {
-                needle.is_empty()
-                    || [
-                        call.host.as_deref(),
-                        Some(call.summary()),
-                        call.client.as_deref(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .any(|field| field.to_lowercase().contains(&needle))
+                if needle.is_empty() {
+                    return true;
+                }
+                let result = crate::messages::ai::result_words(&call.decision, call.result());
+                [
+                    call.host.as_deref(),
+                    Some(call.summary()),
+                    call.client.as_deref(),
+                    Some(result.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|field| field.to_lowercase().contains(&needle))
             })
-            .cloned()
             .collect()
     }
 
-    /// Opens the detail of the call under the cursor of the activity overlay.
+    /// The call under the cursor of the page.
+    pub fn ai_selected_call(&self) -> Option<&FeedRow> {
+        let index = self.ai.activity_state.selected()?;
+        self.ai_page_rows().into_iter().nth(index)
+    }
+
+    /// What the title of the activity list counts, as of now.
+    pub fn ai_recent_counts(&self) -> RecentCounts {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        recent_counts(&self.ai.feed, now)
+    }
+
+    /// Opens the detail of the call under the cursor of the page.
     pub fn ai_open_detail(&mut self) {
-        let index = self.ai.activity_state.selected().unwrap_or(0);
-        let Some(call) = self.ai_activity_rows().into_iter().nth(index) else {
+        let Some(call) = self.ai_selected_call().cloned() else {
             return;
         };
         self.ai.detail = Some(call);
         self.set_screen(crate::app::Screen::AiActivityDetail);
+    }
+
+    /// Opens the limits overlay with the cursor on the row that decided the
+    /// call under the cursor of the page: the row of its tag, otherwise the
+    /// row for all other hosts. Without a call it is the first row.
+    pub fn ai_open_limits(&mut self) {
+        self.ai.limits_query = None;
+        let call = self.ai_selected_call().map(|call| call.tag.clone());
+        let rows = self.ai_limit_rows();
+        let index = call.and_then(|tag| {
+            rows.iter()
+                .position(|row| tag.is_some() && row.tag == tag)
+                .or_else(|| rows.iter().position(|row| row.tag.is_none()))
+        });
+        self.ai.list_state.select(Some(index.unwrap_or(0)));
+        self.set_screen(crate::app::Screen::AiLimits);
     }
 
     /// Whether the call in the detail was refused by a limit, so its row can
@@ -961,6 +981,7 @@ impl App {
             return;
         }
         self.ai_open_limit_picker_for(tag);
+        self.ai.picker_from_detail = true;
     }
 
     /// Writes the policy. Demo mode keeps the change in memory.
@@ -1088,6 +1109,7 @@ impl App {
         let index = Limit::ALL.iter().position(|limit| *limit == current);
         self.ai.picker_state.select(index.or(Some(0)));
         self.ai.picker_tag = tag;
+        self.ai.picker_from_detail = false;
         self.set_screen(crate::app::Screen::AiLimitPicker);
     }
 
@@ -1163,7 +1185,7 @@ impl App {
             return;
         }
         log::debug!("[purple] MCP policy: tag {tag} added");
-        self.search.set_query(None);
+        self.ai.limits_query = None;
         let index = self
             .ai_limit_rows()
             .iter()

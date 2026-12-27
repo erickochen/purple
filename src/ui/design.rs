@@ -247,8 +247,29 @@ pub fn ai_decision_style(decision: &str) -> (&'static str, ratatui::style::Style
     }
 }
 
-/// The color of a limit, single source for the limits list, the bar of the
-/// strip and the limit card. The label beside it carries the meaning.
+/// Glyph and style for how a call of the MCP audit log ended. The single
+/// source for the activity list and the call detail. Each result has its own
+/// shape, so it reads without color.
+pub fn ai_result_style(
+    result: crate::mcp_feed::CallResult,
+) -> (&'static str, ratatui::style::Style) {
+    use crate::mcp_feed::CallResult;
+    match result {
+        CallResult::Clean => (ICON_SUCCESS, theme::success()),
+        // The command ran and said no. The user is not blocked.
+        CallResult::Failed(_) => (ICON_ERROR, theme::warning()),
+        // The host may not have answered. The user must look at it.
+        CallResult::SshFailed | CallResult::NoAnswer => (ICON_ERROR, theme::error()),
+        CallResult::Blocked => ai_decision_style(crate::mcp::DECISION_DENIED),
+        CallResult::Waiting => ai_decision_style(crate::mcp::DECISION_WAITING),
+        CallResult::Paused => ai_decision_style(crate::mcp::DECISION_PAUSED),
+        CallResult::Declined | CallResult::Rejected => (ICON_STOPPED, theme::muted()),
+        CallResult::Lookup | CallResult::Unknown => (ICON_PENDING, theme::muted()),
+    }
+}
+
+/// The color of a limit, single source for the limits list. The label
+/// beside it carries the meaning.
 pub fn ai_limit_style(limit: crate::mcp_policy::Limit) -> ratatui::style::Style {
     use crate::mcp_policy::Limit;
     match limit {
@@ -257,10 +278,6 @@ pub fn ai_limit_style(limit: crate::mcp_policy::Limit) -> ratatui::style::Style 
         Limit::NeverAsk => theme::warning(),
     }
 }
-
-/// One cell of a horizontal gauge. The lower half block leaves a thin line
-/// of air above it.
-pub const GAUGE_CELL: &str = "\u{2584}";
 
 // ---------------------------------------------------------------------------
 // List rendering tokens
@@ -2002,6 +2019,41 @@ mod tests {
         assert_eq!(icon, ICON_PAUSED);
         let (icon, _) = container_state_style("restarting", None, "", None, 0);
         assert_eq!(icon, ICON_PAUSED);
+    }
+
+    #[test]
+    fn every_ai_result_has_its_glyph_and_failures_differ_by_style() {
+        use crate::mcp_feed::CallResult;
+        let glyph = |result| ai_result_style(result).0;
+        assert_eq!(glyph(CallResult::Clean), ICON_SUCCESS);
+        assert_eq!(glyph(CallResult::Failed(1)), ICON_ERROR);
+        assert_eq!(glyph(CallResult::NoAnswer), ICON_ERROR);
+        assert_eq!(glyph(CallResult::SshFailed), ICON_ERROR);
+        assert_eq!(
+            ai_result_style(CallResult::SshFailed).1,
+            ai_result_style(CallResult::NoAnswer).1
+        );
+        assert_eq!(glyph(CallResult::Blocked), ICON_WARNING);
+        assert_eq!(glyph(CallResult::Waiting), ICON_PAUSED);
+        assert_eq!(glyph(CallResult::Paused), ICON_PAUSED);
+        assert_eq!(glyph(CallResult::Declined), ICON_STOPPED);
+        assert_eq!(glyph(CallResult::Rejected), ICON_STOPPED);
+        assert_eq!(glyph(CallResult::Lookup), ICON_PENDING);
+        assert_eq!(glyph(CallResult::Unknown), ICON_PENDING);
+        // The five results of the legend each have their own shape.
+        let legend = [
+            CallResult::Clean,
+            CallResult::Failed(1),
+            CallResult::Blocked,
+            CallResult::Declined,
+            CallResult::Waiting,
+        ];
+        let shapes: std::collections::HashSet<_> = legend.iter().map(|r| glyph(*r)).collect();
+        assert_eq!(shapes.len(), legend.len());
+        assert_ne!(
+            ai_result_style(CallResult::Failed(1)).1,
+            ai_result_style(CallResult::NoAnswer).1
+        );
     }
 
     #[test]

@@ -98,7 +98,7 @@ pub fn handle_key_event(
         Screen::ThemePicker => theme_picker::handle_key(app, key),
         Screen::AiLimitPicker => ai_overview::handle_limit_picker_key(app, key),
         Screen::AiTagPicker => ai_overview::handle_tag_picker_key(app, key),
-        Screen::AiActivity => ai_overview::handle_activity_key(app, key),
+        Screen::AiLimits => ai_overview::handle_limits_key(app, key),
         Screen::AiActivityDetail => ai_overview::handle_detail_key(app, key),
         Screen::AiApproval => ai_overview::handle_approval_key(app, key),
         Screen::AiConnect => ai_overview::handle_connect_key(app, key),

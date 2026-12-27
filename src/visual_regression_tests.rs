@@ -1335,6 +1335,8 @@ fn visual_ai_overview_empty() {
         })
         .collect();
     app.ai.set_clients(unconnected);
+    // The card shows only when no call was made either.
+    app.ai.set_feed(crate::mcp_feed::Feed::default());
     let actual = render_screen(&mut app);
     assert_golden("ai_overview_empty", &actual);
 }
@@ -1358,7 +1360,6 @@ fn visual_ai_overview() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
-    app.ai.list_state_mut().select(Some(0));
     let actual = render_screen(&mut app);
     assert_golden("ai_overview", &actual);
 }
@@ -1369,7 +1370,6 @@ fn visual_ai_overview_no_activity() {
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
     app.ai.set_feed(crate::mcp_feed::Feed::default());
-    app.ai.list_state_mut().select(Some(3));
     let actual = render_screen(&mut app);
     assert_golden("ai_overview_no_activity", &actual);
 }
@@ -1402,6 +1402,7 @@ fn visual_ai_confirm_remove() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
+    app.ai_open_limits();
     app.ai.list_state_mut().select(Some(0));
     app.ai_request_remove();
     let actual = render_screen(&mut app);
@@ -1409,35 +1410,34 @@ fn visual_ai_confirm_remove() {
 }
 
 #[test]
-fn visual_ai_overview_compact() {
+fn visual_ai_limits() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
-    app.ai.toggle_view_mode();
+    app.ai_open_limits();
+    assert!(matches!(app.screen, Screen::AiLimits));
     let actual = render_screen(&mut app);
-    assert_golden("ai_overview_compact", &actual);
+    assert_golden("ai_limits", &actual);
 }
 
 #[test]
-fn visual_ai_activity() {
+fn visual_ai_overview_problems() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
-    app.ai_open_activity();
-    assert!(matches!(app.screen, Screen::AiActivity));
+    app.ai.toggle_problems();
     let actual = render_screen(&mut app);
-    assert_golden("ai_activity", &actual);
+    assert_golden("ai_overview_problems", &actual);
 }
 
 #[test]
-fn visual_ai_activity_search() {
+fn visual_ai_overview_search() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
-    app.ai_open_activity();
-    app.ai.set_activity_query(Some("codex".into()));
+    app.search.set_query(Some("codex".into()));
     let actual = render_screen(&mut app);
-    assert_golden("ai_activity_search", &actual);
+    assert_golden("ai_overview_search", &actual);
 }
 
 #[test]
@@ -1445,13 +1445,33 @@ fn visual_ai_activity_detail() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
-    app.ai_open_activity();
-    // The second call is the denied one, which offers the limit key.
-    app.ai.activity_state_mut().select(Some(1));
+    // The first call a limit refused, which offers the limit key.
+    let denied = app
+        .ai_page_rows()
+        .iter()
+        .position(|call| call.decision == crate::mcp::DECISION_DENIED)
+        .expect("a denied call in the demo feed");
+    app.ai.activity_state_mut().select(Some(denied));
     app.ai_open_detail();
     assert!(matches!(app.screen, Screen::AiActivityDetail));
     let actual = render_screen(&mut app);
     assert_golden("ai_activity_detail", &actual);
+}
+
+#[test]
+fn visual_ai_activity_detail_failed() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.top_page = crate::app::TopPage::Ai;
+    let failed = app
+        .ai_page_rows()
+        .iter()
+        .position(|call| matches!(call.result(), crate::mcp_feed::CallResult::Failed(_)))
+        .expect("a failed run in the demo feed");
+    app.ai.activity_state_mut().select(Some(failed));
+    app.ai_open_detail();
+    let actual = render_screen(&mut app);
+    assert_golden("ai_activity_detail_failed", &actual);
 }
 
 /// Two calls that wait, as the MCP server writes them.

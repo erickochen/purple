@@ -1,4 +1,5 @@
 pub(crate) mod activity_chart;
+mod ai_limits;
 mod ai_overlays;
 mod ai_overview;
 mod bulk_tag_editor;
@@ -196,8 +197,8 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
         Screen::AiTagPicker => {
             render_overlay(frame, app, anim, ai_overlays::render_tag_picker);
         }
-        Screen::AiActivity => {
-            render_overlay(frame, app, anim, ai_overlays::render_activity);
+        Screen::AiLimits => {
+            render_overlay(frame, app, anim, ai_limits::render);
         }
         Screen::AiActivityDetail => {
             render_overlay(frame, app, anim, ai_overlays::render_detail);

@@ -1,7 +1,7 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ Limits (0) ──────────────────────────────────────────────────────────────────────────────────────╮
+╭ Activity (0 in 24h) ─ No client connected ───────────────────────────────────────────────────────╮
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -27,7 +27,7 @@
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter  set limit    a  add    l  activity    p  pause all    c  connect    /  search        ?  more
+ Enter  detail    /  search    e  limits    b  problems    p  pause all    c  connect        ?  more
 ---STYLES---
 (0,0) fg=Reset bg=Reset mod=DIM
 (1,0) fg=Reset bg=Reset mod=DIM
@@ -276,7 +276,7 @@
 (98,2) fg=Reset bg=Reset mod=DIM
 (99,2) fg=Reset bg=Reset mod=DIM
 (0,3) fg=Reset bg=Reset mod=DIM
-(1,3) fg=Reset bg=Reset mod=BOLD|DIM
+(1,3) fg=Reset bg=Reset mod=DIM
 (2,3) fg=Reset bg=Reset mod=BOLD|DIM
 (3,3) fg=Reset bg=Reset mod=BOLD|DIM
 (4,3) fg=Reset bg=Reset mod=BOLD|DIM
@@ -288,14 +288,14 @@
 (10,3) fg=Reset bg=Reset mod=BOLD|DIM
 (11,3) fg=Reset bg=Reset mod=BOLD|DIM
 (12,3) fg=Reset bg=Reset mod=BOLD|DIM
-(13,3) fg=Reset bg=Reset mod=DIM
-(14,3) fg=Reset bg=Reset mod=DIM
-(15,3) fg=Reset bg=Reset mod=DIM
-(16,3) fg=Reset bg=Reset mod=DIM
-(17,3) fg=Reset bg=Reset mod=DIM
-(18,3) fg=Reset bg=Reset mod=DIM
-(19,3) fg=Reset bg=Reset mod=DIM
-(20,3) fg=Reset bg=Reset mod=DIM
+(13,3) fg=Reset bg=Reset mod=BOLD|DIM
+(14,3) fg=Reset bg=Reset mod=BOLD|DIM
+(15,3) fg=Reset bg=Reset mod=BOLD|DIM
+(16,3) fg=Reset bg=Reset mod=BOLD|DIM
+(17,3) fg=Reset bg=Reset mod=BOLD|DIM
+(18,3) fg=Reset bg=Reset mod=BOLD|DIM
+(19,3) fg=Reset bg=Reset mod=BOLD|DIM
+(20,3) fg=Reset bg=Reset mod=BOLD|DIM
 (21,3) fg=Reset bg=Reset mod=DIM
 (22,3) fg=Reset bg=Reset mod=DIM
 (23,3) fg=Reset bg=Reset mod=DIM
@@ -872,12 +872,12 @@
 (12,29) fg=Reset bg=Reset mod=DIM
 (13,29) fg=Reset bg=Reset mod=DIM
 (14,29) fg=Reset bg=Reset mod=DIM
-(15,29) fg=Reset bg=Reset mod=DIM
-(16,29) fg=Reset bg=Reset mod=DIM
-(17,29) fg=Reset bg=Reset mod=DIM
-(20,29) fg=White bg=DarkGray mod=-
-(21,29) fg=White bg=DarkGray mod=-
-(22,29) fg=White bg=DarkGray mod=-
+(17,29) fg=White bg=DarkGray mod=-
+(18,29) fg=White bg=DarkGray mod=-
+(19,29) fg=White bg=DarkGray mod=-
+(20,29) fg=Reset bg=Reset mod=DIM
+(21,29) fg=Reset bg=Reset mod=DIM
+(22,29) fg=Reset bg=Reset mod=DIM
 (23,29) fg=Reset bg=Reset mod=DIM
 (24,29) fg=Reset bg=Reset mod=DIM
 (25,29) fg=Reset bg=Reset mod=DIM
@@ -894,11 +894,11 @@
 (38,29) fg=Reset bg=Reset mod=DIM
 (39,29) fg=Reset bg=Reset mod=DIM
 (40,29) fg=Reset bg=Reset mod=DIM
-(41,29) fg=Reset bg=Reset mod=DIM
-(42,29) fg=Reset bg=Reset mod=DIM
+(43,29) fg=White bg=DarkGray mod=-
+(44,29) fg=White bg=DarkGray mod=-
 (45,29) fg=White bg=DarkGray mod=-
-(46,29) fg=White bg=DarkGray mod=-
-(47,29) fg=White bg=DarkGray mod=-
+(46,29) fg=Reset bg=Reset mod=DIM
+(47,29) fg=Reset bg=Reset mod=DIM
 (48,29) fg=Reset bg=Reset mod=DIM
 (49,29) fg=Reset bg=Reset mod=DIM
 (50,29) fg=Reset bg=Reset mod=DIM
@@ -907,12 +907,12 @@
 (53,29) fg=Reset bg=Reset mod=DIM
 (54,29) fg=Reset bg=Reset mod=DIM
 (55,29) fg=Reset bg=Reset mod=DIM
-(56,29) fg=Reset bg=Reset mod=DIM
-(57,29) fg=Reset bg=Reset mod=DIM
-(58,29) fg=Reset bg=Reset mod=DIM
-(61,29) fg=White bg=DarkGray mod=-
-(62,29) fg=White bg=DarkGray mod=-
-(63,29) fg=White bg=DarkGray mod=-
+(58,29) fg=White bg=DarkGray mod=-
+(59,29) fg=White bg=DarkGray mod=-
+(60,29) fg=White bg=DarkGray mod=-
+(61,29) fg=Reset bg=Reset mod=DIM
+(62,29) fg=Reset bg=Reset mod=DIM
+(63,29) fg=Reset bg=Reset mod=DIM
 (64,29) fg=Reset bg=Reset mod=DIM
 (65,29) fg=Reset bg=Reset mod=DIM
 (66,29) fg=Reset bg=Reset mod=DIM
@@ -921,10 +921,10 @@
 (69,29) fg=Reset bg=Reset mod=DIM
 (70,29) fg=Reset bg=Reset mod=DIM
 (71,29) fg=Reset bg=Reset mod=DIM
-(72,29) fg=Reset bg=Reset mod=DIM
+(74,29) fg=White bg=DarkGray mod=-
 (75,29) fg=White bg=DarkGray mod=-
 (76,29) fg=White bg=DarkGray mod=-
-(77,29) fg=White bg=DarkGray mod=-
+(77,29) fg=Reset bg=Reset mod=DIM
 (78,29) fg=Reset bg=Reset mod=DIM
 (79,29) fg=Reset bg=Reset mod=DIM
 (80,29) fg=Reset bg=Reset mod=DIM

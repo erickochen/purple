@@ -15,8 +15,6 @@ use crate::mcp_policy::Limit;
 const LIMIT_LABEL_COLUMN: usize = 12;
 /// The longest tag name an overlay title or question shows.
 const TITLE_TAG_MAX: usize = 32;
-/// The narrowest the activity detail gets: its labels plus a short value.
-const DETAIL_MIN_WIDTH: u16 = 58;
 /// The widest the activity detail gets, so a line stays easy to read.
 const DETAIL_MAX_WIDTH: u16 = 80;
 
@@ -109,150 +107,254 @@ pub fn render_tag_picker(frame: &mut Frame, app: &mut App) {
     render_picker(frame, app, crate::messages::ai::TAG_PICKER_TITLE, items);
 }
 
-/// Rows the activity overlay takes at most, its frame included.
-const ACTIVITY_MAX_HEIGHT: u16 = 24;
-/// Rows over the calls in the activity overlay: the header and its line.
-const ACTIVITY_HEADER_ROWS: u16 = 2;
-/// Rows of the activity detail: frame, one blank row either side, seven
-/// fields and three rows for a wrapped command.
-const DETAIL_HEIGHT: u16 = 14;
+/// Rows the screen keeps free around the call detail: one above it and one
+/// for its footer.
+const DETAIL_SCREEN_MARGIN: u16 = 2;
+/// Rows the frame of the call detail takes.
+const DETAIL_FRAME_ROWS: u16 = 2;
+/// Blank rows of a call detail with room: one above the fields, one between
+/// the fields and the command and one under the command.
+const DETAIL_AIR_ROWS: usize = 3;
+/// The rows the command of a call always keeps: one of its own and one for
+/// the line that says how many more there are.
+const COMMAND_ROWS_MIN: usize = 2;
+/// Closes a value that was cut to fit its row.
+const CUT_MARK: char = '\u{2026}';
+/// What the command in the call detail starts with.
+const COMMAND_LEAD: &str = "$ ";
+/// Columns before the command inside the detail.
+const COMMAND_INDENT: &str = "  ";
 
-/// Every call of one row, newest first.
-pub fn render_activity(frame: &mut Frame, app: &mut App) {
-    let calls = app.ai_activity_rows();
-    let area = design::overlay_area(
-        frame,
-        design::OVERLAY_W,
-        design::OVERLAY_H,
-        (calls.len() as u16 + 2 + ACTIVITY_HEADER_ROWS)
-            .clamp(super::PICKER_MIN_HEIGHT + 2, ACTIVITY_MAX_HEIGHT),
-    );
-    frame.render_widget(Clear, area);
-    let name = match app.ai.activity_tag() {
-        Some(tag) => crate::messages::ai::activity_title(&super::truncate(tag, TITLE_TAG_MAX)),
-        None => crate::messages::ai::ACTIVITY_TITLE_ALL.to_string(),
-    };
-    let block = match app.ai.activity_query() {
-        Some(query) => design::search_overlay_block_line(Line::from(vec![
-            Span::styled(format!(" {name} "), theme::bold()),
-            Span::styled(format!("/{query}_ "), theme::accent()),
-        ])),
-        None => design::overlay_block(&name),
-    };
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+/// The halfwidth katakana sound marks. The buffer gives each a cell of its
+/// own on top of the width of the text it stands in.
+const HALFWIDTH_SOUND_MARKS: [char; 2] = ['\u{FF9E}', '\u{FF9F}'];
 
-    let selected = app.ai.activity_state().selected();
-    let clamped = match selected {
-        _ if calls.is_empty() => None,
-        Some(index) if index < calls.len() => Some(index),
-        _ => Some(0),
-    };
-    if clamped != selected {
-        app.ai.activity_state_mut().select(clamped);
-    }
-    // The highlight column takes its width off the line.
-    let width = (inner.width as usize).saturating_sub(design::LIST_HIGHLIGHT.len() + 1);
-    let items: Vec<ListItem> = calls
-        .iter()
-        .map(|call| ListItem::new(super::ai_overview::activity::call_line(call, width)))
-        .collect();
-    let [header_area, underline_area, list_area] = ratatui::layout::Layout::vertical([
-        ratatui::layout::Constraint::Length(1),
-        ratatui::layout::Constraint::Length(1),
-        ratatui::layout::Constraint::Min(0),
-    ])
-    .areas(inner);
-    // The header starts where a row starts: past the highlight column.
-    let mut header = super::ai_overview::activity::header_line(width);
-    header.spans.insert(0, Span::raw(design::LIST_HIGHLIGHT));
-    frame.render_widget(ratatui::widgets::Paragraph::new(header), header_area);
-    frame.render_widget(
-        ratatui::widgets::Paragraph::new(Span::styled(
-            design::BOX_H.repeat(underline_area.width as usize),
-            theme::muted(),
-        )),
-        underline_area,
-    );
-    let list = List::new(items)
-        .highlight_style(theme::selected_row())
-        .highlight_symbol(design::LIST_HIGHLIGHT);
-    frame.render_stateful_widget(list, list_area, app.ai.activity_state_mut());
-
-    let footer_area = design::render_overlay_footer(frame, area);
-    use crate::messages::footer as fl;
-    design::Footer::new()
-        .primary("Enter", fl::ACTION_DETAIL)
-        .action("/", fl::ACTION_SEARCH)
-        .action("Esc", fl::ESC_BACK)
-        .render_with_status(frame, footer_area, app);
+/// The most columns `text` can take on screen. Two characters that join
+/// are measured both as a pair and each on its own, and the wider count
+/// holds, so a row is never longer than what the terminal draws.
+fn columns_of(text: &str) -> usize {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    let each: usize = text.chars().map(|c| c.width().unwrap_or(0)).sum();
+    let marks = text
+        .chars()
+        .filter(|c| HALFWIDTH_SOUND_MARKS.contains(c))
+        .count();
+    text.width().max(each).max(Span::raw(text).width()) + marks
 }
 
-/// One call in full.
+/// `text` in pieces of at most `columns` on screen, in order and with
+/// nothing left out. Always at least one piece.
+fn chunk_columns(text: &str, columns: usize) -> Vec<String> {
+    let columns = columns.max(1);
+    let mut pieces: Vec<String> = Vec::new();
+    let mut piece = String::new();
+    for c in text.chars() {
+        piece.push(c);
+        if columns_of(&piece) > columns && piece.chars().count() > 1 {
+            piece.pop();
+            pieces.push(std::mem::take(&mut piece));
+            piece.push(c);
+        }
+    }
+    pieces.push(piece);
+    pieces
+}
+
+/// The command of a call as rows that fit `width` columns on screen: the
+/// first behind `$ `, the rest lined up under it. A wide character takes
+/// two columns.
+fn command_lines(command: &str, width: usize) -> Vec<Line<'static>> {
+    let room = width.saturating_sub(COMMAND_INDENT.len() + COMMAND_LEAD.len());
+    let rows = chunk_columns(command, room);
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let lead = if index == 0 {
+                Span::styled(COMMAND_LEAD, theme::muted())
+            } else {
+                Span::raw(" ".repeat(COMMAND_LEAD.len()))
+            };
+            Line::from(vec![Span::raw(COMMAND_INDENT), lead, Span::raw(row)])
+        })
+        .collect()
+}
+
+/// What a field of the call detail does with a value too long for its row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    /// The value goes on under itself.
+    Wrap,
+    /// The value is cut to one row and ends in the cut mark.
+    Cut,
+}
+
+/// One field of the call detail as rows that fit `width` columns: its label,
+/// an optional mark and its value. Every row is counted as it is drawn.
+fn field_rows(
+    label: &str,
+    mark: Option<Span<'static>>,
+    value: &str,
+    width: usize,
+    fit: Fit,
+) -> Vec<Line<'static>> {
+    use unicode_width::UnicodeWidthStr;
+    let label_width = design::KV_LABEL_WIDE;
+    let mark_width = mark.as_ref().map_or(0, |mark| mark.content.width());
+    // `kv_line` puts two columns before the label.
+    let lead = 2 + label_width + mark_width;
+    let column = width.saturating_sub(lead).max(1);
+    let parts: Vec<String> = match fit {
+        // Wrapped at its spaces first. A piece still too wide is broken.
+        Fit::Wrap => design::wrap_indented(value, "", column)
+            .iter()
+            .flat_map(|part| chunk_columns(part, column))
+            .collect(),
+        Fit::Cut if columns_of(value) > column => {
+            let mut kept = chunk_columns(value, column.saturating_sub(1)).swap_remove(0);
+            kept.push(CUT_MARK);
+            vec![kept]
+        }
+        Fit::Cut => vec![value.to_string()],
+    };
+    let mut parts = parts.into_iter();
+    // A value without text still gets its row.
+    let mut first = design::kv_line(label, "", label_width);
+    first.spans.extend(mark);
+    first.spans.push(Span::styled(
+        parts.next().unwrap_or_default(),
+        theme::bold(),
+    ));
+    let mut rows = vec![first];
+    rows.extend(parts.map(|part| {
+        Line::from(vec![
+            Span::raw(" ".repeat(lead)),
+            Span::styled(part, theme::bold()),
+        ])
+    }));
+    rows
+}
+
+/// One call in full: how it ended first, then where and when, then the
+/// whole command.
 pub fn render_detail(frame: &mut Frame, app: &mut App) {
     let Some(call) = app.ai.detail().cloned() else {
         return;
     };
-    let width = frame.area().width.clamp(DETAIL_MIN_WIDTH, DETAIL_MAX_WIDTH);
-    let area = super::centered_rect_fixed(width, DETAIL_HEIGHT, frame.area());
-    frame.render_widget(Clear, area);
-    let block = design::overlay_block(crate::messages::ai::DETAIL_TITLE);
-
-    let none = crate::messages::ai::DETAIL_NONE;
-    let (glyph, _) = design::ai_decision_style(&call.decision);
     use crate::messages::ai as text;
-    let result = text::decision_words(&call.decision);
-    let result = match call.reason.as_deref().and_then(text::reason_words) {
-        Some(reason) => format!("{glyph} {result} ({reason})"),
-        None => format!("{glyph} {result}"),
+    let screen = frame.area();
+    let width = screen.width.min(DETAIL_MAX_WIDTH);
+    // The tallest the detail gets, to learn the room its text has.
+    let tallest = super::centered_rect_fixed(
+        width,
+        screen.height.saturating_sub(DETAIL_SCREEN_MARGIN),
+        screen,
+    );
+    let body = design::body_area(tallest);
+    let body_width = body.width as usize;
+    let command = command_lines(call.summary(), body_width);
+    let block = design::overlay_block(text::DETAIL_TITLE);
+
+    let none = text::DETAIL_NONE;
+    let outcome = call.result();
+    let (glyph, style) = design::ai_result_style(outcome);
+    let words = text::result_words(&call.decision, outcome);
+    let words = match call.reason.as_deref().and_then(text::reason_words) {
+        Some(reason) => format!("{words} ({reason})"),
+        None => words,
     };
     let limit = call
         .limit
         .as_deref()
         .and_then(Limit::parse)
         .map(Limit::label)
-        .or(call.limit.as_deref())
-        .unwrap_or(none);
-    let tag = match (&call.tag, &call.limit) {
-        (Some(tag), _) => tag.as_str(),
-        (None, Some(_)) => text::DETAIL_ALL_OTHER_HOSTS,
-        (None, None) => none,
+        .or(call.limit.as_deref());
+    let limit = match (limit, &call.tag) {
+        (Some(limit), Some(tag)) => text::detail_limit(limit, tag),
+        (Some(limit), None) => text::detail_limit(limit, text::ROW_ALL_OTHER_HOSTS),
+        (None, _) => none.to_string(),
     };
-    let label = design::KV_LABEL_WIDE;
-    let lines = vec![
-        Line::from(""),
-        design::kv_line(
+    let age = crate::history::ConnectionHistory::format_time_ago(call.at);
+    let time = text::detail_time(&age, &call.ts);
+    let took = call.ms.map(text::took_exact);
+    let effect = call.severity.as_deref().map(text::severity_words);
+    // The glyph carries the color. The words read without it.
+    let mark = Span::styled(format!("{glyph} "), style);
+    let plain = [
+        (text::DETAIL_LABEL_TOOK, took.as_deref()),
+        (
             text::DETAIL_LABEL_HOST,
-            call.host.as_deref().unwrap_or(none),
-            label,
+            Some(call.host.as_deref().unwrap_or(none)),
         ),
-        design::kv_line(
+        (
             text::DETAIL_LABEL_CLIENT,
-            call.client.as_deref().unwrap_or(none),
-            label,
+            Some(call.client.as_deref().unwrap_or(none)),
         ),
-        design::kv_line(text::DETAIL_LABEL_TIME, &call.ts, label),
-        design::kv_line(text::DETAIL_LABEL_RESULT, &result, label),
-        design::kv_line(
-            text::DETAIL_LABEL_EFFECT,
-            call.severity
-                .as_deref()
-                .map(text::severity_words)
-                .unwrap_or(none),
-            label,
-        ),
-        design::kv_line(text::DETAIL_LABEL_LIMIT, limit, label),
-        design::kv_line(text::DETAIL_LABEL_TAG, tag, label),
-        Line::from(""),
-        Line::from(Span::raw(format!("  {}", call.summary()))),
+        (text::DETAIL_LABEL_TIME, Some(time.as_str())),
+        (text::DETAIL_LABEL_LIMIT, Some(limit.as_str())),
+        (text::DETAIL_LABEL_EFFECT, Some(effect.unwrap_or(none))),
     ];
-    design::render_body_wrapped(frame, area, block, lines);
+    let fields_as = |fit: Fit| -> Vec<Line<'static>> {
+        let mut rows = field_rows(
+            text::DETAIL_LABEL_RESULT,
+            Some(mark.clone()),
+            &words,
+            body_width,
+            fit,
+        );
+        for (label, value) in plain {
+            if let Some(value) = value {
+                rows.extend(field_rows(label, None, value, body_width, fit));
+            }
+        }
+        rows
+    };
+
+    // The command always keeps `COMMAND_ROWS_MIN` rows. Fields that would
+    // take them get one row each. With room to spare the fields and the
+    // command get air around them.
+    let room = tallest.height.saturating_sub(DETAIL_FRAME_ROWS) as usize;
+    let command_floor = command.len().min(COMMAND_ROWS_MIN);
+    let mut fields = fields_as(Fit::Wrap);
+    if fields.len() + command_floor > room {
+        fields = fields_as(Fit::Cut);
+    }
+    // A screen under the size purple draws on: the fields give way.
+    fields.truncate(room.saturating_sub(command_floor));
+    // Air only when the whole command still fits beside it.
+    let airy = fields.len() + command.len() + DETAIL_AIR_ROWS <= room;
+    let air = usize::from(airy);
+    let mut rows: Vec<Line<'static>> = vec![Line::from(""); air];
+    rows.extend(fields);
+    rows.extend(vec![Line::from(""); air]);
+    // The blank row that closes an airy detail is not for the command.
+    let left = room.saturating_sub(rows.len() + air);
+    if command.len() > left {
+        // The end of a command is never left out without a word.
+        let keep = left.saturating_sub(1);
+        let hidden = command.len() - keep;
+        rows.extend(command.into_iter().take(keep));
+        let more = text::detail_more_rows(hidden, call.raw_command.is_some());
+        rows.push(Line::from(Span::styled(
+            super::truncate(&format!("{COMMAND_INDENT}{more}"), body_width),
+            theme::warning(),
+        )));
+    } else {
+        rows.extend(command);
+    }
+    rows.extend(vec![Line::from(""); air]);
+    let height = (rows.len() as u16 + DETAIL_FRAME_ROWS).min(tallest.height);
+    let area = super::centered_rect_fixed(width, height, screen);
+    frame.render_widget(Clear, area);
+    design::render_body_wrapped(frame, area, block, rows);
 
     let footer_area = design::render_overlay_footer(frame, area);
     use crate::messages::footer as fl;
     let mut footer = design::Footer::new();
     if app.ai_detail_is_denied() {
         footer = footer.action("e", fl::ACTION_EDIT_LIMIT);
+    }
+    if call.raw_command.is_some() {
+        footer = footer.action("y", fl::ACTION_COPY_COMMAND);
     }
     footer
         .action("Esc", fl::ESC_BACK)
@@ -611,15 +713,25 @@ mod tests {
 
     /// An overlay as rows of text.
     fn draw(app: &mut App, width: u16, render: fn(&mut Frame, &mut App)) -> Vec<String> {
+        const HEIGHT: u16 = 30;
+        draw_at(app, width, HEIGHT, render)
+    }
+
+    /// An overlay as rows of text, on a screen of `width` by `height`.
+    fn draw_at(
+        app: &mut App,
+        width: u16,
+        height: u16,
+        render: fn(&mut Frame, &mut App),
+    ) -> Vec<String> {
         // The render reads the theme, which other tests swap.
         let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        const HEIGHT: u16 = 30;
-        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).expect("terminal");
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
         terminal.draw(|frame| render(frame, app)).expect("draw");
         let buffer = terminal.backend().buffer().clone();
-        (0..HEIGHT)
+        (0..height)
             .map(|y| {
                 (0..width)
                     .map(|x| buffer[(x, y)].symbol().to_string())
@@ -684,7 +796,9 @@ mod tests {
         // Nothing checked: the title counts what can be picked.
         let lines = draw(&mut app, 100, render_connect);
         line_with(&lines, "Select Clients (4 eligible of 5)");
-        app.ai.picker_state_mut().select(Some(4));
+        app.ai
+            .picker_state_mut()
+            .select(Some(ClientId::Cursor as usize));
         app.ai_toggle_connect_row();
         let lines = draw(&mut app, 100, render_connect);
         // A checkbox says what is picked for this run and the title counts
@@ -1124,5 +1238,402 @@ mod tests {
         }
         draw(&mut app, 100, render_approval);
         assert_eq!(app.ai_approval_in_full(), Some(true));
+    }
+
+    /// The detail of one call, drawn at `width`.
+    fn detail_of(call: crate::mcp_feed::FeedRow, width: u16) -> Vec<String> {
+        const HEIGHT: u16 = 30;
+        detail_at(call, width, HEIGHT)
+    }
+
+    /// The detail of one call on a screen of `width` by `height`.
+    fn detail_at(call: crate::mcp_feed::FeedRow, width: u16, height: u16) -> Vec<String> {
+        let mut app = make_app();
+        app.ai.set_feed(crate::mcp_feed::Feed {
+            rows: vec![call],
+            cut: false,
+        });
+        app.ai_open_detail();
+        draw_at(&mut app, width, height, render_detail)
+    }
+
+    /// The smallest screen purple draws on.
+    const SMALLEST: (u16, u16) = (50, 14);
+
+    #[test]
+    fn a_narrow_detail_wraps_its_fields_and_still_shows_the_command() {
+        let blocked = crate::mcp_feed::FeedRow {
+            decision: crate::mcp::DECISION_DENIED.into(),
+            reason: Some("read-only limit".into()),
+            limit: Some("read-only".into()),
+            tag: Some("a-tag-with-a-rather-long-name".into()),
+            at: 1,
+            ..ran("reboot")
+        };
+        for width in [SMALLEST.0, 58, 60, 72] {
+            let lines = detail_of(blocked.clone(), width);
+            line_with(&lines, "$ reboot");
+            // The reason went on under the result, in the column of the value.
+            // A value too long for its row goes on under itself, so read
+            // the rows without their frame and their air.
+            let text: String = lines
+                .iter()
+                .flat_map(|line| line.chars())
+                .filter(|c| *c != ' ' && !design::BOX_V.contains(*c))
+                .collect();
+            assert!(text.contains("blocked(thelimitisReadonly)"), "{width}");
+            assert!(
+                text.contains("Readonly(a-tag-with-a-rather-long-name)"),
+                "{width}: {text}"
+            );
+            line_with(&lines, "copy command");
+        }
+    }
+
+    #[test]
+    fn the_smallest_screen_gives_its_blank_rows_to_the_command() {
+        let (width, height) = SMALLEST;
+        let call = crate::mcp_feed::FeedRow {
+            exit: Some(0),
+            ms: Some(400),
+            ..ran("uptime")
+        };
+        let lines = detail_at(call.clone(), width, height);
+        line_with(&lines, "$ uptime");
+        assert!(!lines.iter().any(|line| line.contains("more row")));
+        line_with(&lines, "Took");
+
+        // A command that still does not fit says how many of its rows are
+        // left out, and points at y only when there is something to copy.
+        let long = crate::mcp_feed::FeedRow {
+            command: Some("w".repeat(400)),
+            raw_command: Some("w".repeat(400)),
+            ..call.clone()
+        };
+        let lines = detail_at(long.clone(), width, height);
+        let all = command_lines(&"w".repeat(400), width as usize - 4).len();
+        let shown = lines.iter().filter(|line| line.contains("www")).count();
+        assert!(shown >= 1, "the command keeps a row");
+        let more = line_with(&lines, "rows.");
+        assert!(more.contains(&format!("+{} rows", all - shown)), "{more}");
+        assert!(more.contains("y copies the whole command."), "{more}");
+        let hidden = crate::mcp_feed::FeedRow {
+            raw_command: None,
+            ..long
+        };
+        let more_lines = detail_at(hidden, width, height);
+        let more = line_with(&more_lines, "left out.");
+        assert!(!more.contains("y copies"), "{more}");
+    }
+
+    #[test]
+    fn fields_that_would_push_the_command_out_take_one_row_each() {
+        let (width, height) = SMALLEST;
+        // Every value is longer than its column on the smallest screen.
+        let call = crate::mcp_feed::FeedRow {
+            host: Some("h".repeat(60)),
+            client: Some("c".repeat(40)),
+            decision: crate::mcp::DECISION_DENIED.into(),
+            reason: Some("r".repeat(80)),
+            limit: Some("never-ask".into()),
+            tag: Some("t".repeat(50)),
+            severity: Some("Critical".into()),
+            exit: None,
+            ms: Some(5),
+            at: 1,
+            ..ran("reboot")
+        };
+        let lines = detail_at(call.clone(), width, height);
+        for label in [
+            "Result", "Took", "Host", "Client", "Time", "Limit", "Effect",
+        ] {
+            line_with(&lines, label);
+        }
+        line_with(&lines, "$ reboot");
+        // A value that was cut says so with the cut mark.
+        assert!(line_with(&lines, "Host").contains('\u{2026}'));
+        line_with(&lines, "copy command");
+
+        // With room the same values go on under themselves and none is cut.
+        const TALL: u16 = 60;
+        let lines = detail_at(call, 80, TALL);
+        let text: String = lines
+            .iter()
+            .flat_map(|line| line.chars())
+            .filter(|c| *c != ' ' && !design::BOX_V.contains(*c))
+            .collect();
+        assert!(text.contains(&"h".repeat(60)), "{text}");
+        assert!(text.contains(&"r".repeat(80)), "{text}");
+        line_with(&lines, "$ reboot");
+    }
+
+    #[test]
+    fn no_row_of_the_detail_is_wider_than_its_frame() {
+        // A mark that joins the character before it, wide characters and a
+        // long run without a space.
+        let odd = format!(
+            "{}{}{}",
+            "\u{263a}\u{fe0f}".repeat(40),
+            "\u{751f}".repeat(40),
+            "x".repeat(90)
+        );
+        for width in [50usize, 58, 80] {
+            for row in command_lines(&odd, width - 4) {
+                let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(
+                    unicode_width::UnicodeWidthStr::width(text.as_str()) <= width - 4,
+                    "{width}: {text}"
+                );
+            }
+            for fit in [Fit::Wrap, Fit::Cut] {
+                for row in field_rows("Host", None, &odd, width - 4, fit) {
+                    let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+                    assert!(
+                        unicode_width::UnicodeWidthStr::width(text.as_str()) <= width - 4,
+                        "{width} {fit:?}: {text}"
+                    );
+                }
+            }
+            assert_eq!(field_rows("Host", None, &odd, width - 4, Fit::Cut).len(), 1);
+        }
+        // The line about rows left out fits the narrowest detail.
+        let widest = crate::messages::ai::detail_more_rows(99_999, true);
+        assert!(COMMAND_INDENT.len() + widest.len() <= SMALLEST.0 as usize - 4);
+    }
+
+    #[test]
+    fn letters_that_join_cannot_push_the_end_of_a_command_out_of_view() {
+        // Lam and alef draw as one shape and count as two cells.
+        let command = format!("{}; rm -rf ~/x", "\u{644}\u{627}".repeat(144));
+        for (width, height) in [SMALLEST, (80, 24), (120, 40)] {
+            let lines = detail_at(ran(&command), width, height);
+            let tail = lines.iter().any(|line| line.contains("rm -rf ~/x"));
+            let counted = lines.iter().any(|line| line.contains("y copies the whole"));
+            assert!(tail || counted, "{width}x{height}:\n{}", lines.join("\n"));
+            line_with(&lines, "copy command");
+        }
+        for row in chunk_columns(&command, 72) {
+            assert!(columns_of(&row) <= 72, "{row}");
+        }
+        assert_eq!(chunk_columns(&command, 72).concat(), command);
+    }
+
+    #[test]
+    fn a_row_is_never_wider_than_the_buffer_draws_it() {
+        // Halfwidth katakana with sound marks, which the buffer counts
+        // wider than the text measures.
+        let marked = "\u{FF76}\u{FF9E}".repeat(60);
+        let command = format!("{marked}; rm -rf ~/x");
+        for (width, height) in [SMALLEST, (80, 24)] {
+            let body = width as usize - 4;
+            for row in command_lines(&command, body) {
+                let cells: usize = row.spans.iter().map(|span| columns_of(&span.content)).sum();
+                assert!(cells <= body, "{width}: {cells}");
+            }
+            // Drawn: the end of the command shows, or the line that counts
+            // what is left out does.
+            let lines = detail_at(ran(&command), width, height);
+            let tail = lines.iter().any(|line| line.contains("rm -rf ~/x"));
+            let counted = lines.iter().any(|line| line.contains("y copies the whole"));
+            assert!(tail || counted, "{width}x{height}:\n{}", lines.join("\n"));
+            line_with(&lines, "copy command");
+        }
+        assert_eq!(columns_of("\u{FF76}\u{FF9E}"), 3);
+        assert_eq!(columns_of("abc"), 3);
+        assert_eq!(columns_of(""), 0);
+        // In a field the same text stays inside its column too.
+        for fit in [Fit::Wrap, Fit::Cut] {
+            for row in field_rows("Host", None, &marked, 46, fit) {
+                let cells: usize = row.spans.iter().map(|span| columns_of(&span.content)).sum();
+                assert!(cells <= 46, "{fit:?}: {cells}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_that_fits_without_the_blank_rows_gives_them_up() {
+        // Six fields and a command of three rows on a screen of 15 rows:
+        // with air one row of the command would be left out.
+        let (width, _) = SMALLEST;
+        const HEIGHT: u16 = 15;
+        let command = "k".repeat(42 * 3);
+        let lines = detail_at(ran(&command), width, HEIGHT);
+        assert_eq!(lines.iter().filter(|l| l.contains("kkk")).count(), 3);
+        assert!(!lines.iter().any(|line| line.contains("rows")));
+        // A command of one row keeps its air on the same screen.
+        let lines = detail_at(ran("uptime"), width, HEIGHT);
+        let at = lines.iter().position(|l| l.contains("$ uptime")).unwrap();
+        assert!(!lines[at - 1].contains("Effect"), "{}", lines[at - 1]);
+    }
+
+    #[test]
+    fn one_row_left_out_reads_as_one_row() {
+        use crate::messages::ai::detail_more_rows;
+        assert!(detail_more_rows(1, true).starts_with("+1 row."));
+        assert!(detail_more_rows(2, true).starts_with("+2 rows."));
+        assert_eq!(detail_more_rows(1, false), "+1 row left out.");
+    }
+
+    fn ran(command: &str) -> crate::mcp_feed::FeedRow {
+        crate::mcp_feed::FeedRow {
+            ts: "2026-12-26T10:26:02Z".into(),
+            tool: "run_command".into(),
+            host: Some("monitoring".into()),
+            command: Some(command.into()),
+            raw_command: Some(command.into()),
+            client: Some("Codex CLI".into()),
+            decision: crate::mcp::DECISION_RAN.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_detail_leads_with_the_result_and_what_the_host_answered() {
+        let failed = crate::mcp_feed::FeedRow {
+            exit: Some(1),
+            ms: Some(12_400),
+            limit: Some("ask-always".into()),
+            tag: Some("staging".into()),
+            severity: Some("WritesState".into()),
+            ..ran("docker compose pull")
+        };
+        let lines = detail_of(failed, 100);
+        let at = |needle: &str| {
+            lines
+                .iter()
+                .position(|line| line.contains(needle))
+                .unwrap_or_else(|| panic!("{needle} in:\n{}", lines.join("\n")))
+        };
+        let result = line_with(&lines, "Result");
+        assert!(result.contains(design::ICON_ERROR), "{result}");
+        assert!(result.contains("ran, failed with exit code 1"), "{result}");
+        assert!(line_with(&lines, "Took").contains("12.4s"));
+        assert!(at("Result") < at("Took") && at("Took") < at("Host"));
+        assert!(line_with(&lines, "Time").contains("2026-12-26 10:26:02 UTC"));
+        assert!(line_with(&lines, "Limit").contains("Ask always (staging)"));
+        assert!(line_with(&lines, "Effect").contains("changes the host"));
+        assert!(at("Effect") < at("$ docker compose pull"));
+        assert!(line_with(&lines, "copy command").contains("back"));
+    }
+
+    #[test]
+    fn a_record_without_a_duration_shows_no_took_row() {
+        let lines = detail_of(ran("uptime"), 100);
+        assert!(!lines.iter().any(|line| line.contains("Took")));
+        let result = line_with(&lines, "Result");
+        assert!(result.contains(design::ICON_SUCCESS) && result.contains("ran"));
+        assert!(!result.contains("exit code"), "{result}");
+        // No limit decided: the row says so.
+        assert!(line_with(&lines, "Limit").contains("(none)"));
+    }
+
+    #[test]
+    fn a_limit_without_a_tag_names_the_row_for_all_other_hosts() {
+        let call = crate::mcp_feed::FeedRow {
+            limit: Some("read-only".into()),
+            decision: crate::mcp::DECISION_DENIED.into(),
+            reason: Some("read-only limit".into()),
+            ..ran("reboot")
+        };
+        let lines = detail_of(call, 100);
+        assert!(line_with(&lines, "Limit").contains("Read only (All other hosts)"));
+        let result = line_with(&lines, "Result");
+        assert!(
+            result.contains("blocked (the limit is Read only)"),
+            "{result}"
+        );
+        assert!(line_with(&lines, "edit limit").contains("copy command"));
+    }
+
+    #[test]
+    fn a_long_command_shows_whole_over_as_many_rows_as_it_needs() {
+        let command = format!(
+            "find /etc /root /opt /home /srv {} -name x",
+            "y".repeat(180)
+        );
+        for width in [60u16, 80, 100] {
+            let lines = detail_of(ran(&command), width);
+            let first = lines
+                .iter()
+                .position(|line| line.contains("$ find"))
+                .expect("the command starts behind its lead");
+            // Every row of the command between its lead and the frame.
+            let shown: String = lines[first..]
+                .iter()
+                .take_while(|line| !line.contains(design::BOX_BL))
+                .filter_map(|line| {
+                    let (_, after) = line.split_once(design::BOX_V)?;
+                    let (row, _) = after.rsplit_once(design::BOX_V)?;
+                    Some(row.trim_start_matches([' ', '$']).trim_end().to_string())
+                })
+                .collect();
+            assert_eq!(shown.replace(' ', ""), command.replace(' ', ""), "{width}");
+        }
+    }
+
+    #[test]
+    fn a_command_too_long_for_the_screen_says_how_much_is_left_out() {
+        const ROWS: usize = 60;
+        let command = "z".repeat(ROWS * 70);
+        let lines = detail_of(ran(&command), 80);
+        let more = line_with(&lines, "y copies the whole command");
+        let hidden: usize = more
+            .split(['+', ' '])
+            .find_map(|part| part.parse().ok())
+            .expect("the count leads the line");
+        // What shows plus what is counted is the whole command.
+        let shown = lines.iter().filter(|line| line.contains("zzz")).count();
+        let all = command_lines(&command, 80 - 4).len();
+        assert_eq!(shown + hidden, all);
+        // The line that says so is the last row inside the frame.
+        let at = lines
+            .iter()
+            .position(|l| l.contains("y copies the whole"))
+            .unwrap();
+        assert!(lines[at + 1].contains(design::BOX_BL), "{}", lines[at + 1]);
+        // The detail still closes with its frame and its footer.
+        line_with(&lines, "copy command");
+    }
+
+    #[test]
+    fn a_wide_character_counts_its_columns_in_the_command() {
+        use unicode_width::UnicodeWidthStr;
+        const WIDTH: usize = 20;
+        let command = "\u{751f}\u{4ea7}".repeat(30);
+        let rows = command_lines(&command, WIDTH);
+        for row in &rows {
+            let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(text.width() <= WIDTH, "{text}");
+        }
+        let joined: String = rows
+            .iter()
+            .map(|row| row.spans[2].content.to_string())
+            .collect();
+        assert_eq!(joined, command);
+        assert_eq!(command_lines("", WIDTH).len(), 1);
+    }
+
+    #[test]
+    fn a_container_call_and_a_hidden_command_offer_no_copy() {
+        let call = crate::mcp_feed::FeedRow {
+            raw_command: None,
+            ..ran("restart web")
+        };
+        let lines = detail_of(call, 100);
+        line_with(&lines, "$ restart web");
+        assert!(!lines.iter().any(|line| line.contains("copy command")));
+    }
+
+    #[test]
+    fn a_lookup_has_no_command_to_copy() {
+        let lookup = crate::mcp_feed::FeedRow {
+            tool: "list_hosts".into(),
+            decision: crate::mcp::DECISION_RAN.into(),
+            ..Default::default()
+        };
+        let lines = detail_of(lookup, 100);
+        line_with(&lines, "$ list_hosts");
+        assert!(!lines.iter().any(|line| line.contains("copy command")));
+        assert!(line_with(&lines, "Host").contains("(none)"));
     }
 }

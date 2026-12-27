@@ -665,21 +665,25 @@ fn snippets_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
 }
 
 fn ai_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+    use crate::mcp_feed::CallResult;
+    // The symbol the activity list shows for a result, with its words.
+    let result =
+        |result: CallResult, words: &str| help_line_short(design::ai_result_style(result).0, words);
     let col1 = vec![
         blank(),
-        section_header("NAVIGATE"),
+        section_header("ACTIVITY"),
         blank(),
         help_line("j/k ↑↓", "up / down"),
         help_line("PgDn/PgUp", "page down / up"),
         help_line("g/G", "first / last"),
-        help_line("/", "search tags"),
-        help_line("Esc", "clear filter"),
+        help_line("Enter", "the call in full"),
+        help_line("/", "search calls"),
+        help_line("b", "only the problems"),
+        help_line("Esc", "clear search"),
         blank(),
         section_header("LIMITS"),
         blank(),
-        help_line("Enter/e", "set the limit"),
-        help_line("a", "add a limit for a tag"),
-        help_line("d", "remove a tag limit"),
+        help_line("e", "limits per tag"),
         help_line("p", "pause / resume"),
         help_line("H", "hide commands in the log"),
     ];
@@ -691,10 +695,14 @@ fn ai_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         help_line_short("c", "connect client"),
         help_line_short("W", "answer a call"),
         blank(),
-        section_header("ACTIVITY"),
+        section_header("RESULT"),
         blank(),
-        help_line_short("l", "calls of a row"),
-        help_line_short("v", "toggle panel"),
+        result(CallResult::Clean, "ran"),
+        result(CallResult::Failed(1), "failed"),
+        result(CallResult::Blocked, "blocked"),
+        result(CallResult::Declined, "declined"),
+        result(CallResult::Waiting, "waiting"),
+        result(CallResult::Lookup, "lookup"),
         blank(),
         section_header("TABS"),
         blank(),

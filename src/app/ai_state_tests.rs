@@ -70,35 +70,7 @@ fn the_strictest_tag_comes_first_and_the_default_row_last() {
 }
 
 #[test]
-fn the_fleet_counts_each_host_once_under_the_limit_that_applies() {
-    let mut app = make_app();
-    assert_eq!(app.ai_fleet_counts(), [0, 4, 0], "all on the default");
-    let policy = app.ai.policy_mut();
-    policy.tags.insert("prod".into(), Limit::ReadOnly);
-    policy.tags.insert("staging".into(), Limit::NeverAsk);
-    assert_eq!(app.ai_fleet_counts(), [2, 1, 1]);
-    assert_eq!(app.ai_fleet_counts().iter().sum::<usize>(), 4);
-}
-
-#[test]
-fn a_row_names_the_hosts_it_counts() {
-    let mut app = make_app();
-    let policy = app.ai.policy_mut();
-    policy.tags.insert("prod".into(), Limit::ReadOnly);
-    policy.tags.insert("staging".into(), Limit::AskAlways);
-    for row in app.ai_limit_rows() {
-        let names = app.ai_hosts_for(&row);
-        assert_eq!(names.len(), row.hosts, "{:?}", row.tag);
-        match row.tag.as_deref() {
-            Some("prod") => assert_eq!(names, ["web-1", "web-2"]),
-            Some("staging") => assert_eq!(names, ["db-1"]),
-            _ => assert_eq!(names, ["laptop"]),
-        }
-    }
-}
-
-#[test]
-fn the_newest_call_per_row_matches_the_calls_of_that_row() {
+fn the_newest_call_per_row_is_the_newest_on_a_host_with_its_tag() {
     let mut app = make_app();
     let policy = app.ai.policy_mut();
     policy.tags.insert("prod".into(), Limit::ReadOnly);
@@ -125,14 +97,6 @@ fn the_newest_call_per_row_matches_the_calls_of_that_row() {
     });
     let rows = app.ai_limit_rows();
     let newest = app.ai_last_calls(&rows);
-    for (row, at) in rows.iter().zip(&newest) {
-        let expected = app
-            .ai_feed_for(row)
-            .into_iter()
-            .find(|call| call.reaches_host())
-            .map_or(0, |call| call.at);
-        assert_eq!(*at, expected, "{:?}", row.tag);
-    }
     // prod, staging, unused, then the row for all other hosts.
     assert_eq!(newest, [600, 700, 0, 800]);
 }
@@ -213,14 +177,14 @@ fn a_search_narrows_the_list_to_matching_tags() {
     let policy = app.ai.policy_mut();
     policy.tags.insert("prod".into(), Limit::ReadOnly);
     policy.tags.insert("staging".into(), Limit::AskAlways);
-    app.search.set_query(Some("PRO".into()));
+    app.ai.set_limits_query(Some("PRO".into()));
     assert_eq!(
         app.ai_limit_rows(),
         vec![row(Some("prod"), 2, Limit::ReadOnly)]
     );
-    app.search.set_query(Some(String::new()));
+    app.ai.set_limits_query(Some(String::new()));
     assert_eq!(app.ai_limit_rows().len(), 3, "an empty query shows all");
-    app.search.set_query(Some("zzz".into()));
+    app.ai.set_limits_query(Some("zzz".into()));
     assert!(app.ai_limit_rows().is_empty());
 }
 
@@ -378,7 +342,7 @@ fn demo_mode_never_reads_the_audit_log() {
 }
 
 #[test]
-fn a_row_stands_for_the_calls_on_its_hosts() {
+fn the_page_lists_every_call_of_the_log_newest_first() {
     let mut app = make_app();
     let policy = app.ai.policy_mut();
     policy.tags.insert("prod".into(), Limit::ReadOnly);
@@ -395,17 +359,12 @@ fn a_row_stands_for_the_calls_on_its_hosts() {
     .join("\n");
     std::fs::write(&log, body + "\n").unwrap();
     app.ai_refresh_feed();
-    let rows = app.ai_limit_rows();
-    let shown = |index: usize| -> Vec<String> {
-        app.ai_feed_for(&rows[index])
-            .iter()
-            .map(|call| call.summary().to_string())
-            .collect()
-    };
-    assert_eq!(shown(0), ["three", "one"], "prod: web-1 and web-2");
-    assert_eq!(shown(1), ["two"], "staging: db-1");
-    assert!(shown(2).is_empty());
-    assert_eq!(shown(3).len(), 5, "the default row shows every call");
+    let shown: Vec<&str> = app
+        .ai_page_rows()
+        .iter()
+        .map(|call| call.summary())
+        .collect();
+    assert_eq!(shown, ["list_hosts", "four", "three", "two", "one"]);
 }
 
 fn with_tags(mut app: App) -> App {
@@ -419,8 +378,8 @@ fn with_tags(mut app: App) -> App {
 /// after prod and staging.
 const DEFAULT_ROW: usize = 2;
 
-/// The same app with the cursor on the row for all other hosts, which
-/// holds every call.
+/// The same app with the cursor of the limits on the row for all other
+/// hosts.
 fn on_default_row(mut app: App) -> App {
     app.ai.list_state_mut().select(Some(DEFAULT_ROW));
     app
@@ -591,10 +550,10 @@ fn with_no_tag_left_the_picker_stays_closed() {
 #[test]
 fn an_added_tag_starts_on_ask_always_with_the_cursor_on_it() {
     let mut app = with_tags(make_app());
-    app.search.set_query(Some("pro".into()));
+    app.ai.set_limits_query(Some("pro".into()));
     app.ai_add_tag("web");
     assert_eq!(saved(&app).tags["web"], Limit::AskAlways);
-    assert_eq!(app.search.query(), None);
+    assert_eq!(app.ai.limits_query(), None);
     let rows = app.ai_limit_rows();
     let cursor = app.ai.list_state().selected().unwrap();
     assert_eq!(rows[cursor].tag.as_deref(), Some("web"));
@@ -706,48 +665,120 @@ fn with_feed(mut app: App) -> App {
 }
 
 fn summaries(app: &App) -> Vec<String> {
-    app.ai_activity_rows()
+    app.ai_page_rows()
         .iter()
         .map(|call| call.summary().to_string())
         .collect()
 }
 
 #[test]
-fn the_activity_overlay_holds_the_calls_of_its_row() {
-    let mut app = on_default_row(with_feed(with_tags(make_app())));
-    app.ai_open_activity();
-    assert!(matches!(app.screen, crate::app::Screen::AiActivity));
-    assert_eq!(app.ai.activity_tag(), None);
-    assert_eq!(summaries(&app).len(), 3);
-
-    app.set_screen(crate::app::Screen::HostList);
-    app.ai.list_state_mut().select(Some(0));
-    app.ai_open_activity();
-    assert_eq!(app.ai.activity_tag(), Some("prod"));
-    assert_eq!(summaries(&app), ["df -h", "systemctl stop nginx"]);
-    assert_eq!(app.ai.activity_state().selected(), Some(0));
-}
-
-#[test]
-fn the_activity_search_looks_at_host_command_and_client() {
-    let mut app = on_default_row(with_feed(with_tags(make_app())));
-    app.ai_open_activity();
+fn the_page_search_looks_at_host_command_client_and_result() {
+    let mut app = with_feed(with_tags(make_app()));
     for (query, expected) in [
         ("DB-1", vec!["uptime"]),
         ("nginx", vec!["systemctl stop nginx"]),
         ("codex", vec!["uptime"]),
+        ("blocked", vec!["systemctl stop nginx"]),
         ("", vec!["df -h", "uptime", "systemctl stop nginx"]),
         ("zzz", vec![]),
     ] {
-        app.ai.set_activity_query(Some(query.into()));
+        app.search.set_query(Some(query.into()));
         assert_eq!(summaries(&app), expected, "{query}");
     }
 }
 
 #[test]
+fn the_problems_filter_keeps_what_did_not_run_cleanly() {
+    let mut app = with_tags(make_app());
+    let ended = |command: &str, decision: &str, exit: Option<i32>| FeedRow {
+        exit,
+        ms: exit.map(|_| 5),
+        ..feed_call("web-1", command, "Cursor", decision)
+    };
+    app.ai.set_feed(Feed {
+        rows: vec![
+            ended("clean", "ran", Some(0)),
+            ended("failed", "ran", Some(2)),
+            ended("unreachable", "approved", Some(255)),
+            ended("blocked", "denied", None),
+            ended("declined", "declined", None),
+            ended("waiting", "waiting", None),
+            ended("old", "ran", None),
+            FeedRow {
+                tool: "list_hosts".into(),
+                decision: "ran".into(),
+                ..Default::default()
+            },
+        ],
+        cut: false,
+    });
+    app.ai.activity_state_mut().select(Some(5));
+    app.ai.toggle_problems();
+    assert_eq!(
+        summaries(&app),
+        ["failed", "unreachable", "blocked", "declined", "waiting"]
+    );
+    assert_eq!(app.ai.activity_state().selected(), Some(0));
+    // The search narrows what the filter left.
+    app.search.set_query(Some("exit code 255".into()));
+    assert_eq!(summaries(&app), ["unreachable"]);
+    // Every run that failed answers to the word the title counts it under.
+    app.search.set_query(Some("failed".into()));
+    assert_eq!(summaries(&app), ["failed", "unreachable"]);
+    app.search.set_query(None);
+    app.ai.toggle_problems();
+    assert_eq!(summaries(&app).len(), 8);
+}
+
+#[test]
+fn the_title_counts_the_calls_of_the_last_day() {
+    use super::{RECENT_WINDOW_SECS, RecentCounts, recent_counts};
+    const NOW: u64 = 10 * RECENT_WINDOW_SECS;
+    let at = |ago: u64, decision: &str, exit: Option<i32>| FeedRow {
+        at: NOW - ago,
+        exit,
+        ms: exit.map(|_| 5),
+        ..feed_call("web-1", "x", "Cursor", decision)
+    };
+    let mut feed = Feed {
+        rows: vec![
+            at(10, "ran", Some(0)),
+            at(20, "denied", None),
+            at(30, "ran", Some(1)),
+            at(40, "approved", Some(255)),
+            at(50, "declined", None),
+            at(RECENT_WINDOW_SECS, "denied", None),
+            at(RECENT_WINDOW_SECS + 1, "denied", None),
+        ],
+        cut: false,
+    };
+    let counts = recent_counts(&feed, NOW);
+    assert_eq!(
+        counts,
+        RecentCounts {
+            calls: 6,
+            blocked: 2,
+            failed: 2,
+            at_least: false
+        }
+    );
+    // A cut feed that reaches past the window counted every call in it.
+    feed.cut = true;
+    assert!(!recent_counts(&feed, NOW).at_least);
+    // A cut feed whose oldest call is inside the window may hold more.
+    feed.rows.pop();
+    assert!(recent_counts(&feed, NOW).at_least);
+    assert_eq!(
+        recent_counts(&Feed::default(), NOW),
+        RecentCounts::default()
+    );
+    // A clock that stands before the calls leaves none of them out.
+    assert_eq!(recent_counts(&feed, 5).calls, feed.rows.len());
+}
+
+#[test]
 fn the_detail_holds_the_call_under_the_cursor() {
-    let mut app = on_default_row(with_feed(with_tags(make_app())));
-    app.ai_open_activity();
+    let mut app = with_feed(with_tags(make_app()));
     app.ai.activity_state_mut().select(Some(1));
     app.ai_open_detail();
     assert!(matches!(app.screen, crate::app::Screen::AiActivityDetail));
@@ -755,16 +786,15 @@ fn the_detail_holds_the_call_under_the_cursor() {
     assert!(!app.ai_detail_is_denied());
 
     // With nothing under the cursor the detail stays closed.
-    app.set_screen(crate::app::Screen::AiActivity);
-    app.ai.set_activity_query(Some("zzz".into()));
+    app.set_screen(crate::app::Screen::HostList);
+    app.search.set_query(Some("zzz".into()));
     app.ai_open_detail();
-    assert!(matches!(app.screen, crate::app::Screen::AiActivity));
+    assert!(matches!(app.screen, crate::app::Screen::HostList));
 }
 
 #[test]
 fn a_denied_call_leads_to_the_limit_of_the_row_that_decided() {
-    let mut app = on_default_row(with_feed(with_tags(make_app())));
-    app.ai_open_activity();
+    let mut app = with_feed(with_tags(make_app()));
     app.ai.activity_state_mut().select(Some(2));
     app.ai_open_detail();
     assert!(app.ai_detail_is_denied());
@@ -772,12 +802,15 @@ fn a_denied_call_leads_to_the_limit_of_the_row_that_decided() {
     assert!(matches!(app.screen, crate::app::Screen::AiLimitPicker));
     assert_eq!(app.ai.picker_tag(), Some("prod"));
     assert_eq!(app.ai.picker_state().selected(), Some(0), "Read only");
+    assert!(matches!(
+        app.ai.picker_return(),
+        crate::app::Screen::AiActivityDetail
+    ));
 }
 
 #[test]
 fn a_denied_call_whose_tag_lost_its_limit_gets_a_notice() {
-    let mut app = on_default_row(with_feed(with_tags(make_app())));
-    app.ai_open_activity();
+    let mut app = with_feed(with_tags(make_app()));
     app.ai.activity_state_mut().select(Some(2));
     app.ai_open_detail();
     app.ai.policy_mut().tags.remove("prod");
@@ -788,8 +821,7 @@ fn a_denied_call_whose_tag_lost_its_limit_gets_a_notice() {
 
 #[test]
 fn a_call_that_ran_offers_no_limit_edit() {
-    let mut app = on_default_row(with_feed(with_tags(make_app())));
-    app.ai_open_activity();
+    let mut app = with_feed(with_tags(make_app()));
     app.ai_open_detail();
     app.ai_edit_deciding_limit();
     assert!(matches!(app.screen, crate::app::Screen::AiActivityDetail));
@@ -797,7 +829,7 @@ fn a_call_that_ran_offers_no_limit_edit() {
 
 #[test]
 fn a_call_the_default_row_denied_edits_the_default_row() {
-    let mut app = on_default_row(with_tags(make_app()));
+    let mut app = with_tags(make_app());
     app.ai.set_feed(Feed {
         rows: vec![FeedRow {
             limit: Some("read-only".into()),
@@ -805,11 +837,42 @@ fn a_call_the_default_row_denied_edits_the_default_row() {
         }],
         cut: false,
     });
-    app.ai_open_activity();
     app.ai_open_detail();
     app.ai_edit_deciding_limit();
     assert!(matches!(app.screen, crate::app::Screen::AiLimitPicker));
     assert_eq!(app.ai.picker_tag(), None);
+}
+
+#[test]
+fn the_limits_open_on_the_row_that_decided_the_call_under_the_cursor() {
+    let mut app = with_feed(with_tags(make_app()));
+    app.ai.set_limits_query(Some("old".into()));
+    app.ai.activity_state_mut().select(Some(2));
+    app.ai_open_limits();
+    assert!(matches!(app.screen, crate::app::Screen::AiLimits));
+    assert_eq!(app.ai.limits_query(), None);
+    assert_eq!(app.ai_selected_row().unwrap().tag.as_deref(), Some("prod"));
+    assert!(matches!(
+        app.ai.picker_return(),
+        crate::app::Screen::AiLimits
+    ));
+
+    // A call no tag decided: the row for all other hosts.
+    app.ai.activity_state_mut().select(Some(0));
+    app.ai_open_limits();
+    assert_eq!(app.ai_selected_row().unwrap().tag, None);
+
+    // The limit picker opened from here goes back here, also after one
+    // opened from a call detail.
+    app.ai.activity_state_mut().select(Some(2));
+    app.ai_open_detail();
+    app.ai_edit_deciding_limit();
+    app.ai_open_limits();
+    app.ai_open_limit_picker();
+    assert!(matches!(
+        app.ai.picker_return(),
+        crate::app::Screen::AiLimits
+    ));
 }
 
 fn approvals_dir(app: &App) -> std::path::PathBuf {
@@ -1087,10 +1150,10 @@ fn client(id: ClientId, found: bool, connected: Connected) -> ClientState {
 fn with_clients(mut app: App) -> App {
     app.ai.set_clients(vec![
         client(ClientId::ClaudeCli, false, Connected::No),
-        client(ClientId::Codex, true, Connected::No),
-        client(ClientId::VsCode, false, Connected::No),
         client(ClientId::ClaudeDesktop, true, Connected::StalePath),
+        client(ClientId::Codex, true, Connected::No),
         client(ClientId::Cursor, true, Connected::Yes),
+        client(ClientId::VsCode, false, Connected::No),
     ]);
     app
 }
@@ -1149,7 +1212,9 @@ fn only_a_client_on_this_machine_can_be_checked() {
     assert!(app.ai.connect_checked().is_empty());
     assert!(toast(&app).contains("is not on this machine"));
 
-    app.ai.picker_state_mut().select(Some(1));
+    app.ai
+        .picker_state_mut()
+        .select(Some(ClientId::Codex as usize));
     app.ai_toggle_connect_row();
     assert_eq!(app.ai.connect_checked(), [ClientId::Codex]);
     app.ai_toggle_connect_row();
@@ -1161,7 +1226,7 @@ fn only_a_client_on_this_machine_can_be_checked() {
     app.ai_check_all_found();
     assert_eq!(
         app.ai.connect_checked(),
-        [ClientId::Codex, ClientId::ClaudeDesktop, ClientId::Cursor]
+        [ClientId::ClaudeDesktop, ClientId::Codex, ClientId::Cursor]
     );
 }
 
@@ -1185,7 +1250,9 @@ fn queued(app: &mut App) -> Vec<AiWork> {
 fn queued_work_keeps_its_order_and_loses_nothing() {
     let mut app = with_clients(make_app());
     app.ai_open_connect();
-    app.ai.picker_state_mut().select(Some(1));
+    app.ai
+        .picker_state_mut()
+        .select(Some(ClientId::Codex as usize));
     app.ai_toggle_connect_row();
     app.ai_apply_connect();
     assert_eq!(
@@ -1216,7 +1283,7 @@ fn connecting_queues_the_checked_clients_in_table_order() {
     let mut app = with_clients(make_app());
     app.ai_open_connect();
     // Checked last to first.
-    for index in [4, 1] {
+    for index in [ClientId::Cursor as usize, ClientId::Codex as usize] {
         app.ai.picker_state_mut().select(Some(index));
         app.ai_toggle_connect_row();
     }
@@ -1301,9 +1368,9 @@ fn a_connect_report_tells_each_result_and_asks_the_clients_again() {
     assert!(app.ai.connect_outcome().is_empty());
 
     // Behind a form the overlay stays away and a failure gets a toast.
-    app.set_screen(crate::app::Screen::AiActivity);
+    app.set_screen(crate::app::Screen::AiLimits);
     app.ai_take_connect_report(Ok(report()));
-    assert!(matches!(app.screen, crate::app::Screen::AiActivity));
+    assert!(matches!(app.screen, crate::app::Screen::AiLimits));
     assert_eq!(app.ai.connect_outcome().len(), 4);
     let texts = all_toasts(&mut app);
     assert!(
@@ -1324,7 +1391,7 @@ fn a_connect_report_tells_each_result_and_asks_the_clients_again() {
 fn a_note_behind_another_screen_gets_a_toast_and_waits_for_connect() {
     use crate::mcp_install::{Change, Installed};
     let mut app = with_clients(make_app());
-    app.set_screen(crate::app::Screen::AiActivity);
+    app.set_screen(crate::app::Screen::AiLimits);
     let done = Installed {
         change: Change::Added,
         note: ClientId::Cursor.note(),
@@ -1334,7 +1401,7 @@ fn a_note_behind_another_screen_gets_a_toast_and_waits_for_connect() {
         vec![(ClientId::Cursor, Ok(done))],
     );
     app.ai_take_connect_report(Ok(report));
-    assert!(matches!(app.screen, crate::app::Screen::AiActivity));
+    assert!(matches!(app.screen, crate::app::Screen::AiLimits));
     assert_eq!(
         all_toasts(&mut app),
         vec![crate::messages::ai::CONNECT_NOTE_SEE_OVERLAY.to_string()]
@@ -1388,7 +1455,7 @@ fn a_connect_report_leaves_another_status_in_the_footer() {
 fn a_plain_connect_leaves_an_unseen_outcome_waiting() {
     use crate::mcp_install::{Change, InstallError, Installed};
     let mut app = with_clients(make_app());
-    app.set_screen(crate::app::Screen::AiActivity);
+    app.set_screen(crate::app::Screen::AiLimits);
     let failed = (
         "/opt/purple".to_string(),
         vec![(ClientId::Codex, Err(InstallError::Conflict))],
@@ -1485,7 +1552,10 @@ fn a_limit_counts_over_every_block_and_for_a_block_that_may_apply() {
     assert_eq!(limit_line(&app, "plain").as_deref(), Some("Never ask"));
     // A call on the host shows under the tag it may carry.
     app.ai.set_feed(Feed {
-        rows: vec![feed_call("maybe", "uptime", "c", "ran")],
+        rows: vec![FeedRow {
+            at: 5,
+            ..feed_call("maybe", "uptime", "c", "ran")
+        }],
         ..Feed::default()
     });
     let row = app
@@ -1494,7 +1564,7 @@ fn a_limit_counts_over_every_block_and_for_a_block_that_may_apply() {
         .find(|row| row.tag.as_deref() == Some("guarded"))
         .expect("guarded row");
     assert_eq!(row.hosts, 1);
-    assert_eq!(app.ai_feed_for(&row).len(), 1);
+    assert_eq!(app.ai_last_calls(std::slice::from_ref(&row)), [5]);
 }
 
 #[test]
@@ -1678,5 +1748,49 @@ fn a_bundle_that_waits_for_the_user_does_not_read_as_connected() {
             .iter()
             .all(|line| matches!(line, ConnectLine::Note(_))),
         "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_new_call_on_top_leaves_the_cursor_on_its_call() {
+    let mut app = with_feed(make_app());
+    let newer = |command: &str| feed_call("web-1", command, "Cursor", "ran");
+    let grown = |app: &App, command: &str| {
+        let mut rows = vec![newer(command)];
+        rows.extend(app.ai.feed().rows.iter().cloned());
+        Feed { rows, cut: false }
+    };
+    // On the second call: it moves one row down with its cursor.
+    app.ai.activity_state_mut().select(Some(1));
+    let feed = grown(&app, "new one");
+    app.ai_take_feed(feed);
+    assert_eq!(app.ai.activity_state().selected(), Some(2));
+    assert_eq!(app.ai_selected_call().unwrap().summary(), "uptime");
+
+    // On the newest call the cursor stays on top and shows what comes in.
+    app.ai.activity_state_mut().select(Some(0));
+    let feed = grown(&app, "new two");
+    app.ai_take_feed(feed);
+    assert_eq!(app.ai.activity_state().selected(), Some(0));
+    assert_eq!(app.ai_selected_call().unwrap().summary(), "new two");
+
+    // A call that left the feed leaves the cursor where it is.
+    app.ai.activity_state_mut().select(Some(2));
+    app.ai_take_feed(Feed {
+        rows: vec![newer("a"), newer("b"), newer("c")],
+        cut: false,
+    });
+    assert_eq!(app.ai.activity_state().selected(), Some(2));
+
+    // With the filter on, the position is the one among the shown calls.
+    let mut app = with_feed(make_app());
+    app.ai.toggle_problems();
+    assert_eq!(app.ai_page_rows().len(), 1);
+    let feed = grown(&app, "new three");
+    app.ai_take_feed(feed);
+    assert_eq!(app.ai.activity_state().selected(), Some(0));
+    assert_eq!(
+        app.ai_selected_call().unwrap().summary(),
+        "systemctl stop nginx"
     );
 }

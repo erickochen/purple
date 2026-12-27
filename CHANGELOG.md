@@ -1,3 +1,12 @@
+## 4.3.0 - 2026-12-27
+
+- feat: The AI tab shows every call your AI agent made.
+- feat: Each call shows its exit code and how long it took.
+- feat: Enter opens a call and y copies the whole command.
+- feat: Press b to see only the calls that failed or were blocked.
+- change: Limits per tag open with e on the AI tab.
+- change: AI clients are listed by name everywhere.
+
 ## 4.2.0 - 2026-12-27
 
 - feat: Claude Desktop shows your new purple version in one click.

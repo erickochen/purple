@@ -1305,15 +1305,26 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
     use crate::mcp_feed::FeedRow;
     const MINUTE: u64 = 60;
     let now = crate::demo_flag::now_secs();
+    // Minutes ago, host, command, client, decision, exit code, milliseconds.
     let calls = [
-        (2, "prod-eu1", "df -h", "Cursor", "ran"),
-        (3, "prod-eu1", "systemctl restart nginx", "Cursor", "denied"),
+        (2, "prod-eu1", "df -h", "Cursor", "ran", Some(0), Some(412)),
+        (
+            3,
+            "prod-eu1",
+            "systemctl restart nginx",
+            "Cursor",
+            "denied",
+            None,
+            None,
+        ),
         (
             9,
             "monitoring",
             "docker compose pull",
             "Codex CLI",
             "approved",
+            Some(1),
+            Some(12_400),
         ),
         (
             14,
@@ -1321,6 +1332,8 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
             "tail -n 50 /var/log/postgresql/postgresql.log",
             "Cursor",
             "ran",
+            Some(0),
+            Some(287),
         ),
         (
             21,
@@ -1328,29 +1341,61 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
             "rm -rf /var/lib/grafana/sessions",
             "Codex CLI",
             "declined",
+            None,
+            None,
         ),
-        (38, "prod-eu2", "uptime", "Codex CLI", "ran"),
+        (
+            38,
+            "prod-eu2",
+            "uptime",
+            "Codex CLI",
+            "ran",
+            Some(255),
+            Some(30_000),
+        ),
         (
             52,
             "aws-api-prod",
             "journalctl -u api --since -1h",
             "Cursor",
             "ran",
+            Some(0),
+            Some(1_930),
         ),
     ];
     let mut rows: Vec<FeedRow> = calls
         .into_iter()
-        .map(|(minutes_ago, host, command, client, decision)| FeedRow {
-            ts: "2026-11-09T14:33:02Z".to_string(),
-            at: now.saturating_sub(minutes_ago * MINUTE),
-            tool: "run_command".to_string(),
-            host: Some(host.to_string()),
-            command: Some(command.to_string()),
-            client: Some(client.to_string()),
-            decision: decision.to_string(),
-            ..FeedRow::default()
-        })
+        .map(
+            |(minutes_ago, host, command, client, decision, exit, ms)| FeedRow {
+                ts: "2026-11-09T14:33:02Z".to_string(),
+                at: now.saturating_sub(minutes_ago * MINUTE),
+                tool: "run_command".to_string(),
+                host: Some(host.to_string()),
+                command: Some(command.to_string()),
+                raw_command: Some(command.to_string()),
+                client: Some(client.to_string()),
+                decision: decision.to_string(),
+                exit,
+                ms,
+                ..FeedRow::default()
+            },
+        )
         .collect();
+    // The lookup a client starts with: it reads the SSH config alone.
+    const LOOKUP_MINUTES_AGO: u64 = 53;
+    rows.push(FeedRow {
+        ts: "2026-11-09T14:33:02Z".to_string(),
+        at: now.saturating_sub(LOOKUP_MINUTES_AGO * MINUTE),
+        tool: "list_hosts".to_string(),
+        client: Some("Cursor".to_string()),
+        decision: "ran".to_string(),
+        ..FeedRow::default()
+    });
+    // The approved call carries the limit that asked.
+    if let Some(approved) = rows.iter_mut().find(|row| row.decision == "approved") {
+        approved.severity = Some("WritesState".to_string());
+        approved.limit = Some("ask-always".to_string());
+    }
     // The denied call carries what decided, as a real record does.
     if let Some(denied) = rows.iter_mut().find(|row| row.decision == "denied") {
         denied.reason = Some("read-only limit".to_string());

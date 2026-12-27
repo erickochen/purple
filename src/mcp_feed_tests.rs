@@ -214,6 +214,14 @@ fn the_feed_reads_what_the_server_writes() {
         limit: Some(Limit::ReadOnly),
         tag: Some("prod".into()),
         log_commands: true,
+        exit: None,
+        ms: None,
+    });
+    let failed = serde_json::json!({"alias": "web-2", "command": "false"});
+    log.record(&AuditEntry {
+        exit: Some(1),
+        ms: Some(412),
+        ..AuditEntry::basic("run_command", &failed, AuditOutcome::Allowed)
     });
     let hidden = serde_json::json!({"alias": "db-1", "command": "psql -c 'select 1'"});
     log.record(&AuditEntry {
@@ -228,8 +236,10 @@ fn the_feed_reads_what_the_server_writes() {
     ));
 
     let feed = read(&path);
-    assert_eq!(feed.rows.len(), 3);
-    let denied = &feed.rows[2];
+    assert_eq!(feed.rows.len(), 4);
+    let denied = &feed.rows[3];
+    assert_eq!((denied.exit, denied.ms), (None, None));
+    assert_eq!((feed.rows[2].exit, feed.rows[2].ms), (Some(1), Some(412)));
     assert_eq!(denied.host.as_deref(), Some("web-1"));
     assert_eq!(denied.summary(), "systemctl restart nginx");
     assert_eq!(denied.decision, "denied");
@@ -293,4 +303,173 @@ fn a_result_and_its_reason_are_shown_in_words() {
     assert_eq!(reason_words(DenyReason::Paused.as_str()), None);
     assert_eq!(reason_words("declined"), None);
     assert_eq!(reason_words("something new"), Some("something new"));
+}
+
+#[test]
+fn a_record_carries_its_exit_code_and_duration() {
+    let row = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"run_command","args":{"alias":"a"},"decision":"ran","exit":3,"ms":412}"#,
+    )
+    .unwrap();
+    assert_eq!(row.exit, Some(3));
+    assert_eq!(row.ms, Some(412));
+}
+
+#[test]
+fn a_record_without_exit_code_and_duration_has_neither() {
+    let row = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"run_command","args":{"alias":"a"},"decision":"ran"}"#,
+    )
+    .unwrap();
+    assert_eq!(row.exit, None);
+    assert_eq!(row.ms, None);
+}
+
+#[test]
+fn an_exit_code_or_duration_of_another_type_is_dropped() {
+    let row = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"run_command","args":{},"decision":"ran","exit":"x","ms":-4}"#,
+    )
+    .unwrap();
+    assert_eq!(row.exit, None);
+    assert_eq!(row.ms, None);
+    let huge = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"run_command","args":{},"decision":"ran","exit":99999999999}"#,
+    )
+    .unwrap();
+    assert_eq!(huge.exit, None);
+}
+
+fn ended(tool: &str, decision: &str, exit: Option<i32>, ms: Option<u64>) -> FeedRow {
+    FeedRow {
+        tool: tool.into(),
+        decision: decision.into(),
+        exit,
+        ms,
+        ..FeedRow::default()
+    }
+}
+
+#[test]
+fn a_row_knows_how_its_call_ended() {
+    let run = |exit, ms| ended("run_command", crate::mcp::DECISION_RAN, exit, ms).result();
+    assert_eq!(run(Some(0), Some(5)), CallResult::Clean);
+    // A record from before the log held an exit code.
+    assert_eq!(run(None, None), CallResult::Clean);
+    assert_eq!(run(Some(1), Some(5)), CallResult::Failed(1));
+    assert_eq!(run(Some(-1), Some(5)), CallResult::Failed(-1));
+    assert_eq!(run(Some(EXIT_SSH_FAILED), Some(5)), CallResult::SshFailed);
+    assert_eq!(run(None, Some(5)), CallResult::NoAnswer);
+    let approved = ended(
+        "run_command",
+        crate::mcp::DECISION_APPROVED,
+        Some(2),
+        Some(5),
+    );
+    assert_eq!(approved.result(), CallResult::Failed(2));
+    for (decision, result) in [
+        (crate::mcp::DECISION_DENIED, CallResult::Blocked),
+        (crate::mcp::DECISION_DECLINED, CallResult::Declined),
+        (crate::mcp::DECISION_WAITING, CallResult::Waiting),
+        (crate::mcp::DECISION_PAUSED, CallResult::Paused),
+        (crate::mcp::DECISION_REJECTED, CallResult::Rejected),
+        ("something new", CallResult::Unknown),
+    ] {
+        assert_eq!(ended("run_command", decision, None, None).result(), result);
+    }
+    for tool in crate::mcp::LOCAL_TOOLS {
+        let lookup = ended(tool, crate::mcp::DECISION_RAN, None, None);
+        assert_eq!(lookup.result(), CallResult::Lookup);
+    }
+}
+
+#[test]
+fn only_a_call_that_did_not_run_cleanly_needs_a_look() {
+    let look = |decision, exit, ms| ended("run_command", decision, exit, ms).needs_a_look();
+    assert!(look(crate::mcp::DECISION_DENIED, None, None));
+    assert!(look(crate::mcp::DECISION_DECLINED, None, None));
+    assert!(look(crate::mcp::DECISION_WAITING, None, None));
+    assert!(look(crate::mcp::DECISION_PAUSED, None, None));
+    assert!(look(crate::mcp::DECISION_RAN, Some(1), Some(3)));
+    assert!(look(crate::mcp::DECISION_RAN, None, Some(3)));
+    assert!(!look(crate::mcp::DECISION_RAN, Some(0), Some(3)));
+    assert!(!look(crate::mcp::DECISION_APPROVED, None, None));
+    assert!(!look(crate::mcp::DECISION_REJECTED, None, None));
+    assert!(!ended("list_hosts", crate::mcp::DECISION_RAN, None, None).needs_a_look());
+}
+
+#[test]
+fn a_result_reads_in_words_with_what_the_host_answered() {
+    use crate::messages::ai::result_words;
+    assert_eq!(result_words("ran", CallResult::Clean), "ran");
+    assert_eq!(
+        result_words("ran", CallResult::Failed(1)),
+        "ran, failed with exit code 1"
+    );
+    assert_eq!(
+        result_words("ran", CallResult::Failed(-1)),
+        "ran, failed with exit code -1"
+    );
+    assert_eq!(
+        result_words("ran", CallResult::SshFailed),
+        "ran, failed with exit code 255"
+    );
+    assert_eq!(
+        result_words("approved", CallResult::Failed(3)),
+        "approved, failed with exit code 3"
+    );
+    assert_eq!(
+        result_words("ran", CallResult::NoAnswer),
+        "ran, failed without an answer from the host"
+    );
+    assert_eq!(result_words("denied", CallResult::Blocked), "blocked");
+    assert_eq!(result_words("declined", CallResult::Declined), "declined");
+}
+
+#[test]
+fn a_duration_reads_short_in_the_list_and_exact_in_the_detail() {
+    use crate::messages::ai::{took, took_exact};
+    assert_eq!(took(0), "0.0s");
+    assert_eq!(took(400), "0.4s");
+    assert_eq!(took(9_999), "9.9s");
+    assert_eq!(took(10_000), "10s");
+    assert_eq!(took(59_999), "59s");
+    assert_eq!(took(60_000), "1m");
+    assert_eq!(took(3_599_999), "59m");
+    assert_eq!(took(86_400_000), "24h");
+    assert_eq!(took(99 * 3_600_000), "99h");
+    assert_eq!(took(100 * 3_600_000), ">99h");
+    assert_eq!(took(u64::MAX), ">99h");
+    assert_eq!(took_exact(12_400), "12.4s");
+    assert_eq!(took_exact(125_000), "2m 5s");
+}
+
+#[test]
+fn the_command_for_the_clipboard_is_the_one_that_ran() {
+    let row = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"run_command","args":{"alias":"a","command":"ls\n-la\t/"},"decision":"ran"}"#,
+    )
+    .unwrap();
+    // On screen a line break is written out. The clipboard gets the break.
+    assert!(!row.summary().contains('\n'));
+    assert_eq!(row.raw_command.as_deref(), Some("ls\n-la\t/"));
+
+    let hidden = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"run_command","args":{"alias":"a","command":"<redacted>"},"decision":"ran"}"#,
+    )
+    .unwrap();
+    assert_eq!(hidden.raw_command, None);
+
+    let container = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"container_action","args":{"alias":"a","action":"restart","container_id":"web"},"decision":"ran"}"#,
+    )
+    .unwrap();
+    assert_eq!(container.summary(), "restart web");
+    assert_eq!(container.raw_command, None);
+
+    let odd = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"run_command","args":{"alias":"a","command":7},"decision":"ran"}"#,
+    )
+    .unwrap();
+    assert_eq!(odd.raw_command, None);
 }

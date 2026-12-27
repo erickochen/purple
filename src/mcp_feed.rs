@@ -31,15 +31,79 @@ pub struct FeedRow {
     pub tool: String,
     pub host: Option<String>,
     pub command: Option<String>,
+    /// The command as the log holds it, for the clipboard alone. Never
+    /// drawn. `None` when the log holds no command text.
+    pub raw_command: Option<String>,
     pub client: Option<String>,
     pub decision: String,
     pub reason: Option<String>,
     pub severity: Option<String>,
     pub limit: Option<String>,
     pub tag: Option<String>,
+    /// The exit code of the command on the host.
+    pub exit: Option<i32>,
+    /// How long the call took on the host, in milliseconds.
+    pub ms: Option<u64>,
+}
+
+/// The exit code ssh gives when it did not reach the host.
+pub const EXIT_SSH_FAILED: i32 = 255;
+
+/// How a call ended, as the tab shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallResult {
+    /// Ran on the host with exit code 0. Also a run from before the log
+    /// held an exit code.
+    Clean,
+    /// Ran on the host and ended with this exit code.
+    Failed(i32),
+    /// Ended with the exit code ssh also gives when it cannot connect.
+    SshFailed,
+    /// Went to the host and no answer of the command came back.
+    NoAnswer,
+    /// Refused by a limit.
+    Blocked,
+    Declined,
+    Waiting,
+    Paused,
+    /// Ended before a command went to the host.
+    Rejected,
+    /// Answered from the SSH config alone.
+    Lookup,
+    /// A decision this version does not know.
+    Unknown,
 }
 
 impl FeedRow {
+    /// How the call ended.
+    pub fn result(&self) -> CallResult {
+        use crate::mcp;
+        match self.decision.as_str() {
+            mcp::DECISION_RAN | mcp::DECISION_APPROVED => match (self.exit, self.ms) {
+                _ if !self.reaches_host() => CallResult::Lookup,
+                (Some(0), _) | (None, None) => CallResult::Clean,
+                (Some(EXIT_SSH_FAILED), _) => CallResult::SshFailed,
+                (None, Some(_)) => CallResult::NoAnswer,
+                (Some(code), _) => CallResult::Failed(code),
+            },
+            mcp::DECISION_DENIED => CallResult::Blocked,
+            mcp::DECISION_DECLINED => CallResult::Declined,
+            mcp::DECISION_WAITING => CallResult::Waiting,
+            mcp::DECISION_PAUSED => CallResult::Paused,
+            mcp::DECISION_REJECTED => CallResult::Rejected,
+            _ => CallResult::Unknown,
+        }
+    }
+
+    /// True for a call that did not run cleanly: one that was blocked or
+    /// declined, one that waits and one that failed on the host.
+    pub fn needs_a_look(&self) -> bool {
+        !matches!(
+            self.result(),
+            CallResult::Clean | CallResult::Lookup | CallResult::Rejected | CallResult::Unknown
+        )
+    }
+
     /// What the call did, in a few words: its command when it has one,
     /// otherwise the tool.
     pub fn summary(&self) -> &str {
@@ -116,6 +180,11 @@ fn parse_row(line: &str) -> Option<FeedRow> {
         tool,
         host: arg("alias"),
         command: arg("command").or_else(|| container_summary(&arg)),
+        raw_command: args
+            .and_then(|args| args.get("command"))
+            .and_then(Value::as_str)
+            .filter(|command| *command != crate::mcp::REDACTED)
+            .map(str::to_string),
         client: text(&value, "client"),
         decision: text(&value, "decision")
             .unwrap_or_else(|| decision_from_outcome(outcome).to_string()),
@@ -123,6 +192,11 @@ fn parse_row(line: &str) -> Option<FeedRow> {
         severity: text(&value, "severity"),
         limit: text(&value, "limit"),
         tag: text(&value, "tag"),
+        exit: value
+            .get("exit")
+            .and_then(Value::as_i64)
+            .and_then(|code| i32::try_from(code).ok()),
+        ms: value.get("ms").and_then(Value::as_u64),
     })
 }
 

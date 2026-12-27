@@ -106,6 +106,8 @@ pub struct McpContext {
     pub(crate) approval_wait: Duration,
     /// Set when the call being answered handed a command to the runner.
     reached_host: AtomicBool,
+    /// What the host answered to the call being answered.
+    last_run: Mutex<RunNote>,
     /// The tool calls this connection may still make.
     pub(crate) rate: Mutex<RateLimit>,
 }
@@ -142,6 +144,7 @@ impl McpContext {
             approvals_dir,
             approval_wait: Duration::from_secs(mcp_approvals::DEFAULT_WAIT_SECS),
             reached_host: AtomicBool::new(false),
+            last_run: Mutex::new(RunNote::default()),
             rate: Mutex::new(RateLimit::new(Instant::now())),
         }
     }
@@ -161,7 +164,25 @@ impl McpContext {
         timeout_secs: u64,
     ) -> Result<(i32, String, String), Value> {
         self.reached_host.store(true, Ordering::Relaxed);
-        runner(alias, &self.config_path, command, timeout_secs)
+        let started = Instant::now();
+        let result = runner(alias, &self.config_path, command, timeout_secs);
+        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let mut note = self.last_run.lock().unwrap_or_else(|e| e.into_inner());
+        note.ran = true;
+        note.ms = note.ms.saturating_add(ms);
+        note.exit = result.as_ref().ok().map(|(code, _, _)| *code);
+        result
+    }
+
+    /// Forgets what the call before this one got from its host.
+    fn clear_run_note(&self) {
+        *self.last_run.lock().unwrap_or_else(|e| e.into_inner()) = RunNote::default();
+    }
+
+    /// What the host answered to this call. `None` when no command ran.
+    fn run_note(&self) -> Option<RunNote> {
+        let note = *self.last_run.lock().unwrap_or_else(|e| e.into_inner());
+        note.ran.then_some(note)
     }
 
     fn open_question(&self, state: &str) {
@@ -203,6 +224,16 @@ impl McpContext {
             audit.record(entry);
         }
     }
+}
+
+/// What the runner gave back for one tool call.
+#[derive(Debug, Clone, Copy, Default)]
+struct RunNote {
+    /// The exit code of the last command. `None` when the runner gave up.
+    exit: Option<i32>,
+    /// The time all commands of the call took together, in milliseconds.
+    ms: u64,
+    ran: bool,
 }
 
 /// Append-only JSON Lines audit log. One file handle, serialised by a
@@ -301,6 +332,10 @@ pub struct AuditEntry<'a> {
     pub tag: Option<String>,
     /// When false the command text is written as `<redacted>`.
     pub log_commands: bool,
+    /// The exit code of the command on the host.
+    pub exit: Option<i32>,
+    /// How long the call took on the host, in milliseconds.
+    pub ms: Option<u64>,
 }
 
 impl<'a> AuditEntry<'a> {
@@ -322,6 +357,8 @@ impl<'a> AuditEntry<'a> {
             limit: None,
             tag: None,
             log_commands: false,
+            exit: None,
+            ms: None,
         }
     }
 
@@ -348,6 +385,12 @@ impl<'a> AuditEntry<'a> {
         }
         if let Some(tag) = &self.tag {
             entry["tag"] = Value::String(tag.clone());
+        }
+        if let Some(exit) = self.exit {
+            entry["exit"] = Value::from(exit);
+        }
+        if let Some(ms) = self.ms {
+            entry["ms"] = Value::from(ms);
         }
         entry
     }
@@ -383,7 +426,7 @@ const PLAIN_TOOLS: [&str; 4] = [
     "list_containers",
     "container_action",
 ];
-const REDACTED: &str = "<redacted>";
+pub(crate) const REDACTED: &str = "<redacted>";
 const REDACTED_NON_OBJECT: &str = "<redacted: non-object args>";
 
 /// The arguments as they go into the audit log. The command is hidden or
@@ -1565,6 +1608,7 @@ fn handle_tools_call(
 
     let host_known = !(changing.is_some() && known_tags_missing);
     ctx.reached_host.store(false, Ordering::Relaxed);
+    ctx.clear_run_note();
     let result = run_tool(tool_name, &args, ctx, runner);
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
         entry.outcome = AuditOutcome::Error;
@@ -1573,6 +1617,18 @@ fn handle_tools_call(
     if !reached && !LOCAL_TOOLS.contains(&tool_name) {
         entry.decision = DECISION_REJECTED;
         debug!("[purple] MCP call rejected before the host: tool={tool_name}");
+    }
+    // A call that ended before the host has nothing the host answered.
+    let answered = ctx
+        .run_note()
+        .filter(|_| entry.decision != DECISION_REJECTED);
+    if let Some(note) = answered {
+        entry.exit = note.exit;
+        entry.ms = Some(note.ms);
+        debug!(
+            "[purple] MCP call answered by the host: tool={tool_name} exit={:?} ms={}",
+            note.exit, note.ms
+        );
     }
     ctx.audit_call(&entry);
     JsonRpcResponse::success(None, result)

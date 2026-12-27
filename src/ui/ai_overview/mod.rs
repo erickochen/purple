@@ -1,5 +1,4 @@
-//! AI tab: the limits per tag on the left, what the selected row means on
-//! the right.
+//! AI tab: what the AI clients did, one call per row, newest first.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -7,52 +6,30 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, Paragraph};
 
 pub(super) mod activity;
-mod panel;
 
-use crate::app::{App, LimitRow, ViewMode};
-use crate::mcp_policy::Limit;
+use crate::app::App;
 use crate::ui::host_list::top_bar_spans_for;
 use crate::ui::{design, theme};
 
 const TOP_BAR_HEIGHT: u16 = 3;
-/// Width of the limits list when the panel sits beside it: the three
-/// columns with the longest tag, plus the frame.
-const LIST_WIDTH: u16 = 50;
-/// The narrowest terminal that still shows the panel.
-const DETAIL_MIN_TOTAL_WIDTH: u16 = 96;
-/// Width of the LIMIT column: the longest label plus its gap.
-const LIMIT_COLUMN: usize = 12;
-/// Width of the TAG column, one column of air included.
-const TAG_COLUMN: usize = 20;
-/// Width of the HOSTS column when another column follows it.
-const HOSTS_COLUMN: usize = 7;
-/// Width of the LAST column: an age such as `12m`, right aligned, with the
-/// air before it.
-const LAST_COLUMN: usize = 6;
-
 pub fn render(frame: &mut Frame, app: &mut App) {
     let search_active = app.search.query().is_some();
     let warning_h = u16::from(app.ai.unreadable());
-    // Nothing set up yet: no client connected and no tag given a limit. One
-    // card says how to start. While the clients are still being asked the
-    // list shows, so the page does not flip once the answer is in.
+    // Nothing set up yet: no client connected, no tag given a limit and no
+    // call made. One card says how to start. While the clients are still
+    // being asked the list shows, so the page does not flip once the answer
+    // is in.
     let nothing_connected = app.ai.clients().is_some() && app.ai.connected_clients().is_empty();
     let empty = nothing_connected
         && app.ai.policy().tags.is_empty()
+        && app.ai.feed().rows.is_empty()
         && !search_active
         && !app.ai.unreadable()
-        // A pause shows on the strip, so a paused page keeps it.
+        // A pause shows in the title of the list, so a paused page keeps it.
         && !app.ai.policy().paused;
     let waiting = app.ai_waiting_line();
-    // The empty page is the invitation itself, so it has no strip. A short
-    // terminal gives its rows to the list. Every line that shows above or
-    // under the list counts as a row the strip would take from it.
-    let extra_rows = warning_h + u16::from(waiting.is_some()) + u16::from(search_active);
-    let short = frame.area().height < STRIP_MIN_SCREEN_HEIGHT + extra_rows;
-    let strip_h = if empty || short { 0 } else { STRIP_HEIGHT };
     let [
         top_bar_area,
-        strip_area,
         warning_area,
         waiting_area,
         body_area,
@@ -60,7 +37,6 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         footer_area,
     ] = Layout::vertical([
         Constraint::Length(TOP_BAR_HEIGHT),
-        Constraint::Length(strip_h),
         Constraint::Length(warning_h),
         Constraint::Length(u16::from(waiting.is_some())),
         Constraint::Min(0),
@@ -69,9 +45,6 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     ])
     .areas(frame.area());
     render_top_bar(frame, app, top_bar_area);
-    if strip_h > 0 {
-        render_strip(frame, app, strip_area);
-    }
     if app.ai.unreadable() {
         render_warning(frame, warning_area);
     }
@@ -79,47 +52,26 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         render_waiting(frame, app, waiting_area, text);
     }
 
-    let rows = app.ai_limit_rows();
-    let selected = app.ai.list_state().selected();
+    let shown = app.ai_page_rows().len();
+    let selected = app.ai.activity_state().selected();
     let clamped = match selected {
-        Some(index) if index < rows.len() => Some(index),
-        _ if rows.is_empty() => None,
+        _ if shown == 0 => None,
+        Some(index) if index < shown => Some(index),
         _ => Some(0),
     };
     if clamped != selected {
-        app.ai.list_state_mut().select(clamped);
+        app.ai.activity_state_mut().select(clamped);
     }
 
     if search_active {
-        render_search_bar(frame, app, search_bar_area, rows.len());
+        render_search_bar(frame, app, search_bar_area, shown);
     }
     if empty {
         render_empty(frame, app, body_area);
-        render_footer(frame, footer_area, app);
-        return;
-    }
-
-    // The panel sits beside the list when `v` has it on and the terminal is
-    // wide enough. Under the threshold it is left out.
-    let show_panel =
-        app.ai.view_mode() == ViewMode::Detailed && body_area.width >= DETAIL_MIN_TOTAL_WIDTH;
-    let (list_area, panel_area) = if show_panel {
-        let [left, right] =
-            Layout::horizontal([Constraint::Length(LIST_WIDTH), Constraint::Min(0)])
-                .areas(body_area);
-        (left, Some(right))
     } else {
-        (body_area, None)
-    };
-    render_list(frame, app, list_area, &rows);
-    if let Some(panel_area) = panel_area {
-        let selected = app.ai.list_state().selected().and_then(|i| rows.get(i));
-        panel::render(frame, app, panel_area, selected);
+        render_list(frame, app, body_area);
     }
     render_footer(frame, footer_area, app);
-    if app.ai.pending_remove().is_some() {
-        crate::ui::ai_overlays::render_remove_popup(frame, app);
-    }
 }
 
 fn render_top_bar(frame: &mut Frame, app: &App, area: Rect) {
@@ -137,13 +89,7 @@ fn render_top_bar(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(line), content_area);
 }
 
-/// Rows of the strip: one line inside its frame.
-const STRIP_HEIGHT: u16 = 3;
-/// Below this screen height the strip is left out. The tab bar, the strip,
-/// the footer plus a list frame with a header and two rows need this much.
-const STRIP_MIN_SCREEN_HEIGHT: u16 = 12;
-
-/// The clients of the strip as spans that fit `width` columns. Clients that
+/// The connected clients as spans that fit `width` columns. Clients that
 /// do not fit are counted in a closing `+N`.
 fn client_spans(connected: &[crate::mcp_install::ClientId], width: usize) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -160,12 +106,20 @@ fn client_spans(connected: &[crate::mcp_install::ClientId], width: usize) -> Vec
         };
         // The dot takes one column.
         let cost = gap.len() + 1 + entry.chars().count();
-        if used + cost + more > width && index > 0 {
-            spans.push(Span::raw(CLIENT_GAP));
-            spans.push(Span::styled(
-                crate::messages::ai::clients_more(left + 1),
-                theme::muted(),
-            ));
+        if used + cost + more > width {
+            if index > 0 {
+                spans.push(Span::raw(CLIENT_GAP));
+                spans.push(Span::styled(
+                    crate::messages::ai::clients_more(left + 1),
+                    theme::muted(),
+                ));
+                return spans;
+            }
+            // Not even the first name fits: say how many there are.
+            let count = crate::messages::ai::clients_count(connected.len());
+            if count.chars().count() <= width {
+                spans.push(Span::styled(count, theme::muted()));
+            }
             return spans;
         }
         spans.push(Span::raw(gap));
@@ -176,124 +130,109 @@ fn client_spans(connected: &[crate::mcp_install::ClientId], width: usize) -> Vec
     spans
 }
 
-/// Air between two clients in the title of the strip.
+/// Air between two clients in the title of the list.
 const CLIENT_GAP: &str = "   ";
-/// Columns before the first word inside the strip.
-const STRIP_INDENT: &str = "  ";
 /// Columns of the title row the clients cannot use: the two corners and the
 /// pad that closes the title.
 const TITLE_FRAME_COLUMNS: usize = 3;
-/// The widest the bar of the strip gets.
-const FLEET_BAR_MAX: usize = 40;
-/// Under this width the bar is left out and the counts stand alone.
-const FLEET_BAR_MIN: usize = 8;
-/// Air between the parts of the line in the strip.
-const FLEET_GAP: &str = "  ";
 
-/// Splits `width` cells over the counts by share. A count above zero keeps
-/// at least one cell, so a single host still shows.
-fn bar_cells(counts: [usize; Limit::ALL.len()], width: usize) -> [usize; Limit::ALL.len()] {
-    let total: usize = counts.iter().sum();
-    if total == 0 {
-        return [0; Limit::ALL.len()];
-    }
-    let mut cells = counts.map(|count| match count {
-        0 => 0,
-        n => (n * width / total).max(1),
-    });
-    // Rounding leaves cells over or short. The largest share takes them.
-    let largest = (0..counts.len()).max_by_key(|i| counts[*i]).unwrap_or(0);
-    let sum: usize = cells.iter().sum();
-    if sum < width {
-        cells[largest] += width - sum;
-    } else {
-        cells[largest] = cells[largest].saturating_sub(sum - width);
-    }
-    cells
-}
-
-/// The line inside the strip: how many hosts fall under each limit, as a
-/// bar plus the counts in words. While paused it reads muted.
-fn fleet_line(counts: [usize; Limit::ALL.len()], width: usize, paused: bool) -> Line<'static> {
-    use crate::messages::ai;
-    let total: usize = counts.iter().sum();
-    let style_of = |limit: Limit| {
-        if paused {
-            theme::muted()
-        } else {
-            design::ai_limit_style(limit)
-        }
-    };
-    let hosts = ai::fleet_hosts(total);
-    let used = STRIP_INDENT.len() + hosts.chars().count();
-    let mut spans = vec![Span::raw(STRIP_INDENT), Span::styled(hosts, theme::bold())];
-    let shares: Vec<(Limit, String)> = Limit::ALL
-        .into_iter()
-        .zip(counts)
-        .filter(|(_, count)| *count > 0)
-        .map(|(limit, count)| (limit, ai::fleet_share(count, limit.label())))
-        .collect();
-    let legend: usize = shares
-        .iter()
-        .map(|(_, text)| FLEET_GAP.len() + text.chars().count())
-        .sum();
-    // The counts in words go first: they read without color.
-    let bar = width
-        .saturating_sub(used + FLEET_GAP.len() + legend)
-        .min(FLEET_BAR_MAX);
-    if total > 0 && bar >= FLEET_BAR_MIN {
-        spans.push(Span::raw(FLEET_GAP));
-        for (limit, cells) in Limit::ALL.into_iter().zip(bar_cells(counts, bar)) {
-            spans.push(Span::styled(
-                design::GAUGE_CELL.repeat(cells),
-                style_of(limit),
-            ));
-        }
-    }
-    for (limit, text) in shares {
-        spans.push(Span::raw(FLEET_GAP));
-        spans.push(Span::styled(text, style_of(limit)));
-    }
-    Line::from(spans)
-}
-
-/// The strip under the tab bar. Its title names the connected clients and
-/// says when the AI is paused. Inside, a bar shows how many hosts fall
-/// under each limit.
-fn render_strip(frame: &mut Frame, app: &App, area: Rect) {
+/// The title of the list: what it counts, whether the AI is paused and the
+/// clients that are connected, cut to fit `width` columns.
+fn title_line(app: &App, shown: usize, width: u16) -> Line<'static> {
     use crate::messages::ai;
     let connected = app.ai.connected_clients();
-    let paused = app.ai.policy().paused;
     let separator = || Span::styled(format!(" {} ", design::BOX_H), theme::muted());
-    let mut title = vec![Span::raw(" "), Span::styled(ai::STRIP_TITLE, theme::bold())];
-    if paused {
-        // Right after the label, so a narrow screen cuts the clients first.
+    let budget = (width as usize).saturating_sub(TITLE_FRAME_COLUMNS);
+    // Before the clients, so a narrow screen cuts the clients first.
+    let pause = if app.ai.policy().paused {
+        vec![
+            separator(),
+            Span::styled(
+                format!("{} {}", design::ICON_PAUSED, ai::CLIENTS_PAUSED),
+                theme::warning(),
+            ),
+        ]
+    } else {
+        Vec::new()
+    };
+    let pause_columns: usize = pause.iter().map(Span::width).sum();
+    // The longest name that leaves room for the pause mark. The last one is
+    // used when nothing fits.
+    let mut names = list_titles(app, shown);
+    let shortest = names.pop().unwrap_or_default();
+    let name = names
+        .into_iter()
+        .find(|name| 1 + Span::raw(name.as_str()).width() + pause_columns <= budget)
+        .unwrap_or(shortest);
+    let mut title = vec![Span::raw(" "), Span::styled(name, theme::bold())];
+    title.extend(pause);
+    let used: usize = title.iter().map(Span::width).sum();
+    // The clients make room for the update badge when it fits beside the
+    // name and the pause mark. When it does not, it is not drawn.
+    let badge = badge_reserve(app);
+    let reserve = if badge > 0 && used + badge < budget {
+        badge + 1
+    } else {
+        0
+    };
+    let room = budget.saturating_sub(used + separator().width() + reserve);
+    let clients = match app.ai.clients() {
+        None => fitting(ai::CLIENTS_CHECKING, room),
+        Some(_) if connected.is_empty() => fitting(ai::CLIENTS_NONE, room),
+        Some(_) => client_spans(&connected, room),
+    };
+    if !clients.is_empty() {
         title.push(separator());
-        title.push(Span::styled(
-            format!("{} {}", design::ICON_PAUSED, ai::CLIENTS_PAUSED),
-            theme::warning(),
-        ));
-    }
-    title.push(separator());
-    let used: usize = title.iter().map(|span| span.content.chars().count()).sum();
-    match app.ai.clients() {
-        None => title.push(Span::styled(ai::CLIENTS_CHECKING, theme::muted())),
-        Some(_) if connected.is_empty() => {
-            title.push(Span::styled(ai::CLIENTS_NONE, theme::muted()));
-        }
-        Some(_) => {
-            let room = (area.width as usize).saturating_sub(used + TITLE_FRAME_COLUMNS);
-            title.extend(client_spans(&connected, room));
-        }
+        title.extend(clients);
     }
     title.push(Span::raw(" "));
-    let block = design::main_block_line(Line::from(title));
-    let inner = design::body_area(area);
-    frame.render_widget(block, area);
-
-    let line = fleet_line(app.ai_fleet_counts(), inner.width as usize, paused);
-    frame.render_widget(Paragraph::new(line), inner);
+    Line::from(title)
 }
+
+/// A muted word about the clients, or nothing when it does not fit.
+fn fitting(text: &'static str, room: usize) -> Vec<Span<'static>> {
+    if text.chars().count() > room {
+        return Vec::new();
+    }
+    vec![Span::styled(text, theme::muted())]
+}
+
+/// Columns of the update badge in its short form, or 0 without an update.
+fn badge_reserve(app: &App) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    app.update.available().map_or(0, |version| {
+        crate::ui::host_list::build_update_label(version, None, app.update.hint(), 0).width()
+    })
+}
+
+/// The update badge in the room the title leaves. The title carries the
+/// state of the page, so the badge stays away when it would cover it.
+fn with_badge_beside(
+    block: ratatui::widgets::Block<'static>,
+    app: &App,
+    width: u16,
+    title: &Line<'_>,
+) -> ratatui::widgets::Block<'static> {
+    use unicode_width::UnicodeWidthStr;
+    let Some(version) = app.update.available() else {
+        return block;
+    };
+    let free = (width as usize).saturating_sub(title.width());
+    let label = crate::ui::host_list::build_update_label(
+        version,
+        app.update.headline(),
+        app.update.hint(),
+        u16::try_from(free).unwrap_or(u16::MAX),
+    );
+    if label.width() + BADGE_FRAME_COLUMNS > free {
+        return block;
+    }
+    block.title_top(Line::from(Span::styled(label, theme::update_badge())).right_aligned())
+}
+
+/// Columns beside the title the badge cannot use: the two corners and one
+/// piece of border between the title and the badge.
+const BADGE_FRAME_COLUMNS: usize = 3;
 
 fn render_warning(frame: &mut Frame, area: Rect) {
     let line = Line::from(vec![
@@ -330,7 +269,7 @@ fn render_search_bar(frame: &mut Frame, app: &App, area: Rect, visible: usize) {
     let match_info = if query.is_empty() {
         String::new()
     } else {
-        format!(" ({} of {})", visible, app.ai.policy().tags.len())
+        format!(" ({} of {})", visible, app.ai.feed().rows.len())
     };
     let line = Line::from(vec![
         Span::styled(" / ", theme::brand_badge()),
@@ -343,9 +282,13 @@ fn render_search_bar(frame: &mut Frame, app: &App, area: Rect, visible: usize) {
 }
 
 fn render_empty(frame: &mut Frame, app: &App, area: Rect) {
-    let title = format!(" {} ", crate::messages::ai::limits_title(0));
-    let block = design::main_block_line(Line::from(Span::styled(title, theme::bold())));
-    let block = crate::ui::host_list::with_update_badge(block, app, area.width);
+    let title = title_line(app, 0, area.width);
+    let block = with_badge_beside(
+        design::main_block_line(title.clone()),
+        app,
+        area.width,
+        &title,
+    );
     frame.render_widget(block, area);
     let hints = [("c", crate::messages::ai::TAB_EMPTY_AI_HINT_CONNECT)];
     let empty = design::TabEmpty {
@@ -357,113 +300,55 @@ fn render_empty(frame: &mut Frame, app: &App, area: Rect) {
     design::render_tab_empty(frame, area, &empty);
 }
 
-/// The name of a row: its tag, or the words for the row of all other hosts.
-fn row_name(row: &LimitRow) -> &str {
-    row.tag
-        .as_deref()
-        .unwrap_or(crate::messages::ai::ROW_ALL_OTHER_HOSTS)
-}
-
-/// The columns a list of `width` shows past LIMIT, TAG and HOSTS. A list
-/// with the panel beside it has none. A list on its own uses its width as
-/// the other overviews do: one column that fills, times on the right.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct WideColumns {
-    /// Width of the column that says what the limit does.
-    does: usize,
-    /// Whether the age of the newest call shows on the right.
-    last: bool,
-}
-
-fn wide_columns(width: usize) -> Option<WideColumns> {
-    // The mark of the selected row takes the first column.
-    let fixed = 1 + LIMIT_COLUMN + TAG_COLUMN + HOSTS_COLUMN;
-    let free = width.saturating_sub(fixed);
-    // A sentence that says what a limit does is never cut.
-    let longest = Limit::ALL
-        .into_iter()
-        .map(|limit| crate::ui::ai_overlays::limit_hint(limit).chars().count())
-        .max()
-        .unwrap_or(0);
-    if free < longest {
-        return None;
+/// The title of the list from long to short: the counts of the last day or
+/// what the problems filter shows, then the same without the details. The last one is the shortest.
+fn list_titles(app: &App, shown: usize) -> Vec<String> {
+    use crate::messages::ai;
+    if app.ai.problems_only() {
+        return vec![
+            ai::activity_problems_title(shown, app.ai.feed().rows.len()),
+            ai::ACTIVITY_PROBLEMS_SHORT.to_string(),
+        ];
     }
-    let last = free >= longest + LAST_COLUMN;
-    let does = if last { free - LAST_COLUMN } else { free };
-    Some(WideColumns { does, last })
+    let counts = app.ai_recent_counts();
+    vec![
+        ai::activity_page_title(counts.calls, counts.blocked, counts.failed, counts.at_least),
+        ai::activity_page_title(counts.calls, 0, 0, counts.at_least),
+        ai::ACTIVITY_TITLE_SHORT.to_string(),
+    ]
 }
 
-/// How long ago the newest call reached a host of each row. Empty for a
-/// row without one.
-fn last_calls(app: &App, rows: &[LimitRow]) -> Vec<String> {
-    app.ai_last_calls(rows)
-        .into_iter()
-        .map(crate::history::ConnectionHistory::format_time_ago)
-        .collect()
-}
-
-/// `text` padded with spaces to `columns` on screen. A wide character
-/// takes two, so padding by characters would push the next column out.
-fn pad_columns(text: &str, columns: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
-    let pad = columns.saturating_sub(text.width());
-    format!("{text}{}", " ".repeat(pad))
-}
-
-fn row_item(row: &LimitRow, wide: Option<WideColumns>, last: &str) -> ListItem<'static> {
-    let name_style = match &row.tag {
-        Some(_) => theme::bold(),
-        None => theme::muted().add_modifier(ratatui::style::Modifier::BOLD),
-    };
-    let name = super::truncate(row_name(row), TAG_COLUMN - 1);
-    let mut spans = vec![
-        Span::styled(
-            format!("{:<LIMIT_COLUMN$}", row.limit.label()),
-            design::ai_limit_style(row.limit),
-        ),
-        Span::styled(pad_columns(&name, TAG_COLUMN), name_style),
-    ];
-    let Some(wide) = wide else {
-        spans.push(Span::styled(row.hosts.to_string(), theme::muted()));
-        return ListItem::new(Line::from(spans));
-    };
-    let does = wide.does;
-    spans.push(Span::styled(
-        format!("{:<HOSTS_COLUMN$}", row.hosts),
-        theme::muted(),
-    ));
-    spans.push(Span::raw(format!(
-        "{:<does$}",
-        crate::ui::ai_overlays::limit_hint(row.limit)
-    )));
-    if wide.last {
-        spans.push(Span::styled(
-            format!("{last:>LAST_COLUMN$}"),
-            theme::muted(),
-        ));
+/// What the list says when it has no call to show.
+fn empty_lines(app: &App) -> Vec<Line<'static>> {
+    use crate::messages::ai;
+    let muted = |text: &'static str| Line::from(Span::styled(text, theme::muted()));
+    if app.search.query().is_some_and(|query| !query.is_empty()) {
+        return vec![muted(ai::ACTIVITY_NO_MATCH)];
     }
-    ListItem::new(Line::from(spans))
+    if app.ai.problems_only() {
+        return vec![muted(ai::ACTIVITY_NO_PROBLEMS)];
+    }
+    let mut lines = vec![muted(ai::ACTIVITY_EMPTY), Line::default()];
+    lines.extend(ai::ACTIVITY_EXAMPLES.map(|example| Line::from(Span::raw(example))));
+    lines
 }
 
-fn render_list(frame: &mut Frame, app: &mut App, area: Rect, rows: &[LimitRow]) {
-    let title = Line::from(Span::styled(
-        format!(" {} ", crate::messages::ai::limits_title(rows.len())),
-        theme::bold(),
-    ));
+fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
+    let calls = app.ai_page_rows();
+    let title = title_line(app, calls.len(), area.width);
     let mut block = if app.search.query().is_some() {
-        design::search_block_line(title)
+        design::search_block_line(title.clone())
     } else {
-        design::main_block_line(title)
+        design::main_block_line(title.clone())
     };
-    // The order of the rows is the rule, so the frame says it.
     block = block.title_bottom(
         Line::from(Span::styled(
-            format!(" {} ", crate::messages::ai::LIMITS_RULE),
+            format!(" {} ", crate::messages::ai::ACTIVITY_NEWEST_FIRST),
             theme::muted(),
         ))
         .right_aligned(),
     );
-    block = crate::ui::host_list::with_update_badge(block, app, area.width);
+    block = with_badge_beside(block, app, area.width, &title);
     let block_inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -474,6 +359,11 @@ fn render_list(frame: &mut Frame, app: &mut App, area: Rect, rows: &[LimitRow]) 
         width: block_inner.width.saturating_sub(2),
         height: block_inner.height,
     };
+    if calls.is_empty() {
+        // The invitation is prose, so it wraps.
+        let body = Paragraph::new(empty_lines(app)).wrap(ratatui::widgets::Wrap { trim: true });
+        return frame.render_widget(body, inner);
+    }
     let [header_area, underline_area, list_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -481,32 +371,13 @@ fn render_list(frame: &mut Frame, app: &mut App, area: Rect, rows: &[LimitRow]) 
     ])
     .areas(inner);
 
-    use crate::messages::ai;
-    let wide = wide_columns(inner.width as usize);
-    // The leading space lines the header up with the highlight column.
-    let mut header = format!(
-        " {:<LIMIT_COLUMN$}{:<TAG_COLUMN$}",
-        ai::LIMITS_HEADER_LIMIT,
-        ai::LIMITS_HEADER_TAG
-    );
-    match wide {
-        None => header.push_str(ai::LIMITS_HEADER_HOSTS),
-        Some(wide) => {
-            let does = wide.does;
-            header.push_str(&format!(
-                "{:<HOSTS_COLUMN$}{:<does$}",
-                ai::LIMITS_HEADER_HOSTS,
-                ai::LIMITS_HEADER_DOES
-            ));
-            if wide.last {
-                header.push_str(&format!("{:>LAST_COLUMN$}", ai::LIMITS_HEADER_LAST));
-            }
-        }
-    }
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(header, theme::bold()))),
-        header_area,
-    );
+    // The mark of the selected row takes the first column.
+    let mark = unicode_width::UnicodeWidthStr::width(design::HOST_HIGHLIGHT);
+    let width = (inner.width as usize).saturating_sub(mark);
+    let columns = activity::columns(width, activity::longest_alias(&calls));
+    let mut header = activity::header_line(columns);
+    header.spans.insert(0, Span::raw(" "));
+    frame.render_widget(Paragraph::new(header), header_area);
     frame.render_widget(
         Paragraph::new(Span::styled(
             design::BOX_H.repeat(underline_area.width as usize),
@@ -514,20 +385,14 @@ fn render_list(frame: &mut Frame, app: &mut App, area: Rect, rows: &[LimitRow]) 
         )),
         underline_area,
     );
-
-    let last = match wide {
-        Some(wide) if wide.last => last_calls(app, rows),
-        _ => vec![String::new(); rows.len()],
-    };
-    let items: Vec<ListItem> = rows
+    let items: Vec<ListItem> = calls
         .iter()
-        .zip(&last)
-        .map(|(row, last)| row_item(row, wide, last))
+        .map(|call| ListItem::new(activity::call_line(call, columns)))
         .collect();
     let list = List::new(items)
         .highlight_style(theme::selected_row())
         .highlight_symbol(design::HOST_HIGHLIGHT);
-    frame.render_stateful_widget(list, list_area, app.ai.list_state_mut());
+    frame.render_stateful_widget(list, list_area, app.ai.activity_state_mut());
 }
 
 fn render_footer(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -537,22 +402,24 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &mut App) {
     } else {
         fl::ACTION_PAUSE_ALL
     };
-    let view_label = if app.ai.view_mode() == ViewMode::Detailed {
-        fl::ACTION_COMPACT
+    let problems_label = if app.ai.problems_only() {
+        fl::ACTION_ALL_CALLS
     } else {
-        fl::ACTION_DETAIL
+        fl::ACTION_PROBLEMS
     };
     // In order of need. An entry that does not fit is left out with the ones
     // after it. The first four have to stay on 80 columns.
-    let spans = design::Footer::new()
-        .primary("Enter", fl::ENTER_SET_LIMIT)
-        .action("a", fl::ACTION_ADD)
-        .action("l", fl::ACTION_ACTIVITY)
+    let mut footer = design::Footer::new();
+    if !app.ai.requests().is_empty() {
+        footer = footer.action("W", fl::ACTION_ANSWER);
+    }
+    let spans = footer
+        .primary("Enter", fl::ACTION_DETAIL)
+        .action("/", fl::ACTION_SEARCH)
+        .action("e", fl::ACTION_LIMITS)
+        .action("b", problems_label)
         .action("p", pause_label)
         .action("c", fl::ACTION_CONNECT)
-        .action("/", fl::ACTION_SEARCH)
-        .action("d", fl::ACTION_DEL)
-        .action("v", view_label)
         .action(":", fl::ACTION_JUMP)
         .into_spans();
     super::render_footer_with_help(frame, area, spans, app);

@@ -4544,3 +4544,103 @@ fn the_example_questions_need_no_approval() {
         assert!(crate::mcp_reads::reads_only(command), "{command}");
     }
 }
+
+// --- Exit code and duration in the audit log ---
+
+const NEVER_ASK: &str = "default = \"never-ask\"\n";
+/// How long the slow stand-in host takes per command.
+const SLOW_HOST_MS: u64 = 15;
+
+/// A host where every command exits with 3.
+fn exit_three_host(_alias: &str, _config: &std::path::Path, _c: &str, _t: u64) -> RunnerResult {
+    Ok((3, String::new(), "nope\n".to_string()))
+}
+
+/// A host the runner gives up on before any exit code comes back.
+fn timed_out_host(_alias: &str, _config: &std::path::Path, _c: &str, _t: u64) -> RunnerResult {
+    Err(mcp_tool_error("timed out"))
+}
+
+/// A docker host that takes `SLOW_HOST_MS` per command.
+fn slow_docker_host(alias: &str, config: &std::path::Path, command: &str, t: u64) -> RunnerResult {
+    std::thread::sleep(Duration::from_millis(SLOW_HOST_MS));
+    docker_host(alias, config, command, t)
+}
+
+fn last_audit_entry(log: &std::path::Path) -> Value {
+    read_audit_entries(log).pop().expect("one audit entry")
+}
+
+#[test]
+fn a_run_writes_its_exit_code_and_duration() {
+    let (_dir, ctx, log) = gated_ctx(NEVER_ASK);
+    call(&ctx, "run_command", on_web1("uptime"));
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["exit"], 0);
+    assert!(entry["ms"].is_u64(), "{entry}");
+    assert_eq!(entry["decision"], DECISION_RAN);
+}
+
+#[test]
+fn a_run_that_fails_writes_its_exit_code() {
+    let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+    ctx.runner = exit_three_host;
+    call(&ctx, "run_command", on_web1("uptime"));
+    assert_eq!(last_audit_entry(&log)["exit"], 3);
+}
+
+#[test]
+fn a_runner_error_writes_a_duration_and_no_exit_code() {
+    let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+    ctx.runner = timed_out_host;
+    call(&ctx, "run_command", on_web1("uptime"));
+    let entry = last_audit_entry(&log);
+    assert!(entry.get("exit").is_none(), "{entry}");
+    assert!(entry["ms"].is_u64(), "{entry}");
+}
+
+#[test]
+fn a_call_that_never_reached_a_host_writes_neither() {
+    let (_dir, mut ctx, log) = gated_ctx(PROD_READ_ONLY);
+    ctx.runner = never_runs;
+    call(&ctx, "run_command", on_web1(RESTART));
+    call(&ctx, "list_hosts", serde_json::json!({}));
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert!(entry.get("exit").is_none(), "{entry}");
+        assert!(entry.get("ms").is_none(), "{entry}");
+    }
+}
+
+#[test]
+fn a_local_call_after_a_run_carries_nothing_over() {
+    let (_dir, ctx, log) = gated_ctx(NEVER_ASK);
+    call(&ctx, "run_command", on_web1("uptime"));
+    call(&ctx, "list_hosts", serde_json::json!({}));
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["tool"], "list_hosts");
+    assert!(entry.get("exit").is_none(), "{entry}");
+    assert!(entry.get("ms").is_none(), "{entry}");
+}
+
+#[test]
+fn two_commands_of_one_tool_add_their_time() {
+    let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+    ctx.runner = slow_docker_host;
+    let args = serde_json::json!({"alias": "web-1", "container_id": "web", "action": "restart"});
+    call(&ctx, "container_action", args);
+    assert_eq!(seen_by_the_runner().len(), 2);
+    let entry = last_audit_entry(&log);
+    assert!(entry["ms"].as_u64().unwrap() >= 2 * SLOW_HOST_MS, "{entry}");
+    assert_eq!(entry["exit"], 0);
+}
+
+#[test]
+fn the_exit_code_is_that_of_the_last_command() {
+    let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+    ctx.runner = failing_action_host;
+    let args = serde_json::json!({"alias": "web-1", "container_id": "web", "action": "restart"});
+    call(&ctx, "container_action", args);
+    assert_eq!(last_audit_entry(&log)["exit"], 1);
+}

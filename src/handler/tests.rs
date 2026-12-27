@@ -7001,7 +7001,7 @@ fn the_jump_palette_reaches_every_ai_action_from_another_page() {
         .filter(|action| action.target == JumpActionTarget::Ai)
         .collect();
     let keys: Vec<char> = ai_actions.iter().map(|action| action.key).collect();
-    assert_eq!(keys, ['c', 'a', 'l', 'p', 'W', 'H']);
+    assert_eq!(keys, ['c', 'e', 'b', 'p', 'W', 'H']);
 
     // `p` from the Hosts page pauses the AI. It does not ping.
     let mut app = make_app("Host web1\n  HostName 1.1.1.1\n  # purple:tags prod\n");

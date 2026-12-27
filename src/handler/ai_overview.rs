@@ -17,51 +17,74 @@ fn step(state: &mut ratatui::widgets::ListState, count: usize, delta: i64) {
     state.select(Some(next));
 }
 
-fn move_cursor(app: &mut App, count: usize, delta: i64) {
+/// Moves the cursor of the limits overlay.
+fn move_limits(app: &mut App, count: usize, delta: i64) {
     step(app.ai.list_state_mut(), count, delta);
 }
 
+/// Moves the cursor of the activity list on the page.
 fn move_activity(app: &mut App, count: usize, delta: i64) {
     step(app.ai.activity_state_mut(), count, delta);
 }
 
-/// Keys of the activity overlay: scroll, search and open one call.
-pub(super) fn handle_activity_key(app: &mut App, key: KeyEvent) {
-    let count = app.ai_activity_rows().len();
-    if let Some(query) = app.ai.activity_query().map(str::to_string) {
+/// Puts the cursor of the limits overlay on its first row.
+fn limits_to_top(app: &mut App) {
+    let count = app.ai_limit_rows().len();
+    app.ai
+        .list_state_mut()
+        .select(if count == 0 { None } else { Some(0) });
+}
+
+/// Keys of the limits overlay: scroll, search and change the limits.
+pub(super) fn handle_limits_key(app: &mut App, key: KeyEvent) {
+    // A removal that waits for its answer owns the keys.
+    if app.ai.pending_remove().is_some() {
+        match super::route_confirm_key(key) {
+            super::ConfirmAction::Yes => app.ai_answer_remove(true),
+            super::ConfirmAction::No => app.ai_answer_remove(false),
+            super::ConfirmAction::Ignored => {}
+        }
+        return;
+    }
+    let count = app.ai_limit_rows().len();
+    if let Some(query) = app.ai.limits_query().map(str::to_string) {
         let mut query = query;
         match key.code {
-            KeyCode::Esc => app.ai.set_activity_query(None),
-            KeyCode::Down => return move_activity(app, count, 1),
-            KeyCode::Up => return move_activity(app, count, -1),
-            KeyCode::Enter => return app.ai_open_detail(),
+            // Esc clears the search and keeps the overlay open.
+            KeyCode::Esc => app.ai.set_limits_query(None),
+            KeyCode::Down => return move_limits(app, count, 1),
+            KeyCode::Up => return move_limits(app, count, -1),
+            // Enter acts on the match under the cursor.
+            KeyCode::Enter => return app.ai_open_limit_picker(),
             KeyCode::Backspace => {
                 query.pop();
-                app.ai.set_activity_query(Some(query));
+                app.ai.set_limits_query(Some(query));
             }
             KeyCode::Char(c) => {
                 query.push(c);
-                app.ai.set_activity_query(Some(query));
+                app.ai.set_limits_query(Some(query));
             }
             _ => return,
         }
         // The matches changed, so the cursor starts over.
-        app.ai.activity_state_mut().select(Some(0));
+        limits_to_top(app);
         return;
     }
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') => app.set_screen(Screen::HostList),
-        KeyCode::Char('j') | KeyCode::Down => move_activity(app, count, 1),
-        KeyCode::Char('k') | KeyCode::Up => move_activity(app, count, -1),
-        KeyCode::PageDown => move_activity(app, count, PAGE_ROWS),
-        KeyCode::PageUp => move_activity(app, count, -PAGE_ROWS),
-        KeyCode::Home | KeyCode::Char('g') => move_activity(app, count, -(count as i64)),
-        KeyCode::End | KeyCode::Char('G') => move_activity(app, count, count as i64),
+        KeyCode::Char('j') | KeyCode::Down => move_limits(app, count, 1),
+        KeyCode::Char('k') | KeyCode::Up => move_limits(app, count, -1),
+        KeyCode::PageDown => move_limits(app, count, PAGE_ROWS),
+        KeyCode::PageUp => move_limits(app, count, -PAGE_ROWS),
+        KeyCode::Home | KeyCode::Char('g') => move_limits(app, count, -(count as i64)),
+        KeyCode::End | KeyCode::Char('G') => move_limits(app, count, count as i64),
         KeyCode::Char('/') => {
-            app.ai.set_activity_query(Some(String::new()));
-            app.ai.activity_state_mut().select(Some(0));
+            app.ai.set_limits_query(Some(String::new()));
+            limits_to_top(app);
         }
-        KeyCode::Enter => app.ai_open_detail(),
+        KeyCode::Enter | KeyCode::Char('e') => app.ai_open_limit_picker(),
+        KeyCode::Char('a') => app.ai_open_tag_picker(),
+        KeyCode::Char('d') => app.ai_request_remove(),
         _ => {}
     }
 }
@@ -112,31 +135,49 @@ pub(super) fn handle_connect_key(app: &mut App, key: KeyEvent) {
     }
 }
 
-/// Keys of the activity detail: back to the list, plus `e` on a denied call.
+/// Puts the command of the call in the detail on the clipboard.
+fn copy_command(app: &mut App) {
+    let Some(command) = app.ai.detail().and_then(|call| call.raw_command.clone()) else {
+        app.notify_warning(crate::messages::ai::NO_COMMAND_TO_COPY);
+        return;
+    };
+    match crate::clipboard::copy_to_clipboard(&command) {
+        Ok(()) => app.notify(crate::messages::ai::COMMAND_COPIED),
+        Err(e) => app.notify_error(crate::messages::ai::fragment_copy_failed(&e)),
+    }
+}
+
+/// Keys of the call detail: back to the page, `y` copies the command and
+/// `e` on a denied call edits the limit that decided.
 pub(super) fn handle_detail_key(app: &mut App, key: KeyEvent) {
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
-            app.set_screen(Screen::AiActivity);
+            app.set_screen(Screen::HostList);
         }
+        KeyCode::Char('y') => copy_command(app),
         KeyCode::Char('e') => app.ai_edit_deciding_limit(),
         _ => {}
     }
 }
 
+/// Puts the cursor of the page on its newest call.
+fn activity_to_top(app: &mut App) {
+    let count = app.ai_page_rows().len();
+    app.ai
+        .activity_state_mut()
+        .select(if count == 0 { None } else { Some(0) });
+}
+
 fn handle_search_key(app: &mut App, key: KeyEvent) {
-    let count = app.ai_limit_rows().len();
+    let count = app.ai_page_rows().len();
     match key.code {
         // Esc clears the filter and returns to the list keys.
-        KeyCode::Esc => {
-            app.search.set_query(None);
-            app.ai.list_state_mut().select(Some(0));
-            return;
-        }
+        KeyCode::Esc => app.search.set_query(None),
         // The arrows keep moving the cursor while the filter is open.
-        KeyCode::Down => return move_cursor(app, count, 1),
-        KeyCode::Up => return move_cursor(app, count, -1),
+        KeyCode::Down => return move_activity(app, count, 1),
+        KeyCode::Up => return move_activity(app, count, -1),
         // Enter acts on the match under the cursor.
-        KeyCode::Enter => return app.ai_open_limit_picker(),
+        KeyCode::Enter => return app.ai_open_detail(),
         KeyCode::Tab => {
             app.search.set_query(None);
             return app.cycle_top_page_next();
@@ -162,10 +203,7 @@ fn handle_search_key(app: &mut App, key: KeyEvent) {
         _ => return,
     }
     // The filter changed, so the cursor starts over at the first match.
-    let count = app.ai_limit_rows().len();
-    app.ai
-        .list_state_mut()
-        .select(if count == 0 { None } else { Some(0) });
+    activity_to_top(app);
 }
 
 /// Moves a picker cursor one step and stops at both ends.
@@ -177,7 +215,10 @@ fn move_picker(app: &mut App, count: usize, down: bool) {
 pub(super) fn handle_limit_picker_key(app: &mut App, key: KeyEvent) {
     let count = crate::mcp_policy::Limit::ALL.len();
     match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => app.set_screen(Screen::HostList),
+        KeyCode::Esc | KeyCode::Char('q') => {
+            let back = app.ai.picker_return();
+            app.set_screen(back);
+        }
         KeyCode::Char('j') | KeyCode::Down => move_picker(app, count, true),
         KeyCode::Char('k') | KeyCode::Up => move_picker(app, count, false),
         KeyCode::Enter => {
@@ -187,7 +228,8 @@ pub(super) fn handle_limit_picker_key(app: &mut App, key: KeyEvent) {
                 .selected()
                 .and_then(|index| crate::mcp_policy::Limit::ALL.get(index).copied());
             let tag = app.ai.picker_tag().map(str::to_string);
-            app.set_screen(Screen::HostList);
+            let back = app.ai.picker_return();
+            app.set_screen(back);
             if let Some(limit) = chosen {
                 app.ai_set_limit(tag.as_deref(), limit);
             }
@@ -200,7 +242,7 @@ pub(super) fn handle_limit_picker_key(app: &mut App, key: KeyEvent) {
 pub(super) fn handle_tag_picker_key(app: &mut App, key: KeyEvent) {
     let count = app.ai.tag_choices().len();
     match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => app.set_screen(Screen::HostList),
+        KeyCode::Esc | KeyCode::Char('q') => app.set_screen(Screen::AiLimits),
         KeyCode::Char('j') | KeyCode::Down => move_picker(app, count, true),
         KeyCode::Char('k') | KeyCode::Up => move_picker(app, count, false),
         KeyCode::Enter => {
@@ -209,7 +251,7 @@ pub(super) fn handle_tag_picker_key(app: &mut App, key: KeyEvent) {
                 .picker_state()
                 .selected()
                 .and_then(|index| app.ai.tag_choices().get(index).cloned());
-            app.set_screen(Screen::HostList);
+            app.set_screen(Screen::AiLimits);
             if let Some(tag) = chosen {
                 app.ai_add_tag(&tag);
             }
@@ -219,20 +261,11 @@ pub(super) fn handle_tag_picker_key(app: &mut App, key: KeyEvent) {
 }
 
 pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
-    // A removal that waits for its answer owns the keys.
-    if app.ai.pending_remove().is_some() {
-        match super::route_confirm_key(key) {
-            super::ConfirmAction::Yes => app.ai_answer_remove(true),
-            super::ConfirmAction::No => app.ai_answer_remove(false),
-            super::ConfirmAction::Ignored => {}
-        }
-        return;
-    }
     if app.search.query().is_some() {
         handle_search_key(app, key);
         return;
     }
-    let count = app.ai_limit_rows().len();
+    let count = app.ai_page_rows().len();
     match key.code {
         KeyCode::Tab => {
             app.cycle_top_page_next();
@@ -242,32 +275,27 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
             app.cycle_top_page_prev();
             app.search.set_query(None);
         }
-        KeyCode::Char('j') | KeyCode::Down => move_cursor(app, count, 1),
-        KeyCode::Char('k') | KeyCode::Up => move_cursor(app, count, -1),
-        KeyCode::PageDown => move_cursor(app, count, PAGE_ROWS),
-        KeyCode::PageUp => move_cursor(app, count, -PAGE_ROWS),
-        KeyCode::Home | KeyCode::Char('g') if count > 0 => {
-            app.ai.list_state_mut().select(Some(0));
-        }
-        KeyCode::End | KeyCode::Char('G') if count > 0 => {
-            app.ai.list_state_mut().select(Some(count - 1));
-        }
+        KeyCode::Char('j') | KeyCode::Down => move_activity(app, count, 1),
+        KeyCode::Char('k') | KeyCode::Up => move_activity(app, count, -1),
+        KeyCode::PageDown => move_activity(app, count, PAGE_ROWS),
+        KeyCode::PageUp => move_activity(app, count, -PAGE_ROWS),
+        KeyCode::Home | KeyCode::Char('g') => move_activity(app, count, -(count as i64)),
+        KeyCode::End | KeyCode::Char('G') => move_activity(app, count, count as i64),
         KeyCode::Char('/') => {
             app.search.set_query(Some(String::new()));
-            if count > 0 {
-                app.ai.list_state_mut().select(Some(0));
-            }
+            activity_to_top(app);
         }
-        KeyCode::Enter | KeyCode::Char('e') => app.ai_open_limit_picker(),
-        KeyCode::Char('a') => app.ai_open_tag_picker(),
-        KeyCode::Char('d') => app.ai_request_remove(),
-        KeyCode::Char('l') => app.ai_open_activity(),
+        KeyCode::Enter => app.ai_open_detail(),
+        KeyCode::Char('e') => app.ai_open_limits(),
+        KeyCode::Char('b') => {
+            app.ai.toggle_problems();
+            activity_to_top(app);
+        }
         KeyCode::Char('c') => app.ai_open_connect(),
         KeyCode::Char('W') => app.ai_open_approval(),
         // A setting. It shows in the jump palette and in help.
         KeyCode::Char('H') => app.ai_toggle_log_commands(),
         KeyCode::Char('p') => app.ai_toggle_pause(),
-        KeyCode::Char('v') => app.ai.toggle_view_mode(),
         KeyCode::Char('?') => {
             // The help overlay reads `app.top_page` to pick the AI columns.
             app.set_screen(Screen::Help {
@@ -360,63 +388,127 @@ mod tests {
         app
     }
 
-    #[test]
-    fn the_cursor_moves_within_the_rows() {
-        let mut app = with_tags(make_app());
-        assert_eq!(app.ai.list_state().selected(), Some(0));
-        handle_key(&mut app, k(KeyCode::Char('j')));
-        handle_key(&mut app, k(KeyCode::Down));
-        handle_key(&mut app, k(KeyCode::Down));
-        assert_eq!(app.ai.list_state().selected(), Some(2), "stops at the end");
-        handle_key(&mut app, k(KeyCode::Char('k')));
-        assert_eq!(app.ai.list_state().selected(), Some(1));
-        handle_key(&mut app, k(KeyCode::Char('g')));
-        assert_eq!(app.ai.list_state().selected(), Some(0));
-        handle_key(&mut app, k(KeyCode::Char('G')));
-        assert_eq!(app.ai.list_state().selected(), Some(2));
-        handle_key(&mut app, k(KeyCode::PageUp));
-        assert_eq!(app.ai.list_state().selected(), Some(0));
-        handle_key(&mut app, k(KeyCode::PageDown));
-        assert_eq!(app.ai.list_state().selected(), Some(2));
+    fn call(host: &str, command: &str, decision: &str) -> crate::mcp_feed::FeedRow {
+        crate::mcp_feed::FeedRow {
+            tool: "run_command".into(),
+            host: Some(host.into()),
+            command: Some(command.into()),
+            decision: decision.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Three calls, newest first: two that ran and one a limit refused.
+    fn with_calls(mut app: App) -> App {
+        app.ai.set_feed(crate::mcp_feed::Feed {
+            rows: vec![
+                call("h1", "df -h", "ran"),
+                call("h1", "uptime", "ran"),
+                crate::mcp_feed::FeedRow {
+                    tag: Some("prod".into()),
+                    ..call("h1", "reboot", "denied")
+                },
+            ],
+            cut: false,
+        });
+        app
+    }
+
+    /// The limits overlay, opened from the page.
+    fn in_limits(mut app: App) -> App {
+        handle_key(&mut app, k(KeyCode::Char('e')));
+        assert!(matches!(app.screen, Screen::AiLimits));
+        app
     }
 
     #[test]
-    fn the_arrows_left_and_right_change_nothing() {
-        let mut app = with_tags(make_app());
+    fn the_cursor_moves_within_the_calls() {
+        let mut app = with_calls(make_app());
+        let at = |app: &App| app.ai.activity_state().selected();
+        assert_eq!(at(&app), Some(0));
+        handle_key(&mut app, k(KeyCode::Char('j')));
+        handle_key(&mut app, k(KeyCode::Down));
+        handle_key(&mut app, k(KeyCode::Down));
+        assert_eq!(at(&app), Some(2), "stops at the end");
+        handle_key(&mut app, k(KeyCode::Char('k')));
+        assert_eq!(at(&app), Some(1));
+        handle_key(&mut app, k(KeyCode::Char('g')));
+        assert_eq!(at(&app), Some(0));
+        handle_key(&mut app, k(KeyCode::Char('G')));
+        assert_eq!(at(&app), Some(2));
+        handle_key(&mut app, k(KeyCode::PageUp));
+        assert_eq!(at(&app), Some(0));
+        handle_key(&mut app, k(KeyCode::PageDown));
+        assert_eq!(at(&app), Some(2));
+    }
+
+    #[test]
+    fn the_cursor_keys_do_nothing_on_a_page_without_calls() {
+        let mut app = make_app();
+        for key in [KeyCode::Char('j'), KeyCode::Char('G'), KeyCode::PageDown] {
+            handle_key(&mut app, k(key));
+        }
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert!(matches!(app.screen, Screen::HostList));
+    }
+
+    #[test]
+    fn the_keys_that_left_the_page_change_nothing() {
+        let mut app = with_calls(with_tags(make_app()));
         let before = app.ai.policy().clone();
+        for key in ['l', 'v', 'a', 'd'] {
+            handle_key(&mut app, k(KeyCode::Char(key)));
+            assert!(matches!(app.screen, Screen::HostList), "{key}");
+        }
         handle_key(&mut app, k(KeyCode::Left));
         handle_key(&mut app, k(KeyCode::Right));
         assert_eq!(app.ai.policy(), &before);
-        assert_eq!(app.ai.list_state().selected(), Some(0));
+        assert_eq!(app.ai.pending_remove(), None);
+        assert_eq!(app.ai.activity_state().selected(), Some(0));
     }
 
     #[test]
     fn search_filters_moves_and_clears() {
-        let mut app = with_tags(make_app());
+        let mut app = with_calls(make_app());
         handle_key(&mut app, k(KeyCode::Char('/')));
         assert_eq!(app.search.query(), Some(""));
-        for c in "p".chars() {
+        // Letters that are keys outside the search go into the query here.
+        for c in "pb".chars() {
             handle_key(&mut app, k(KeyCode::Char(c)));
         }
-        // `p` went into the filter. It did not pause.
         assert!(!app.ai.policy().paused);
-        assert_eq!(app.search.query(), Some("p"));
-        assert_eq!(app.ai_limit_rows().len(), 1);
+        assert!(!app.ai.problems_only());
+        assert_eq!(app.search.query(), Some("pb"));
+        assert_eq!(app.ai_page_rows().len(), 0);
+        assert_eq!(app.ai.activity_state().selected(), None);
         handle_key(&mut app, k(KeyCode::Backspace));
-        handle_key(&mut app, k(KeyCode::Char('s')));
-        assert_eq!(app.ai_limit_rows()[0].tag.as_deref(), Some("staging"));
+        handle_key(&mut app, k(KeyCode::Backspace));
+        handle_key(&mut app, k(KeyCode::Char('u')));
+        assert_eq!(app.ai_page_rows()[0].summary(), "uptime");
         handle_key(&mut app, k(KeyCode::Backspace));
         handle_key(&mut app, k(KeyCode::Down));
-        assert_eq!(app.ai.list_state().selected(), Some(1));
+        assert_eq!(app.ai.activity_state().selected(), Some(1));
         handle_key(&mut app, k(KeyCode::Esc));
         assert_eq!(app.search.query(), None);
-        assert_eq!(app.ai.list_state().selected(), Some(0));
+        assert_eq!(app.ai.activity_state().selected(), Some(0));
         assert!(!app.ui.esc_quit_hint_shown(), "Esc closed the search only");
     }
 
     #[test]
+    fn the_search_matches_the_word_for_a_result() {
+        let mut app = with_calls(make_app());
+        handle_key(&mut app, k(KeyCode::Char('/')));
+        for c in "blocked".chars() {
+            handle_key(&mut app, k(KeyCode::Char(c)));
+        }
+        let rows = app.ai_page_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].summary(), "reboot");
+    }
+
+    #[test]
     fn tab_leaves_the_search_behind() {
-        let mut app = with_tags(make_app());
+        let mut app = with_calls(make_app());
         handle_key(&mut app, k(KeyCode::Char('/')));
         handle_key(&mut app, k(KeyCode::Char('x')));
         handle_key(&mut app, k(KeyCode::Tab));
@@ -434,11 +526,159 @@ mod tests {
     }
 
     #[test]
+    fn b_shows_only_the_problems_and_again_shows_all() {
+        let mut app = with_calls(make_app());
+        handle_key(&mut app, k(KeyCode::Char('G')));
+        handle_key(&mut app, k(KeyCode::Char('b')));
+        assert!(app.ai.problems_only());
+        assert_eq!(app.ai_page_rows().len(), 1);
+        assert_eq!(app.ai.activity_state().selected(), Some(0));
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert_eq!(app.ai.detail().unwrap().summary(), "reboot");
+        handle_detail_key(&mut app, k(KeyCode::Esc));
+        handle_key(&mut app, k(KeyCode::Char('b')));
+        assert_eq!(app.ai_page_rows().len(), 3);
+
+        // With nothing that went wrong the list is empty and has no cursor.
+        let mut app = make_app();
+        app.ai.set_feed(crate::mcp_feed::Feed {
+            rows: vec![call("h1", "df -h", "ran")],
+            cut: false,
+        });
+        handle_key(&mut app, k(KeyCode::Char('b')));
+        assert_eq!(app.ai.activity_state().selected(), None);
+    }
+
+    #[test]
+    fn enter_opens_the_detail_and_esc_returns_to_the_same_call() {
+        let mut app = with_calls(make_app());
+        handle_key(&mut app, k(KeyCode::Char('j')));
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert!(matches!(app.screen, Screen::AiActivityDetail));
+        assert_eq!(app.ai.detail().unwrap().summary(), "uptime");
+        for back in [KeyCode::Esc, KeyCode::Char('q'), KeyCode::Enter] {
+            app.set_screen(Screen::AiActivityDetail);
+            handle_detail_key(&mut app, k(back));
+            assert!(matches!(app.screen, Screen::HostList));
+            assert!(app.running);
+        }
+        assert_eq!(app.ai.activity_state().selected(), Some(1));
+    }
+
+    #[test]
+    fn enter_in_a_search_opens_the_detail_of_the_match() {
+        let mut app = with_calls(make_app());
+        handle_key(&mut app, k(KeyCode::Char('/')));
+        for c in "reb".chars() {
+            handle_key(&mut app, k(KeyCode::Char(c)));
+        }
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert!(matches!(app.screen, Screen::AiActivityDetail));
+        assert_eq!(app.ai.detail().unwrap().summary(), "reboot");
+    }
+
+    #[test]
+    fn y_in_the_detail_of_a_call_without_a_command_copies_nothing() {
+        let mut app = make_app();
+        app.ai.set_feed(crate::mcp_feed::Feed {
+            rows: vec![crate::mcp_feed::FeedRow {
+                tool: "list_hosts".into(),
+                decision: "ran".into(),
+                ..Default::default()
+            }],
+            cut: false,
+        });
+        handle_key(&mut app, k(KeyCode::Enter));
+        handle_detail_key(&mut app, k(KeyCode::Char('y')));
+        let toast = app.status_center.toast().expect("a toast");
+        assert_eq!(toast.text, crate::messages::ai::NO_COMMAND_TO_COPY);
+        assert!(matches!(app.screen, Screen::AiActivityDetail));
+    }
+
+    #[test]
+    fn e_in_the_detail_of_a_denied_call_opens_the_limit_picker_and_returns_there() {
+        let mut app = with_calls(with_tags(make_app()));
+        handle_key(&mut app, k(KeyCode::Enter));
+        handle_detail_key(&mut app, k(KeyCode::Char('e')));
+        assert!(
+            matches!(app.screen, Screen::AiActivityDetail),
+            "a call that ran has nothing to edit"
+        );
+        handle_detail_key(&mut app, k(KeyCode::Esc));
+        handle_key(&mut app, k(KeyCode::Char('G')));
+        handle_key(&mut app, k(KeyCode::Enter));
+        handle_detail_key(&mut app, k(KeyCode::Char('e')));
+        assert!(matches!(app.screen, Screen::AiLimitPicker));
+        assert_eq!(app.ai.picker_tag(), Some("prod"));
+        handle_limit_picker_key(&mut app, k(KeyCode::Esc));
+        assert!(matches!(app.screen, Screen::AiActivityDetail));
+        // Choosing a limit also goes back to the call.
+        handle_detail_key(&mut app, k(KeyCode::Char('e')));
+        handle_limit_picker_key(&mut app, k(KeyCode::Down));
+        handle_limit_picker_key(&mut app, k(KeyCode::Enter));
+        assert!(matches!(app.screen, Screen::AiActivityDetail));
+        assert_eq!(
+            app.ai.policy().tags["prod"],
+            crate::mcp_policy::Limit::AskAlways
+        );
+    }
+
+    #[test]
+    fn e_opens_the_limits_on_the_row_that_decided_the_call() {
+        // A call that names its tag: the row of that tag. prod is on Read
+        // only, staging on Never ask, so prod stands first.
+        let mut app = with_calls(with_tags(make_app()));
+        handle_key(&mut app, k(KeyCode::Char('G')));
+        let app = in_limits(app);
+        assert_eq!(app.ai_selected_row().unwrap().tag.as_deref(), Some("prod"));
+
+        // A call without a tag: the row for all other hosts.
+        let app = in_limits(with_calls(with_tags(make_app())));
+        assert_eq!(app.ai_selected_row().unwrap().tag, None);
+
+        // A tag that lost its limit since: the row for all other hosts.
+        let mut app = with_calls(make_app());
+        handle_key(&mut app, k(KeyCode::Char('G')));
+        let app = in_limits(app);
+        assert_eq!(app.ai_selected_row().unwrap().tag, None);
+
+        // No call at all: the first row.
+        let app = in_limits(with_tags(make_app()));
+        assert_eq!(app.ai.list_state().selected(), Some(0));
+    }
+
+    #[test]
+    fn the_limits_overlay_moves_its_cursor_and_esc_closes_it() {
+        let mut app = in_limits(with_tags(make_app()));
+        let at = |app: &App| app.ai.list_state().selected();
+        handle_limits_key(&mut app, k(KeyCode::Char('g')));
+        assert_eq!(at(&app), Some(0));
+        handle_limits_key(&mut app, k(KeyCode::Char('j')));
+        handle_limits_key(&mut app, k(KeyCode::Down));
+        handle_limits_key(&mut app, k(KeyCode::Down));
+        assert_eq!(at(&app), Some(2), "stops at the end");
+        handle_limits_key(&mut app, k(KeyCode::Char('k')));
+        assert_eq!(at(&app), Some(1));
+        handle_limits_key(&mut app, k(KeyCode::PageUp));
+        assert_eq!(at(&app), Some(0));
+        handle_limits_key(&mut app, k(KeyCode::Char('G')));
+        assert_eq!(at(&app), Some(2));
+        // The keys of the page mean nothing here.
+        handle_limits_key(&mut app, k(KeyCode::Char('p')));
+        handle_limits_key(&mut app, k(KeyCode::Tab));
+        assert!(!app.ai.policy().paused);
+        assert_eq!(app.top_page, TopPage::Ai);
+        handle_limits_key(&mut app, k(KeyCode::Esc));
+        assert!(matches!(app.screen, Screen::HostList));
+        assert!(app.running);
+    }
+
+    #[test]
     fn enter_and_e_open_the_limit_picker_and_enter_there_sets_the_limit() {
         for open in [KeyCode::Enter, KeyCode::Char('e')] {
             // The strictest row stands first: prod.
-            let mut app = with_tags(make_app());
-            handle_key(&mut app, k(open));
+            let mut app = in_limits(with_tags(make_app()));
+            handle_limits_key(&mut app, k(open));
             assert!(matches!(app.screen, Screen::AiLimitPicker));
             // prod is on Read only, the first of the three.
             assert_eq!(app.ai.picker_state().selected(), Some(0));
@@ -454,35 +694,64 @@ mod tests {
             assert_eq!(app.ai.picker_state().selected(), Some(2), "and at the end");
             handle_limit_picker_key(&mut app, k(KeyCode::Char('k')));
             handle_limit_picker_key(&mut app, k(KeyCode::Enter));
-            assert!(matches!(app.screen, Screen::HostList));
+            assert!(matches!(app.screen, Screen::AiLimits));
             assert_eq!(
                 app.ai.policy().tags["prod"],
                 crate::mcp_policy::Limit::AskAlways
             );
+            // The cursor followed the row to its new place.
+            assert_eq!(app.ai_selected_row().unwrap().tag.as_deref(), Some("prod"));
         }
     }
 
     #[test]
-    fn esc_in_a_picker_changes_nothing() {
-        let mut app = with_tags(make_app());
+    fn esc_in_a_picker_changes_nothing_and_returns_to_the_limits() {
+        let mut app = in_limits(with_tags(make_app()));
         let before = app.ai.policy().clone();
-        handle_key(&mut app, k(KeyCode::Enter));
+        handle_limits_key(&mut app, k(KeyCode::Enter));
         handle_limit_picker_key(&mut app, k(KeyCode::Down));
         handle_limit_picker_key(&mut app, k(KeyCode::Esc));
-        assert!(matches!(app.screen, Screen::HostList));
+        assert!(matches!(app.screen, Screen::AiLimits));
         assert_eq!(app.ai.policy(), &before);
     }
 
     #[test]
-    fn enter_in_a_search_opens_the_picker_for_the_match() {
-        let mut app = with_tags(make_app());
-        handle_key(&mut app, k(KeyCode::Char('/')));
-        for c in "stag".chars() {
-            handle_key(&mut app, k(KeyCode::Char(c)));
+    fn the_limits_search_types_narrows_and_clears_before_it_closes() {
+        let mut app = in_limits(with_tags(make_app()));
+        handle_limits_key(&mut app, k(KeyCode::Char('/')));
+        // Letters that are keys outside the search go into the query here.
+        for c in "qd".chars() {
+            handle_limits_key(&mut app, k(KeyCode::Char(c)));
         }
-        handle_key(&mut app, k(KeyCode::Enter));
+        assert_eq!(app.ai.limits_query(), Some("qd"));
+        assert_eq!(app.ai.pending_remove(), None);
+        assert_eq!(app.ai.list_state().selected(), None);
+        handle_limits_key(&mut app, k(KeyCode::Backspace));
+        handle_limits_key(&mut app, k(KeyCode::Backspace));
+        for c in "stag".chars() {
+            handle_limits_key(&mut app, k(KeyCode::Char(c)));
+        }
+        assert_eq!(app.ai_limit_rows().len(), 1);
+        handle_limits_key(&mut app, k(KeyCode::Enter));
         assert!(matches!(app.screen, Screen::AiLimitPicker));
         assert_eq!(app.ai.picker_tag(), Some("staging"));
+        handle_limit_picker_key(&mut app, k(KeyCode::Esc));
+        handle_limits_key(&mut app, k(KeyCode::Esc));
+        assert_eq!(app.ai.limits_query(), None, "the first Esc clears");
+        assert!(matches!(app.screen, Screen::AiLimits));
+        handle_limits_key(&mut app, k(KeyCode::Esc));
+        assert!(matches!(app.screen, Screen::HostList));
+    }
+
+    #[test]
+    fn opening_the_limits_again_starts_without_the_old_search() {
+        let mut app = in_limits(with_tags(make_app()));
+        handle_limits_key(&mut app, k(KeyCode::Char('/')));
+        handle_limits_key(&mut app, k(KeyCode::Char('x')));
+        app.set_screen(Screen::HostList);
+        let app = in_limits(app);
+        assert_eq!(app.ai.limits_query(), None);
+        assert_eq!(app.ai_limit_rows().len(), 3);
     }
 
     fn tagged_app() -> App {
@@ -501,33 +770,36 @@ mod tests {
 
     #[test]
     fn a_opens_the_tag_picker_and_enter_there_adds_the_tag() {
-        let mut app = tagged_app();
-        handle_key(&mut app, k(KeyCode::Char('a')));
+        let mut app = in_limits(tagged_app());
+        handle_limits_key(&mut app, k(KeyCode::Char('a')));
         assert!(matches!(app.screen, Screen::AiTagPicker));
         assert_eq!(app.ai.tag_choices(), ["db", "web"]);
         handle_tag_picker_key(&mut app, k(KeyCode::Down));
         handle_tag_picker_key(&mut app, k(KeyCode::Down));
         handle_tag_picker_key(&mut app, k(KeyCode::Enter));
-        assert!(matches!(app.screen, Screen::HostList));
+        assert!(matches!(app.screen, Screen::AiLimits));
         assert!(app.ai.policy().tags.contains_key("web"));
         assert!(!app.ai.policy().tags.contains_key("db"));
+        // The cursor stands on the tag that was added.
+        assert_eq!(app.ai_selected_row().unwrap().tag.as_deref(), Some("web"));
 
-        handle_key(&mut app, k(KeyCode::Char('a')));
+        handle_limits_key(&mut app, k(KeyCode::Char('a')));
         handle_tag_picker_key(&mut app, k(KeyCode::Esc));
+        assert!(matches!(app.screen, Screen::AiLimits));
         assert!(!app.ai.policy().tags.contains_key("db"));
     }
 
     #[test]
     fn a_without_a_tag_to_add_opens_nothing() {
-        let mut app = make_app();
-        handle_key(&mut app, k(KeyCode::Char('a')));
-        assert!(matches!(app.screen, Screen::HostList));
+        let mut app = in_limits(make_app());
+        handle_limits_key(&mut app, k(KeyCode::Char('a')));
+        assert!(matches!(app.screen, Screen::AiLimits));
     }
 
     #[test]
     fn d_asks_and_only_y_removes() {
-        let mut app = with_tags(make_app());
-        handle_key(&mut app, k(KeyCode::Char('d')));
+        let mut app = in_limits(with_tags(make_app()));
+        handle_limits_key(&mut app, k(KeyCode::Char('d')));
         assert_eq!(app.ai.pending_remove(), Some("prod"));
         // Any other key leaves the question standing.
         for other in [
@@ -536,109 +808,24 @@ mod tests {
             KeyCode::Tab,
             KeyCode::Char('q'),
         ] {
-            handle_key(&mut app, k(other));
+            handle_limits_key(&mut app, k(other));
         }
         assert_eq!(app.ai.pending_remove(), Some("prod"));
-        assert_eq!(app.top_page, TopPage::Ai);
+        assert!(matches!(app.screen, Screen::AiLimits));
         assert!(app.running);
-        handle_key(&mut app, k(KeyCode::Esc));
+        handle_limits_key(&mut app, k(KeyCode::Esc));
         assert_eq!(app.ai.pending_remove(), None);
+        assert!(matches!(app.screen, Screen::AiLimits), "Esc answered only");
         assert!(app.ai.policy().tags.contains_key("prod"));
 
-        handle_key(&mut app, k(KeyCode::Char('d')));
-        handle_key(&mut app, k(KeyCode::Char('n')));
+        handle_limits_key(&mut app, k(KeyCode::Char('d')));
+        handle_limits_key(&mut app, k(KeyCode::Char('n')));
         assert!(app.ai.policy().tags.contains_key("prod"));
 
-        handle_key(&mut app, k(KeyCode::Char('d')));
-        handle_key(&mut app, k(KeyCode::Char('y')));
+        handle_limits_key(&mut app, k(KeyCode::Char('d')));
+        handle_limits_key(&mut app, k(KeyCode::Char('y')));
         assert!(!app.ai.policy().tags.contains_key("prod"));
-    }
-
-    fn with_calls(mut app: App) -> App {
-        let call = |host: &str, command: &str, decision: &str| crate::mcp_feed::FeedRow {
-            tool: "run_command".into(),
-            host: Some(host.into()),
-            command: Some(command.into()),
-            decision: decision.into(),
-            ..Default::default()
-        };
-        app.ai.set_feed(crate::mcp_feed::Feed {
-            rows: vec![
-                call("h1", "df -h", "ran"),
-                call("h1", "uptime", "ran"),
-                call("h1", "reboot", "denied"),
-            ],
-            cut: false,
-        });
-        app
-    }
-
-    #[test]
-    fn l_opens_the_activity_and_esc_walks_back_out() {
-        let mut app = with_calls(with_tags(make_app()));
-        // The last row stands for all other hosts and holds every call.
-        handle_key(&mut app, k(KeyCode::Char('G')));
-        handle_key(&mut app, k(KeyCode::Char('l')));
-        assert!(matches!(app.screen, Screen::AiActivity));
-        handle_activity_key(&mut app, k(KeyCode::Char('G')));
-        assert_eq!(app.ai.activity_state().selected(), Some(2));
-        handle_activity_key(&mut app, k(KeyCode::Char('j')));
-        assert_eq!(
-            app.ai.activity_state().selected(),
-            Some(2),
-            "stops at the end"
-        );
-        handle_activity_key(&mut app, k(KeyCode::Enter));
-        assert!(matches!(app.screen, Screen::AiActivityDetail));
-        assert_eq!(app.ai.detail().unwrap().summary(), "reboot");
-        handle_detail_key(&mut app, k(KeyCode::Esc));
-        assert!(matches!(app.screen, Screen::AiActivity));
-        handle_activity_key(&mut app, k(KeyCode::Char('g')));
-        assert_eq!(app.ai.activity_state().selected(), Some(0));
-        handle_activity_key(&mut app, k(KeyCode::Esc));
-        assert!(matches!(app.screen, Screen::HostList));
-    }
-
-    #[test]
-    fn the_activity_search_types_moves_and_clears() {
-        let mut app = with_calls(with_tags(make_app()));
-        handle_key(&mut app, k(KeyCode::Char('G')));
-        handle_key(&mut app, k(KeyCode::Char('l')));
-        handle_activity_key(&mut app, k(KeyCode::Char('/')));
-        // Letters that are keys outside the search go into the query here.
-        for c in "qj".chars() {
-            handle_activity_key(&mut app, k(KeyCode::Char(c)));
-        }
-        assert_eq!(app.ai.activity_query(), Some("qj"));
-        assert!(matches!(app.screen, Screen::AiActivity));
-        handle_activity_key(&mut app, k(KeyCode::Backspace));
-        handle_activity_key(&mut app, k(KeyCode::Backspace));
-        handle_activity_key(&mut app, k(KeyCode::Char('u')));
-        assert_eq!(app.ai_activity_rows().len(), 1);
-        handle_activity_key(&mut app, k(KeyCode::Enter));
-        assert_eq!(app.ai.detail().unwrap().summary(), "uptime");
-        handle_detail_key(&mut app, k(KeyCode::Esc));
-        handle_activity_key(&mut app, k(KeyCode::Esc));
-        assert_eq!(app.ai.activity_query(), None, "the first Esc clears");
-        assert!(matches!(app.screen, Screen::AiActivity));
-    }
-
-    #[test]
-    fn e_in_the_detail_of_a_denied_call_opens_the_limit_picker() {
-        let mut app = with_calls(with_tags(make_app()));
-        handle_key(&mut app, k(KeyCode::Char('G')));
-        handle_key(&mut app, k(KeyCode::Char('l')));
-        handle_activity_key(&mut app, k(KeyCode::Enter));
-        handle_detail_key(&mut app, k(KeyCode::Char('e')));
-        assert!(
-            matches!(app.screen, Screen::AiActivityDetail),
-            "a call that ran has nothing to edit"
-        );
-        handle_detail_key(&mut app, k(KeyCode::Esc));
-        handle_activity_key(&mut app, k(KeyCode::Char('G')));
-        handle_activity_key(&mut app, k(KeyCode::Enter));
-        handle_detail_key(&mut app, k(KeyCode::Char('e')));
-        assert!(matches!(app.screen, Screen::AiLimitPicker));
+        assert!(matches!(app.screen, Screen::AiLimits));
     }
 
     #[test]
@@ -780,6 +967,8 @@ mod tests {
             "nothing checked, nothing to apply"
         );
 
+        // Down to Codex CLI, past the desktop app.
+        handle_connect_key(&mut app, k(KeyCode::Down));
         handle_connect_key(&mut app, k(KeyCode::Down));
         handle_connect_key(&mut app, k(KeyCode::Char(' ')));
         assert_eq!(app.ai.connect_checked(), [ClientId::Codex]);

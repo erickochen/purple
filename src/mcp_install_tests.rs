@@ -222,7 +222,7 @@ fn found_follows_the_command_or_the_config_directory() {
     assert!(is_found(&ctx, ClientId::ClaudeDesktop));
     assert_eq!(
         found_clients(&ctx),
-        vec![ClientId::Codex, ClientId::ClaudeDesktop, ClientId::Cursor]
+        vec![ClientId::ClaudeDesktop, ClientId::Codex, ClientId::Cursor]
     );
 }
 
@@ -440,7 +440,7 @@ fn status_asks_the_client_before_the_ledger() {
 fn vscode_status_reads_the_ledger() {
     let home = tempfile::tempdir().unwrap();
     let env = env_with(home.path(), &["code"]);
-    let vscode = |ctx: &Context| status(ctx)[2].connected;
+    let vscode = |ctx: &Context| status(ctx)[ClientId::VsCode as usize].connected;
     assert_eq!(vscode(&ctx(&env)), Connected::No);
     install(&ctx(&env), &[ClientId::VsCode]).unwrap();
     assert_eq!(vscode(&ctx(&env)), Connected::Yes);
@@ -674,7 +674,10 @@ fn a_codex_answer_that_cannot_be_read_changes_nothing() {
         let env = env_with(home.path(), &["codex"]).with_var("MOCK_codex_get_STDOUT", answer);
         let (_, results) = install(&ctx(&env), &[ClientId::Codex]).unwrap();
         assert!(matches!(results[0].1, Err(InstallError::Io(_))), "{answer}");
-        assert_eq!(status(&ctx(&env))[1].connected, Connected::Unknown);
+        assert_eq!(
+            status(&ctx(&env))[ClientId::Codex as usize].connected,
+            Connected::Unknown
+        );
     }
     let added = calls(home.path()).iter().any(|c| c[2] == "add");
     assert!(!added);
@@ -993,7 +996,7 @@ fn file_clients_install_report_and_uninstall() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".cursor")).unwrap();
     let env = env_with(home.path(), &[]);
-    let cursor = |ctx: &Context| status(ctx)[4].clone();
+    let cursor = |ctx: &Context| status(ctx)[ClientId::Cursor as usize].clone();
     assert_eq!(cursor(&ctx(&env)).connected, Connected::No);
 
     install(&ctx(&env), &[ClientId::Cursor]).unwrap();
@@ -1024,7 +1027,10 @@ fn an_entry_made_outside_purple_reads_as_connected() {
     )
     .unwrap();
     let env = env_with(home.path(), &[]);
-    assert_eq!(status(&ctx(&env))[4].connected, Connected::Yes);
+    assert_eq!(
+        status(&ctx(&env))[ClientId::Cursor as usize].connected,
+        Connected::Yes
+    );
     assert!(ledger_clients(&env).is_empty());
 }
 
@@ -1097,7 +1103,7 @@ fn desktop_ctx<'a>(env: &'a Env, wait: Duration) -> Context<'a> {
 }
 
 fn desktop_state(ctx: &Context) -> Connected {
-    status(ctx)[3].connected
+    status(ctx)[ClientId::ClaudeDesktop as usize].connected
 }
 
 const DESKTOP: [ClientId; 1] = [ClientId::ClaudeDesktop];
@@ -1531,4 +1537,17 @@ fn an_old_path_stays_when_an_older_bundle_does_the_work() {
     let change = results[0].1.as_ref().unwrap().change;
     assert_eq!(change, Change::Offered { connected: true });
     assert_eq!(std::fs::read(&config).unwrap(), before);
+}
+
+#[test]
+fn the_clients_stand_in_name_order_and_the_table_follows() {
+    let labels: Vec<&str> = ClientId::ALL.iter().map(|id| id.label()).collect();
+    let mut sorted = labels.clone();
+    sorted.sort_by_key(|label| label.to_lowercase());
+    assert_eq!(labels, sorted);
+    // A client finds its own row, which the lookup by position relies on.
+    for (index, id) in ClientId::ALL.into_iter().enumerate() {
+        assert_eq!(id as usize, index);
+        assert_eq!(TABLE[index].id, id);
+    }
 }

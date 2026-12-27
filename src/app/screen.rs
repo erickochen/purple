@@ -182,9 +182,9 @@ pub enum Screen {
     AiLimitPicker,
     /// The tags that have no limit yet, offered on the AI tab.
     AiTagPicker,
-    /// Every call of one row of the AI tab, with search.
-    AiActivity,
-    /// One call from the activity overlay in full.
+    /// The limits per tag of the AI tab, with search.
+    AiLimits,
+    /// One call from the activity list of the AI tab in full.
     AiActivityDetail,
     /// The yes or no for a call that waits. Opened by the user, never by
     /// purple itself.
@@ -363,7 +363,7 @@ impl Screen {
             Screen::ThemePicker => "ThemePicker",
             Screen::AiLimitPicker => "AiLimitPicker",
             Screen::AiTagPicker => "AiTagPicker",
-            Screen::AiActivity => "AiActivity",
+            Screen::AiLimits => "AiLimits",
             Screen::AiActivityDetail => "AiActivityDetail",
             Screen::AiApproval => "AiApproval",
             Screen::AiConnect => "AiConnect",

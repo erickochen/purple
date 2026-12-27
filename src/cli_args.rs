@@ -244,7 +244,7 @@ pub enum McpCommands {
     Approve,
     /// Connect purple to an AI client. Lists the clients when none is named
     Install {
-        /// Clients to connect: claude, codex, vscode, claude-desktop or cursor
+        /// Clients to connect: claude, claude-desktop, codex, cursor or vscode
         clients: Vec<String>,
         /// Connect every client found on this machine
         #[arg(long, conflicts_with = "clients")]
