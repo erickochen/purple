@@ -27,9 +27,6 @@ jobs:
           toolchain: "1.95"
           components: clippy
 
-      - name: Install Linux dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
-
       - name: Run tests
         run: cargo test --locked
 
@@ -86,13 +83,9 @@ jobs:
           toolchain: "1.95"
           targets: ${{ matrix.target }}
 
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
-
       - name: Install musl tooling
         if: contains(matrix.target, 'musl')
-        run: sudo apt-get install -y musl-tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Build release binary
         run: cargo build --locked --release --target ${{ matrix.target }}

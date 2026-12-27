@@ -777,6 +777,204 @@ fn test_http_agent_insecure_creates_agent() {
 }
 
 // =========================================================================
+// TLS behavior of both agents against a local HTTPS server
+// =========================================================================
+
+pub(in crate::providers) mod tls_agents {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread::JoinHandle;
+
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    use rustls::version::{TLS12, TLS13};
+
+    /// Name on the test certificate. It never matches the loopback address
+    /// the tests connect to.
+    const CERT_NAME: &str = "wrong.example";
+    const BODY: &str = "ok";
+    /// Words in the error of a client that refuses the test certificate.
+    pub(in crate::providers) const UNTRUSTED_CERT_ERROR: &str = "invalid peer certificate";
+    const REQUEST_END: &[u8] = b"\r\n\r\n";
+    /// A client that connects and sends nothing does not hold the server.
+    const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+    /// Validity window of the expired test certificate, as (year, month, day).
+    const EXPIRED_FROM: (i32, u8, u8) = (2000, 1, 1);
+    const EXPIRED_UNTIL: (i32, u8, u8) = (2001, 1, 1);
+
+    enum Validity {
+        Current,
+        Expired,
+    }
+
+    fn server_config(
+        validity: Validity,
+        versions: &[&'static rustls::SupportedProtocolVersion],
+    ) -> Arc<rustls::ServerConfig> {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(vec![CERT_NAME.to_string()]).unwrap();
+        if matches!(validity, Validity::Expired) {
+            let (y, m, d) = EXPIRED_FROM;
+            params.not_before = rcgen::date_time_ymd(y, m, d);
+            let (y, m, d) = EXPIRED_UNTIL;
+            params.not_after = rcgen::date_time_ymd(y, m, d);
+        }
+        let cert = params.self_signed(&key).unwrap();
+        let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(versions)
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], key_der)
+            .unwrap();
+        Arc::new(config)
+    }
+
+    /// Answers one request. A client that aborts the handshake ends it early.
+    fn answer(
+        config: Arc<rustls::ServerConfig>,
+        mut tcp: TcpStream,
+        body: &str,
+    ) -> std::io::Result<()> {
+        tcp.set_read_timeout(Some(READ_TIMEOUT))?;
+        let mut conn = rustls::ServerConnection::new(config).map_err(std::io::Error::other)?;
+        let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
+        let mut request = Vec::new();
+        let mut byte = [0u8; 1];
+        while !request.ends_with(REQUEST_END) {
+            if tls.read(&mut byte)? == 0 {
+                break;
+            }
+            request.push(byte[0]);
+        }
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        tls.write_all(response.as_bytes())?;
+        tls.conn.send_close_notify();
+        tls.flush()
+    }
+
+    /// HTTPS server on a loopback port with a self-signed certificate. It
+    /// answers every request with the same body until it is dropped.
+    pub(in crate::providers) struct TlsServer {
+        addr: SocketAddr,
+        stop: Arc<AtomicBool>,
+        handle: Option<JoinHandle<()>>,
+    }
+
+    impl TlsServer {
+        pub(in crate::providers) fn self_signed(body: &'static str) -> Self {
+            Self::start(Validity::Current, rustls::ALL_VERSIONS, body)
+        }
+
+        fn start(
+            validity: Validity,
+            versions: &[&'static rustls::SupportedProtocolVersion],
+            body: &'static str,
+        ) -> Self {
+            let config = server_config(validity, versions);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let stopped = Arc::clone(&stop);
+            let handle = std::thread::spawn(move || {
+                for tcp in listener.incoming() {
+                    if stopped.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if let Ok(tcp) = tcp {
+                        let _ = answer(Arc::clone(&config), tcp, body);
+                    }
+                }
+            });
+            Self {
+                addr,
+                stop,
+                handle: Some(handle),
+            }
+        }
+
+        /// Base URL without a trailing slash.
+        pub(in crate::providers) fn url(&self) -> String {
+            format!("https://{}", self.addr)
+        }
+    }
+
+    impl Drop for TlsServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            // One more connection wakes the accept loop so it sees the flag.
+            let _ = TcpStream::connect(self.addr);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    fn get_body(agent: &ureq::Agent, server: &TlsServer) -> Result<String, ureq::Error> {
+        agent
+            .get(&format!("{}/", server.url()))
+            .call()?
+            .into_body()
+            .read_to_string()
+    }
+
+    #[test]
+    fn insecure_agent_accepts_self_signed_cert_with_wrong_name() {
+        let server = TlsServer::self_signed(BODY);
+        let body = get_body(&http_agent_insecure().unwrap(), &server);
+        assert_eq!(body.unwrap(), BODY);
+    }
+
+    #[test]
+    fn insecure_agent_accepts_expired_cert() {
+        let server = TlsServer::start(Validity::Expired, rustls::ALL_VERSIONS, BODY);
+        let body = get_body(&http_agent_insecure().unwrap(), &server);
+        assert_eq!(body.unwrap(), BODY);
+    }
+
+    #[test]
+    fn insecure_agent_reaches_tls12_only_server() {
+        let server = TlsServer::start(Validity::Current, &[&TLS12], BODY);
+        let body = get_body(&http_agent_insecure().unwrap(), &server);
+        assert_eq!(body.unwrap(), BODY);
+    }
+
+    #[test]
+    fn insecure_agent_reaches_tls13_only_server() {
+        let server = TlsServer::start(Validity::Current, &[&TLS13], BODY);
+        let body = get_body(&http_agent_insecure().unwrap(), &server);
+        assert_eq!(body.unwrap(), BODY);
+    }
+
+    #[test]
+    fn insecure_agent_reuses_one_server_for_several_requests() {
+        let server = TlsServer::self_signed(BODY);
+        let agent = http_agent_insecure().unwrap();
+        for _ in 0..3 {
+            assert_eq!(get_body(&agent, &server).unwrap(), BODY);
+        }
+    }
+
+    #[test]
+    fn verifying_agent_rejects_self_signed_cert() {
+        let server = TlsServer::self_signed(BODY);
+        let err = get_body(&http_agent(), &server)
+            .expect_err("a self-signed certificate must not verify");
+        assert!(
+            err.to_string().contains(UNTRUSTED_CERT_ERROR),
+            "the certificate check must end the request, got {err:?}"
+        );
+    }
+}
+
+// =========================================================================
 // map_ureq_error tests
 // =========================================================================
 

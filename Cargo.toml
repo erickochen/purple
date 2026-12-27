@@ -1,6 +1,6 @@
 [package]
 name = "purple-ssh"
-version = "4.3.2"
+version = "4.3.3"
 edition = "2024"
 description = "Free, open-source terminal SSH manager and SSH config editor for macOS and Linux. Syncs ~/.ssh/config with 18 cloud providers, monitors SSH tunnels, manages Docker and Podman containers over SSH and has an MCP server for AI agents. Single Rust binary, MIT licensed."
 license = "MIT"
@@ -30,7 +30,7 @@ glob = "0.3"
 anyhow = "1"
 thiserror = "2"
 unicode-width = "0.2.2"
-ureq = { version = "3", features = ["json", "native-tls"] }
+ureq = { version = "3", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 # preserve_order keeps the keys of a rewritten client config in the order the
 # user wrote them.
@@ -59,15 +59,13 @@ netlink-packet-sock-diag = "0.5"
 netlink-packet-core = "0.9"
 netlink-sys = "0.9"
 
-# musl static builds need OpenSSL compiled from source. Without this,
-# native-tls (pulled by ureq) can't find a musl-compatible system openssl
-# on Ubuntu CI runners. No effect on glibc/darwin builds.
-[target.'cfg(target_env = "musl")'.dependencies]
-openssl = { version = "0.10", features = ["vendored"] }
-
 [dev-dependencies]
 mockito = "1.7.2"
 proptest = "1"
+# Both test crates use the crypto library and the rustls features of the
+# release build.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 tempfile = "3"
 
 [lints.clippy]

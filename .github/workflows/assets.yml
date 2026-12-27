@@ -41,7 +41,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev librsvg2-bin pngquant woff2
+        run: sudo apt-get update && sudo apt-get install -y librsvg2-bin pngquant woff2
 
       - name: Install fonts (JetBrains Mono fallback + Berkeley Mono from R2)
         run: |

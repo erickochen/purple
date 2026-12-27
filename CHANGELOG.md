@@ -1,3 +1,11 @@
+## 4.3.3 - 2026-12-27
+
+- fix: purple runs on Arch Linux again.
+- change: purple brings its own TLS. Your system needs no OpenSSL.
+- change: With Verify TLS off, the server needs a modern TLS cipher.
+- change: A build from source needs only Rust and a C compiler.
+- change: The AUR packages name the new Arch library packages.
+
 ## 4.3.2 - 2026-12-27
 
 - change: Columns line up with Chinese and Japanese names too.

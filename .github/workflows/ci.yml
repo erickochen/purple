@@ -44,9 +44,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
-
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
@@ -61,9 +58,6 @@ jobs:
           toolchain: "1.95"
 
       - uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
 
       - name: Cargo build
         run: cargo build --locked
@@ -89,10 +83,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
-
       - name: Run tests
         run: cargo test --locked --target ${{ matrix.target }}
 
@@ -114,9 +104,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
-
       - name: Check MSRV
         run: cargo check --locked
 
@@ -133,9 +120,6 @@ jobs:
           toolchain: "1.95"
 
       - uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
 
       - name: Cargo doc
         run: cargo doc --no-deps --locked
@@ -205,7 +189,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Install Linux dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev tmux openssh-server
+        run: sudo apt-get update && sudo apt-get install -y tmux openssh-server
 
       - name: Build binary
         run: cargo build --locked
@@ -230,9 +214,6 @@ jobs:
           toolchain: "1.95"
 
       - uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
 
       - name: Run visual regression suite
         run: cargo test --locked --lib visual_regression

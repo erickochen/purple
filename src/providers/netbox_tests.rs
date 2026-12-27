@@ -812,3 +812,31 @@ fn fetch_hosts_rejects_missing_and_non_https_urls() {
         Err(ProviderError::Http(_))
     ));
 }
+
+fn fetch_over_tls(verify_tls: bool) -> Result<Vec<ProviderHost>, ProviderError> {
+    let server = crate::providers::tests::tls_agents::TlsServer::self_signed(empty_page());
+    let netbox = NetBox {
+        base_url: server.url(),
+        verify_tls,
+        filter: String::new(),
+        interface: String::new(),
+    };
+    let env = crate::runtime::env::Env::for_test("/tmp/x");
+    netbox.fetch_hosts_cancellable("tk", &AtomicBool::new(false), &env)
+}
+
+#[test]
+fn fetch_hosts_reaches_self_signed_server_with_verify_tls_off() {
+    let hosts = fetch_over_tls(false).expect("verify_tls=false must accept the certificate");
+    assert!(hosts.is_empty());
+}
+
+#[test]
+fn fetch_hosts_rejects_self_signed_server_with_verify_tls_on() {
+    let result = fetch_over_tls(true);
+    let untrusted = crate::providers::tests::tls_agents::UNTRUSTED_CERT_ERROR;
+    assert!(
+        matches!(&result, Err(ProviderError::Http(reason)) if reason.contains(untrusted)),
+        "verify_tls=true must refuse the certificate, got {result:?}"
+    );
+}

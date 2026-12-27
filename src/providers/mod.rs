@@ -502,7 +502,6 @@ pub(crate) fn http_agent_insecure() -> Result<ureq::Agent, ProviderError> {
         .max_redirects(0)
         .tls_config(
             ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
                 .disable_verification(true)
                 .build(),
         )

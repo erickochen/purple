@@ -30,7 +30,13 @@ for f in "$PKG_PURPLE" "$PKG_BIN" "$PKG_GIT"; do
 done
 
 field() {
-    grep -E "^$2=" "$1" | head -1
+    local line
+    line="$(grep -E "^$2=" "$1" | head -1 || true)"
+    if [ -z "$line" ]; then
+        echo "ERROR: field '$2' is missing from $1" >&2
+        exit 1
+    fi
+    printf '%s\n' "$line"
 }
 
 # Function body extractor: everything between `name() {` and the matching

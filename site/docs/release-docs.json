@@ -1,4 +1,10 @@
 {
+    "4.3.3": {
+        "purple brings its own TLS. Your system needs no OpenSSL.": "none: no page names the TLS library",
+        "With Verify TLS off, the server needs a modern TLS cipher.": "troubleshooting/provider-sync",
+        "A build from source needs only Rust and a C compiler.": "start/install",
+        "The AUR packages name the new Arch library packages.": "none: no page lists what an AUR package depends on"
+    },
     "4.3.2": {
         "Columns line up with Chinese and Japanese names too.": "none: no page describes how wide a column is",
         "A long tunnel name makes room for the columns after it.": "none: no page describes how wide a column is",

@@ -177,6 +177,8 @@ purple got no usable answer from the provider. The words behind `HTTP error:` sa
 | `Connection refused` | The address or the port is wrong | Check the field **URL**, for example `https://pve.example.com:8006` |
 | `timeout` | There is no answer in time | Check your VPN and firewall |
 | `certificate` | purple does not trust the certificate of the server | See the steps below |
+| `invalid dns name` | The name of the server in the field **URL** is not a valid host name | Use a valid host name or the IP address of the server |
+| `fatal alert` | The server and purple share no way to encrypt the connection | Set the server to offer TLS 1.2 or newer with an ECDHE cipher |
 | `Failed to read` and a path | For some providers, such as GCP and Azure, the field **Token** has the path of a file. purple cannot open that file | Correct the path in the field **Token** |
 
 Proxmox VE and NetBox often use a certificate that they made themselves. If you trust the network between you and that server, turn off the check:

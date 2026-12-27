@@ -8,9 +8,9 @@ pkgdesc='Terminal SSH manager with provider sync, tunnels, containers and an MCP
 arch=('x86_64' 'aarch64')
 url='https://github.com/erickochen/purple'
 license=('MIT')
-depends=('gcc-libs' 'openssh')
+depends=('glibc' 'libgcc' 'openssh')
 makedepends=('cargo' 'git')
-options=(!lto)
+options=(!lto !debug)
 provides=('purple')
 conflicts=('purple' 'purple-bin')
 source=("$_pkgname::git+$url.git#branch=master")

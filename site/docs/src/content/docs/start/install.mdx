@@ -42,15 +42,7 @@ On macOS, use Homebrew or the install script. On Linux, use the install script. 
     Your shell finds programs through a list of folders, the `PATH`. If the folder is not in your `PATH`, the script prints the line to add.
   </TabItem>
   <TabItem label="crates.io">
-    crates.io is the package site for Rust. You need Rust 1.88 or newer.
-
-    On Debian and Ubuntu, first install two packages that the build needs:
-
-    ```bash
-    sudo apt-get install pkg-config libssl-dev
-    ```
-
-    Then install purple:
+    crates.io is the package site for Rust. You need Rust 1.88 or newer and a C compiler, such as `gcc`.
 
     ```bash
     cargo install purple-ssh
@@ -153,11 +145,7 @@ On Arch Linux, you can build an AUR package yourself. You need the packages `git
 
 ## Build purple from source
 
-You need Git and Rust 1.88 or newer. On Debian and Ubuntu, first install two packages that the build needs:
-
-```bash
-sudo apt-get install pkg-config libssl-dev
-```
+You need Git, Rust 1.88 or newer and a C compiler, such as `gcc`.
 
 <Steps>
 

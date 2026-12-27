@@ -84,13 +84,6 @@
           src = filteredSrc pkgs;
           strictDeps = true;
 
-          nativeBuildInputs = with pkgs; [ pkg-config ];
-          buildInputs = [ pkgs.openssl ];
-
-          # Use system openssl. Cargo.toml only vendors openssl for
-          # cfg(target_env = "musl"); Nix builds against glibc/darwin.
-          OPENSSL_NO_VENDOR = 1;
-
           # Tests need $HOME, ~/.ssh, a working ssh binary and serialized
           # PATH manipulation (vault_ssh_tests::PATH_LOCK). The Nix
           # sandbox provides none of those, so the test suite runs in CI
@@ -151,7 +144,6 @@
               cargo-audit
               cargo-deny
             ];
-            OPENSSL_NO_VENDOR = 1;
           };
         });
 
