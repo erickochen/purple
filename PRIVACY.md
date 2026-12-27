@@ -14,7 +14,7 @@ purple processes data only on your machine to serve the function you invoked.
 
 ## Storage
 
-Everything stays local under `~/.ssh/config` and `~/.purple/`. Provider API tokens live in the file `~/.purple/providers` as plaintext. The MCP audit log `~/.purple/mcp-audit.log` is created with mode `0o600` and records `ts`, `tool`, `args`, `outcome`, `reason`, `decision`, `client`, `severity`, `category`, `limit` and `tag` per call, plus `exit` and `ms` (the exit code and the duration) for a call that ran on a host. The output of a command is never logged. Commands are logged with known secret shapes masked, on a best-effort basis. `log_commands = false` in `~/.purple/mcp-policy.toml` writes `<redacted>` instead.
+Everything stays local under `~/.ssh/config` and `~/.purple/`. Provider API tokens live in the file `~/.purple/providers` as plaintext. The MCP audit log `~/.purple/mcp-audit.log` is created with mode `0o600` and records `ts`, `tool`, `args`, `outcome`, `reason`, `decision`, `client`, `severity`, `category`, `limit` and `tag` per call, plus `exit` and `ms` (the exit code and the duration) for a call that ran on a host. The output of a command is never logged. Once the log passes 5 MB, the next start of the MCP server moves it to `mcp-audit.log.1` and begins a new file. One older file is kept. Commands are logged with known secret shapes masked, on a best-effort basis. `log_commands = false` in `~/.purple/mcp-policy.toml` writes `<redacted>` instead.
 
 Three more local files belong to the MCP server. `~/.purple/mcp-policy.toml` holds the limits you set. `~/.purple/mcp-clients.json` lists the AI clients purple connected. `~/.purple/mcp-approvals/` (mode `0o700`, files `0o600`) holds the calls that wait for your yes or no, each with its command.
 

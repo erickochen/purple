@@ -105,6 +105,18 @@ fn a_client_is_shown_by_its_label_then_its_title_then_its_name() {
         shown(json!({"name": "codex-mcp-client", "title": "Other"})).as_deref(),
         Some(crate::messages::ai::CLIENT_LABEL_CODEX)
     );
+    // Claude Desktop: one name in a chat, another per server in agent mode.
+    for name in ["claude-ai", "local-agent-mode-purple", "local-agent-mode-x"] {
+        assert_eq!(
+            shown(json!({"name": name})).as_deref(),
+            Some(crate::messages::ai::CLIENT_LABEL_CLAUDE_DESKTOP),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        shown(json!({"name": "claude-ai-like"})).as_deref(),
+        Some("claude-ai-like")
+    );
     assert_eq!(
         shown(json!({"name": "acme-ide", "title": "Acme IDE"})).as_deref(),
         Some("Acme IDE")

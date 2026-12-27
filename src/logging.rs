@@ -12,22 +12,17 @@ use simplelog::{
 // - [config]   = a user config, parse or user-data problem.
 // - [purple]   = our own internal state, flow or invariant.
 
-const MAX_LOG_SIZE: u64 = 5 * 1024 * 1024; // 5MB
+const MAX_LOG_SIZE: u64 = crate::fs_util::LOG_MAX_BYTES;
 
 /// Return the path to the log file: ~/.purple/purple.log
 pub fn log_path(paths: Option<&crate::runtime::env::Paths>) -> Option<PathBuf> {
     paths.map(crate::runtime::env::Paths::log_file)
 }
 
-/// Rotate log file if it exceeds MAX_LOG_SIZE.
-/// Renames purple.log -> purple.log.1 (overwrites previous backup).
+/// Sets the log aside when it is over `MAX_LOG_SIZE`: `purple.log` becomes
+/// `purple.log.1` and the backup before it is dropped.
 fn rotate_if_needed(path: &Path) {
-    if let Ok(meta) = fs::metadata(path)
-        && meta.len() > MAX_LOG_SIZE
-    {
-        let backup = path.with_file_name("purple.log.1");
-        let _ = fs::rename(path, backup);
-    }
+    let _ = crate::fs_util::set_aside_when_over(path, MAX_LOG_SIZE);
 }
 
 /// Determine log level. `env_override` takes precedence over `verbose` flag.
@@ -494,5 +489,32 @@ mod tests {
         let ts = format_now_utc();
         assert!(ts.ends_with('Z'));
         assert_eq!(ts.len(), 20);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rotate_if_needed_moves_a_large_log_behind_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere.log");
+        let log = dir.path().join("purple.log");
+        std::fs::write(&target, vec![b'x'; MAX_LOG_SIZE as usize + 1]).unwrap();
+        std::os::unix::fs::symlink(&target, &log).unwrap();
+        rotate_if_needed(&log);
+        // The link is what moves. A new log starts in its place.
+        assert!(!log.exists());
+        assert!(dir.path().join("purple.log.1").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rotate_if_needed_keeps_the_mode_of_the_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("purple.log");
+        std::fs::write(&log, vec![b'x'; MAX_LOG_SIZE as usize + 1]).unwrap();
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
+        rotate_if_needed(&log);
+        let backup = std::fs::metadata(dir.path().join("purple.log.1")).unwrap();
+        assert_eq!(backup.permissions().mode() & 0o777, 0o644);
     }
 }

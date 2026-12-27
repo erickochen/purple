@@ -61,6 +61,9 @@ pub fn run_tui(mut app: App) -> Result<()> {
 
     while app.running {
         anim.detect_transitions(&mut app);
+        // The toast for a waiting call follows the page and the overlay
+        // that the last key left behind.
+        app.ai_sync_waiting_toast();
         terminal.draw(&mut app, &mut anim)?;
 
         // During animation, use a short timeout for smooth frames (~60fps).

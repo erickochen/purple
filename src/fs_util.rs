@@ -94,6 +94,43 @@ fn create_private_parent(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A log file is set aside once it is larger than this, in bytes. One rule
+/// for every log purple keeps.
+pub const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Where a log goes when it is set aside: the same name with `.1`. One
+/// older file is kept, the one before it is dropped.
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".1");
+    path.with_file_name(name)
+}
+
+/// Moves a log over `max_bytes` to its backup name and says how many bytes
+/// it held. `None` when it is small enough, missing or no plain file.
+///
+/// Two processes that start together take turns, so only one of them moves
+/// the file.
+pub fn set_aside_when_over(path: &Path, max_bytes: u64) -> io::Result<Option<u64>> {
+    let over = |path: &Path| {
+        // A log behind a link counts by the size of the file it points at.
+        fs::metadata(path)
+            .ok()
+            .filter(|meta| meta.is_file() && meta.len() > max_bytes)
+    };
+    // Most starts find a small log and take no turn at all.
+    if over(path).is_none() {
+        return Ok(None);
+    }
+    let _turn = FileLock::acquire(path)?;
+    // Another process may have moved it while this one waited.
+    let Some(meta) = over(path) else {
+        return Ok(None);
+    };
+    fs::rename(path, backup_path(path))?;
+    Ok(Some(meta.len()))
+}
+
 impl Drop for FileLock {
     fn drop(&mut self) {
         // On Unix, flock is released when the file descriptor is closed (automatic).

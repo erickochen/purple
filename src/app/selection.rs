@@ -74,6 +74,8 @@ impl App {
         let old = self.top_page;
         self.top_page = self.top_page.next();
         log::debug!("[purple] top_page: {:?} → {:?} (Tab)", old, self.top_page);
+        // The toast for a waiting call does not show on the AI tab.
+        self.ai_sync_waiting_toast();
     }
 
     /// Cycle to the previous top page. See `cycle_top_page_next`.
@@ -85,6 +87,7 @@ impl App {
             old,
             self.top_page
         );
+        self.ai_sync_waiting_toast();
     }
 
     /// Get the host index from the currently selected display list item.

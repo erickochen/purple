@@ -19,7 +19,7 @@
 │         │  $ systemctl restart nginx                                                   │         │
 │         │                                                                              │         │
 │         ╰──────────────────────────────────────────────────────────────────────────────╯         │
-│          e  edit limit    y  copy command    Esc  back                                           │
+│          e  edit limit    y  copy command    Esc  back    j/k  next/prev                         │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -1665,6 +1665,23 @@
 (53,21) fg=Reset bg=Reset mod=DIM
 (54,21) fg=Reset bg=Reset mod=DIM
 (55,21) fg=Reset bg=Reset mod=DIM
+(56,21) fg=Reset bg=Reset mod=DIM
+(59,21) fg=White bg=DarkGray mod=-
+(60,21) fg=White bg=DarkGray mod=-
+(61,21) fg=White bg=DarkGray mod=-
+(62,21) fg=White bg=DarkGray mod=-
+(63,21) fg=White bg=DarkGray mod=-
+(64,21) fg=Reset bg=Reset mod=DIM
+(65,21) fg=Reset bg=Reset mod=DIM
+(66,21) fg=Reset bg=Reset mod=DIM
+(67,21) fg=Reset bg=Reset mod=DIM
+(68,21) fg=Reset bg=Reset mod=DIM
+(69,21) fg=Reset bg=Reset mod=DIM
+(70,21) fg=Reset bg=Reset mod=DIM
+(71,21) fg=Reset bg=Reset mod=DIM
+(72,21) fg=Reset bg=Reset mod=DIM
+(73,21) fg=Reset bg=Reset mod=DIM
+(74,21) fg=Reset bg=Reset mod=DIM
 (90,21) fg=DarkGray bg=Reset mod=DIM
 (91,21) fg=DarkGray bg=Reset mod=DIM
 (92,21) fg=DarkGray bg=Reset mod=DIM

@@ -56,6 +56,9 @@ pub struct AiState {
     pub(in crate::app) requests: Vec<Request>,
     /// When the approvals directory was last looked at.
     pub(in crate::app) requests_checked: Option<Instant>,
+    /// The user put the waiting call off with Esc. Its toast stays away
+    /// until another call comes in.
+    pub(in crate::app) waiting_toast_put_off: bool,
     /// The ids of the requests a toast was raised for.
     pub(in crate::app) announced: Vec<String>,
     /// The id of the request the approval dialog shows.
@@ -129,6 +132,7 @@ impl Default for AiState {
             detail: None,
             requests: Vec::new(),
             requests_checked: None,
+            waiting_toast_put_off: false,
             announced: Vec::new(),
             approval_id: None,
             approval_drawn: None,
@@ -344,7 +348,10 @@ pub fn recent_counts(feed: &Feed, now: u64) -> RecentCounts {
         counts.calls += 1;
         match call.result() {
             CallResult::Blocked => counts.blocked += 1,
-            CallResult::Failed(_) | CallResult::SshFailed | CallResult::NoAnswer => {
+            CallResult::Failed(_)
+            | CallResult::SshFailed
+            | CallResult::NoAnswer
+            | CallResult::Errored => {
                 counts.failed += 1;
             }
             _ => {}
@@ -520,6 +527,10 @@ impl App {
             return;
         }
         self.ai.feed_mtime = mtime;
+        // A new call may wait: look at the requests first, so its row does
+        // not read as answered until the next look.
+        self.ai.requests_checked = None;
+        self.ai_poll_requests();
         let feed = mcp_feed::read_tail(
             &path,
             mcp_feed::AI_FEED_TAIL_BYTES,
@@ -533,18 +544,67 @@ impl App {
     /// stood on, so a new call on top moves nothing under the user. A cursor
     /// on the newest call stays there and shows what comes in.
     pub fn ai_take_feed(&mut self, feed: Feed) {
-        let at = self.ai.activity_state.selected().filter(|index| *index > 0);
+        // An open detail holds its call, on the newest row too.
+        let detail_open = matches!(self.screen, crate::app::Screen::AiActivityDetail);
+        let at = self
+            .ai
+            .activity_state
+            .selected()
+            .filter(|index| *index > 0 || detail_open);
         let under_cursor = at.and_then(|_| self.ai_selected_call().cloned());
         self.ai.feed = feed;
-        let Some(call) = under_cursor else {
-            return;
-        };
-        let moved_to = self
-            .ai_page_rows()
-            .iter()
-            .position(|candidate| **candidate == call);
-        if let Some(index) = moved_to {
+        self.ai_remark(under_cursor);
+    }
+
+    /// Works out again which calls still wait, then puts the cursor of the
+    /// page back on `anchor` and brings the open detail up to date.
+    fn ai_remark(&mut self, anchor: Option<FeedRow>) {
+        self.ai_mark_waiting();
+        if let Some(index) = anchor.and_then(|call| self.ai_index_of(&call)) {
             self.ai.activity_state.select(Some(index));
+        }
+        if let Some(mut shown) = self.ai.detail.take() {
+            let now = self
+                .ai_index_of(&shown)
+                .and_then(|index| self.ai_page_rows().get(index).map(|row| (*row).clone()));
+            // A call that left the page has no open question to show.
+            shown.still_waiting = false;
+            self.ai.detail = Some(now.unwrap_or(shown));
+        }
+    }
+
+    /// Where `call` stands on the page: the row under the cursor when that
+    /// is the call, otherwise the first row that is. Two calls can be alike
+    /// to the letter, so the cursor is asked first.
+    fn ai_index_of(&self, call: &FeedRow) -> Option<usize> {
+        let rows = self.ai_page_rows();
+        let under_cursor = self
+            .ai
+            .activity_state
+            .selected()
+            .filter(|index| rows.get(*index).is_some_and(|row| row.same_as(call)));
+        under_cursor.or_else(|| rows.iter().position(|row| row.same_as(call)))
+    }
+
+    /// Marks the calls in the feed whose question is still open: for each
+    /// request that waits, the call that raised it nearest to its time and
+    /// not taken by another request. Every other call that once waited
+    /// reads as asked.
+    pub(crate) fn ai_mark_waiting(&mut self) {
+        for row in &mut self.ai.feed.rows {
+            row.still_waiting = false;
+        }
+        for request in &self.ai.requests {
+            let nearest = self
+                .ai
+                .feed
+                .rows
+                .iter_mut()
+                .filter(|row| !row.still_waiting && row.raised(request))
+                .min_by_key(|row| row.at.abs_diff(request.created));
+            if let Some(row) = nearest {
+                row.still_waiting = true;
+            }
         }
     }
 
@@ -575,30 +635,23 @@ impl App {
     /// Takes the waiting calls as they stand now: announces the new ones and
     /// keeps the dialog on a request that is still there.
     pub fn ai_take_requests(&mut self, open: Vec<Request>) {
-        // The oldest new call is named: with nothing else waiting it is the
-        // one W opens.
+        // A call that was not there at the last look.
         let fresh = open
             .iter()
             .find(|request| !self.ai.announced.contains(&request.id))
-            .map(waiting_text);
+            .map(|request| request.id.clone());
         if open.len() != self.ai.requests.len() {
             log::debug!("[purple] MCP approvals: {} waiting", open.len());
         }
         self.ai.announced = open.iter().map(|request| request.id.clone()).collect();
+        let under_cursor = self.ai_selected_call().cloned();
         self.ai.requests = open;
-        if self.ai.requests.is_empty() {
-            // Nothing waits. The invitation to answer goes too.
-            self.ai_drop_waiting_toast();
+        self.ai_remark(under_cursor);
+        // A new call ends an earlier "later".
+        if fresh.is_some() {
+            self.ai.waiting_toast_put_off = false;
         }
-        if let Some(text) = fresh {
-            self.status_center.push_toast(crate::app::StatusMessage {
-                text,
-                class: crate::app::MessageClass::Warning,
-                tick_count: 0,
-                sticky: true,
-                created_at: Instant::now(),
-            });
-        }
+        self.ai_settle_waiting_toast(fresh.is_some());
         // The request in the open dialog went away. The dialog closes. It
         // never swaps to another request under the user's fingers.
         if matches!(self.screen, crate::app::Screen::AiApproval) && self.ai.approval().is_none() {
@@ -637,8 +690,109 @@ impl App {
         }
     }
 
+    /// Keeps the toast for a waiting call in step with what waits. Called
+    /// before every frame, so a key that changes the page never draws the
+    /// toast where it does not belong.
+    pub fn ai_sync_waiting_toast(&mut self) {
+        self.ai_settle_waiting_toast(false);
+    }
+
+    /// What the toast says now, or `None` when it should not show: nothing
+    /// waits, the user put the question off, the AI tab is open (the line
+    /// above the list names the call there) or something else has the
+    /// keys: an overlay, the jump bar, a field that is being typed in or a
+    /// question on the page.
+    fn ai_waiting_toast_text(&self) -> Option<String> {
+        // The same test a dialog uses before it takes the screen: it knows
+        // every typing mode and question that lives inside a page.
+        let on_a_page =
+            matches!(self.screen, crate::app::Screen::HostList) && self.can_open_dialog();
+        let on_ai_tab = matches!(self.top_page, crate::app::TopPage::Ai);
+        if !on_a_page || on_ai_tab || self.ai.waiting_toast_put_off {
+            return None;
+        }
+        self.ai.requests.first().map(waiting_text)
+    }
+
+    /// Makes the toast match `ai_waiting_toast_text`. There is one toast at
+    /// most, it names the call W opens and it stands behind any other
+    /// warning or error. `fresh` says a call just came in: then the toast
+    /// shows at once. Otherwise it waits for a free slot.
+    fn ai_settle_waiting_toast(&mut self, fresh: bool) {
+        if self.ai.requests.is_empty() {
+            self.ai.waiting_toast_put_off = false;
+        }
+        let hint = crate::messages::ai::APPROVAL_KEY_HINT;
+        let is_waiting = |toast: &crate::app::StatusMessage| toast.text.starts_with(hint);
+        let Some(text) = self.ai_waiting_toast_text() else {
+            self.ai_drop_waiting_toast();
+            return;
+        };
+        if !self.status_center.any_toast(|toast| toast.text == text) {
+            // No toast, or one that names a call that is gone.
+            let had_one = self.status_center.any_toast(is_waiting);
+            self.ai_drop_waiting_toast();
+            // A passing message is left to finish. One that stays, such as
+            // the note after an update, gives way as it does to a new call.
+            let slot_free = self.status_center.toast().is_none_or(|toast| {
+                toast.sticky && toast.class == crate::app::MessageClass::Success
+            });
+            if fresh || had_one || slot_free {
+                self.ai_raise_waiting_toast(text);
+            }
+            return;
+        }
+        let in_front = self.status_center.toast().is_some_and(is_waiting);
+        if in_front && self.status_center.toasts_queued() > 0 {
+            // Another message waits behind it. That one goes first.
+            self.ai_drop_waiting_toast();
+            self.ai_raise_waiting_toast(text);
+        }
+    }
+
+    fn ai_raise_waiting_toast(&mut self, text: String) {
+        self.status_center.push_toast(crate::app::StatusMessage {
+            text,
+            class: crate::app::MessageClass::Warning,
+            tick_count: 0,
+            sticky: true,
+            created_at: Instant::now(),
+        });
+    }
+
+    /// Esc in the approval dialog: the call keeps waiting and its toast
+    /// stays away until another call comes in.
+    pub fn ai_put_off_approval(&mut self) {
+        self.ai.waiting_toast_put_off = true;
+        self.ai_close_approval();
+    }
+
+    /// Opens the approval dialog on the request the call in the detail
+    /// raised. A call that does not wait opens nothing.
+    pub fn ai_answer_shown_call(&mut self) {
+        let asked = self.ai.detail.as_ref().and_then(|call| {
+            call.still_waiting
+                .then(|| {
+                    self.ai
+                        .requests
+                        .iter()
+                        .filter(|request| call.raised(request))
+                        .min_by_key(|request| call.at.abs_diff(request.created))
+                })
+                .flatten()
+                .map(|request| request.id.clone())
+        });
+        let Some(id) = asked else {
+            return;
+        };
+        self.ai.approval_id = Some(id);
+        self.ai.approval_drawn = None;
+        self.ai_drop_waiting_toast();
+        self.set_screen(crate::app::Screen::AiApproval);
+    }
+
     /// Takes away the toast that says a call waits.
-    fn ai_drop_waiting_toast(&mut self) {
+    pub(crate) fn ai_drop_waiting_toast(&mut self) {
         let ask = crate::messages::ai::APPROVAL_KEY_HINT;
         self.status_center
             .drop_toasts_where(|toast| toast.text.starts_with(ask));
@@ -678,7 +832,11 @@ impl App {
             self.notify_error(crate::messages::ai::approval_not_saved(&e.to_string()));
             return;
         }
+        let under_cursor = self.ai_selected_call().cloned();
         self.ai.requests.retain(|request| request.id != id);
+        self.ai_remark(under_cursor);
+        // An answer ends an earlier "later" for the calls that still wait.
+        self.ai.waiting_toast_put_off = false;
         self.ai_close_approval();
         let left = self.ai.requests.len();
         match answered {
@@ -941,6 +1099,31 @@ impl App {
         self.set_screen(crate::app::Screen::AiActivityDetail);
     }
 
+    /// Moves the open detail to the call below or above it on the page. The
+    /// cursor of the page moves along. At either end nothing happens.
+    pub fn ai_step_detail(&mut self, delta: i64) {
+        // From the call that is shown, which a new call may have moved.
+        let shown = self
+            .ai
+            .detail
+            .as_ref()
+            .and_then(|call| self.ai_index_of(call));
+        let rows = self.ai_page_rows();
+        let next = match (shown, self.ai.activity_state.selected()) {
+            (Some(now), _) => now as i64 + delta,
+            // The shown call left the page. The cursor already stands on
+            // the call that came after it.
+            (None, Some(cursor)) => cursor as i64 + delta.min(0),
+            (None, None) => return,
+        };
+        if next < 0 || next >= rows.len() as i64 {
+            return;
+        }
+        let call = rows[next as usize].clone();
+        self.ai.activity_state.select(Some(next as usize));
+        self.ai.detail = Some(call);
+    }
+
     /// Opens the limits overlay with the cursor on the row that decided the
     /// call under the cursor of the page: the row of its tag, otherwise the
     /// row for all other hosts. Without a call it is the first row.
@@ -958,12 +1141,11 @@ impl App {
     }
 
     /// Whether the call in the detail was refused by a limit, so its row can
-    /// be edited from there.
+    /// be edited from there. A refusal no limit decided has no row to edit.
     pub fn ai_detail_is_denied(&self) -> bool {
-        self.ai
-            .detail
-            .as_ref()
-            .is_some_and(|call| call.decision == crate::mcp::DECISION_DENIED)
+        self.ai.detail.as_ref().is_some_and(|call| {
+            call.decision == crate::mcp::DECISION_DENIED && call.limit.is_some()
+        })
     }
 
     /// From the detail of a denied call: opens the limit picker for the row

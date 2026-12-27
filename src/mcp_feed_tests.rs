@@ -59,7 +59,8 @@ fn a_record_without_a_decision_takes_one_from_its_outcome() {
         .into_iter()
         .map(|row| row.decision)
         .collect();
-    assert_eq!(decisions, ["rejected", "denied", "ran"]);
+    // An error came from a call that was let through: it ran.
+    assert_eq!(decisions, ["ran", "denied", "ran"]);
 }
 
 #[test]
@@ -370,13 +371,19 @@ fn a_row_knows_how_its_call_ended() {
     for (decision, result) in [
         (crate::mcp::DECISION_DENIED, CallResult::Blocked),
         (crate::mcp::DECISION_DECLINED, CallResult::Declined),
-        (crate::mcp::DECISION_WAITING, CallResult::Waiting),
+        // The log alone cannot say the question is still open.
+        (crate::mcp::DECISION_WAITING, CallResult::Asked),
         (crate::mcp::DECISION_PAUSED, CallResult::Paused),
         (crate::mcp::DECISION_REJECTED, CallResult::Rejected),
         ("something new", CallResult::Unknown),
     ] {
         assert_eq!(ended("run_command", decision, None, None).result(), result);
     }
+    let open = FeedRow {
+        still_waiting: true,
+        ..ended("run_command", crate::mcp::DECISION_WAITING, None, None)
+    };
+    assert_eq!(open.result(), CallResult::Waiting);
     for tool in crate::mcp::LOCAL_TOOLS {
         let lookup = ended(tool, crate::mcp::DECISION_RAN, None, None);
         assert_eq!(lookup.result(), CallResult::Lookup);
@@ -388,7 +395,15 @@ fn only_a_call_that_did_not_run_cleanly_needs_a_look() {
     let look = |decision, exit, ms| ended("run_command", decision, exit, ms).needs_a_look();
     assert!(look(crate::mcp::DECISION_DENIED, None, None));
     assert!(look(crate::mcp::DECISION_DECLINED, None, None));
-    assert!(look(crate::mcp::DECISION_WAITING, None, None));
+    // A question that is answered or gone needs no look. One that is open does.
+    assert!(!look(crate::mcp::DECISION_WAITING, None, None));
+    assert!(
+        FeedRow {
+            still_waiting: true,
+            ..ended("run_command", crate::mcp::DECISION_WAITING, None, None)
+        }
+        .needs_a_look()
+    );
     assert!(look(crate::mcp::DECISION_PAUSED, None, None));
     assert!(look(crate::mcp::DECISION_RAN, Some(1), Some(3)));
     assert!(look(crate::mcp::DECISION_RAN, None, Some(3)));
@@ -429,7 +444,12 @@ fn a_result_reads_in_words_with_what_the_host_answered() {
 #[test]
 fn a_duration_reads_short_in_the_list_and_exact_in_the_detail() {
     use crate::messages::ai::{took, took_exact};
-    assert_eq!(took(0), "0.0s");
+    assert_eq!(took(0), "0ms");
+    assert_eq!(took(4), "4ms");
+    assert_eq!(took(99), "99ms");
+    assert_eq!(took(100), "0.1s");
+    assert_eq!(took_exact(7), "7ms");
+    assert_eq!(took_exact(100), "0.1s");
     assert_eq!(took(400), "0.4s");
     assert_eq!(took(9_999), "9.9s");
     assert_eq!(took(10_000), "10s");
@@ -472,4 +492,259 @@ fn the_command_for_the_clipboard_is_the_one_that_ran() {
     )
     .unwrap();
     assert_eq!(odd.raw_command, None);
+}
+
+#[test]
+fn a_call_the_log_marks_as_an_error_is_not_shown_as_clean() {
+    let row = |line: &str| parse_row(line).expect("row");
+    // A lookup of a host purple does not know.
+    let lookup = row(
+        r#"{"ts":"2026-12-27T11:09:22Z","tool":"get_host","args":{"alias":"gone"},"outcome":"error","decision":"ran"}"#,
+    );
+    assert_eq!(lookup.result(), CallResult::Errored);
+    assert!(lookup.needs_a_look());
+    // A listing that could not be read, from before the log held an exit code.
+    let listing = row(
+        r#"{"ts":"2026-12-27T11:09:22Z","tool":"list_containers","args":{"alias":"web"},"outcome":"error","decision":"ran"}"#,
+    );
+    assert_eq!(listing.result(), CallResult::Errored);
+    // The listing came back with exit code 0 and purple could not read it.
+    let unread = row(
+        r#"{"ts":"2026-12-27T11:17:04Z","tool":"list_containers","args":{"alias":"web"},"outcome":"error","decision":"ran","exit":0,"ms":6}"#,
+    );
+    assert_eq!(unread.result(), CallResult::Errored);
+    // An exit code says more than the error mark.
+    let failed = row(
+        r#"{"ts":"2026-12-27T11:09:22Z","tool":"inspect","args":{"alias":"web","command":"false"},"outcome":"error","decision":"ran","exit":1,"ms":5}"#,
+    );
+    assert_eq!(failed.result(), CallResult::Failed(1));
+    // The same calls without the mark stay what they were.
+    let fine = row(
+        r#"{"ts":"2026-12-27T11:09:22Z","tool":"get_host","args":{"alias":"web"},"outcome":"allowed","decision":"ran"}"#,
+    );
+    assert_eq!(fine.result(), CallResult::Lookup);
+    assert!(!fine.needs_a_look());
+}
+
+#[test]
+fn a_client_purple_knows_is_read_by_its_label() {
+    let client = |name: &str| {
+        parse_row(&format!(
+            r#"{{"ts":"2026-12-27T11:09:22Z","tool":"list_hosts","outcome":"allowed","decision":"ran","client":"{name}"}}"#
+        ))
+        .expect("row")
+        .client
+    };
+    let desktop = Some(crate::messages::ai::CLIENT_LABEL_CLAUDE_DESKTOP.to_string());
+    assert_eq!(client("local-agent-mode-purple"), desktop);
+    assert_eq!(client("claude-ai"), desktop);
+    assert_eq!(
+        client("claude-code").as_deref(),
+        Some(crate::messages::ai::CLIENT_LABEL_CLAUDE_CLI)
+    );
+    // A name purple does not know stays as the client sent it.
+    assert_eq!(client("acme-ide").as_deref(), Some("acme-ide"));
+}
+
+#[test]
+fn only_the_tools_that_take_a_command_count_as_shell() {
+    let tool = |tool: &str| FeedRow {
+        tool: tool.into(),
+        ..Default::default()
+    };
+    assert!(tool("run_command").is_shell());
+    assert!(tool("inspect").is_shell());
+    for other in [
+        "list_hosts",
+        "get_host",
+        "list_containers",
+        "container_action",
+    ] {
+        assert!(!tool(other).is_shell(), "{other}");
+    }
+}
+
+#[test]
+fn the_result_row_folds_in_a_reason_that_repeats_it() {
+    use crate::messages::ai::detail_result;
+    assert_eq!(
+        detail_result("approved", Some("approved in purple"), CallResult::Clean),
+        "approved in purple"
+    );
+    assert_eq!(
+        detail_result(
+            "approved",
+            Some("approved in purple"),
+            CallResult::Failed(1)
+        ),
+        "approved in purple, failed with exit code 1"
+    );
+    assert_eq!(
+        detail_result("denied", Some("read-only limit"), CallResult::Blocked),
+        "blocked (the limit is Read only)"
+    );
+    assert_eq!(detail_result("ran", None, CallResult::Clean), "ran");
+    assert_eq!(
+        detail_result("declined", Some("declined"), CallResult::Declined),
+        "declined"
+    );
+}
+
+#[test]
+fn the_limit_row_names_its_tag_or_the_other_hosts_in_lowercase() {
+    use crate::messages::ai::detail_limit;
+    assert_eq!(detail_limit("Read only", Some("prod")), "Read only (prod)");
+    assert_eq!(
+        detail_limit("Ask always", None),
+        "Ask always (all other hosts)"
+    );
+}
+
+#[test]
+fn a_call_raised_a_request_for_the_same_tool_host_and_command() {
+    let request = |command: &str| {
+        crate::mcp_approvals::Request::open(
+            "run_command",
+            &serde_json::json!({"alias": "web", "command": command}),
+            std::path::Path::new("/cfg"),
+            0,
+        )
+    };
+    let row = parse_row(
+        r#"{"ts":"2026-12-27T11:15:45Z","tool":"run_command","args":{"alias":"web","command":"touch /tmp/b"},"outcome":"denied","decision":"waiting"}"#,
+    )
+    .expect("row");
+    assert!(row.raised(&request("touch /tmp/b")));
+    assert!(!row.raised(&request("reboot")));
+    let other_host = crate::mcp_approvals::Request::open(
+        "run_command",
+        &serde_json::json!({"alias": "db", "command": "touch /tmp/b"}),
+        std::path::Path::new("/cfg"),
+        0,
+    );
+    assert!(!row.raised(&other_host));
+    // A call that ran raised nothing.
+    let ran = FeedRow {
+        decision: crate::mcp::DECISION_RAN.into(),
+        ..row.clone()
+    };
+    assert!(!ran.raised(&request("touch /tmp/b")));
+    // A log that hides commands still matches on tool and host.
+    let hidden = FeedRow {
+        raw_command: None,
+        ..row
+    };
+    assert!(hidden.raised(&request("anything")));
+}
+
+#[test]
+fn a_command_that_timed_out_still_reads_as_no_answer() {
+    let row = parse_row(
+        r#"{"ts":"2026-12-27T11:17:04Z","tool":"run_command","args":{"alias":"web","command":"sleep 99"},"outcome":"error","decision":"ran","ms":30000}"#,
+    )
+    .expect("row");
+    assert_eq!(row.result(), CallResult::NoAnswer);
+}
+
+#[test]
+fn a_call_with_a_masked_secret_still_matches_its_request() {
+    let command = "mysql --password=hunter2 -e 'select 1'";
+    let logged = crate::mcp::mask_secrets(command);
+    assert_ne!(logged, command);
+    let row = FeedRow {
+        tool: "run_command".into(),
+        host: Some("web".into()),
+        decision: crate::mcp::DECISION_WAITING.into(),
+        raw_command: Some(logged),
+        ..Default::default()
+    };
+    let request = crate::mcp_approvals::Request::open(
+        "run_command",
+        &serde_json::json!({"alias": "web", "command": command}),
+        std::path::Path::new("/cfg"),
+        0,
+    );
+    assert!(row.raised(&request));
+}
+
+#[test]
+fn a_container_call_matches_the_request_for_its_own_container() {
+    let asked = |container: &str| {
+        crate::mcp_approvals::Request::open(
+            "container_action",
+            &serde_json::json!({"alias": "web", "container_id": container, "action": "restart"}),
+            std::path::Path::new("/cfg"),
+            0,
+        )
+    };
+    let row = parse_row(
+        r#"{"ts":"2026-12-27T11:17:59Z","tool":"container_action","args":{"alias":"web","container_id":"db","action":"restart"},"outcome":"denied","decision":"waiting"}"#,
+    )
+    .expect("row");
+    assert!(row.raised(&asked("db")));
+    assert!(!row.raised(&asked("web")));
+}
+
+#[test]
+fn an_old_record_that_ended_in_an_error_reads_as_failed() {
+    let row = parse_row(
+        r#"{"ts":"2026-11-01T10:00:00Z","tool":"get_host","args":{"alias":"gone"},"outcome":"error"}"#,
+    )
+    .expect("row");
+    assert_eq!(row.result(), CallResult::Errored);
+}
+
+#[test]
+fn a_short_log_is_filled_up_from_the_one_that_was_set_aside() {
+    let line = |command: &str| {
+        format!(
+            r#"{{"ts":"2026-12-27T11:00:00Z","tool":"inspect","args":{{"alias":"web","command":"{command}"}},"outcome":"allowed","decision":"ran"}}"#
+        )
+    };
+    let (_dir, path) = log_with(&[&line("new-1"), &line("new-2")]);
+    let older = [line("old-1"), line("old-2")].join("\n") + "\n";
+    std::fs::write(crate::mcp::audit_backup_path(&path), older).unwrap();
+    let commands = |feed: Feed| -> Vec<String> {
+        feed.rows
+            .iter()
+            .map(|row| row.summary().to_string())
+            .collect()
+    };
+    // Newest first, the older file behind the current one.
+    let feed = read(&path);
+    assert!(!feed.cut);
+    assert_eq!(commands(feed), ["new-2", "new-1", "old-2", "old-1"]);
+
+    // The row cap counts over both files.
+    let feed = read_tail(&path, AI_FEED_TAIL_BYTES, 3);
+    assert!(feed.cut);
+    assert_eq!(commands(feed), ["new-2", "new-1", "old-2"]);
+
+    // A current log that fills the room by itself leaves the older one out.
+    let one_line = line("new-2").len() as u64 + 1;
+    let feed = read_tail(&path, one_line, AI_FEED_MAX_ROWS);
+    assert!(feed.cut);
+    assert_eq!(commands(feed), ["new-2"]);
+
+    // Only the room that is left is read from the older file.
+    let room = 2 * one_line + line("old-2").len() as u64 + 1;
+    let feed = read_tail(&path, room, AI_FEED_MAX_ROWS);
+    assert!(feed.cut);
+    assert_eq!(commands(feed), ["new-2", "new-1", "old-2"]);
+}
+
+#[test]
+fn a_full_list_with_an_older_file_beside_it_says_there_is_more() {
+    let line = |command: &str| {
+        format!(
+            r#"{{"ts":"2026-12-27T11:00:00Z","tool":"inspect","args":{{"alias":"web","command":"{command}"}},"outcome":"allowed","decision":"ran"}}"#
+        )
+    };
+    let (_dir, path) = log_with(&[&line("a"), &line("b")]);
+    // The current log fills the list by itself and no older file exists.
+    assert!(!read_tail(&path, AI_FEED_TAIL_BYTES, 2).cut);
+    std::fs::write(crate::mcp::audit_backup_path(&path), line("old") + "\n").unwrap();
+    let feed = read_tail(&path, AI_FEED_TAIL_BYTES, 2);
+    assert!(feed.cut);
+    assert_eq!(feed.rows.len(), 2);
 }

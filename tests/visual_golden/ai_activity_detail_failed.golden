@@ -13,13 +13,13 @@
 │  ✓ 52m  │  Host                  monitoring                                            │    1.9s │
 │  · 53m  │  Client                Codex CLI                                             │       · │
 │         │  Time                  9m ago · 2026-11-09 14:33:02 UTC                      │         │
-│         │  Limit                 Ask always (All other hosts)                          │         │
+│         │  Limit                 Ask always (all other hosts)                          │         │
 │         │  Effect                changes the host                                      │         │
 │         │                                                                              │         │
 │         │  $ docker compose pull                                                       │         │
 │         │                                                                              │         │
 │         ╰──────────────────────────────────────────────────────────────────────────────╯         │
-│          y  copy command    Esc  back                                                            │
+│          y  copy command    Esc  back    j/k  next/prev                                          │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -1613,6 +1613,23 @@
 (36,21) fg=Reset bg=Reset mod=DIM
 (37,21) fg=Reset bg=Reset mod=DIM
 (38,21) fg=Reset bg=Reset mod=DIM
+(39,21) fg=Reset bg=Reset mod=DIM
+(42,21) fg=White bg=DarkGray mod=-
+(43,21) fg=White bg=DarkGray mod=-
+(44,21) fg=White bg=DarkGray mod=-
+(45,21) fg=White bg=DarkGray mod=-
+(46,21) fg=White bg=DarkGray mod=-
+(47,21) fg=Reset bg=Reset mod=DIM
+(48,21) fg=Reset bg=Reset mod=DIM
+(49,21) fg=Reset bg=Reset mod=DIM
+(50,21) fg=Reset bg=Reset mod=DIM
+(51,21) fg=Reset bg=Reset mod=DIM
+(52,21) fg=Reset bg=Reset mod=DIM
+(53,21) fg=Reset bg=Reset mod=DIM
+(54,21) fg=Reset bg=Reset mod=DIM
+(55,21) fg=Reset bg=Reset mod=DIM
+(56,21) fg=Reset bg=Reset mod=DIM
+(57,21) fg=Reset bg=Reset mod=DIM
 (90,21) fg=DarkGray bg=Reset mod=DIM
 (91,21) fg=DarkGray bg=Reset mod=DIM
 (92,21) fg=DarkGray bg=Reset mod=DIM

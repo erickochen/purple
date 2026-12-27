@@ -702,6 +702,7 @@ fn ai_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         result(CallResult::Blocked, "blocked"),
         result(CallResult::Declined, "declined"),
         result(CallResult::Waiting, "waiting"),
+        result(CallResult::Asked, "asked earlier"),
         result(CallResult::Lookup, "lookup"),
         blank(),
         section_header("TABS"),

@@ -126,6 +126,23 @@ const KNOWN_CLIENT_NAMES: [(&str, &str); 2] = [
     ("codex-mcp-client", crate::messages::ai::CLIENT_LABEL_CODEX),
 ];
 
+/// The name Claude Desktop gives itself in a chat.
+const DESKTOP_CHAT_NAME: &str = "claude-ai";
+/// How the name of Claude Desktop starts in its agent mode. The name of the
+/// server follows it.
+const DESKTOP_AGENT_PREFIX: &str = "local-agent-mode-";
+
+/// The label purple uses for a client it knows by the name it sends.
+pub(crate) fn known_client_label(name: &str) -> Option<&'static str> {
+    if name == DESKTOP_CHAT_NAME || name.starts_with(DESKTOP_AGENT_PREFIX) {
+        return Some(crate::messages::ai::CLIENT_LABEL_CLAUDE_DESKTOP);
+    }
+    KNOWN_CLIENT_NAMES
+        .iter()
+        .find(|(id, _)| *id == name)
+        .map(|(_, label)| *label)
+}
+
 /// The client as purple shows it: its own label for a client it knows, then
 /// the display title the client sent, then its plain name.
 fn client_name(info: Option<&Value>) -> Option<String> {
@@ -135,10 +152,7 @@ fn client_name(info: Option<&Value>) -> Option<String> {
             .filter(|text| !text.trim().is_empty())
     };
     let name = field("name");
-    let known = KNOWN_CLIENT_NAMES
-        .iter()
-        .find(|(id, _)| Some(*id) == name)
-        .map(|(_, label)| *label);
+    let known = name.and_then(known_client_label);
     known.or(field("title")).or(name).map(str::to_string)
 }
 

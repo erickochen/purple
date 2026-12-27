@@ -1,3 +1,13 @@
+## 4.3.1 - 2026-12-27
+
+- change: Claude Desktop shows under its own name on the AI tab.
+- change: A call shows only the fields that have a value.
+- change: A call that ended in an error is marked as failed.
+- change: A call reads as waiting only while it needs your answer.
+- change: The arrows in a call step to the next or previous call.
+- change: On the AI tab a waiting call shows in one place, not two.
+- change: The MCP audit log starts a new file once it passes 5 MB.
+
 ## 4.3.0 - 2026-12-27
 
 - feat: The AI tab shows every call your AI agent made.

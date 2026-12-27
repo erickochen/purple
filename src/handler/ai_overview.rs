@@ -93,7 +93,7 @@ pub(super) fn handle_limits_key(app: &mut App, key: KeyEvent) {
 /// closes the dialog and leaves the call waiting. Nothing else does anything.
 pub(super) fn handle_approval_key(app: &mut App, key: KeyEvent) {
     if key.code == KeyCode::Esc {
-        app.ai_close_approval();
+        app.ai_put_off_approval();
         return;
     }
     match super::route_confirm_key(key) {
@@ -147,13 +147,19 @@ fn copy_command(app: &mut App) {
     }
 }
 
-/// Keys of the call detail: back to the page, `y` copies the command and
-/// `e` on a denied call edits the limit that decided.
+/// Keys of the call detail: back to the page, the arrows show the call below
+/// or above, `y` copies the command and `e` on a denied call edits the limit
+/// that decided.
 pub(super) fn handle_detail_key(app: &mut App, key: KeyEvent) {
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
             app.set_screen(Screen::HostList);
         }
+        // A call that waits is answered from its own detail. The dialog
+        // opens on its request, not on the oldest one.
+        KeyCode::Char('W') => app.ai_answer_shown_call(),
+        KeyCode::Down | KeyCode::Char('j') => app.ai_step_detail(1),
+        KeyCode::Up | KeyCode::Char('k') => app.ai_step_detail(-1),
         KeyCode::Char('y') => copy_command(app),
         KeyCode::Char('e') => app.ai_edit_deciding_limit(),
         _ => {}
@@ -406,6 +412,7 @@ mod tests {
                 call("h1", "uptime", "ran"),
                 crate::mcp_feed::FeedRow {
                     tag: Some("prod".into()),
+                    limit: Some("read-only".into()),
                     ..call("h1", "reboot", "denied")
                 },
             ],
@@ -563,6 +570,101 @@ mod tests {
             assert!(app.running);
         }
         assert_eq!(app.ai.activity_state().selected(), Some(1));
+    }
+
+    #[test]
+    fn the_arrows_in_the_detail_show_the_call_below_and_above() {
+        let mut app = with_calls(make_app());
+        let rows: Vec<String> = app
+            .ai_page_rows()
+            .iter()
+            .map(|call| call.summary().to_string())
+            .collect();
+        assert!(rows.len() >= 3, "{rows:?}");
+        handle_key(&mut app, k(KeyCode::Enter));
+        let shown = |app: &App| app.ai.detail().unwrap().summary().to_string();
+        assert_eq!(shown(&app), rows[0]);
+
+        // Up on the first call stays there.
+        handle_detail_key(&mut app, k(KeyCode::Up));
+        assert_eq!(shown(&app), rows[0]);
+        handle_detail_key(&mut app, k(KeyCode::Down));
+        assert_eq!(shown(&app), rows[1]);
+        handle_detail_key(&mut app, k(KeyCode::Char('j')));
+        assert_eq!(shown(&app), rows[2]);
+        handle_detail_key(&mut app, k(KeyCode::Char('k')));
+        assert_eq!(shown(&app), rows[1]);
+        assert!(matches!(app.screen, Screen::AiActivityDetail));
+
+        // Down on the last call stays there.
+        for _ in 0..rows.len() {
+            handle_detail_key(&mut app, k(KeyCode::Down));
+        }
+        assert_eq!(shown(&app), rows[rows.len() - 1]);
+
+        // Back on the page the cursor is on the call that was last shown.
+        handle_detail_key(&mut app, k(KeyCode::Esc));
+        assert_eq!(app.ai.activity_state().selected(), Some(rows.len() - 1));
+    }
+
+    #[test]
+    fn w_in_the_detail_opens_the_question_of_the_call_that_is_shown() {
+        let mut app = make_app();
+        let asked = |host: &str, command: &str| crate::mcp_feed::FeedRow {
+            tool: "run_command".into(),
+            raw_command: Some(command.into()),
+            ..call(host, command, "waiting")
+        };
+        app.ai.set_feed(crate::mcp_feed::Feed {
+            rows: vec![
+                asked("h2", "newer"),
+                asked("h1", "older"),
+                call("h1", "df", "ran"),
+            ],
+            cut: false,
+        });
+        let request = |host: &str, command: &str| {
+            crate::mcp_approvals::Request::open(
+                "run_command",
+                &serde_json::json!({"alias": host, "command": command}),
+                std::path::Path::new("/cfg"),
+                crate::mcp_approvals::unix_now(),
+            )
+        };
+        // The oldest request comes first, as on disk.
+        app.ai_take_requests(vec![request("h1", "older"), request("h2", "newer")]);
+
+        // The detail of the newer call answers the newer question.
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert_eq!(app.ai.detail().unwrap().summary(), "newer");
+        handle_detail_key(&mut app, k(KeyCode::Char('W')));
+        assert!(matches!(app.screen, Screen::AiApproval));
+        let (place, shown) = app.ai.approval().expect("a request in the dialog");
+        assert_eq!(shown.host(), "h2");
+        assert_eq!(place, 2);
+
+        // A call that does not wait opens nothing.
+        app.set_screen(Screen::HostList);
+        handle_key(&mut app, k(KeyCode::Char('G')));
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert_eq!(app.ai.detail().unwrap().summary(), "df");
+        handle_detail_key(&mut app, k(KeyCode::Char('W')));
+        assert!(matches!(app.screen, Screen::AiActivityDetail));
+    }
+
+    #[test]
+    fn the_arrows_in_the_detail_stay_inside_a_search() {
+        let mut app = with_calls(make_app());
+        handle_key(&mut app, k(KeyCode::Char('/')));
+        for c in "reb".chars() {
+            handle_key(&mut app, k(KeyCode::Char(c)));
+        }
+        let matches = app.ai_page_rows().len();
+        handle_key(&mut app, k(KeyCode::Enter));
+        for _ in 0..=matches {
+            handle_detail_key(&mut app, k(KeyCode::Down));
+            assert!(app.ai.detail().unwrap().summary().contains("reb"));
+        }
     }
 
     #[test]

@@ -64,6 +64,7 @@ pub(crate) fn handle_tick(
     // A call that waits for an answer shows on every page. The call
     // throttles itself.
     app.ai_poll_requests();
+    app.ai_sync_waiting_toast();
     // The AI tab follows the audit log. The call throttles itself.
     if matches!(app.top_page, crate::app::TopPage::Ai) {
         app.ai_refresh_feed();

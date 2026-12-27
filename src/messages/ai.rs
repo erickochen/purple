@@ -229,8 +229,9 @@ pub fn fragment_copy_failed(error: &str) -> String {
 
 pub const DECIDING_TAG_GONE: &str = "The tag that decided has no limit of its own by now.";
 pub const DETAIL_TITLE: &str = "Call";
-pub const DETAIL_NONE: &str = "(none)";
 pub const DETAIL_LABEL_HOST: &str = "Host";
+pub const DETAIL_LABEL_TOOL: &str = "Tool";
+pub const DETAIL_LABEL_ACTION: &str = "Action";
 pub const DETAIL_LABEL_CLIENT: &str = "Client";
 pub const DETAIL_LABEL_TIME: &str = "Time";
 pub const DETAIL_LABEL_RESULT: &str = "Result";
@@ -301,9 +302,12 @@ pub fn detail_time(age: &str, ts: &str) -> String {
 }
 
 /// The limit that decided a call with the tag it came from.
-pub fn detail_limit(limit: &str, tag: &str) -> String {
-    format!("{limit} ({tag})")
+pub fn detail_limit(limit: &str, tag: Option<&str>) -> String {
+    format!("{limit} ({})", tag.unwrap_or(DETAIL_ALL_OTHER_HOSTS))
 }
+
+/// The hosts without a tag that has a limit, inside a sentence.
+const DETAIL_ALL_OTHER_HOSTS: &str = "all other hosts";
 
 /// What happened to a call, as the activity list shows it. `decision` is the
 /// word the audit log holds. A word this version does not know is shown as
@@ -326,6 +330,9 @@ pub fn result_words(decision: &str, result: crate::mcp_feed::CallResult) -> Stri
             crate::mcp_feed::EXIT_SSH_FAILED
         ),
         CallResult::NoAnswer => format!("{word}, failed without an answer from the host"),
+        CallResult::Errored => format!("{word}, failed with an error"),
+        CallResult::Waiting => "waiting for your answer".to_string(),
+        CallResult::Asked => "asked for approval earlier".to_string(),
         _ => word.to_string(),
     }
 }
@@ -340,10 +347,14 @@ const MS_PER_TENTH: u64 = MS_PER_SECOND / 10;
 /// The most hours the duration column shows as a number.
 const TOOK_HOURS_MAX: u64 = 99;
 
-/// How long a call took, short enough for a column: `0.4s`, `12s`, `2m`, `3h`.
+/// How long a call took, short enough for a column: `40ms`, `0.4s`, `12s`,
+/// `2m`, `3h`.
 pub fn took(ms: u64) -> String {
     if ms / MS_PER_HOUR > TOOK_HOURS_MAX {
         format!(">{TOOK_HOURS_MAX}h")
+    } else if ms < MS_PER_TENTH {
+        // Under a tenth of a second `0.0s` would say nothing.
+        format!("{ms}ms")
     } else if ms < TOOK_TENTHS_BELOW_MS {
         format!(
             "{}.{}s",
@@ -359,9 +370,12 @@ pub fn took(ms: u64) -> String {
     }
 }
 
-/// How long a call took, as the call detail shows it: `12.4s`, `2m 5s`.
+/// How long a call took, as the call detail shows it: `40ms`, `12.4s`,
+/// `2m 5s`.
 pub fn took_exact(ms: u64) -> String {
-    if ms < MS_PER_MINUTE {
+    if ms < MS_PER_TENTH {
+        format!("{ms}ms")
+    } else if ms < MS_PER_MINUTE {
         format!(
             "{}.{}s",
             ms / MS_PER_SECOND,
@@ -376,11 +390,34 @@ pub fn took_exact(ms: u64) -> String {
     }
 }
 
+/// The reason the log gives a call that was approved in purple itself.
+const REASON_APPROVED_HERE: &str = crate::mcp::REASON_APPROVED_IN_PURPLE;
+
+/// The result row of the call detail: how the call ended and why. A reason
+/// that repeats the result is folded into it.
+pub fn detail_result(
+    decision: &str,
+    reason: Option<&str>,
+    result: crate::mcp_feed::CallResult,
+) -> String {
+    let words = result_words(decision, result);
+    match reason {
+        Some(REASON_APPROVED_HERE) => {
+            words.replacen(decision_words(decision), REASON_APPROVED_HERE, 1)
+        }
+        Some(reason) => match reason_words(reason) {
+            Some(why) => format!("{words} ({why})"),
+            None => words,
+        },
+        None => words,
+    }
+}
+
 /// Why a call ended as it did, in words. `None` when the reason says no
 /// more than the result beside it.
 pub fn reason_words(reason: &str) -> Option<&str> {
     Some(match reason {
-        "declined" | "paused" => return None,
+        "declined" | "paused" | "needs approval" => return None,
         "read-only limit" => "the limit is Read only",
         "read-only mode" => "purple runs in read-only mode",
         "cannot ask" => "the client cannot ask",

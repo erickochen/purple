@@ -714,9 +714,10 @@ fn the_problems_filter_keeps_what_did_not_run_cleanly() {
     });
     app.ai.activity_state_mut().select(Some(5));
     app.ai.toggle_problems();
+    // The call that once waited has no open question: it is no problem.
     assert_eq!(
         summaries(&app),
-        ["failed", "unreachable", "blocked", "declined", "waiting"]
+        ["failed", "unreachable", "blocked", "declined"]
     );
     assert_eq!(app.ai.activity_state().selected(), Some(0));
     // The search narrows what the filter left.
@@ -927,10 +928,14 @@ fn a_waiting_call_raises_one_sticky_toast_and_changes_no_screen() {
     assert_eq!(raised.text, "Press W: Cursor asks to change web-1");
     assert!(raised.sticky);
 
-    // The same call is not announced twice.
+    // The same call is not announced twice: one toast, nothing behind it.
+    poll(&mut app);
+    assert_eq!(app.status_center.toasts_queued(), 0);
+    // While the call waits the toast is there, also after it was cleared.
     app.status_center.drop_toasts_where(|_| true);
     poll(&mut app);
-    assert!(app.status_center.toast().is_none());
+    assert!(app.status_center.toast().is_some());
+    assert_eq!(app.status_center.toasts_queued(), 0);
     assert_eq!(app.ai.requests().len(), 1);
 }
 
@@ -1793,4 +1798,626 @@ fn a_new_call_on_top_leaves_the_cursor_on_its_call() {
         app.ai_selected_call().unwrap().summary(),
         "systemctl stop nginx"
     );
+}
+
+#[test]
+fn only_the_newest_call_of_an_open_question_reads_as_waiting() {
+    use crate::mcp_feed::CallResult;
+    let mut app = make_app();
+    let asked = |command: &str| FeedRow {
+        tool: "run_command".into(),
+        raw_command: Some(command.into()),
+        ..feed_call("web-1", command, "Cursor", "waiting")
+    };
+    app.ai.set_feed(Feed {
+        rows: vec![
+            asked("touch /tmp/b"),
+            asked("reboot"),
+            asked("touch /tmp/b"),
+        ],
+        cut: false,
+    });
+    let request = crate::mcp_approvals::Request::open(
+        "run_command",
+        &serde_json::json!({"alias": "web-1", "command": "touch /tmp/b"}),
+        std::path::Path::new("/cfg"),
+        crate::mcp_approvals::unix_now(),
+    );
+    let results =
+        |app: &App| -> Vec<CallResult> { app.ai.feed().rows.iter().map(FeedRow::result).collect() };
+    // No question is open: every call reads as asked.
+    app.ai_take_requests(Vec::new());
+    assert_eq!(results(&app), [CallResult::Asked; 3]);
+
+    // One question is open: only the newest call that raised it waits.
+    app.ai_take_requests(vec![request]);
+    assert_eq!(
+        results(&app),
+        [CallResult::Waiting, CallResult::Asked, CallResult::Asked]
+    );
+    app.ai.toggle_problems();
+    assert_eq!(app.ai_page_rows().len(), 1);
+
+    // The question is answered: nothing waits anymore.
+    app.ai_take_requests(Vec::new());
+    assert_eq!(app.ai_page_rows().len(), 0);
+}
+
+#[test]
+fn two_open_questions_on_one_host_each_mark_their_own_call() {
+    use crate::mcp_feed::CallResult;
+    let mut app = make_app();
+    // The log hides commands: both calls look alike.
+    let hidden = || FeedRow {
+        tool: "run_command".into(),
+        raw_command: None,
+        ..feed_call("web-1", "<redacted>", "Cursor", "waiting")
+    };
+    let older = FeedRow {
+        ts: "2026-12-27T10:00:00Z".into(),
+        ..hidden()
+    };
+    app.ai.set_feed(Feed {
+        rows: vec![hidden(), older],
+        cut: false,
+    });
+    let request = |command: &str| {
+        crate::mcp_approvals::Request::open(
+            "run_command",
+            &serde_json::json!({"alias": "web-1", "command": command}),
+            std::path::Path::new("/cfg"),
+            crate::mcp_approvals::unix_now(),
+        )
+    };
+    app.ai_take_requests(vec![request("a"), request("b")]);
+    let results: Vec<CallResult> = app.ai.feed().rows.iter().map(FeedRow::result).collect();
+    assert_eq!(results, [CallResult::Waiting; 2]);
+}
+
+#[test]
+fn the_cursor_and_the_detail_follow_their_call_when_a_question_closes() {
+    let mut app = make_app();
+    let asked = |command: &str| FeedRow {
+        tool: "run_command".into(),
+        raw_command: Some(command.into()),
+        ..feed_call("web-1", command, "Cursor", "waiting")
+    };
+    let failed = FeedRow {
+        exit: Some(2),
+        ms: Some(5),
+        ..feed_call("web-1", "false", "Cursor", "ran")
+    };
+    app.ai.set_feed(Feed {
+        rows: vec![asked("touch /tmp/b"), failed],
+        cut: false,
+    });
+    let request = crate::mcp_approvals::Request::open(
+        "run_command",
+        &serde_json::json!({"alias": "web-1", "command": "touch /tmp/b"}),
+        std::path::Path::new("/cfg"),
+        crate::mcp_approvals::unix_now(),
+    );
+    app.ai_take_requests(vec![request]);
+    app.ai.toggle_problems();
+    assert_eq!(summaries(&app), ["touch /tmp/b", "false"]);
+
+    // The detail shows the waiting call. Its question closes.
+    app.ai.activity_state_mut().select(Some(0));
+    app.ai_open_detail();
+    assert!(app.ai.detail().unwrap().still_waiting);
+    app.ai.activity_state_mut().select(Some(1));
+    app.ai_take_requests(Vec::new());
+    // The detail knows, and the cursor stayed on the call that failed.
+    assert!(!app.ai.detail().unwrap().still_waiting);
+    assert_eq!(summaries(&app), ["false"]);
+    assert_eq!(app.ai_selected_call().unwrap().summary(), "false");
+}
+
+#[test]
+fn the_detail_steps_from_the_call_it_shows_after_a_new_call_came_in() {
+    let mut app = make_app();
+    let call = |command: &str| feed_call("web-1", command, "Cursor", "ran");
+    app.ai.set_feed(Feed {
+        rows: vec![call("b"), call("c")],
+        cut: false,
+    });
+    app.ai.activity_state_mut().select(Some(0));
+    app.ai_open_detail();
+    // A new call lands on top. The cursor on the first row stays there.
+    app.ai_take_feed(Feed {
+        rows: vec![call("a"), call("b"), call("c")],
+        cut: false,
+    });
+    assert_eq!(app.ai.detail().unwrap().summary(), "b");
+    app.ai_step_detail(1);
+    assert_eq!(app.ai.detail().unwrap().summary(), "c");
+    app.ai_step_detail(-1);
+    app.ai_step_detail(-1);
+    assert_eq!(app.ai.detail().unwrap().summary(), "a");
+}
+
+#[test]
+fn two_calls_alike_to_the_letter_do_not_trap_the_cursor_or_the_detail() {
+    let mut app = make_app();
+    let call = |command: &str| feed_call("web-1", command, "Cursor", "ran");
+    app.ai.set_feed(Feed {
+        rows: vec![call("a"), call("twin"), call("twin"), call("z")],
+        cut: false,
+    });
+    // A look at the requests leaves a cursor on the lower twin where it is.
+    app.ai.activity_state_mut().select(Some(2));
+    app.ai_take_requests(Vec::new());
+    assert_eq!(app.ai.activity_state().selected(), Some(2));
+    app.ai_take_feed(Feed {
+        rows: vec![call("a"), call("twin"), call("twin"), call("z")],
+        cut: false,
+    });
+    assert_eq!(app.ai.activity_state().selected(), Some(2));
+
+    // The detail steps through both twins and out the other side.
+    app.ai.activity_state_mut().select(Some(1));
+    app.ai_open_detail();
+    app.ai_step_detail(1);
+    assert_eq!(app.ai.activity_state().selected(), Some(2));
+    app.ai_step_detail(1);
+    assert_eq!(app.ai.detail().unwrap().summary(), "z");
+    app.ai_step_detail(-1);
+    app.ai_step_detail(-1);
+    assert_eq!(app.ai.activity_state().selected(), Some(1));
+}
+
+#[test]
+fn a_detail_of_a_call_that_left_the_feed_stops_saying_it_waits() {
+    let mut app = make_app();
+    let asked = FeedRow {
+        tool: "run_command".into(),
+        raw_command: Some("touch /tmp/b".into()),
+        ..feed_call("web-1", "touch /tmp/b", "Cursor", "waiting")
+    };
+    app.ai.set_feed(Feed {
+        rows: vec![asked],
+        cut: false,
+    });
+    let request = crate::mcp_approvals::Request::open(
+        "run_command",
+        &serde_json::json!({"alias": "web-1", "command": "touch /tmp/b"}),
+        std::path::Path::new("/cfg"),
+        crate::mcp_approvals::unix_now(),
+    );
+    app.ai_take_requests(vec![request]);
+    app.ai.activity_state_mut().select(Some(0));
+    app.ai_open_detail();
+    assert!(app.ai.detail().unwrap().still_waiting);
+    app.ai_take_feed(Feed::default());
+    assert!(!app.ai.detail().unwrap().still_waiting);
+}
+
+#[test]
+fn an_open_question_marks_the_call_nearest_to_its_time() {
+    use crate::mcp_feed::CallResult;
+    let mut app = make_app();
+    let hidden = |at: u64| FeedRow {
+        tool: "run_command".into(),
+        raw_command: None,
+        at,
+        ts: at.to_string(),
+        ..feed_call("web-1", "<redacted>", "Cursor", "waiting")
+    };
+    app.ai.set_feed(Feed {
+        rows: vec![hidden(2_000), hidden(1_000)],
+        cut: false,
+    });
+    // The older question is the one still open.
+    let request = crate::mcp_approvals::Request::open(
+        "run_command",
+        &serde_json::json!({"alias": "web-1", "command": "b"}),
+        std::path::Path::new("/cfg"),
+        1_001,
+    );
+    app.ai.set_requests(vec![request]);
+    app.ai_mark_waiting();
+    let results: Vec<CallResult> = app.ai.feed().rows.iter().map(FeedRow::result).collect();
+    assert_eq!(results, [CallResult::Asked, CallResult::Waiting]);
+}
+
+#[test]
+fn a_new_waiting_call_reads_as_waiting_on_the_first_look_at_the_log() {
+    use crate::mcp_feed::CallResult;
+    let mut app = make_app();
+    // The requests were looked at a moment ago and held nothing.
+    app.ai_poll_requests();
+    assert!(app.ai.requests().is_empty());
+    write_request(&app, "web-1", "touch /tmp/b", mcp_approvals::unix_now());
+    std::fs::write(
+        audit_log(&app),
+        r#"{"ts":"2026-12-27T11:15:45Z","tool":"run_command","args":{"alias":"web-1","command":"touch /tmp/b"},"outcome":"denied","reason":"needs approval","decision":"waiting"}"#,
+    )
+    .unwrap();
+    poll_now(&mut app);
+    app.ai_refresh_feed();
+    assert_eq!(app.ai.feed().rows[0].result(), CallResult::Waiting);
+}
+
+#[test]
+fn the_detail_steps_to_the_next_call_when_its_own_left_the_page() {
+    let mut app = make_app();
+    let asked = |command: &str| FeedRow {
+        tool: "run_command".into(),
+        raw_command: Some(command.into()),
+        ..feed_call("web-1", command, "Cursor", "waiting")
+    };
+    let failed = |command: &str| FeedRow {
+        exit: Some(2),
+        ms: Some(5),
+        ..feed_call("web-1", command, "Cursor", "ran")
+    };
+    app.ai.set_feed(Feed {
+        rows: vec![asked("first"), failed("second"), failed("third")],
+        cut: false,
+    });
+    let request = crate::mcp_approvals::Request::open(
+        "run_command",
+        &serde_json::json!({"alias": "web-1", "command": "first"}),
+        std::path::Path::new("/cfg"),
+        crate::mcp_approvals::unix_now(),
+    );
+    app.ai_take_requests(vec![request]);
+    app.ai.toggle_problems();
+    app.ai.activity_state_mut().select(Some(0));
+    app.ai_open_detail();
+    // The question closes: the call leaves the problems.
+    app.ai_take_requests(Vec::new());
+    assert_eq!(summaries(&app), ["second", "third"]);
+    app.ai_step_detail(1);
+    assert_eq!(app.ai.detail().unwrap().summary(), "second");
+}
+
+#[test]
+fn an_open_detail_of_the_newest_call_keeps_the_cursor_on_it() {
+    let mut app = make_app();
+    let call = |command: &str| feed_call("web-1", command, "Cursor", "ran");
+    app.ai.set_feed(Feed {
+        rows: vec![call("b")],
+        cut: false,
+    });
+    app.ai.activity_state_mut().select(Some(0));
+    app.ai_open_detail();
+    app.ai_take_feed(Feed {
+        rows: vec![call("a"), call("b")],
+        cut: false,
+    });
+    assert_eq!(app.ai_selected_call().unwrap().summary(), "b");
+
+    // On the page itself the cursor on the newest row stays on top.
+    app.set_screen(crate::app::Screen::HostList);
+    app.ai.activity_state_mut().select(Some(0));
+    app.ai_take_feed(Feed {
+        rows: vec![call("z"), call("a"), call("b")],
+        cut: false,
+    });
+    assert_eq!(app.ai_selected_call().unwrap().summary(), "z");
+}
+
+#[test]
+fn only_a_call_a_limit_refused_offers_to_edit_that_limit() {
+    let mut app = make_app();
+    let denied = |limit: Option<&str>| FeedRow {
+        limit: limit.map(str::to_string),
+        ..feed_call("web-1", "reboot", "Cursor", "denied")
+    };
+    app.ai.set_feed(Feed {
+        rows: vec![denied(Some("read-only")), denied(None)],
+        cut: false,
+    });
+    app.ai.activity_state_mut().select(Some(0));
+    app.ai_open_detail();
+    assert!(app.ai_detail_is_denied());
+    app.ai_step_detail(1);
+    assert!(!app.ai_detail_is_denied());
+}
+
+/// One request that waits, for the toast tests.
+fn waits(command: &str) -> Request {
+    Request::open(
+        "run_command",
+        &serde_json::json!({"alias": "web-1", "command": command}),
+        std::path::Path::new("/cfg"),
+        mcp_approvals::unix_now(),
+    )
+}
+
+fn waiting_toast_shows(app: &App) -> bool {
+    app.status_center.toast().is_some_and(|toast| {
+        toast
+            .text
+            .starts_with(crate::messages::ai::APPROVAL_KEY_HINT)
+    })
+}
+
+#[test]
+fn a_waiting_call_shows_its_toast_on_every_page_but_the_ai_tab() {
+    let mut app = make_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_take_requests(vec![waits("a")]);
+    app.ai_sync_waiting_toast();
+    // The line above the list says it there.
+    assert!(app.status_center.toast().is_none());
+    assert!(app.ai_waiting_line().is_some());
+
+    // A call that came in on the AI tab gets its toast on the next page.
+    app.top_page = crate::app::TopPage::Hosts;
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+    // One toast, however often the tick comes by.
+    app.ai_sync_waiting_toast();
+    assert_eq!(app.status_center.toasts_queued(), 0);
+
+    // Back on the AI tab the toast goes. Another toast stays.
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+    app.notify("Copied");
+    app.ai_sync_waiting_toast();
+    assert_eq!(app.status_center.toast().expect("a toast").text, "Copied");
+}
+
+#[test]
+fn a_second_waiting_call_does_not_stack_a_second_toast() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    assert!(waiting_toast_shows(&app));
+    app.ai_take_requests(vec![waits("a"), waits("b")]);
+    assert!(waiting_toast_shows(&app));
+    assert_eq!(app.status_center.toasts_queued(), 0);
+}
+
+#[test]
+fn the_waiting_toast_lets_an_error_through_and_comes_back_after_it() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    assert!(waiting_toast_shows(&app));
+    // An error is raised while the toast shows: it waits behind it.
+    app.notify_error("Could not save");
+    assert_eq!(app.status_center.toasts_queued(), 1);
+    app.ai_sync_waiting_toast();
+    assert_eq!(
+        app.status_center.toast().expect("a toast").text,
+        "Could not save"
+    );
+    // The call still waits: its toast stands behind the error.
+    assert_eq!(app.status_center.toasts_queued(), 1);
+    app.status_center
+        .drop_toasts_where(|toast| toast.text == "Could not save");
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn the_waiting_toast_returns_after_a_passing_message() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    // A success message takes the place of every toast.
+    app.notify("Sorted");
+    app.ai_sync_waiting_toast();
+    assert_eq!(app.status_center.toast().expect("a toast").text, "Sorted");
+    // Once it is gone the call that waits is named again.
+    app.status_center.drop_toasts_where(|_| true);
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn esc_in_the_dialog_keeps_the_toast_away_until_another_call_comes_in() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    app.ai_open_approval();
+    app.ai_sync_waiting_toast();
+    assert!(
+        app.status_center.toast().is_none(),
+        "no toast over the dialog"
+    );
+    app.ai_put_off_approval();
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none(), "put off");
+    // Also after a visit to the AI tab.
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_sync_waiting_toast();
+    app.top_page = crate::app::TopPage::Hosts;
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+
+    // Another call comes in: the toast is back.
+    app.ai_take_requests(vec![waits("a"), waits("b")]);
+    assert!(waiting_toast_shows(&app));
+
+    // Everything answered: nothing shows, and the next call starts fresh.
+    app.ai_put_off_approval();
+    app.ai_take_requests(Vec::new());
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+    app.ai_take_requests(vec![waits("c")]);
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn one_of_two_calls_answered_leaves_the_toast_for_the_other() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a"), waits("b")]);
+    app.ai_open_approval();
+    assert!(app.status_center.toast().is_none());
+    // The first call is answered: the dialog closes and one call is left.
+    app.ai_close_approval();
+    app.ai_take_requests(vec![waits("b")]);
+    app.notify("Declined");
+    app.ai_sync_waiting_toast();
+    assert_eq!(app.status_center.toast().expect("a toast").text, "Declined");
+    // When the answer is gone the other call is named.
+    app.status_center.drop_toasts_where(|_| true);
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn a_call_that_comes_in_under_the_open_dialog_raises_no_toast() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    app.ai_open_approval();
+    app.ai_take_requests(vec![waits("a"), waits("b")]);
+    app.ai_sync_waiting_toast();
+    assert!(
+        app.status_center.toast().is_none(),
+        "nothing over the dialog"
+    );
+    // Esc puts both off: still no toast.
+    app.ai_put_off_approval();
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+}
+
+#[test]
+fn the_toast_names_the_call_w_opens_when_the_oldest_one_goes() {
+    let mut app = make_app();
+    let on = |alias: &str| {
+        Request::open(
+            "run_command",
+            &serde_json::json!({"alias": alias, "command": "touch /tmp/b"}),
+            std::path::Path::new("/cfg"),
+            mcp_approvals::unix_now(),
+        )
+    };
+    app.ai_take_requests(vec![on("db-1"), on("web-1")]);
+    assert!(app.status_center.toast().unwrap().text.contains("db-1"));
+    // The oldest call is answered elsewhere.
+    app.ai_take_requests(vec![on("web-1")]);
+    let toast = app.status_center.toast().expect("a toast").text.clone();
+    assert!(
+        toast.contains("web-1") && !toast.contains("db-1"),
+        "{toast}"
+    );
+    assert_eq!(app.status_center.toasts_queued(), 0);
+}
+
+#[test]
+fn the_toast_waits_while_an_overlay_has_the_keys() {
+    let mut app = make_app();
+    app.set_screen(crate::app::Screen::Help {
+        return_screen: Box::new(crate::app::Screen::HostList),
+    });
+    app.ai_take_requests(vec![waits("a")]);
+    assert!(
+        app.status_center.toast().is_none(),
+        "W would do nothing here"
+    );
+    app.set_screen(crate::app::Screen::HostList);
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn a_page_switch_to_the_ai_tab_takes_the_toast_away_at_once() {
+    let mut app = make_app();
+    app.top_page = crate::app::TopPage::Keys;
+    app.ai_take_requests(vec![waits("a")]);
+    assert!(waiting_toast_shows(&app));
+    app.cycle_top_page_next();
+    assert!(matches!(app.top_page, crate::app::TopPage::Ai));
+    assert!(app.status_center.toast().is_none());
+    app.cycle_top_page_prev();
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn an_answer_ends_a_later_for_the_calls_that_still_wait() {
+    let mut app = make_app();
+    let dir = approvals_dir(&app);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_request(&app, "web-1", "a", mcp_approvals::unix_now());
+    write_request(&app, "web-1", "b", mcp_approvals::unix_now());
+    app.ai_poll_requests();
+    app.ai_open_approval();
+    app.ai_put_off_approval();
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+    // The user comes back and answers one of the two.
+    app.ai_open_approval();
+    app.ai.approval_drawn = app.ai.approval_id.clone().map(|id| (id, true));
+    app.ai_answer_approval(false);
+    assert_eq!(app.ai.requests().len(), 1);
+    app.status_center.drop_toasts_where(|_| true);
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn the_toast_waits_while_the_jump_bar_or_a_search_has_the_keys() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    assert!(waiting_toast_shows(&app));
+
+    // W would be typed into the jump bar: the toast steps aside.
+    app.jump = Some(crate::app::JumpState::default());
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+    app.jump = None;
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+
+    // The same while a search is typed.
+    app.search.set_query(Some("we".into()));
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+    app.search.set_query(None);
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn a_jump_to_the_ai_tab_takes_the_toast_away_before_the_next_frame() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    assert!(waiting_toast_shows(&app));
+    // A page set directly, as the jump bar does it.
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+}
+
+#[test]
+fn a_message_that_stays_gives_way_to_the_call_that_waits() {
+    let mut app = make_app();
+    app.top_page = crate::app::TopPage::Ai;
+    app.ai_take_requests(vec![waits("a")]);
+    // A success message that does not expire, as after an update.
+    app.status_center.push_toast(crate::app::StatusMessage {
+        text: "Installed".into(),
+        class: crate::app::MessageClass::Success,
+        tick_count: 0,
+        sticky: true,
+        created_at: std::time::Instant::now(),
+    });
+    app.top_page = crate::app::TopPage::Hosts;
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+}
+
+#[test]
+fn the_toast_waits_while_a_field_or_a_question_on_the_page_has_the_keys() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    assert!(waiting_toast_shows(&app));
+
+    // The tag field of the host list.
+    app.tags.open_tag_input(String::new());
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+    app.tags.close_tag_input();
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
+
+    // The question before a tunnel is removed.
+    app.tunnels.request_delete(0);
+    app.ai_sync_waiting_toast();
+    assert!(app.status_center.toast().is_none());
+    app.tunnels.cancel_delete();
+    app.ai_sync_waiting_toast();
+    assert!(waiting_toast_shows(&app));
 }

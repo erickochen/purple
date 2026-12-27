@@ -236,16 +236,27 @@ struct RunNote {
     ran: bool,
 }
 
+/// The audit log follows the rule of every log purple keeps.
+pub(crate) const AUDIT_LOG_MAX_BYTES: u64 = crate::fs_util::LOG_MAX_BYTES;
+pub(crate) use crate::fs_util::backup_path as audit_backup_path;
+
 /// Append-only JSON Lines audit log. One file handle, serialised by a
 /// `Mutex` so concurrent writes from future multi-threaded clients stay
 /// atomic on POSIX. Each entry records timestamp, tool name, sanitised
 /// arguments, and outcome.
 pub struct AuditLog {
+    path: PathBuf,
     file: Mutex<File>,
 }
 
 impl AuditLog {
     pub fn open(path: &Path) -> std::io::Result<Self> {
+        Self::open_capped(path, AUDIT_LOG_MAX_BYTES)
+    }
+
+    /// Opens the log and first sets it aside when it holds more than
+    /// `max_bytes`.
+    pub(crate) fn open_capped(path: &Path, max_bytes: u64) -> std::io::Result<Self> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -254,9 +265,18 @@ impl AuditLog {
             // location (e.g. /tmp) that we have no business locking down.
             // The log file itself is set to 0o600 below.
         }
-        // Refuse to open a path that already exists as a symlink: an attacker
-        // who can pre-create a symlink in a writable location could redirect
-        // the log into a sensitive file (cron, ssh authorized_keys, etc.).
+        Self::refuse_symlink(path)?;
+        Self::set_aside_when_large(path, max_bytes);
+        Ok(Self {
+            path: path.to_path_buf(),
+            file: Mutex::new(Self::open_file(path)?),
+        })
+    }
+
+    // Refuse to open a path that already exists as a symlink: an attacker
+    // who can pre-create a symlink in a writable location could redirect
+    // the log into a sensitive file (cron, ssh authorized_keys, etc.).
+    fn refuse_symlink(path: &Path) -> std::io::Result<()> {
         if let Ok(meta) = std::fs::symlink_metadata(path)
             && meta.file_type().is_symlink()
         {
@@ -265,6 +285,10 @@ impl AuditLog {
                 "audit log path is a symlink; refusing to open",
             ));
         }
+        Ok(())
+    }
+
+    fn open_file(path: &Path) -> std::io::Result<File> {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         // Restrict to owner read/write. The log can carry host aliases and
         // tool arguments and must not be world-readable. Best-effort: if
@@ -274,9 +298,48 @@ impl AuditLog {
             use std::os::unix::fs::PermissionsExt;
             let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
         }
-        Ok(Self {
-            file: Mutex::new(file),
-        })
+        Ok(file)
+    }
+
+    /// Sets the log aside when it is over `max_bytes`. A failure is logged
+    /// and the log is used as it is.
+    fn set_aside_when_large(path: &Path, max_bytes: u64) {
+        match crate::fs_util::set_aside_when_over(path, max_bytes) {
+            Ok(Some(bytes)) => {
+                let backup = audit_backup_path(path);
+                // The file that is kept stays as private as the log itself.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
+                }
+                debug!(
+                    "[purple] MCP audit log set aside: {bytes} bytes moved to {}",
+                    backup.display()
+                );
+            }
+            Ok(None) => {}
+            Err(e) => warn!("[config] MCP audit log not set aside: {e}"),
+        }
+    }
+
+    /// True when the open handle still is the file at the path. Another
+    /// server may have set the log aside since.
+    #[cfg(unix)]
+    fn still_current(&self, file: &File) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        match (file.metadata(), std::fs::symlink_metadata(&self.path)) {
+            (Ok(open), Ok(at_path)) => open.dev() == at_path.dev() && open.ino() == at_path.ino(),
+            // The path is gone: the next write makes it again.
+            (Ok(_), Err(_)) => false,
+            (Err(_), _) => true,
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn still_current(&self, _file: &File) -> bool {
+        true
     }
 
     /// Append one audit entry. A failed write is logged and never stops
@@ -296,7 +359,19 @@ impl AuditLog {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Err(e) = writeln!(*guard, "{line}") {
+        // Follow the log to its new file when it was set aside.
+        if !self.still_current(&guard) {
+            match Self::refuse_symlink(&self.path).and_then(|()| Self::open_file(&self.path)) {
+                Ok(file) => {
+                    debug!("[purple] MCP audit log reopened after it was set aside");
+                    *guard = file;
+                }
+                Err(e) => warn!("[purple] {}", messages::mcp_audit_write_failed(&e)),
+            }
+        }
+        // One write for the row and its line break: two servers that write
+        // at the same moment never end up on one line.
+        if let Err(e) = guard.write_all(format!("{line}\n").as_bytes()) {
             warn!("[purple] {}", messages::mcp_audit_write_failed(&e));
             return;
         }
@@ -1276,7 +1351,7 @@ fn denial_text(
 const REASON_DECLINED: &str = "declined";
 const REASON_WAITING: &str = "needs approval";
 const REASON_ABANDONED: &str = "client left";
-const REASON_APPROVED_IN_PURPLE: &str = "approved in purple";
+pub(crate) const REASON_APPROVED_IN_PURPLE: &str = "approved in purple";
 
 /// What a request for approval outside the client is about.
 struct ApprovalRequest<'a> {

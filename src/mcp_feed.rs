@@ -44,6 +44,11 @@ pub struct FeedRow {
     pub exit: Option<i32>,
     /// How long the call took on the host, in milliseconds.
     pub ms: Option<u64>,
+    /// The log says the call ended in an error.
+    pub errored: bool,
+    /// The question this call raised is still open. The log does not know:
+    /// the page sets it from the requests that wait.
+    pub still_waiting: bool,
 }
 
 /// The exit code ssh gives when it did not reach the host.
@@ -61,10 +66,15 @@ pub enum CallResult {
     SshFailed,
     /// Went to the host and no answer of the command came back.
     NoAnswer,
+    /// Ended in an error without an exit code that says so, such as a host
+    /// purple does not know or a listing it could not read.
+    Errored,
     /// Refused by a limit.
     Blocked,
     Declined,
     Waiting,
+    /// Asked for a yes or no earlier. The question is answered or gone.
+    Asked,
     Paused,
     /// Ended before a command went to the host.
     Rejected,
@@ -80,6 +90,8 @@ impl FeedRow {
         use crate::mcp;
         match self.decision.as_str() {
             mcp::DECISION_RAN | mcp::DECISION_APPROVED => match (self.exit, self.ms) {
+                // The host answered and purple could not use the answer.
+                (Some(0), _) | (None, None) if self.errored => CallResult::Errored,
                 _ if !self.reaches_host() => CallResult::Lookup,
                 (Some(0), _) | (None, None) => CallResult::Clean,
                 (Some(EXIT_SSH_FAILED), _) => CallResult::SshFailed,
@@ -88,7 +100,8 @@ impl FeedRow {
             },
             mcp::DECISION_DENIED => CallResult::Blocked,
             mcp::DECISION_DECLINED => CallResult::Declined,
-            mcp::DECISION_WAITING => CallResult::Waiting,
+            mcp::DECISION_WAITING if self.still_waiting => CallResult::Waiting,
+            mcp::DECISION_WAITING => CallResult::Asked,
             mcp::DECISION_PAUSED => CallResult::Paused,
             mcp::DECISION_REJECTED => CallResult::Rejected,
             _ => CallResult::Unknown,
@@ -100,7 +113,11 @@ impl FeedRow {
     pub fn needs_a_look(&self) -> bool {
         !matches!(
             self.result(),
-            CallResult::Clean | CallResult::Lookup | CallResult::Rejected | CallResult::Unknown
+            CallResult::Clean
+                | CallResult::Lookup
+                | CallResult::Rejected
+                | CallResult::Asked
+                | CallResult::Unknown
         )
     }
 
@@ -110,11 +127,52 @@ impl FeedRow {
         self.command.as_deref().unwrap_or(&self.tool)
     }
 
+    /// True when this call raised the question `request` holds: the same
+    /// tool on the same host, with the same command when the log kept it.
+    /// The log holds a command with its secrets masked, so the command of
+    /// the request is masked before the two are compared.
+    pub fn raised(&self, request: &crate::mcp_approvals::Request) -> bool {
+        let arg = |key: &str| request.args.get(key).and_then(Value::as_str);
+        let same_subject = if self.is_shell() {
+            self.raw_command.as_deref().is_none_or(|logged| {
+                arg("command").map(crate::mcp::mask_secrets).as_deref() == Some(logged)
+            })
+        } else {
+            let asked = arg("action")
+                .zip(arg("container_id"))
+                .map(|(action, container)| crate::messages::ai::container_call(action, container));
+            self.command == asked
+        };
+        self.decision == crate::mcp::DECISION_WAITING
+            && self.tool == request.tool
+            && self.host.as_deref() == Some(request.host())
+            && same_subject
+    }
+
+    /// True when both are the same call, whatever they say about waiting.
+    pub fn same_as(&self, other: &FeedRow) -> bool {
+        FeedRow {
+            still_waiting: other.still_waiting,
+            ..self.clone()
+        } == *other
+    }
+
+    /// True when the call carries a shell command for the host.
+    pub fn is_shell(&self) -> bool {
+        SHELL_TOOLS.contains(&self.tool.as_str())
+    }
+
     /// False for a tool that answers from the SSH config alone.
     pub fn reaches_host(&self) -> bool {
         !crate::mcp::LOCAL_TOOLS.contains(&self.tool.as_str())
     }
 }
+
+/// The outcome the log gives a call that ended in an error.
+const OUTCOME_ERROR: &str = "error";
+
+/// The tools that run a command the client wrote.
+const SHELL_TOOLS: [&str; 2] = ["run_command", "inspect"];
 
 /// The newest calls first.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -162,6 +220,8 @@ fn text(value: &Value, key: &str) -> Option<String> {
 fn decision_from_outcome(outcome: Option<&str>) -> &'static str {
     match outcome {
         Some("allowed") => crate::mcp::DECISION_RAN,
+        // An error came from a call that was let through.
+        Some(OUTCOME_ERROR) => crate::mcp::DECISION_RAN,
         Some("denied") => crate::mcp::DECISION_DENIED,
         _ => crate::mcp::DECISION_REJECTED,
     }
@@ -185,7 +245,10 @@ fn parse_row(line: &str) -> Option<FeedRow> {
             .and_then(Value::as_str)
             .filter(|command| *command != crate::mcp::REDACTED)
             .map(str::to_string),
-        client: text(&value, "client"),
+        // A log written before purple knew the client shows its label too.
+        client: text(&value, "client").map(|name| {
+            crate::mcp_protocol::known_client_label(&name).map_or(name, str::to_string)
+        }),
         decision: text(&value, "decision")
             .unwrap_or_else(|| decision_from_outcome(outcome).to_string()),
         reason: text(&value, "reason"),
@@ -197,6 +260,8 @@ fn parse_row(line: &str) -> Option<FeedRow> {
             .and_then(Value::as_i64)
             .and_then(|code| i32::try_from(code).ok()),
         ms: value.get("ms").and_then(Value::as_u64),
+        errored: outcome == Some(OUTCOME_ERROR),
+        still_waiting: false,
     })
 }
 
@@ -212,26 +277,20 @@ fn container_summary(arg: &dyn Fn(&str) -> Option<String>) -> Option<String> {
 /// `max_rows` calls. A line that is not a record is skipped. A missing log is
 /// an empty feed.
 pub fn read_tail(path: &Path, max_bytes: u64, max_rows: usize) -> Feed {
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return Feed::default();
-    };
-    let length = file.metadata().map(|meta| meta.len()).unwrap_or(0);
-    let start = length.saturating_sub(max_bytes);
-    // One byte early: when that byte ends a line, the first whole record is
-    // kept and only an empty piece is dropped below.
-    let from = start.saturating_sub(1);
-    let mut bytes = Vec::new();
-    if file.seek(SeekFrom::Start(from)).is_err() || file.read_to_end(&mut bytes).is_err() {
-        return Feed::default();
+    let (mut rows, mut cut, read) = tail_rows(path, max_bytes);
+    // A log that was set aside a moment ago holds few calls. The file it
+    // was moved to fills the room that is left, so the list is not empty.
+    let left = max_bytes.saturating_sub(read);
+    if !cut && left > 0 && rows.len() < max_rows {
+        let (mut older, older_cut, _) = tail_rows(&crate::mcp::audit_backup_path(path), left);
+        older.append(&mut rows);
+        rows = older;
+        cut = older_cut;
     }
-    let content = String::from_utf8_lossy(&bytes);
-    let mut lines = content.split('\n');
-    if start > 0 {
-        // Up to the first line break the read is the tail of a record.
-        lines.next();
-    }
-    let mut rows: Vec<FeedRow> = lines.filter_map(parse_row).collect();
-    let cut = start > 0 || rows.len() > max_rows;
+    // The older file was not read because the list is full: it holds more.
+    let older_left_out = rows.len() >= max_rows
+        && std::fs::metadata(crate::mcp::audit_backup_path(path)).is_ok_and(|meta| meta.len() > 0);
+    cut = cut || older_left_out || rows.len() > max_rows;
     if rows.len() > max_rows {
         rows.drain(..rows.len() - max_rows);
     }
@@ -244,6 +303,31 @@ pub fn read_tail(path: &Path, max_bytes: u64, max_rows: usize) -> Feed {
         );
     }
     Feed { rows, cut }
+}
+
+/// The calls in the last `max_bytes` of one file, oldest first, whether the
+/// file holds more than that and how many bytes it holds. A missing file
+/// has no calls.
+fn tail_rows(path: &Path, max_bytes: u64) -> (Vec<FeedRow>, bool, u64) {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return (Vec::new(), false, 0);
+    };
+    let length = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let start = length.saturating_sub(max_bytes);
+    // One byte early: when that byte ends a line, the first whole record is
+    // kept and only an empty piece is dropped below.
+    let from = start.saturating_sub(1);
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(from)).is_err() || file.read_to_end(&mut bytes).is_err() {
+        return (Vec::new(), false, 0);
+    }
+    let content = String::from_utf8_lossy(&bytes);
+    let mut lines = content.split('\n');
+    if start > 0 {
+        // Up to the first line break the read is the tail of a record.
+        lines.next();
+    }
+    (lines.filter_map(parse_row).collect(), start > 0, length)
 }
 
 #[cfg(test)]

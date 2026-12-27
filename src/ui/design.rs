@@ -257,11 +257,13 @@ pub fn ai_result_style(
     match result {
         CallResult::Clean => (ICON_SUCCESS, theme::success()),
         // The command ran and said no. The user is not blocked.
-        CallResult::Failed(_) => (ICON_ERROR, theme::warning()),
+        CallResult::Failed(_) | CallResult::Errored => (ICON_ERROR, theme::warning()),
         // The host may not have answered. The user must look at it.
         CallResult::SshFailed | CallResult::NoAnswer => (ICON_ERROR, theme::error()),
         CallResult::Blocked => ai_decision_style(crate::mcp::DECISION_DENIED),
         CallResult::Waiting => ai_decision_style(crate::mcp::DECISION_WAITING),
+        // The same mark without its color: it waited, it does not anymore.
+        CallResult::Asked => (ICON_PAUSED, theme::muted()),
         CallResult::Paused => ai_decision_style(crate::mcp::DECISION_PAUSED),
         CallResult::Declined | CallResult::Rejected => (ICON_STOPPED, theme::muted()),
         CallResult::Lookup | CallResult::Unknown => (ICON_PENDING, theme::muted()),

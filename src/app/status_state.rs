@@ -42,6 +42,16 @@ impl StatusCenter {
         self.toast = message;
     }
 
+    /// True when the toast that shows or one that waits behind it matches.
+    pub fn any_toast(&self, mut matches: impl FnMut(&StatusMessage) -> bool) -> bool {
+        self.toast.as_ref().is_some_and(&mut matches) || self.toast_queue.iter().any(matches)
+    }
+
+    /// How many toasts wait behind the one that shows.
+    pub fn toasts_queued(&self) -> usize {
+        self.toast_queue.len()
+    }
+
     /// Drop the active toast and queued entries whose body matches the
     /// predicate. The active slot is refilled from the head of the queue.
     pub fn drop_toasts_where(&mut self, mut matches: impl FnMut(&StatusMessage) -> bool) {

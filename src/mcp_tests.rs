@@ -4644,3 +4644,163 @@ fn the_exit_code_is_that_of_the_last_command() {
     call(&ctx, "container_action", args);
     assert_eq!(last_audit_entry(&log)["exit"], 1);
 }
+
+// --- Audit log size ---
+
+/// A cap small enough for a test to pass with a few lines.
+const TEST_AUDIT_CAP: u64 = 64;
+
+fn audit_tools(path: &std::path::Path) -> Vec<String> {
+    read_audit_entries(path)
+        .iter()
+        .map(|entry| entry["tool"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+fn record_tool(log: &AuditLog, tool: &str) {
+    let args = serde_json::json!({});
+    log.record(&AuditEntry::basic(tool, &args, AuditOutcome::Allowed));
+}
+
+#[test]
+fn a_log_over_the_cap_is_set_aside_when_a_server_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    let backup = audit_backup_path(&path);
+    assert_eq!(backup, dir.path().join("mcp-audit.log.1"));
+
+    // Under the cap nothing moves.
+    let log = AuditLog::open_capped(&path, TEST_AUDIT_CAP).unwrap();
+    assert!(!backup.exists());
+    record_tool(&log, "first");
+    record_tool(&log, "second");
+    drop(log);
+    assert!(std::fs::metadata(&path).unwrap().len() > TEST_AUDIT_CAP);
+
+    // The next server finds it over the cap and starts a new file.
+    let log = AuditLog::open_capped(&path, TEST_AUDIT_CAP).unwrap();
+    assert_eq!(audit_tools(&backup), ["first", "second"]);
+    record_tool(&log, "third");
+    record_tool(&log, "fourth");
+    assert_eq!(audit_tools(&path), ["third", "fourth"]);
+    drop(log);
+
+    // One older file is kept: the one before it is gone.
+    let _log = AuditLog::open_capped(&path, TEST_AUDIT_CAP).unwrap();
+    assert_eq!(audit_tools(&backup), ["third", "fourth"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn the_default_cap_leaves_an_everyday_log_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    for _ in 0..3 {
+        let log = AuditLog::open(&path).unwrap();
+        record_tool(&log, "list_hosts");
+    }
+    assert_eq!(audit_tools(&path).len(), 3);
+    assert!(!audit_backup_path(&path).exists());
+}
+
+#[test]
+fn a_running_server_follows_a_log_that_another_one_set_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    let running = AuditLog::open_capped(&path, TEST_AUDIT_CAP).unwrap();
+    record_tool(&running, "first");
+    record_tool(&running, "second");
+
+    // A second server starts and sets the log aside.
+    let started = AuditLog::open_capped(&path, TEST_AUDIT_CAP).unwrap();
+    record_tool(&started, "third");
+    // The first one writes on in the new file, not in the old one.
+    record_tool(&running, "fourth");
+    assert_eq!(audit_tools(&path), ["third", "fourth"]);
+    assert_eq!(audit_tools(&audit_backup_path(&path)), ["first", "second"]);
+}
+
+#[test]
+fn a_running_server_makes_the_log_again_when_it_was_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    let log = AuditLog::open(&path).unwrap();
+    record_tool(&log, "first");
+    std::fs::remove_file(&path).unwrap();
+    record_tool(&log, "second");
+    assert_eq!(audit_tools(&path), ["second"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_running_server_does_not_follow_the_log_through_a_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    let elsewhere = dir.path().join("elsewhere");
+    let log = AuditLog::open(&path).unwrap();
+    record_tool(&log, "first");
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+    record_tool(&log, "second");
+    assert!(!elsewhere.exists(), "nothing is written through the link");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_log_that_is_set_aside_is_private_whatever_its_mode_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    std::fs::write(&path, "x".repeat(TEST_AUDIT_CAP as usize + 1)).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _log = AuditLog::open_capped(&path, TEST_AUDIT_CAP).unwrap();
+    let backup = std::fs::metadata(audit_backup_path(&path)).unwrap();
+    assert_eq!(backup.permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn a_small_log_takes_no_turn_and_leaves_no_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    let log = AuditLog::open(&path).unwrap();
+    record_tool(&log, "list_hosts");
+    let names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["mcp-audit.log"]);
+}
+
+#[test]
+fn servers_that_write_at_the_same_moment_each_get_a_line_of_their_own() {
+    const WRITERS: usize = 8;
+    const ROWS_EACH: usize = 200;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    // Each writer has a handle of its own, as each server has.
+    let writers: Vec<_> = (0..WRITERS)
+        .map(|_| {
+            let log = AuditLog::open(&path).unwrap();
+            std::thread::spawn(move || {
+                for _ in 0..ROWS_EACH {
+                    record_tool(&log, "list_hosts");
+                }
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.join().unwrap();
+    }
+    let content = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = content.lines().collect();
+    assert_eq!(lines.len(), WRITERS * ROWS_EACH);
+    for line in lines {
+        let row: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+        assert_eq!(row["tool"], "list_hosts");
+    }
+}

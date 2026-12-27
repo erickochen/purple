@@ -251,47 +251,43 @@ pub fn render_detail(frame: &mut Frame, app: &mut App) {
     );
     let body = design::body_area(tallest);
     let body_width = body.width as usize;
-    let command = command_lines(call.summary(), body_width);
+    // Only a shell command gets the block with the prompt. Any other call
+    // names its tool among the fields.
+    let command = if call.is_shell() {
+        command_lines(call.summary(), body_width)
+    } else {
+        Vec::new()
+    };
     let block = design::overlay_block(text::DETAIL_TITLE);
 
-    let none = text::DETAIL_NONE;
     let outcome = call.result();
     let (glyph, style) = design::ai_result_style(outcome);
-    let words = text::result_words(&call.decision, outcome);
-    let words = match call.reason.as_deref().and_then(text::reason_words) {
-        Some(reason) => format!("{words} ({reason})"),
-        None => words,
-    };
+    let words = text::detail_result(&call.decision, call.reason.as_deref(), outcome);
     let limit = call
         .limit
         .as_deref()
         .and_then(Limit::parse)
         .map(Limit::label)
         .or(call.limit.as_deref());
-    let limit = match (limit, &call.tag) {
-        (Some(limit), Some(tag)) => text::detail_limit(limit, tag),
-        (Some(limit), None) => text::detail_limit(limit, text::ROW_ALL_OTHER_HOSTS),
-        (None, _) => none.to_string(),
-    };
+    let limit = limit.map(|limit| text::detail_limit(limit, call.tag.as_deref()));
     let age = crate::history::ConnectionHistory::format_time_ago(call.at);
     let time = text::detail_time(&age, &call.ts);
     let took = call.ms.map(text::took_exact);
     let effect = call.severity.as_deref().map(text::severity_words);
     // The glyph carries the color. The words read without it.
     let mark = Span::styled(format!("{glyph} "), style);
+    // A field without a value is left out.
+    let tool = (!call.is_shell()).then_some(call.tool.as_str());
+    let action = call.command.as_deref().filter(|_| !call.is_shell());
     let plain = [
         (text::DETAIL_LABEL_TOOK, took.as_deref()),
-        (
-            text::DETAIL_LABEL_HOST,
-            Some(call.host.as_deref().unwrap_or(none)),
-        ),
-        (
-            text::DETAIL_LABEL_CLIENT,
-            Some(call.client.as_deref().unwrap_or(none)),
-        ),
+        (text::DETAIL_LABEL_TOOL, tool),
+        (text::DETAIL_LABEL_ACTION, action),
+        (text::DETAIL_LABEL_HOST, call.host.as_deref()),
+        (text::DETAIL_LABEL_CLIENT, call.client.as_deref()),
         (text::DETAIL_LABEL_TIME, Some(time.as_str())),
-        (text::DETAIL_LABEL_LIMIT, Some(limit.as_str())),
-        (text::DETAIL_LABEL_EFFECT, Some(effect.unwrap_or(none))),
+        (text::DETAIL_LABEL_LIMIT, limit.as_deref()),
+        (text::DETAIL_LABEL_EFFECT, effect),
     ];
     let fields_as = |fit: Fit| -> Vec<Line<'static>> {
         let mut rows = field_rows(
@@ -321,11 +317,16 @@ pub fn render_detail(frame: &mut Frame, app: &mut App) {
     // A screen under the size purple draws on: the fields give way.
     fields.truncate(room.saturating_sub(command_floor));
     // Air only when the whole command still fits beside it.
-    let airy = fields.len() + command.len() + DETAIL_AIR_ROWS <= room;
+    // Without a command the blank row above it is not there either.
+    let air_rows = DETAIL_AIR_ROWS - usize::from(command.is_empty());
+    let airy = fields.len() + command.len() + air_rows <= room;
     let air = usize::from(airy);
     let mut rows: Vec<Line<'static>> = vec![Line::from(""); air];
     rows.extend(fields);
-    rows.extend(vec![Line::from(""); air]);
+    // The blank row between the fields and the command.
+    if !command.is_empty() {
+        rows.extend(vec![Line::from(""); air]);
+    }
     // The blank row that closes an airy detail is not for the command.
     let left = room.saturating_sub(rows.len() + air);
     if command.len() > left {
@@ -350,14 +351,19 @@ pub fn render_detail(frame: &mut Frame, app: &mut App) {
     let footer_area = design::render_overlay_footer(frame, area);
     use crate::messages::footer as fl;
     let mut footer = design::Footer::new();
+    if call.still_waiting {
+        footer = footer.action("W", fl::ACTION_ANSWER);
+    }
     if app.ai_detail_is_denied() {
         footer = footer.action("e", fl::ACTION_EDIT_LIMIT);
     }
     if call.raw_command.is_some() {
         footer = footer.action("y", fl::ACTION_COPY_COMMAND);
     }
+    // The key a narrow screen can miss comes last.
     footer
-        .action("Esc", fl::ESC_BACK)
+        .action("Esc", fl::ESC_BACK_THEN)
+        .action("j/k", fl::ACTION_NEXT_CALL)
         .render_with_status(frame, footer_area, app);
 }
 
@@ -1523,8 +1529,9 @@ mod tests {
         let result = line_with(&lines, "Result");
         assert!(result.contains(design::ICON_SUCCESS) && result.contains("ran"));
         assert!(!result.contains("exit code"), "{result}");
-        // No limit decided: the row says so.
-        assert!(line_with(&lines, "Limit").contains("(none)"));
+        // No limit decided: the row is left out, as is every empty field.
+        assert!(!lines.iter().any(|line| line.contains("Limit")));
+        assert!(!lines.iter().any(|line| line.contains("(none)")));
     }
 
     #[test]
@@ -1536,7 +1543,7 @@ mod tests {
             ..ran("reboot")
         };
         let lines = detail_of(call, 100);
-        assert!(line_with(&lines, "Limit").contains("Read only (All other hosts)"));
+        assert!(line_with(&lines, "Limit").contains("Read only (all other hosts)"));
         let result = line_with(&lines, "Result");
         assert!(
             result.contains("blocked (the limit is Read only)"),
@@ -1632,8 +1639,59 @@ mod tests {
             ..Default::default()
         };
         let lines = detail_of(lookup, 100);
-        line_with(&lines, "$ list_hosts");
+        // A lookup is no shell command: it names its tool and shows no prompt.
+        assert!(line_with(&lines, "Tool").contains("list_hosts"));
+        assert!(!lines.iter().any(|line| line.contains('$')));
         assert!(!lines.iter().any(|line| line.contains("copy command")));
-        assert!(line_with(&lines, "Host").contains("(none)"));
+        assert!(!lines.iter().any(|line| line.contains("Host")));
+        assert!(!lines.iter().any(|line| line.contains("(none)")));
+        // One blank row closes the box, not two.
+        let bottom = lines
+            .iter()
+            .position(|line| line.contains('\u{2570}'))
+            .expect("the bottom of the box");
+        assert!(lines[bottom - 2].contains("Time"), "{lines:#?}");
+    }
+
+    #[test]
+    fn a_container_call_names_its_tool_and_its_action() {
+        let call = crate::mcp_feed::FeedRow {
+            tool: "container_action".into(),
+            host: Some("web-1".into()),
+            command: Some("restart web".into()),
+            decision: crate::mcp::DECISION_RAN.into(),
+            ..Default::default()
+        };
+        let lines = detail_of(call, 100);
+        assert!(line_with(&lines, "Tool").contains("container_action"));
+        assert!(line_with(&lines, "Action").contains("restart web"));
+        assert!(line_with(&lines, "Host").contains("web-1"));
+        assert!(!lines.iter().any(|line| line.contains('$')));
+    }
+
+    #[test]
+    fn a_shell_command_keeps_its_prompt_and_names_no_tool() {
+        let lines = detail_of(ran("uptime"), 100);
+        // Esc comes before the key a narrow screen can miss.
+        let footer = line_with(&lines, "Esc");
+        assert!(footer.find("Esc") < footer.find("j/k"), "{footer}");
+        line_with(&lines, "$ uptime");
+        assert!(!lines.iter().any(|line| line.contains("Tool")));
+        assert!(!lines.iter().any(|line| line.contains("Action")));
+    }
+
+    #[test]
+    fn a_call_that_ended_in_an_error_says_so() {
+        let call = crate::mcp_feed::FeedRow {
+            tool: "get_host".into(),
+            host: Some("gone".into()),
+            decision: crate::mcp::DECISION_RAN.into(),
+            errored: true,
+            ..Default::default()
+        };
+        let lines = detail_of(call, 100);
+        let result = line_with(&lines, "Result");
+        assert!(result.contains(design::ICON_ERROR), "{result}");
+        assert!(result.contains("ran, failed with an error"), "{result}");
     }
 }
