@@ -20,6 +20,13 @@ pub fn global_default_set(label: &str) -> String {
     format!("Global default set to {}.", label)
 }
 
+pub fn default_needs_value(label: &str) -> String {
+    format!(
+        "{} needs a value, so it cannot be the default from this list.",
+        label
+    )
+}
+
 pub fn password_source_set(label: &str) -> String {
     format!("Password source set to {}.", label)
 }

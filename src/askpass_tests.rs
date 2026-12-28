@@ -2474,3 +2474,16 @@ fn taking_a_withheld_marker_removes_it() {
         "one withheld run accounts for one dialog"
     );
 }
+
+#[test]
+fn only_prefix_sources_need_a_value() {
+    let needing: Vec<&str> = PASSWORD_SOURCES
+        .iter()
+        .filter(|s| s.needs_value())
+        .map(|s| s.value)
+        .collect();
+    assert_eq!(
+        needing,
+        vec!["op://", "bw:", "pass:", "vault:", "proton:", "cmd:"]
+    );
+}

@@ -3135,6 +3135,39 @@ fn test_password_picker_ctrl_d_none_sets_status() {
 }
 
 #[test]
+fn password_picker_ctrl_d_saves_a_source_that_is_complete() {
+    let mut app = make_form_app();
+    app.ui.password_picker_mut().open_at(0); // OS Keychain
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, ctrl_key('d'), &tx);
+    assert_eq!(
+        crate::preferences::load_askpass_default(app.env().paths()),
+        Some("keychain".to_string())
+    );
+}
+
+#[test]
+fn password_picker_ctrl_d_refuses_a_source_that_needs_a_value() {
+    for (index, source) in crate::askpass::PASSWORD_SOURCES.iter().enumerate() {
+        if !source.needs_value() {
+            continue;
+        }
+        let mut app = make_form_app();
+        app.ui.password_picker_mut().open_at(index);
+        let (tx, _rx) = mpsc::channel();
+        let _ = handle_key_event(&mut app, ctrl_key('d'), &tx);
+        assert_eq!(
+            crate::preferences::load_askpass_default(app.env().paths()),
+            None,
+            "{} must not be saved as a bare prefix",
+            source.label
+        );
+        assert_status_contains(&app, &crate::messages::default_needs_value(source.label));
+        assert!(!app.ui.password_picker().open);
+    }
+}
+
+#[test]
 fn test_password_picker_ctrl_d_source_label_in_status() {
     // Verify logic: non-None sources produce "Global default set to X." message
     let sources = crate::askpass::PASSWORD_SOURCES;

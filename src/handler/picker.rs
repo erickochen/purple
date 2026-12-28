@@ -150,6 +150,15 @@ fn password_picker_key(ctx: &mut PickerCtx, key: KeyEvent) {
         if let Some(index) = ctx.ui.password_picker().list.selected()
             && let Some(source) = crate::askpass::PASSWORD_SOURCES.get(index)
         {
+            if source.needs_value() {
+                log::debug!(
+                    "[purple] askpass default not saved: {} needs a value",
+                    source.label
+                );
+                ctx.notify_warning(crate::messages::default_needs_value(source.label));
+                ctx.close_password_picker();
+                return;
+            }
             let is_none = source.label == "None";
             let value = if is_none { "" } else { source.value };
             match crate::preferences::save_askpass_default(ctx.env.paths(), value) {
@@ -186,7 +195,7 @@ fn password_picker_key(ctx: &mut PickerCtx, key: KeyEvent) {
             {
                 let is_none = source.label == "None";
                 let is_custom_cmd = source.label == "Custom command";
-                let is_prefix = source.value.ends_with(':') || source.value.ends_with("//");
+                let is_prefix = source.needs_value();
                 if is_none {
                     ctx.forms
                         .host_mut()

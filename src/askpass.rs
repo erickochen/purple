@@ -14,6 +14,14 @@ pub struct PasswordSourceOption {
     pub hint: &'static str,
 }
 
+impl PasswordSourceOption {
+    /// True when `value` is only a prefix, such as `op://` or `vault:`, and
+    /// the source needs a path or a command behind it.
+    pub fn needs_value(&self) -> bool {
+        self.value.ends_with(':') || self.value.ends_with("//")
+    }
+}
+
 pub const PASSWORD_SOURCES: &[PasswordSourceOption] = &[
     PasswordSourceOption {
         label: "OS Keychain",
