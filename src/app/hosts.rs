@@ -22,7 +22,9 @@ impl App {
                 crate::messages::host_alias_already_exists(&alias)
             });
         }
-        let len_before = self.hosts_state.ssh_config.elements.len();
+        // The new block is not always the last element, so a failed add
+        // puts this copy back.
+        let elements_before = self.hosts_state.ssh_config.elements.clone();
         self.hosts_state.ssh_config.add_host(&entry);
         if !entry.tags.is_empty() {
             let tags_wired = if self.forms.host.is_pattern {
@@ -77,8 +79,14 @@ impl App {
             // the same invariant as edit_host_from_form: never overwrite a
             // user-set custom path.
             if crate::should_write_certificate_file(self.env(), &alias, &entry.certificate_file) {
-                let cert_path = crate::vault_ssh::cert_path_for(self.env().paths(), &alias)
-                    .map_err(|e| crate::messages::cert_path_resolve_failed(&e))?;
+                let cert_path = match crate::vault_ssh::cert_path_for(self.env().paths(), &alias) {
+                    Ok(path) => path,
+                    Err(e) => {
+                        self.hosts_state.ssh_config.elements = elements_before;
+                        log::warn!("[config] new host not added, no cert path: alias={alias}: {e}");
+                        return Err(crate::messages::cert_path_resolve_failed(&e));
+                    }
+                };
                 // The host block was just upserted above, so the alias MUST
                 // exist. Assert the invariant to catch regressions early.
                 let paths = self.env().paths().cloned();
@@ -96,7 +104,7 @@ impl App {
             }
         }
         if let Err(e) = self.hosts_state.ssh_config.write() {
-            self.hosts_state.ssh_config.elements.truncate(len_before);
+            self.hosts_state.ssh_config.elements = elements_before;
             log::warn!("[config] failed to save new host: alias={alias}: {e}");
             return Err(crate::messages::failed_to_save(&e));
         }

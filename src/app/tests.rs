@@ -9647,6 +9647,51 @@ fn edit_host_from_form_clears_the_stale_marker_under_a_new_alias() {
 }
 
 #[test]
+fn add_host_from_form_keeps_the_trailing_host_star_when_the_save_fails() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::demo_flag::disable();
+    // The new host goes above `Host *`, so it is not the last element.
+    let content = "Host web\n  HostName 10.0.0.1\n\nHost *\n  User defaults\n";
+    let mut app = make_app(content);
+    app.forms.host = HostForm::new();
+    app.forms.host.alias = "new".to_string();
+    app.forms.host.hostname = "10.0.0.2".to_string();
+    // Point the config below a regular file so the write fails.
+    let not_a_dir = app
+        .hosts_state
+        .ssh_config
+        .path
+        .parent()
+        .unwrap()
+        .join("not_a_dir");
+    std::fs::write(&not_a_dir, "").expect("write blocker file");
+    app.hosts_state.ssh_config.path = not_a_dir.join("config");
+
+    let result = app.add_host_from_form();
+    assert!(result.is_err(), "expected save failure");
+    assert_eq!(app.hosts_state.ssh_config.serialize(), content);
+}
+
+#[test]
+fn add_host_from_form_leaves_the_config_alone_when_the_cert_path_fails() {
+    let content = "Host web\n  HostName 10.0.0.1\n\nHost *\n  User defaults\n";
+    let mut app = make_app(content);
+    app.forms.host = HostForm::new();
+    // `..` in an alias has no cert path.
+    app.forms.host.alias = "a..b".to_string();
+    app.forms.host.hostname = "10.0.0.2".to_string();
+    app.forms.host.vault_ssh = "ssh/sign/engineer".to_string();
+
+    assert!(
+        app.add_host_from_form().is_err(),
+        "expected cert path failure"
+    );
+    assert_eq!(app.hosts_state.ssh_config.serialize(), content);
+}
+
+#[test]
 fn edit_host_from_form_keeps_the_stale_marker_when_the_save_fails() {
     let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
         .lock()
