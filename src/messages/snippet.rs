@@ -17,6 +17,17 @@ pub fn snippet_param_name_invalid(name: &str) -> String {
     format!("Parameter name '{}' contains invalid characters.", name)
 }
 
+/// Shown when a run is refused because parameters without a default are empty.
+pub fn snippet_params_required(names: &[String]) -> String {
+    format!("Fill in a value for: {}.", names.join(", "))
+}
+
+/// Shown when a run is refused because the command has more parameters than
+/// purple fills in.
+pub fn snippet_too_many_params(limit: usize) -> String {
+    format!("A snippet can have at most {} parameters.", limit)
+}
+
 /// Fallback display name when a snippet flow has no chosen snippet. Defensive:
 /// shared by the host picker title and the run confirm so the literal lives in
 /// one place.

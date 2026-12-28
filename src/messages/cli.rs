@@ -228,6 +228,25 @@ pub fn snippet_not_found(name: &str) -> String {
     format!("No snippet '{}' found.", name)
 }
 
+pub fn snippet_params_missing(snippet: &str, names: &[String]) -> String {
+    format!(
+        "Snippet '{}' needs a value for: {}. Pass each one with --param name=value.",
+        snippet,
+        names.join(", ")
+    )
+}
+
+pub fn snippet_param_unknown(snippet: &str, name: &str) -> String {
+    format!("Snippet '{}' has no parameter '{}'.", snippet, name)
+}
+
+pub fn snippet_param_malformed(pair: &str) -> String {
+    format!(
+        "'{}' is not a parameter value. Use --param name=value.",
+        pair
+    )
+}
+
 pub fn no_hosts_with_tag(tag: &str) -> String {
     format!("No hosts found with tag '{}'.", tag)
 }
@@ -250,6 +269,18 @@ pub fn host_separator(alias: &str) -> String {
 
 pub fn exited_with_code(code: i32) -> String {
     format!("Exited with code {}.", code)
+}
+
+pub fn host_exited_with_code(alias: &str, code: i32) -> String {
+    format!("[{}] Exited with code {}.", alias, code)
+}
+
+pub fn host_no_result(alias: &str) -> String {
+    format!("[{}] Failed: no result.", alias)
+}
+
+pub fn hosts_failed(failed: usize, total: usize) -> String {
+    format!("{} of {} hosts failed.", failed, total)
 }
 
 pub const DONE: &str = "Done.";

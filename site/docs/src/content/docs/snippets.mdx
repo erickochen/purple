@@ -91,10 +91,12 @@ Press <kbd>n</kbd> to go to the next host and <kbd>N</kbd> to go to the previous
 
 ## Stop a run
 
-Press <kbd>Ctrl+C</kbd> while the snippet runs. purple does not start the command on more hosts. Press <kbd>Ctrl+C</kbd> again to close the output.
+Press <kbd>Ctrl+C</kbd> while the snippet runs. purple does not start the command on more hosts. It also ends its `ssh` connections to the hosts where the command still runs. Press <kbd>Ctrl+C</kbd> again to close the output.
+
+Closing the output with <kbd>Esc</kbd> stops a run in the same way. So does quitting purple.
 
 <Aside type="caution">
-On hosts where the command already started, it runs until it is done. Closing the output with <kbd>Esc</kbd> or quitting purple does not stop it. So do not run a command that never ends in this way, such as `tail -f`.
+purple ends the connection and not the command itself. A command on the server can go on after its connection ends. If it must stop, connect to the host and stop it there.
 </Aside>
 
 ## Run a snippet in your terminal
@@ -103,8 +105,8 @@ Normally, you see the output when the command is done and you cannot type an ans
 
 <Steps>
 
-1. Select the snippet on the Snippets tab and press <kbd>Enter</kbd>.
-2. Mark the hosts. Press <kbd>!</kbd> and not <kbd>Enter</kbd> to go on.
+1. Select the snippet on the Snippets tab and press <kbd>!</kbd>. A list with your hosts opens.
+2. Mark the hosts and press <kbd>Enter</kbd>. If you opened the list with <kbd>Enter</kbd>, press <kbd>!</kbd> here.
 3. Press <kbd>y</kbd> to confirm. purple runs the command on one host after another.
 4. If the command asks something, type your answer and press <kbd>Enter</kbd>.
 5. When purple shows `Press Enter to continue...`, press <kbd>Enter</kbd> to go back.
@@ -135,14 +137,13 @@ For example, this command shows the last lines of a log file:
 tail -n {{lines:50}} {{file}}
 ```
 
-When you run the snippet, purple shows a field for `lines` and a field for `file`. The line under **Preview** shows the command with your values. Press <kbd>Enter</kbd> to run it.
+When you run the snippet, purple shows a field for `lines` and a field for `file`. The field `file` has no default, so it says `(required)`. The line under **Preview** shows the command with your values.
 
-- A name can have letters, numbers, `-` and `_`. A command can have at most 20 parameters.
+Press <kbd>Enter</kbd> to run the command. If a `(required)` field is empty or has only spaces, purple does not run it. purple names the empty fields and goes to the first one.
+
+- A name can have letters, numbers, `-` and `_`. purple does not run a command with more than 20 parameters.
+- If you use a name more than once, purple asks for it once. A default at one place counts for all places.
 - purple puts quotes around each value, so the server reads it as one text. Do not put quotes around `{{file}}` yourself.
-
-<Aside type="caution">
-A field can say `(required)`, but purple also runs the command when that field is empty. Check the line under **Preview** before you press <kbd>Enter</kbd>.
-</Aside>
 
 ## Fix `command not found`
 
@@ -211,19 +212,28 @@ purple does not ask you to confirm. With more than one host, it runs the command
 purple snippet run check-disk --tag prod --parallel
 ```
 
-There are three things to know when you use this in a script:
+For a snippet with [parameters](#ask-for-a-value-at-each-run), give each value with `--param`:
 
-- `purple snippet run` does not fill in parameters. The server gets the text `{{name}}` as it is.
-- With one host, `purple` returns the exit code of the command. With more hosts, it returns 0, also when the command fails on a host.
-- With `--parallel`, the output does not show exit codes.
+```bash
+purple snippet run show-log web-1 --param file=/var/log/syslog --param lines=20
+```
+
+A parameter with a default needs no `--param`. If a parameter without a default has no value, purple runs nothing and names that parameter.
+
+There are two things to know when you use this in a script:
+
+- With one host, `purple` returns the exit code of the command.
+- With more hosts, `purple` returns 1 if the command fails on a host. A line such as `[web-1] Exited with code 3.` gives the exit code of that host.
 
 To see all snippets, run `purple snippet list`. To remove one, run `purple snippet remove check-disk`.
 
 ## Find a snippet
 
-Press <kbd>/</kbd> on the Snippets tab and type a part of the name, the command or the description. The list then shows only the results.
+Press <kbd>/</kbd> on the Snippets tab and type a part of the name, the command or the description. The list then shows only the results. Go to a result with <kbd>↓</kbd> and <kbd>↑</kbd>.
 
-You cannot run or edit a snippet while the search is open. Press <kbd>Esc</kbd> to close the search. purple then shows all snippets again and selects the first one. Go to the snippet you found with <kbd>↓</kbd>.
+Press <kbd>Enter</kbd> to run the snippet you found. The search closes and the list with your hosts opens.
+
+Press <kbd>Esc</kbd> to close the search without a run. purple then shows all snippets again and selects the first one.
 
 ## Shortcuts
 
@@ -236,12 +246,12 @@ These shortcuts work on the Snippets tab:
 | <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
 | <kbd>g</kbd> and <kbd>G</kbd> | Go to the first or last snippet |
 | <kbd>Enter</kbd> or <kbd>r</kbd> | Choose the hosts and run the snippet |
-| <kbd>!</kbd> | Choose the hosts, the same as <kbd>Enter</kbd> |
+| <kbd>!</kbd> | Choose the hosts and run the snippet in your terminal |
 | <kbd>a</kbd> | Add a snippet |
 | <kbd>e</kbd> | Edit |
 | <kbd>d</kbd> | Delete |
 | <kbd>v</kbd> | Hide or show the panel with details |
-| <kbd>/</kbd> | Search |
+| <kbd>/</kbd> | Search. <kbd>Enter</kbd> runs the snippet you found, <kbd>Esc</kbd> shows all snippets again |
 | <kbd>:</kbd> | Open Jump, the search that looks in all tabs |
 | <kbd>?</kbd> | Open help |
 
@@ -254,7 +264,7 @@ These shortcuts work in the list where you choose the hosts:
 | <kbd>Space</kbd> | Mark the host or the group |
 | <kbd>a</kbd> | Mark all hosts you see. If all are marked, remove the marks |
 | <kbd>/</kbd> | Search |
-| <kbd>Enter</kbd> | Go on. The output appears in purple |
+| <kbd>Enter</kbd> | Go on. The output appears in purple, or in your terminal after <kbd>!</kbd> on the Snippets tab |
 | <kbd>!</kbd> | Go on. The snippet runs in your terminal |
 | <kbd>Esc</kbd> | Close the search or the list |
 
@@ -267,8 +277,8 @@ These shortcuts work in the output:
 | <kbd>g</kbd> and <kbd>G</kbd> | Go to the top or bottom |
 | <kbd>n</kbd> and <kbd>N</kbd> | Go to the next or previous host |
 | <kbd>c</kbd> | Copy all output |
-| <kbd>Ctrl+C</kbd> | Start no more hosts. Press again to close the output |
-| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the output |
+| <kbd>Ctrl+C</kbd> | Stop the run. Press again to close the output |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the output and stop a run that is not done |
 
 <details>
 <summary>How it works</summary>

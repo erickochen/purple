@@ -135,7 +135,8 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         // but keep Space ahead of any future catch-all merged into this match.
         KeyCode::Char(' ') => toggle_at_cursor(app, &rows),
         KeyCode::Char('a') | KeyCode::Char('A') => toggle_select_all(app, &rows),
-        KeyCode::Enter => commit(app, false),
+        // Enter keeps a terminal run that `!` chose on the Snippets tab.
+        KeyCode::Enter => commit(app, app.snippets.flow_terminal()),
         KeyCode::Char('!') => commit(app, true),
         _ => {}
     }
@@ -249,7 +250,8 @@ fn toggle_select_all(app: &mut App, rows: &[HostListItem]) {
     }
 }
 
-/// Enter / `!`: commit the selection. In `Run` mode it freezes into
+/// Enter / `!`: commit the selection. `terminal` says whether the run goes to
+/// the terminal. In `Run` mode it freezes into
 /// `flow_targets` and opens the confirm dialog (empty selection notifies and
 /// stays). In `EditDefault` mode it writes the selection to the edit form's
 /// `default_hosts` and returns to the form (an empty selection is valid and
@@ -369,6 +371,16 @@ mod tests {
         let mut app = make_app("Host h1\n  HostName 1.1.1.1\n");
         app.snippets.host_pick_mut().selected.insert("h1".into());
         handle_key(&mut app, k(KeyCode::Char('!')));
+        assert!(matches!(app.screen, Screen::ConfirmRunSnippet));
+        assert!(app.snippets.flow_terminal());
+    }
+
+    #[test]
+    fn enter_keeps_a_terminal_run_chosen_before_the_picker() {
+        let mut app = make_app("Host h1\n  HostName 1.1.1.1\n");
+        app.snippets.set_flow_terminal(true);
+        app.snippets.host_pick_mut().selected.insert("h1".into());
+        handle_key(&mut app, k(KeyCode::Enter));
         assert!(matches!(app.screen, Screen::ConfirmRunSnippet));
         assert!(app.snippets.flow_terminal());
     }

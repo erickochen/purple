@@ -135,6 +135,9 @@ impl Drop for App {
         // panic or early exit cannot leave a thread writing to remote
         // authorized_keys after the App is gone.
         self.keys.push.shutdown();
+        // End the ssh children of a snippet run. They lead their own process
+        // groups, so they would outlive purple.
+        self.snippets.shutdown_run();
     }
 }
 

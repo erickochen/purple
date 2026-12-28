@@ -61,8 +61,9 @@ pub fn handle_key_event(
                 if state.cancel.load(Ordering::Relaxed) {
                     // Second Ctrl+C: cancel already pending, force close
                 } else {
-                    // First Ctrl+C: request cancellation
+                    // First Ctrl+C: stop the run and end its ssh children
                     state.cancel.store(true, Ordering::Relaxed);
+                    app.snippets.stop_run();
                     return Ok(());
                 }
             }

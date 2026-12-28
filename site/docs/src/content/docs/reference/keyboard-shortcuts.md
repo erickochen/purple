@@ -177,7 +177,7 @@ These shortcuts work on the Snippets tab, in addition to the shortcuts for every
 | <kbd>g</kbd> or <kbd>Home</kbd> | Go to the first snippet |
 | <kbd>G</kbd> or <kbd>End</kbd> | Go to the last snippet |
 | <kbd>Enter</kbd> or <kbd>r</kbd> | Choose the hosts and run the snippet |
-| <kbd>!</kbd> | Choose the hosts, the same as <kbd>Enter</kbd> |
+| <kbd>!</kbd> | Choose the hosts and run the snippet in your terminal |
 | <kbd>a</kbd> | Add a snippet |
 | <kbd>e</kbd> | Edit the snippet |
 | <kbd>d</kbd> | Delete the snippet. purple asks first |
@@ -189,6 +189,10 @@ These shortcuts work while you search on the Snippets tab:
 
 | Shortcut | What it does |
 | --- | --- |
+| <kbd>Tab</kbd> or <kbd>↓</kbd> | Go to the next result |
+| <kbd>Shift+Tab</kbd> or <kbd>↑</kbd> | Go to the previous result |
+| <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |
+| <kbd>Enter</kbd> | Stop the search and choose the hosts for the snippet |
 | <kbd>Backspace</kbd> | Remove the last letter |
 | <kbd>Esc</kbd> | Stop the search |
 
@@ -479,7 +483,7 @@ These shortcuts work in the list with hosts that opens from the Snippets tab:
 | <kbd>Space</kbd> | Mark the host. On the name of a group: mark the whole group |
 | <kbd>a</kbd> or <kbd>A</kbd> | Mark all hosts you see. If all are marked, remove the marks |
 | <kbd>/</kbd> | Search. <kbd>Enter</kbd> goes back to the list with only the results |
-| <kbd>Enter</kbd> | Go on. The output appears in purple |
+| <kbd>Enter</kbd> | Go on. The output appears in purple, or in your terminal after <kbd>!</kbd> on the Snippets tab |
 | <kbd>!</kbd> | Go on. The snippet runs in your terminal |
 | <kbd>Esc</kbd> | Clear the search. Without a search, close the list |
 
@@ -495,9 +499,9 @@ These shortcuts work on the screen with the output of a snippet:
 | <kbd>g</kbd> and <kbd>G</kbd> | Go to the top or bottom |
 | <kbd>n</kbd> and <kbd>N</kbd> | Go to the next or previous host |
 | <kbd>c</kbd> | Copy all output |
-| <kbd>Ctrl+C</kbd> | Start no more hosts. Press again to close the output |
+| <kbd>Ctrl+C</kbd> | Stop the run. Press again to close the output |
 | <kbd>?</kbd> | Open help |
-| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the output and start no more hosts |
+| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the output and stop a run that is not done |
 
 ### Choose the hosts for an SSH key
 

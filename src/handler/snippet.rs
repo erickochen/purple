@@ -421,6 +421,17 @@ fn run_or_prompt_params(
         ctx.notify_warning(crate::messages::DEMO_EXECUTION_DISABLED);
         return;
     }
+    if crate::snippet::exceeds_param_limit(&snippet.command) {
+        debug!(
+            "[purple] snippet run refused: name={:?} has more than {} parameters",
+            snippet.name,
+            crate::snippet::MAX_PARAMS
+        );
+        ctx.notify_error(crate::messages::snippet_too_many_params(
+            crate::snippet::MAX_PARAMS,
+        ));
+        return;
+    }
     let params = crate::snippet::parse_params(&snippet.command);
     if !params.is_empty() {
         ctx.snippets
@@ -497,6 +508,9 @@ fn start_snippet_output(
         .set_output_snippet_name(Some(snippet.name.clone()));
     ctx.set_screen(Screen::SnippetOutput);
 
+    let run = crate::snippet::SnippetRun::new(cancel);
+    ctx.snippets.set_run(Some(run.clone()));
+
     crate::snippet::spawn_snippet_execution(
         run_id,
         askpass_map,
@@ -506,7 +520,7 @@ fn start_snippet_output(
         ctx.bw_session.map(str::to_string),
         tunnel_aliases,
         skip_batch_aliases,
-        cancel,
+        run,
         events_tx.clone(),
         target_aliases.len() > 1,
         ctx.security_key.clone(),
@@ -558,6 +572,7 @@ fn output_key(ctx: &mut SnippetCtx, key: KeyEvent) {
                 && !state.all_done
             {
                 state.cancel.store(true, Ordering::Relaxed);
+                ctx.snippets.stop_run();
             }
             ctx.snippets.set_output(None);
             // Free the flow context slots so the next snippet flow opens
@@ -829,6 +844,27 @@ fn param_form_key(ctx: &mut SnippetCtx, key: KeyEvent, events_tx: &mpsc::Sender<
         }
         KeyCode::Enter => {
             let values_map = form.values_map();
+            let missing = crate::snippet::missing_params(&snippet.command, &values_map);
+            if let Some(first) = missing.first() {
+                // The form stays open on the first parameter that needs a value.
+                if let Some(idx) = form.params.iter().position(|p| &p.name == first) {
+                    form.focused_index = idx;
+                    form.cursor_pos = form.values[idx].chars().count();
+                    let vis = form.visible_count.max(1);
+                    if idx < form.scroll_offset {
+                        form.scroll_offset = idx;
+                    } else if idx >= form.scroll_offset + vis {
+                        form.scroll_offset = idx.saturating_sub(vis - 1);
+                    }
+                }
+                debug!(
+                    "[purple] snippet run refused: name={:?} empty_params={}",
+                    snippet.name,
+                    missing.len()
+                );
+                ctx.notify_error(crate::messages::snippet_params_required(&missing));
+                return;
+            }
             let mut resolved = snippet.clone();
             resolved.command = crate::snippet::substitute_params(&snippet.command, &values_map);
 
@@ -1199,6 +1235,111 @@ mod param_form_tests {
         assert!(app.snippets.param_form().is_some());
     }
 
+    /// A param form for `command`, set to run in the terminal so Enter queues
+    /// the run instead of starting ssh.
+    fn make_param_app(command: &str) -> App {
+        let mut app = make_app();
+        let params = crate::snippet::parse_params(command);
+        app.snippets
+            .set_param_form(Some(SnippetParamFormState::new(&params)));
+        if let Some(mut s) = app.snippets.param_snippet().cloned() {
+            s.command = command.to_string();
+            app.snippets.set_param_snippet(Some(s));
+        }
+        app.snippets.set_pending_terminal(true);
+        app
+    }
+
+    #[test]
+    fn enter_with_an_empty_required_param_keeps_the_form_open() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut app = make_param_app("rm -rf /srv/{{app}}/{{dir:tmp}}/{{release}}");
+        let (tx, _rx) = mpsc::channel();
+        handle_param_form_key(&mut app, k(KeyCode::Enter), &tx);
+        assert!(matches!(app.screen, Screen::SnippetParamForm));
+        assert!(app.snippets.pending().is_none(), "the run must not start");
+        let form = app.snippets.param_form().expect("form stays open");
+        assert_eq!(form.focused_index, 0);
+        let toast = app.status_center.toast().expect("toast").text.clone();
+        assert_eq!(
+            toast,
+            crate::messages::snippet_params_required(&["app".to_string(), "release".to_string()])
+        );
+    }
+
+    #[test]
+    fn enter_moves_the_focus_to_the_first_empty_required_param() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut app = make_param_app("deploy {{app}} {{release}}");
+        let (tx, _rx) = mpsc::channel();
+        handle_param_form_key(&mut app, k(KeyCode::Char('x')), &tx);
+        handle_param_form_key(&mut app, k(KeyCode::Enter), &tx);
+        let form = app.snippets.param_form().expect("form stays open");
+        assert_eq!(form.focused_index, 1);
+        assert_eq!(form.cursor_pos, 0);
+    }
+
+    #[test]
+    fn enter_with_only_spaces_in_a_required_param_keeps_the_form_open() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut app = make_param_app("rm -rf /srv/{{app}}");
+        let (tx, _rx) = mpsc::channel();
+        handle_param_form_key(&mut app, k(KeyCode::Char(' ')), &tx);
+        handle_param_form_key(&mut app, k(KeyCode::Enter), &tx);
+        assert!(matches!(app.screen, Screen::SnippetParamForm));
+        assert!(app.snippets.pending().is_none());
+    }
+
+    #[test]
+    fn a_snippet_with_more_params_than_the_limit_does_not_run() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut app = make_app();
+        let command: String = (0..=crate::snippet::MAX_PARAMS)
+            .map(|i| format!("{{{{p{i}:x}}}} "))
+            .collect();
+        app.snippets.store_mut().snippets = vec![crate::snippet::Snippet {
+            name: "many".to_string(),
+            command,
+            ..crate::snippet::Snippet::default()
+        }];
+        app.ui.snippet_picker_state_mut().select(Some(0));
+        app.snippets.set_param_form(None);
+        app.screen = Screen::SnippetPicker;
+        let (tx, _rx) = mpsc::channel();
+        handle_picker_key(&mut app, k(KeyCode::Char('!')), &tx);
+        assert!(matches!(app.screen, Screen::SnippetPicker));
+        assert!(app.snippets.param_form().is_none());
+        assert!(app.snippets.pending().is_none());
+        let toast = app.status_center.toast().expect("toast").text.clone();
+        assert_eq!(
+            toast,
+            crate::messages::snippet_too_many_params(crate::snippet::MAX_PARAMS)
+        );
+    }
+
+    #[test]
+    fn enter_runs_once_every_required_param_has_a_value() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // `dir` keeps its default and `opt` has an empty default: neither is required.
+        let mut app = make_param_app("ls /srv/{{app}}/{{dir:tmp}} {{opt:}}");
+        let (tx, _rx) = mpsc::channel();
+        handle_param_form_key(&mut app, k(KeyCode::Char('x')), &tx);
+        handle_param_form_key(&mut app, k(KeyCode::Enter), &tx);
+        assert!(app.snippets.param_form().is_none());
+        let (resolved, _) = app.snippets.pending().expect("run queued");
+        assert_eq!(resolved.command, "ls /srv/'x'/'tmp' ''");
+    }
+
     // Defensive: production never opens a param form with zero params (the run
     // path guards on parse_params non-empty), but Right/Char must not panic if
     // it ever does.
@@ -1286,6 +1427,75 @@ mod output_tests {
         assert_eq!(snippet_result_lines(&r, false), 4);
         // No tip once the snippet already runs interactively.
         assert_eq!(snippet_result_lines(&r, true), 3);
+    }
+
+    /// An output screen for a run that still has one ssh child, stood in for
+    /// by `sleep`. Returns the guard of that child.
+    #[cfg(unix)]
+    fn make_app_with_running_child() -> (App, Arc<crate::snippet::ChildGuard>) {
+        let mut app = make_app_on_output(0);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let run = crate::snippet::SnippetRun::new(cancel.clone());
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.arg("30");
+        let guard = run.track_for_test(cmd);
+        app.snippets.set_run(Some(run));
+        let state = app.snippets.output_mut().expect("output state");
+        state.all_done = false;
+        state.total = 1;
+        state.cancel = cancel;
+        (app, guard)
+    }
+
+    /// True when the stand-in child was ended by a signal well before its
+    /// 30 seconds were up.
+    #[cfg(unix)]
+    fn child_was_stopped(guard: &crate::snippet::ChildGuard) -> bool {
+        let started = std::time::Instant::now();
+        let status = guard.wait();
+        started.elapsed() < std::time::Duration::from_secs(5)
+            && status.is_some_and(|s| !s.success())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn esc_on_a_running_snippet_ends_its_ssh_child() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut app, guard) = make_app_with_running_child();
+        handle_output_key(&mut app, k(KeyCode::Esc));
+        assert!(matches!(app.screen, Screen::HostList));
+        assert!(child_was_stopped(&guard));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_on_a_running_snippet_ends_its_ssh_child_and_keeps_the_output() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut app, guard) = make_app_with_running_child();
+        let (tx, _rx) = mpsc::channel();
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        crate::handler::handle_key_event(&mut app, ctrl_c, &tx).expect("key handled");
+        assert!(matches!(app.screen, Screen::SnippetOutput));
+        assert!(app.snippets.output().is_some());
+        assert!(child_was_stopped(&guard));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quitting_ends_the_ssh_child_of_a_running_snippet() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (app, guard) = make_app_with_running_child();
+        let started = std::time::Instant::now();
+        drop(app);
+        // The quit reaps the child itself, so nothing is left to wait for.
+        assert!(guard.wait().is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

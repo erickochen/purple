@@ -116,7 +116,7 @@ purple shows the output of a host when its command is ready. purple waits at mos
 
 <Steps>
 
-1. Press <kbd>Ctrl+C</kbd> in the output. purple does not start the command on more hosts.
+1. Press <kbd>Ctrl+C</kbd> in the output. purple starts the command on no more hosts and ends its `ssh` connections.
 2. Press <kbd>Ctrl+C</kbd> again to close the output.
 3. If the command must still stop on a host, connect to that host and stop it there.
 4. Change a command that never ends. For example, use `tail -n 50` and not `tail -f`.

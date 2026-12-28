@@ -1260,6 +1260,118 @@ pub(crate) fn print_not_found_hint(snip: &snippet::Snippet, exit_code: Option<i3
     }
 }
 
+/// Fill the `{{name}}` parameters of a snippet from `--param name=value`
+/// pairs. A parameter without a pair keeps its default. Returns the message to
+/// print when the snippet has too many parameters, a pair is malformed or
+/// names no parameter of the snippet, or a parameter without a default has no
+/// value.
+fn resolve_snippet_params(
+    snip: &snippet::Snippet,
+    pairs: &[String],
+) -> Result<snippet::Snippet, String> {
+    if snippet::exceeds_param_limit(&snip.command) {
+        return Err(crate::messages::snippet_too_many_params(
+            snippet::MAX_PARAMS,
+        ));
+    }
+    let params = snippet::parse_params(&snip.command);
+    let mut values = std::collections::HashMap::new();
+    for pair in pairs {
+        let Some((name, value)) = pair.split_once('=') else {
+            return Err(crate::messages::cli::snippet_param_malformed(pair));
+        };
+        if !params.iter().any(|p| p.name == name) {
+            return Err(crate::messages::cli::snippet_param_unknown(
+                &snip.name, name,
+            ));
+        }
+        values.insert(name.to_string(), value.to_string());
+    }
+    if params.is_empty() {
+        return Ok(snip.clone());
+    }
+    let missing = snippet::missing_params(&snip.command, &values);
+    if !missing.is_empty() {
+        return Err(crate::messages::cli::snippet_params_missing(
+            &snip.name, &missing,
+        ));
+    }
+    let mut resolved = snip.clone();
+    resolved.command = snippet::substitute_params(&snip.command, &values);
+    Ok(resolved)
+}
+
+/// Exit code of a finished ssh run. A run that a signal ended has none and
+/// counts as 1.
+fn exit_code_of(status: std::process::ExitStatus) -> i32 {
+    status.code().unwrap_or(1)
+}
+
+/// Print the result of each host of a parallel run as it arrives. Returns how
+/// many hosts failed. A host whose result never arrives counts as failed.
+fn print_parallel_results(
+    rx: &std::sync::mpsc::Receiver<(String, Result<snippet::SnippetResult>)>,
+    aliases: &[String],
+    interactive: bool,
+) -> usize {
+    let mut failed_hosts: usize = 0;
+    let mut waiting: Vec<&String> = aliases.iter().collect();
+    while !waiting.is_empty() {
+        // The channel closes when every worker is gone.
+        let Ok((alias, result)) = rx.recv() else {
+            break;
+        };
+        // One result answers one worker. Two hosts can share an alias.
+        if let Some(pos) = waiting.iter().position(|a| **a == alias) {
+            waiting.swap_remove(pos);
+        }
+        match result {
+            Ok(r) => {
+                for line in r.stdout.lines() {
+                    println!("[{}] {}", alias, line);
+                }
+                for line in r.stderr.lines() {
+                    eprintln!("[{}] {}", alias, line);
+                }
+                if snippet::not_found_hint_applies(interactive, r.status.code()) {
+                    eprintln!(
+                        "[{}] {}",
+                        alias,
+                        crate::messages::cli::SNIPPET_NOT_FOUND_HINT
+                    );
+                }
+                if !r.status.success() {
+                    failed_hosts += 1;
+                    eprintln!(
+                        "{}",
+                        crate::messages::cli::host_exited_with_code(&alias, exit_code_of(r.status))
+                    );
+                }
+            }
+            Err(e) => {
+                failed_hosts += 1;
+                eprintln!("{}", crate::messages::cli::host_failed(&alias, &e))
+            }
+        }
+    }
+    // A worker that ended without a result leaves its host here.
+    for alias in waiting {
+        failed_hosts += 1;
+        log::warn!("[purple] cli snippet run: no result for {alias}");
+        eprintln!("{}", crate::messages::cli::host_no_result(alias));
+    }
+    failed_hosts
+}
+
+/// End a run on several hosts with exit code 1 when any host failed.
+fn exit_when_hosts_failed(failed: usize, total: usize) {
+    if failed > 0 {
+        log::debug!("[purple] cli snippet run: {failed} of {total} hosts failed");
+        eprintln!("{}", crate::messages::cli::hosts_failed(failed, total));
+        std::process::exit(1);
+    }
+}
+
 /// Hosts a `--tag` filter selects: the tag is one of the host's own tags or
 /// one it inherits, compared without regard to case.
 fn hosts_with_tag<'a>(entries: &'a [HostEntry], tag: &str) -> Vec<&'a HostEntry> {
@@ -1351,12 +1463,21 @@ pub fn handle_snippet_command(
             tag,
             all,
             parallel,
+            params,
         } => {
             let store = snippet::SnippetStore::load(env.paths());
             let snip = match store.get(&name) {
                 Some(s) => s.clone(),
                 None => {
                     eprintln!("{}", crate::messages::cli::snippet_not_found(&name));
+                    std::process::exit(1);
+                }
+            };
+            let snip = match resolve_snippet_params(&snip, &params) {
+                Ok(resolved) => resolved,
+                Err(msg) => {
+                    log::debug!("[purple] cli snippet run refused: name={name:?}");
+                    eprintln!("{msg}");
                     std::process::exit(1);
                 }
             };
@@ -1509,36 +1630,13 @@ pub fn handle_snippet_command(
                 });
 
                 let host_count = targets.len();
-                for _ in 0..host_count {
-                    if let Ok((alias, result)) = rx.recv() {
-                        match result {
-                            Ok(r) => {
-                                for line in r.stdout.lines() {
-                                    println!("[{}] {}", alias, line);
-                                }
-                                for line in r.stderr.lines() {
-                                    eprintln!("[{}] {}", alias, line);
-                                }
-                                if snippet::not_found_hint_applies(
-                                    snip.interactive,
-                                    r.status.code(),
-                                ) {
-                                    eprintln!(
-                                        "[{}] {}",
-                                        alias,
-                                        crate::messages::cli::SNIPPET_NOT_FOUND_HINT
-                                    );
-                                }
-                            }
-                            Err(e) => {
-                                eprintln!("{}", crate::messages::cli::host_failed(&alias, &e))
-                            }
-                        }
-                    }
-                }
+                let aliases: Vec<String> = targets.iter().map(|h| h.alias.clone()).collect();
+                let failed_hosts = print_parallel_results(&rx, &aliases, snip.interactive);
+                exit_when_hosts_failed(failed_hosts, host_count);
             } else {
                 // Multi-host sequential
                 let mut bw_session: Option<String> = None;
+                let mut failed_hosts: usize = 0;
                 for host in &targets {
                     let askpass = host
                         .askpass
@@ -1568,20 +1666,24 @@ pub fn handle_snippet_command(
                         Ok(r) => {
                             print_not_found_hint(&snip, r.status.code());
                             if !r.status.success() {
+                                failed_hosts += 1;
                                 eprintln!(
                                     "{}",
-                                    crate::messages::cli::exited_with_code(
-                                        r.status.code().unwrap_or(1)
+                                    crate::messages::cli::host_exited_with_code(
+                                        &host.alias,
+                                        exit_code_of(r.status)
                                     )
                                 );
                             }
                         }
                         Err(e) => {
+                            failed_hosts += 1;
                             eprintln!("{}", crate::messages::cli::host_failed(&host.alias, &e))
                         }
                     }
                     println!();
                 }
+                exit_when_hosts_failed(failed_hosts, targets.len());
             }
             Ok(())
         }
@@ -2539,5 +2641,140 @@ mod provider_add_tests {
         handle_provider_command(&env, add("digitalocean", Some("project-one"))).expect("add");
 
         assert_eq!(saved(&env, "digitalocean").project, "");
+    }
+}
+
+#[cfg(test)]
+mod resolve_snippet_params_tests {
+    use super::*;
+
+    fn snip(command: &str) -> snippet::Snippet {
+        snippet::Snippet {
+            name: "deploy".to_string(),
+            command: command.to_string(),
+            ..snippet::Snippet::default()
+        }
+    }
+
+    fn pairs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_snippet_without_params_passes_unchanged() {
+        let s = snip("echo '{{' done");
+        assert_eq!(resolve_snippet_params(&s, &[]).unwrap().command, s.command);
+    }
+
+    #[test]
+    fn a_param_without_default_or_value_is_refused_by_name() {
+        let s = snip("deploy {{app}} {{env:prod}} {{tag}}");
+        let err = resolve_snippet_params(&s, &pairs(&["app=web"])).unwrap_err();
+        assert_eq!(
+            err,
+            crate::messages::cli::snippet_params_missing("deploy", &["tag".to_string()])
+        );
+        // An empty value counts as no value.
+        let err = resolve_snippet_params(&s, &pairs(&["app=", "tag=v1"])).unwrap_err();
+        assert_eq!(
+            err,
+            crate::messages::cli::snippet_params_missing("deploy", &["app".to_string()])
+        );
+    }
+
+    #[test]
+    fn values_are_escaped_and_defaults_fill_the_rest() {
+        let s = snip("deploy {{app}} {{env:prod}}");
+        let resolved = resolve_snippet_params(&s, &pairs(&["app=a=b; rm x"])).unwrap();
+        assert_eq!(resolved.command, "deploy 'a=b; rm x' 'prod'");
+        let resolved = resolve_snippet_params(&s, &pairs(&["app=web", "env=test"])).unwrap();
+        assert_eq!(resolved.command, "deploy 'web' 'test'");
+    }
+
+    #[test]
+    fn a_snippet_with_more_params_than_the_limit_is_refused() {
+        let command: String = (0..=snippet::MAX_PARAMS)
+            .map(|i| format!("{{{{p{i}:x}}}} "))
+            .collect();
+        assert_eq!(
+            resolve_snippet_params(&snip(&command), &[]).unwrap_err(),
+            crate::messages::snippet_too_many_params(snippet::MAX_PARAMS)
+        );
+    }
+
+    #[test]
+    fn a_value_of_only_spaces_is_refused_for_a_required_param() {
+        let s = snip("deploy {{app}}");
+        assert_eq!(
+            resolve_snippet_params(&s, &pairs(&["app=  "])).unwrap_err(),
+            crate::messages::cli::snippet_params_missing("deploy", &["app".to_string()])
+        );
+    }
+
+    #[test]
+    fn an_unknown_or_malformed_pair_is_refused() {
+        let s = snip("deploy {{app}}");
+        assert_eq!(
+            resolve_snippet_params(&s, &pairs(&["app=web", "ap=x"])).unwrap_err(),
+            crate::messages::cli::snippet_param_unknown("deploy", "ap")
+        );
+        assert_eq!(
+            resolve_snippet_params(&s, &pairs(&["app"])).unwrap_err(),
+            crate::messages::cli::snippet_param_malformed("app")
+        );
+        // A snippet without parameters takes no values either.
+        assert_eq!(
+            resolve_snippet_params(&snip("uptime"), &pairs(&["app=web"])).unwrap_err(),
+            crate::messages::cli::snippet_param_unknown("deploy", "app")
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod print_parallel_results_tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    fn finished(code: i32) -> Result<snippet::SnippetResult> {
+        Ok(snippet::SnippetResult {
+            // A wait status keeps the exit code in its second byte.
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+
+    fn aliases(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_failed_host_and_an_ssh_error_count_as_failed() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(("web1".to_string(), finished(0))).unwrap();
+        tx.send(("web2".to_string(), finished(3))).unwrap();
+        tx.send(("web3".to_string(), Err(anyhow::anyhow!("no ssh"))))
+            .unwrap();
+        let failed = print_parallel_results(&rx, &aliases(&["web1", "web2", "web3"]), false);
+        assert_eq!(failed, 2);
+    }
+
+    #[test]
+    fn two_hosts_with_one_alias_both_count() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(("web1".to_string(), finished(0))).unwrap();
+        tx.send(("web1".to_string(), finished(3))).unwrap();
+        let failed = print_parallel_results(&rx, &aliases(&["web1", "web1"]), false);
+        assert_eq!(failed, 1);
+    }
+
+    #[test]
+    fn a_host_without_a_result_counts_as_failed() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(("web1".to_string(), finished(0))).unwrap();
+        // The workers of web2 and web3 ended without a result.
+        drop(tx);
+        let failed = print_parallel_results(&rx, &aliases(&["web1", "web2", "web3"]), false);
+        assert_eq!(failed, 2);
     }
 }

@@ -59,6 +59,9 @@ pub struct SnippetState {
     pub(in crate::app) form: SnippetForm,
     pub(in crate::app) pending: Option<(Snippet, Vec<String>)>,
     pub(in crate::app) output: Option<SnippetOutputState>,
+    /// Handle on the last background run. It outlives the output screen so a
+    /// quit can still end ssh children that a stop left running.
+    pub(in crate::app) run: Option<crate::snippet::SnippetRun>,
     pub(in crate::app) param_form: Option<SnippetParamFormState>,
     pub(in crate::app) pending_terminal: bool,
     pub(in crate::app) form_baseline: Option<SnippetFormBaseline>,
@@ -88,8 +91,8 @@ pub struct SnippetState {
     /// Snippet chosen on the tab, cloned when the host picker opens and read by
     /// the confirm body and the run step. Cleared when the flow ends.
     pub(in crate::app) flow_snippet: Option<Snippet>,
-    /// Whether the pending run uses terminal (foreground) mode. Set from the
-    /// host picker (`!` vs Enter), read by the run step.
+    /// Whether the pending run uses terminal (foreground) mode. Set by `!` on
+    /// the tab or in the host picker, read by the run step.
     pub(in crate::app) flow_terminal: bool,
     /// Whether the current snippet form / param form was opened from the
     /// Snippets tab (vs the host-list snippet picker). Decides where closing
@@ -107,6 +110,7 @@ impl Default for SnippetState {
             form: SnippetForm::new(),
             pending: None,
             output: None,
+            run: None,
             param_form: None,
             pending_terminal: false,
             form_baseline: None,
@@ -153,6 +157,25 @@ impl SnippetState {
 
     pub fn set_output(&mut self, output: Option<SnippetOutputState>) {
         self.output = output;
+    }
+
+    pub fn set_run(&mut self, run: Option<crate::snippet::SnippetRun>) {
+        self.run = run;
+    }
+
+    /// Stop the background run: no more hosts start and the ssh children that
+    /// run get SIGTERM. Returns at once.
+    pub fn stop_run(&self) {
+        if let Some(run) = &self.run {
+            run.stop();
+        }
+    }
+
+    /// Stop the background run and stay until its ssh children are gone.
+    pub fn shutdown_run(&mut self) {
+        if let Some(run) = self.run.take() {
+            run.shutdown();
+        }
     }
 
     pub fn take_output(&mut self) -> Option<SnippetOutputState> {

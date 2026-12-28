@@ -327,6 +327,10 @@ pub fn validate_command(command: &str) -> Result<(), String> {
 // Parameter support
 // =========================================================================
 
+/// Most parameters one command can have. The parameter form and the list row
+/// are built for this many.
+pub const MAX_PARAMS: usize = 20;
+
 /// A parameter found in a snippet command template.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SnippetParam {
@@ -340,11 +344,10 @@ pub fn shell_escape(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// Parse `{{name}}` and `{{name:default}}` from a command string.
-/// Returns params in order of first appearance, deduplicated. Max 20 params.
-pub fn parse_params(command: &str) -> Vec<SnippetParam> {
-    let mut params = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+/// Every valid `{{name}}` and `{{name:default}}` placeholder of a command, in
+/// order of appearance, repeated names included.
+fn placeholders(command: &str) -> Vec<(&str, Option<&str>)> {
+    let mut found = Vec::new();
     let bytes = command.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -354,21 +357,51 @@ pub fn parse_params(command: &str) -> Vec<SnippetParam> {
             && let Some(end) = command[i + 2..].find("}}")
         {
             let inner = &command[i + 2..i + 2 + end];
-            let (name, default) = if let Some((n, d)) = inner.split_once(':') {
-                (n.to_string(), Some(d.to_string()))
-            } else {
-                (inner.to_string(), None)
+            let (name, default) = match inner.split_once(':') {
+                Some((n, d)) => (n, Some(d)),
+                None => (inner, None),
             };
-            if validate_param_name(&name).is_ok() && !seen.contains(&name) && params.len() < 20 {
-                seen.insert(name.clone());
-                params.push(SnippetParam { name, default });
+            if validate_param_name(name).is_ok() {
+                found.push((name, default));
             }
             i = i + 2 + end + 2;
             continue;
         }
         i += 1;
     }
+    found
+}
+
+/// Parse `{{name}}` and `{{name:default}}` from a command string.
+/// Returns params in order of first appearance, deduplicated, at most
+/// [`MAX_PARAMS`]. A name has one default: the first one any of its
+/// placeholders gives.
+pub fn parse_params(command: &str) -> Vec<SnippetParam> {
+    let mut params: Vec<SnippetParam> = Vec::new();
+    for (name, default) in placeholders(command) {
+        if let Some(param) = params.iter_mut().find(|p| p.name == name) {
+            if param.default.is_none() {
+                param.default = default.map(str::to_string);
+            }
+        } else if params.len() < MAX_PARAMS {
+            params.push(SnippetParam {
+                name: name.to_string(),
+                default: default.map(str::to_string),
+            });
+        }
+    }
     params
+}
+
+/// True when the command has more distinct parameters than [`MAX_PARAMS`].
+pub fn exceeds_param_limit(command: &str) -> bool {
+    let mut names: Vec<&str> = Vec::new();
+    for (name, _) in placeholders(command) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.len() > MAX_PARAMS
 }
 
 /// Count the distinct valid `{{name}}` parameters in a command without
@@ -386,7 +419,8 @@ pub fn count_params(command: &str) -> usize {
         {
             let inner = &command[i + 2..i + 2 + end];
             let name = inner.split_once(':').map_or(inner, |(n, _)| n);
-            if validate_param_name(name).is_ok() && !seen.contains(&name) && seen.len() < 20 {
+            if validate_param_name(name).is_ok() && !seen.contains(&name) && seen.len() < MAX_PARAMS
+            {
                 seen.push(name);
             }
             i = i + 2 + end + 2;
@@ -412,12 +446,29 @@ pub fn validate_param_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Names of the parameters that have no default and no value in `values`, in
+/// order of first appearance. A value of only white space is no value. A run
+/// with any of these would put an empty string into the command.
+pub fn missing_params(
+    command: &str,
+    values: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    parse_params(command)
+        .into_iter()
+        .filter(|p| p.default.is_none() && values.get(&p.name).is_none_or(|v| v.trim().is_empty()))
+        .map(|p| p.name)
+        .collect()
+}
+
 /// Substitute parameters into a command template (single-pass).
-/// All values (user-provided and defaults) are shell-escaped.
+/// All values (user-provided and defaults) are shell-escaped. Every site of a
+/// name gets the same value: the one in `values`, else the default of that
+/// name as [`parse_params`] resolves it.
 pub fn substitute_params(
     command: &str,
     values: &std::collections::HashMap<String, String>,
 ) -> String {
+    let params = parse_params(command);
     let mut result = String::with_capacity(command.len());
     let bytes = command.as_bytes();
     let len = bytes.len();
@@ -429,18 +480,18 @@ pub fn substitute_params(
             && let Some(end) = command[i + 2..].find("}}")
         {
             let inner = &command[i + 2..i + 2 + end];
-            let (name, default) = if let Some((n, d)) = inner.split_once(':') {
-                (n, Some(d))
-            } else {
-                (inner, None)
-            };
+            let name = inner.split_once(':').map_or(inner, |(n, _)| n);
             // Only a valid name is a parameter. parse_params and count_params
             // gate the same way, so an invalid placeholder (e.g. `{{a b}}`)
             // stays literal here instead of being silently rewritten to ''.
             if validate_param_name(name).is_ok() {
+                let default = params
+                    .iter()
+                    .find(|p| p.name == name)
+                    .and_then(|p| p.default.as_deref());
                 let value = values
                     .get(name)
-                    .filter(|v| !v.is_empty())
+                    .filter(|v| !v.trim().is_empty())
                     .map(|v| v.as_str())
                     .or(default)
                     .unwrap_or("");
@@ -587,7 +638,7 @@ impl ChildGuard {
         }
     }
 
-    /// Send SIGKILL to the process group. Caller holds no lock on `inner`.
+    /// Send SIGKILL to the process group.
     #[cfg(unix)]
     fn kill_group(&self) {
         if self.pgid > 1 {
@@ -696,35 +747,48 @@ impl ChildGuard {
         let _ = child.kill();
     }
 
+    /// True when the child is gone: it exited, or another thread took it.
+    /// An exited child is reaped and taken out of the guard.
+    fn try_reap(&self) -> bool {
+        let mut lock = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(child) = lock.as_mut() else {
+            return true;
+        };
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => {
+                let _ = lock.take();
+                true
+            }
+            Ok(None) => false,
+        }
+    }
+
+    /// Send SIGKILL to the process group of a child that still runs and reap
+    /// the child. A child that already exited gets no signal: its group id
+    /// may belong to another process by now.
+    fn kill_and_reap(&self) {
+        let mut lock = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut child) = lock.take() else {
+            return;
+        };
+        if matches!(child.try_wait(), Ok(None)) {
+            self.kill_group();
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
     /// Stop the child and stay until it is gone. For `Drop`, where no other
     /// thread is left to carry out the escalation.
     fn terminate_and_reap(&self) {
         self.terminate();
         let deadline = std::time::Instant::now() + TERM_GRACE;
-        loop {
-            {
-                let mut lock = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                let Some(child) = lock.as_mut() else {
-                    return;
-                };
-                match child.try_wait() {
-                    Ok(Some(_)) | Err(_) => {
-                        let _ = lock.take();
-                        return;
-                    }
-                    Ok(None) => {}
-                }
-            }
+        while !self.try_reap() {
             if std::time::Instant::now() >= deadline {
-                break;
+                self.kill_and_reap();
+                return;
             }
             std::thread::sleep(WAIT_POLL_INTERVAL);
-        }
-        self.kill_group();
-        let mut lock = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(child) = lock.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
         }
     }
 }
@@ -733,6 +797,107 @@ impl Drop for ChildGuard {
     fn drop(&mut self) {
         // Nobody is left in `wait` to escalate, so the reap happens here.
         self.terminate_and_reap();
+    }
+}
+
+/// The ssh children of a snippet run that have not exited yet. The workers add
+/// and remove them and the UI thread ends them on a stop.
+#[derive(Clone, Default)]
+struct RunningChildren(std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<ChildGuard>>>>);
+
+impl RunningChildren {
+    fn add(&self, guard: std::sync::Arc<ChildGuard>) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push(guard);
+    }
+
+    fn remove(&self, guard: &std::sync::Arc<ChildGuard>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|g| !std::sync::Arc::ptr_eq(g, guard));
+    }
+
+    fn snapshot(&self) -> Vec<std::sync::Arc<ChildGuard>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// Handle on a background snippet run, shared between its worker threads and
+/// the UI thread.
+#[derive(Clone, Default)]
+pub struct SnippetRun {
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    running: RunningChildren,
+}
+
+impl SnippetRun {
+    /// A run that stops when `cancel` is set or [`SnippetRun::stop`] is called.
+    pub fn new(cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        Self {
+            cancel,
+            running: RunningChildren::default(),
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Start no more hosts and send SIGTERM to the ssh children that run.
+    /// Returns at once; the worker that waits on a child sends SIGKILL after
+    /// the grace window.
+    pub fn stop(&self) {
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let children = self.running.snapshot();
+        log::debug!(
+            "[purple] snippet run stopped: running_children={}",
+            children.len()
+        );
+        for guard in &children {
+            guard.terminate();
+        }
+    }
+
+    /// Stop the run and stay until every ssh child is gone. For quit, where
+    /// the workers do not live long enough to send SIGKILL. All children
+    /// share one grace window, then SIGKILL ends what is left.
+    pub fn shutdown(&self) {
+        self.stop();
+        let children = self.running.snapshot();
+        let deadline = std::time::Instant::now() + TERM_GRACE;
+        while !children.iter().all(|guard| guard.try_reap()) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(WAIT_POLL_INTERVAL);
+        }
+        for guard in &children {
+            guard.kill_and_reap();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn running_count(&self) -> usize {
+        self.running.snapshot().len()
+    }
+
+    /// Start `cmd` in its own process group and track it as a child of this
+    /// run, without a worker that waits on it.
+    #[cfg(all(test, unix))]
+    pub(crate) fn track_for_test(&self, mut cmd: Command) -> std::sync::Arc<ChildGuard> {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: setpgid(0, 0) is async-signal-safe and the closure touches
+        // no Rust runtime state.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+        let guard = std::sync::Arc::new(ChildGuard::new(cmd.spawn().expect("spawn stand-in")));
+        self.running.add(std::sync::Arc::clone(&guard));
+        guard
     }
 }
 
@@ -903,16 +1068,44 @@ fn execute_host(
     run_id: u64,
     ctx: &crate::ssh_context::SshContext<'_>,
     command: &str,
+    run: &SnippetRun,
     tx: &std::sync::mpsc::Sender<crate::event::AppEvent>,
-) -> Option<std::sync::Arc<ChildGuard>> {
-    let alias = ctx.alias;
-    let mut cmd = build_snippet_command(ctx, command);
+) {
+    let cmd = build_snippet_command(ctx, command);
+    run_host_child(
+        run_id,
+        ctx.alias,
+        cmd,
+        ctx.env.paths(),
+        ctx.security_key,
+        run,
+        tx,
+    );
+}
 
+/// Spawn `cmd` for one host, read its output, wait and send the result. The
+/// child is in `run` while it lives, so a stop ends it.
+fn run_host_child(
+    run_id: u64,
+    alias: &str,
+    mut cmd: Command,
+    paths: Option<&crate::runtime::env::Paths>,
+    security_key: &crate::security_key::SecurityKeyRun,
+    run: &SnippetRun,
+    tx: &std::sync::mpsc::Sender<crate::event::AppEvent>,
+) {
     match cmd.spawn() {
         Ok(child) => {
             let guard = std::sync::Arc::new(ChildGuard::new(child));
+            // A stop either finds the child in the list or was set before
+            // this check, so no child slips past it.
+            run.running.add(std::sync::Arc::clone(&guard));
+            if run.is_stopped() {
+                guard.terminate();
+            }
 
-            // Take stdout/stderr BEFORE wait to avoid pipe deadlock
+            // The pipes are read on their own threads so a full pipe never
+            // blocks the child.
             let stdout_pipe = {
                 let mut lock = guard.inner.lock().unwrap_or_else(|e| e.into_inner());
                 lock.as_mut().and_then(|c| c.stdout.take())
@@ -921,9 +1114,7 @@ fn execute_host(
                 let mut lock = guard.inner.lock().unwrap_or_else(|e| e.into_inner());
                 lock.as_mut().and_then(|c| c.stderr.take())
             }
-            .map(|pipe| {
-                crate::security_key::RefusalScan::new(pipe, ctx.env.paths(), ctx.security_key)
-            });
+            .map(|pipe| crate::security_key::RefusalScan::new(pipe, paths, security_key));
 
             // Spawn reader threads
             let alias_out = alias.to_string();
@@ -937,7 +1128,12 @@ fn execute_host(
                 None => String::new(),
             });
 
-            // Join readers BEFORE wait to guarantee all output is received
+            // The wait stays on this thread: it sends SIGKILL after a stop and
+            // sweeps the process group, which frees a reader that a leftover
+            // process of that group holds.
+            let status = guard.wait();
+            run.running.remove(&guard);
+
             let stdout_text = stdout_handle.join().unwrap_or_else(|_| {
                 log::warn!("[purple] Snippet stdout reader thread panicked");
                 String::new()
@@ -947,24 +1143,17 @@ fn execute_host(
                 String::new()
             });
 
-            // Now wait for the child to exit, then take it out of the
-            // guard so Drop won't kill a potentially recycled PID.
-            let exit_code = {
-                let mut lock = guard.inner.lock().unwrap_or_else(|e| e.into_inner());
-                let status = lock.as_mut().and_then(|c| c.wait().ok());
-                let _ = lock.take(); // Prevent ChildGuard::drop from killing recycled PID
-                status.and_then(|s| {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::process::ExitStatusExt;
-                        s.code().or_else(|| s.signal().map(|sig| 128 + sig))
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        s.code()
-                    }
-                })
-            };
+            let exit_code = status.and_then(|s| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    s.code().or_else(|| s.signal().map(|sig| 128 + sig))
+                }
+                #[cfg(not(unix))]
+                {
+                    s.code()
+                }
+            });
 
             let _ = tx.send(crate::event::AppEvent::SnippetHostDone {
                 run_id,
@@ -973,8 +1162,6 @@ fn execute_host(
                 stderr: sanitize_output(&stderr_text),
                 exit_code,
             });
-
-            Some(guard)
         }
         Err(e) => {
             log::warn!(
@@ -990,7 +1177,6 @@ fn execute_host(
                 stderr: crate::messages::snippet_ssh_launch_failed(&e),
                 exit_code: None,
             });
-            None
         }
     }
 }
@@ -1007,7 +1193,7 @@ pub fn spawn_snippet_execution(
     bw_session: Option<String>,
     tunnel_aliases: std::collections::HashSet<String>,
     skip_batch_aliases: std::collections::HashSet<String>,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    run: SnippetRun,
     tx: std::sync::mpsc::Sender<crate::event::AppEvent>,
     parallel: bool,
     security_key: crate::security_key::SecurityKeyRun,
@@ -1018,9 +1204,6 @@ pub fn spawn_snippet_execution(
     std::thread::Builder::new()
         .name("snippet-coordinator".into())
         .spawn(move || {
-            let guards: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<ChildGuard>>>> =
-                std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-
             if parallel && total > 1 {
                 // Slot-based semaphore for concurrency limiting
                 let (slot_tx, slot_rx) = std::sync::mpsc::channel::<()>();
@@ -1032,7 +1215,7 @@ pub fn spawn_snippet_execution(
                 let mut worker_handles = Vec::new();
 
                 for (alias, askpass) in askpass_map {
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if run.is_stopped() {
                         break;
                     }
 
@@ -1041,7 +1224,7 @@ pub fn spawn_snippet_execution(
                         match slot_rx.recv_timeout(std::time::Duration::from_millis(100)) {
                             Ok(()) => break,
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                                if run.is_stopped() {
                                     break;
                                 }
                             }
@@ -1049,7 +1232,7 @@ pub fn spawn_snippet_execution(
                         }
                     }
 
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if run.is_stopped() {
                         break;
                     }
 
@@ -1062,7 +1245,7 @@ pub fn spawn_snippet_execution(
                     let skip_batch_mode = skip_batch_aliases.contains(&alias);
                     let tx = tx.clone();
                     let slot_tx = slot_tx.clone();
-                    let guards = guards.clone();
+                    let run = run.clone();
                     let completed = completed.clone();
                     let total = total;
 
@@ -1090,12 +1273,7 @@ pub fn spawn_snippet_execution(
                             env: &env,
                             skip_batch_mode,
                         };
-                        let guard = execute_host(run_id, &host_ctx, &command, &tx);
-
-                        // Insert guard BEFORE checking cancel so it can be cleaned up
-                        if let Some(g) = guard {
-                            guards.lock().unwrap_or_else(|e| e.into_inner()).push(g);
-                        }
+                        execute_host(run_id, &host_ctx, &command, &run, &tx);
 
                         let c = completed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                         let _ = tx.send(crate::event::AppEvent::SnippetProgress {
@@ -1115,7 +1293,7 @@ pub fn spawn_snippet_execution(
             } else {
                 // Sequential execution
                 for (i, (alias, askpass)) in askpass_map.into_iter().enumerate() {
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if run.is_stopped() {
                         break;
                     }
 
@@ -1132,11 +1310,7 @@ pub fn spawn_snippet_execution(
                         env: &env,
                         skip_batch_mode: skip_batch_aliases.contains(&alias),
                     };
-                    let guard = execute_host(run_id, &host_ctx, &command, &tx);
-
-                    if let Some(g) = guard {
-                        guards.lock().unwrap_or_else(|e| e.into_inner()).push(g);
-                    }
+                    execute_host(run_id, &host_ctx, &command, &run, &tx);
 
                     let _ = tx.send(crate::event::AppEvent::SnippetProgress {
                         run_id,
@@ -1147,7 +1321,6 @@ pub fn spawn_snippet_execution(
             }
 
             let _ = tx.send(crate::event::AppEvent::SnippetAllDone { run_id });
-            // Guards dropped here, cleaning up any remaining children
         })
         .expect("failed to spawn snippet coordinator");
 }

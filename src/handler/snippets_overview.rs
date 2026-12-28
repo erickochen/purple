@@ -8,6 +8,9 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::app::{App, Screen};
 
+/// Rows that PgDn and PgUp move the cursor.
+const PAGE_ROWS: i64 = 10;
+
 pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
     // A pending delete confirmation owns input until resolved (shared with the
     // host-list picker so the dialog behaves identically).
@@ -16,7 +19,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
     if app.search.query().is_some() {
-        handle_search_key(app, key);
+        handle_search_keys(app, key);
         return;
     }
     let count = crate::snippet::filtered_indices(app.snippets.store(), app.search.query()).len();
@@ -31,8 +34,8 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('j') | KeyCode::Down => move_cursor(app, count, 1),
         KeyCode::Char('k') | KeyCode::Up => move_cursor(app, count, -1),
-        KeyCode::PageDown => move_cursor(app, count, 10),
-        KeyCode::PageUp => move_cursor(app, count, -10),
+        KeyCode::PageDown => move_cursor(app, count, PAGE_ROWS),
+        KeyCode::PageUp => move_cursor(app, count, -PAGE_ROWS),
         KeyCode::Home | KeyCode::Char('g') if count > 0 => {
             app.snippets.list_state_mut().select(Some(0));
         }
@@ -41,9 +44,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('/') => {
             app.search.set_query(Some(String::new()));
-            if count > 0 {
-                app.snippets.list_state_mut().select(Some(0));
-            }
+            select_first(app);
         }
         KeyCode::Char('v') => {
             app.snippets.toggle_view_mode();
@@ -88,38 +89,82 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
     }
 }
 
-fn handle_search_key(app: &mut App, key: KeyEvent) {
+/// Sub-handler used while the search query is being edited. Mirrors the
+/// Tunnels and Containers tabs: navigation keys move through the results,
+/// Enter acts on the highlighted row and Esc drops the filter.
+fn handle_search_keys(app: &mut App, key: KeyEvent) {
     match key.code {
-        KeyCode::Esc | KeyCode::Enter => {
-            // Esc clears the filter; Enter confirms it and stays on the list.
-            // Either way input returns to the main keymap.
-            if matches!(key.code, KeyCode::Esc) {
-                app.search.set_query(None);
+        KeyCode::Esc => {
+            app.search.set_query(None);
+            select_first(app);
+        }
+        KeyCode::Enter => {
+            // Run the highlighted snippet and dismiss the input. The cursor
+            // moves to that snippet in the full list first.
+            let found = selected_snippet(app).map(|(store_idx, _)| store_idx);
+            app.search.set_query(None);
+            match found {
+                Some(store_idx) => {
+                    app.snippets.list_state_mut().select(Some(store_idx));
+                    open_host_picker(app, false);
+                }
+                None => select_first(app),
+            }
+        }
+        KeyCode::Down | KeyCode::Tab => select_next(app),
+        KeyCode::Up | KeyCode::BackTab => select_prev(app),
+        KeyCode::PageDown => {
+            for _ in 0..PAGE_ROWS {
+                select_next(app);
+            }
+        }
+        KeyCode::PageUp => {
+            for _ in 0..PAGE_ROWS {
+                select_prev(app);
             }
         }
         KeyCode::Backspace => {
-            if let Some(q) = app.search.query() {
-                let mut q = q.to_string();
-                q.pop();
-                app.search.set_query(Some(q));
-            }
+            app.search.pop_query_char();
+            select_first(app);
         }
         KeyCode::Char(c) => {
-            if let Some(q) = app.search.query() {
-                let mut q = q.to_string();
-                q.push(c);
-                app.search.set_query(Some(q));
-            }
+            app.search.push_query_char(c);
+            select_first(app);
         }
         _ => {}
     }
-    // Keep the cursor in range as the filtered list shrinks/grows.
-    let count = crate::snippet::filtered_indices(app.snippets.store(), app.search.query()).len();
-    if count == 0 {
+}
+
+/// Move the cursor to the next search result, wrapping at the end.
+fn select_next(app: &mut App) {
+    let total = crate::snippet::filtered_indices(app.snippets.store(), app.search.query()).len();
+    if total == 0 {
         app.snippets.list_state_mut().select(None);
-    } else {
-        app.snippets.list_state_mut().select(Some(0));
+        return;
     }
+    let cur = app.snippets.list_state().selected().unwrap_or(0);
+    let next = if cur + 1 >= total { 0 } else { cur + 1 };
+    app.snippets.list_state_mut().select(Some(next));
+}
+
+/// Move the cursor to the previous search result, wrapping at the start.
+fn select_prev(app: &mut App) {
+    let total = crate::snippet::filtered_indices(app.snippets.store(), app.search.query()).len();
+    if total == 0 {
+        app.snippets.list_state_mut().select(None);
+        return;
+    }
+    let cur = app.snippets.list_state().selected().unwrap_or(0);
+    let prev = if cur == 0 { total - 1 } else { cur - 1 };
+    app.snippets.list_state_mut().select(Some(prev));
+}
+
+/// Put the cursor on the first row of the list as the query filters it, or on
+/// no row when nothing matches.
+fn select_first(app: &mut App) {
+    let count = crate::snippet::filtered_indices(app.snippets.store(), app.search.query()).len();
+    let first = if count == 0 { None } else { Some(0) };
+    app.snippets.list_state_mut().select(first);
 }
 
 fn move_cursor(app: &mut App, count: usize, delta: i64) {
@@ -352,6 +397,124 @@ mod tests {
         let (idx, snip) = selected_snippet(&app).expect("a snippet");
         assert_eq!(idx, 1);
         assert_eq!(snip.name, "uptime");
+    }
+
+    /// Open the search on the tab and type `query`.
+    fn search_for(app: &mut App, query: &str) {
+        handle_key(app, k(KeyCode::Char('/')));
+        for c in query.chars() {
+            handle_key(app, k(KeyCode::Char(c)));
+        }
+    }
+
+    /// `make_app` plus a third snippet, so `up` matches two of three.
+    fn make_app_with_three() -> App {
+        let mut app = make_app("Host h1\n  HostName 1.1.1.1\n");
+        app.snippets
+            .store_mut()
+            .snippets
+            .push(crate::snippet::Snippet {
+                name: "update".into(),
+                command: "apt update".into(),
+                description: String::new(),
+                interactive: false,
+            });
+        app
+    }
+
+    #[test]
+    fn bang_then_enter_in_the_host_picker_keeps_the_terminal_run() {
+        let mut app = make_app("Host h1\n  HostName 1.1.1.1\n");
+        handle_key(&mut app, k(KeyCode::Char('!')));
+        app.snippets.host_pick_mut().selected.insert("h1".into());
+        crate::handler::snippet_host_picker::handle_key(&mut app, k(KeyCode::Enter));
+        assert!(matches!(app.screen, Screen::ConfirmRunSnippet));
+        assert!(app.snippets.flow_terminal());
+    }
+
+    #[test]
+    fn enter_in_search_runs_the_found_snippet_and_ends_the_search() {
+        let mut app = make_app("Host h1\n  HostName 1.1.1.1\n");
+        search_for(&mut app, "upt");
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert!(app.search.query().is_none());
+        assert!(matches!(app.screen, Screen::SnippetHostPicker));
+        assert_eq!(
+            app.snippets.flow_snippet().map(|s| s.name.as_str()),
+            Some("uptime")
+        );
+        assert!(!app.snippets.flow_terminal());
+        // The cursor stays on the found snippet in the full list.
+        assert_eq!(app.snippets.list_state().selected(), Some(1));
+    }
+
+    #[test]
+    fn enter_in_search_without_a_result_ends_the_search() {
+        let mut app = make_app("Host h1\n  HostName 1.1.1.1\n");
+        search_for(&mut app, "zzz");
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert!(app.search.query().is_none());
+        assert!(matches!(app.screen, Screen::HostList));
+        assert_eq!(app.snippets.list_state().selected(), Some(0));
+    }
+
+    #[test]
+    fn arrows_in_search_move_through_the_results() {
+        let mut app = make_app_with_three();
+        search_for(&mut app, "up");
+        assert_eq!(app.snippets.list_state().selected(), Some(0));
+        handle_key(&mut app, k(KeyCode::Down));
+        assert_eq!(app.snippets.list_state().selected(), Some(1));
+        // The cursor wraps at both ends, as on the Tunnels tab.
+        handle_key(&mut app, k(KeyCode::Down));
+        assert_eq!(app.snippets.list_state().selected(), Some(0));
+        handle_key(&mut app, k(KeyCode::Up));
+        assert_eq!(app.snippets.list_state().selected(), Some(1));
+        handle_key(&mut app, k(KeyCode::Tab));
+        assert_eq!(app.snippets.list_state().selected(), Some(0));
+        handle_key(&mut app, k(KeyCode::BackTab));
+        assert_eq!(app.snippets.list_state().selected(), Some(1));
+        // Two results: ten steps end on the same row.
+        handle_key(&mut app, k(KeyCode::PageDown));
+        assert_eq!(app.snippets.list_state().selected(), Some(1));
+        handle_key(&mut app, k(KeyCode::PageUp));
+        assert_eq!(app.snippets.list_state().selected(), Some(1));
+        assert_eq!(app.top_page, TopPage::Snippets);
+        assert_eq!(app.search.query(), Some("up"));
+        handle_key(&mut app, k(KeyCode::Up));
+        // Enter runs the row the arrows chose.
+        handle_key(&mut app, k(KeyCode::Down));
+        handle_key(&mut app, k(KeyCode::Enter));
+        assert_eq!(
+            app.snippets.flow_snippet().map(|s| s.name.as_str()),
+            Some("update")
+        );
+    }
+
+    #[test]
+    fn typing_in_search_selects_the_first_result_again() {
+        let mut app = make_app_with_three();
+        search_for(&mut app, "up");
+        handle_key(&mut app, k(KeyCode::Down));
+        handle_key(&mut app, k(KeyCode::Char('d')));
+        assert_eq!(app.search.query(), Some("upd"));
+        assert_eq!(app.snippets.list_state().selected(), Some(0));
+        handle_key(&mut app, k(KeyCode::Char('x')));
+        assert_eq!(app.snippets.list_state().selected(), None);
+        handle_key(&mut app, k(KeyCode::Backspace));
+        assert_eq!(app.snippets.list_state().selected(), Some(0));
+    }
+
+    #[test]
+    fn esc_while_typing_clears_the_filter() {
+        let mut app = make_app_with_three();
+        search_for(&mut app, "upd");
+        handle_key(&mut app, k(KeyCode::Esc));
+        assert!(app.search.query().is_none());
+        assert_eq!(app.snippets.list_state().selected(), Some(0));
+        // The list keys are back.
+        handle_key(&mut app, k(KeyCode::Char('j')));
+        assert_eq!(app.snippets.list_state().selected(), Some(1));
     }
 
     #[test]

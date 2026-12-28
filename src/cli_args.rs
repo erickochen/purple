@@ -467,5 +467,9 @@ pub enum SnippetCommands {
         /// Run on hosts concurrently
         #[arg(long)]
         parallel: bool,
+
+        /// Value for a {{name}} parameter in the command (repeat for more)
+        #[arg(long = "param", value_name = "NAME=VALUE")]
+        params: Vec<String>,
     },
 }

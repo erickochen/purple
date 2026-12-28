@@ -216,6 +216,7 @@ Run a snippet on one or more hosts
 | `--tag <TAG>` | Run on all hosts matching this tag |
 | `--all` | Run on all hosts |
 | `--parallel` | Run on hosts concurrently |
+| `--param <NAME=VALUE>` | Value for a {{name}} parameter in the command (repeat for more) |
 
 ## `purple update`
 

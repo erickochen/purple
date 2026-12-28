@@ -1766,3 +1766,318 @@ fn read_pipe_capped_truncates_at_line_cap() {
     // 10,000 kept "a" lines + the truncation marker line.
     assert_eq!(out.matches('\n').count(), 10_000);
 }
+
+#[test]
+fn missing_params_lists_params_without_default_or_value() {
+    let command = "deploy {{app}} {{env:prod}} {{tag}} {{opt:}} {{app}}";
+    let mut values = std::collections::HashMap::new();
+    assert_eq!(missing_params(command, &values), vec!["app", "tag"]);
+    values.insert("app".to_string(), "web".to_string());
+    values.insert("tag".to_string(), String::new());
+    assert_eq!(missing_params(command, &values), vec!["tag"]);
+    values.insert("tag".to_string(), "v1".to_string());
+    assert!(missing_params(command, &values).is_empty());
+}
+
+#[test]
+fn missing_params_ignores_invalid_placeholders() {
+    let values = std::collections::HashMap::new();
+    assert!(missing_params("echo {{a b}} {{}}", &values).is_empty());
+}
+
+// =========================================================================
+// Stopping a run
+// =========================================================================
+
+/// Shell loop of a stand-in that never ends by itself.
+#[cfg(unix)]
+const LOOP_FOREVER: &str = "while :; do sleep 0.05; done";
+
+/// Shell line that makes a stand-in ignore SIGTERM.
+#[cfg(unix)]
+const IGNORE_SIGTERM: &str = "trap '' TERM; ";
+
+/// A stand-in for ssh in its own process group, as `build_snippet_command`
+/// starts it. It runs `setup`, writes its pid to `pidfile` and then runs
+/// `script`, so the pid file shows that `setup` is done.
+#[cfg(unix)]
+fn stand_in_command(pidfile: &Path, setup: &str, script: &str) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(format!(
+            "{setup}echo $$ > '{}'; {script}",
+            pidfile.display()
+        ))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // SAFETY: setpgid(0, 0) is async-signal-safe and the closure touches no
+    // Rust runtime state.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setpgid(0, 0);
+            Ok(())
+        });
+    }
+    cmd
+}
+
+/// Wait until the stand-in wrote its pid, which shows that it runs.
+#[cfg(unix)]
+fn wait_for_pid(pidfile: &Path) -> i32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(pidfile)
+            && let Ok(pid) = text.trim().parse::<i32>()
+        {
+            return pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "stand-in did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+fn process_is_alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// How long a stopped child gets to disappear before a test fails. Far above
+/// the SIGTERM grace window, far below the run time of the stand-ins.
+#[cfg(unix)]
+const STOP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Run `script` as the child of `run` on a worker thread, the way a snippet
+/// run does for one host. Returns the pid of the child once it runs and the
+/// channel its result arrives on.
+#[cfg(unix)]
+fn start_stand_in(
+    run: &SnippetRun,
+    setup: &str,
+    script: &str,
+) -> (
+    i32,
+    std::sync::mpsc::Receiver<crate::event::AppEvent>,
+    tempfile::TempDir,
+) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pidfile = dir.path().join("pid");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cmd = stand_in_command(&pidfile, setup, script);
+    let run = run.clone();
+    std::thread::spawn(move || {
+        run_host_child(
+            1,
+            "h1",
+            cmd,
+            None,
+            &crate::security_key::NO_SECURITY_KEY,
+            &run,
+            &tx,
+        );
+    });
+    (wait_for_pid(&pidfile), rx, dir)
+}
+
+/// The exit code a host result carries, or a panic when no result arrives.
+#[cfg(unix)]
+fn host_result(rx: &std::sync::mpsc::Receiver<crate::event::AppEvent>) -> (String, Option<i32>) {
+    match rx.recv_timeout(STOP_DEADLINE) {
+        Ok(crate::event::AppEvent::SnippetHostDone {
+            stdout, exit_code, ..
+        }) => (stdout, exit_code),
+        Ok(_) => panic!("unexpected event"),
+        Err(e) => panic!("no result for the host: {e}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_a_run_ends_the_running_child() {
+    let run = SnippetRun::default();
+    let (pid, rx, _dir) = start_stand_in(&run, "", "exec sleep 30");
+    assert!(process_is_alive(pid));
+    assert_eq!(run.running_count(), 1);
+    let started = std::time::Instant::now();
+    run.stop();
+    // Esc calls this on the UI thread, so it signals and returns.
+    assert!(started.elapsed() < std::time::Duration::from_millis(200));
+    let (_, exit_code) = host_result(&rx);
+    assert_eq!(exit_code, Some(128 + libc::SIGTERM));
+    assert!(
+        !process_is_alive(pid),
+        "the child still runs after the stop"
+    );
+    assert_eq!(run.running_count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_a_run_kills_a_child_that_ignores_sigterm() {
+    let run = SnippetRun::default();
+    let (pid, rx, _dir) = start_stand_in(&run, IGNORE_SIGTERM, LOOP_FOREVER);
+    run.stop();
+    let (_, exit_code) = host_result(&rx);
+    assert_eq!(exit_code, Some(128 + libc::SIGKILL));
+    assert!(!process_is_alive(pid));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_child_that_starts_after_the_stop_is_ended_too() {
+    let run = SnippetRun::default();
+    run.stop();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cmd = stand_in_command(&dir.path().join("pid"), "", "exec sleep 30");
+    let started = std::time::Instant::now();
+    // The child gets SIGTERM right after its start, so this call returns
+    // long before the 30 seconds are up.
+    run_host_child(
+        1,
+        "h1",
+        cmd,
+        None,
+        &crate::security_key::NO_SECURITY_KEY,
+        &run,
+        &tx,
+    );
+    assert!(started.elapsed() < STOP_DEADLINE);
+    let (_, exit_code) = host_result(&rx);
+    assert_ne!(exit_code, Some(0));
+    assert_eq!(run.running_count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_child_that_ends_by_itself_reports_its_output_and_leaves_the_run() {
+    let run = SnippetRun::default();
+    let (_pid, rx, _dir) = start_stand_in(&run, "", "echo hello; exit 3");
+    let (stdout, exit_code) = host_result(&rx);
+    assert_eq!(stdout, "hello");
+    assert_eq!(exit_code, Some(3));
+    assert_eq!(run.running_count(), 0);
+}
+
+/// Track a child of `run` that ignores SIGTERM and wait until it does.
+#[cfg(unix)]
+fn track_stubborn_child(run: &SnippetRun, dir: &Path, name: &str) -> std::sync::Arc<ChildGuard> {
+    let pidfile = dir.join(name);
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c").arg(format!(
+        "{IGNORE_SIGTERM}echo $$ > '{}'; {LOOP_FOREVER}",
+        pidfile.display()
+    ));
+    let guard = run.track_for_test(cmd);
+    wait_for_pid(&pidfile);
+    guard
+}
+
+#[cfg(unix)]
+#[test]
+fn shutdown_ends_children_without_a_worker_that_waits() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let run = SnippetRun::default();
+    let mut slow = Command::new("sleep");
+    slow.arg("30");
+    let guards = [
+        run.track_for_test(slow),
+        track_stubborn_child(&run, dir.path(), "stubborn"),
+    ];
+    let started = std::time::Instant::now();
+    run.shutdown();
+    assert!(started.elapsed() < STOP_DEADLINE);
+    for guard in &guards {
+        assert!(!process_is_alive(guard.pgid), "a child outlived the quit");
+    }
+}
+
+/// Children in the shared grace window test. Enough that one window per
+/// child would take twice the bound below.
+#[cfg(unix)]
+const STUBBORN_CHILDREN: usize = 8;
+
+/// Grace windows a quit with [`STUBBORN_CHILDREN`] children may take. One is
+/// expected; the rest is room for a loaded machine.
+#[cfg(unix)]
+const SHARED_GRACE_WINDOWS: u32 = 4;
+
+/// The wait on quit does not grow with the number of children: all of them
+/// share one grace window. A window per child would take
+/// `STUBBORN_CHILDREN` windows, twice the bound.
+#[cfg(unix)]
+#[test]
+fn shutdown_waits_one_grace_window_for_all_children_together() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let run = SnippetRun::default();
+    let guards: Vec<_> = (0..STUBBORN_CHILDREN)
+        .map(|i| track_stubborn_child(&run, dir.path(), &format!("child{i}")))
+        .collect();
+    let started = std::time::Instant::now();
+    run.shutdown();
+    let elapsed = started.elapsed();
+    assert!(elapsed >= TERM_GRACE, "no grace window: {elapsed:?}");
+    assert!(
+        elapsed < TERM_GRACE * SHARED_GRACE_WINDOWS,
+        "waited per child: {elapsed:?}"
+    );
+    for guard in &guards {
+        assert!(!process_is_alive(guard.pgid), "a child outlived the quit");
+    }
+}
+
+// =========================================================================
+// One value per parameter name
+// =========================================================================
+
+#[test]
+fn a_default_applies_to_every_site_of_its_name() {
+    let values = std::collections::HashMap::new();
+    for command in [
+        "rm -rf /srv/{{dir:tmp}} && ls {{dir}}",
+        "rm -rf /srv/{{dir}} && ls {{dir:tmp}}",
+    ] {
+        assert!(missing_params(command, &values).is_empty(), "{command}");
+        let resolved = substitute_params(command, &values);
+        assert_eq!(resolved, "rm -rf /srv/'tmp' && ls 'tmp'", "{command}");
+    }
+    // The first default wins when two sites give one.
+    assert_eq!(
+        substitute_params("echo {{a:one}} {{a:two}}", &values),
+        "echo 'one' 'one'"
+    );
+    assert_eq!(
+        parse_params("ls {{dir}} {{dir:tmp}}"),
+        vec![SnippetParam {
+            name: "dir".to_string(),
+            default: Some("tmp".to_string()),
+        }]
+    );
+}
+
+#[test]
+fn a_value_of_only_spaces_counts_as_empty() {
+    let mut values = std::collections::HashMap::new();
+    values.insert("app".to_string(), " \t ".to_string());
+    values.insert("dir".to_string(), "  ".to_string());
+    values.insert("opt".to_string(), " ".to_string());
+    let command = "ls {{app}} {{dir:tmp}} {{opt:}}";
+    assert_eq!(missing_params(command, &values), vec!["app"]);
+    assert_eq!(substitute_params(command, &values), "ls '' 'tmp' ''");
+}
+
+#[test]
+fn exceeds_param_limit_counts_distinct_valid_names() {
+    let at_limit: String = (1..=MAX_PARAMS).map(|i| format!("{{{{p{i}}}}} ")).collect();
+    assert!(!exceeds_param_limit(&at_limit));
+    // A repeated name and an invalid placeholder add nothing.
+    assert!(!exceeds_param_limit(&format!(
+        "{at_limit}{{{{p1}}}} {{{{a b}}}}"
+    )));
+    assert!(exceeds_param_limit(&format!("{at_limit}{{{{extra:x}}}}")));
+}
