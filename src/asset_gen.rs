@@ -707,56 +707,25 @@ mod tests {
         crate::demo_flag::disable();
     }
 
-    /// One line per docs screen: its name and the hash of what purple draws.
-    const DOC_FINGERPRINTS: &str = "site/docs/src/assets/screens/fingerprints.txt";
-    /// Set by `scripts/render-docs-screens.sh` to write the file anew.
-    const UPDATE_DOC_FINGERPRINTS: &str = "UPDATE_DOC_FINGERPRINTS";
+    /// Where the images on the docs pages live.
+    const DOC_SCREENS_DIR: &str = "site/docs/src/assets/screens";
 
-    fn doc_fingerprints() -> String {
-        use sha2::{Digest, Sha256};
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let written = generate_docs(tmp.path(), None).expect("generate_docs");
-        let mut lines = String::new();
-        for (scene, path) in DOC_SCENES.iter().zip(&written) {
-            let hash = Sha256::digest(fs::read(path).expect("read svg"));
-            let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-            lines.push_str(&format!("{} {hex}\n", scene.name));
-        }
-        lines
-    }
-
-    /// Fails when a docs screen draws differently than the image on the docs
-    /// page shows it.
+    /// Fails when a docs scene has no image or an image has no scene.
     #[test]
-    fn docs_screens_match_their_fingerprints() {
-        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-
-        let now = doc_fingerprints();
-        crate::demo_flag::disable();
-
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC_FINGERPRINTS);
-        if std::env::var_os(UPDATE_DOC_FINGERPRINTS).is_some() {
-            fs::write(&file, &now).expect("write fingerprints");
-            return;
-        }
-        let kept = fs::read_to_string(&file).expect("fingerprints file exists");
-        // A line that is in one of the two and not in the other.
-        let differs = |from: &str, other: &str| -> Vec<String> {
-            from.lines()
-                .filter(|line| !other.lines().any(|old| old == *line))
-                .filter_map(|line| line.split(' ').next())
-                .map(str::to_string)
-                .collect()
-        };
-        let changed = differs(&now, &kept);
-        let gone = differs(&kept, &now);
-        assert!(
-            changed.is_empty() && gone.is_empty(),
-            "the docs screens are out of date. Changed or new: {changed:?}. \
-             No scene for: {gone:?}. \
-             Run ./scripts/render-docs-screens.sh and commit the images"
+    fn every_doc_scene_has_an_image() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC_SCREENS_DIR);
+        let mut images: Vec<String> = fs::read_dir(&dir)
+            .expect("screens folder exists")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter_map(|name| name.strip_suffix(".png").map(str::to_string))
+            .collect();
+        images.sort();
+        let mut scenes: Vec<String> = DOC_SCENES.iter().map(|s| s.name.to_string()).collect();
+        scenes.sort();
+        assert_eq!(
+            images, scenes,
+            "the images in {DOC_SCREENS_DIR} and the docs scenes differ. \
+             Run ./scripts/render-docs-screens.sh"
         );
     }
 

@@ -20,9 +20,7 @@ if ! command -v rsvg-convert >/dev/null 2>&1; then
   echo "error: rsvg-convert not found (install librsvg / librsvg2-bin)" >&2
   exit 1
 fi
-OWN_BUILD="no"
 if [[ -z "${PURPLE_BIN:-}" ]]; then
-  OWN_BUILD="yes"
   cargo build --manifest-path "$ROOT/Cargo.toml" --target-dir "$ROOT/target"
   PURPLE_BIN="$ROOT/target/debug/purple"
 fi
@@ -58,15 +56,3 @@ mkdir -p "$PNG_DIR"
 rm -f "$PNG_DIR"/*.png
 mv "$NEW_PNG_DIR"/*.png "$PNG_DIR/"
 echo "Wrote PNGs to $PNG_DIR"
-
-# A test compares what purple draws with these fingerprints, so a screen that
-# changed without new images fails the build.
-# They come from the code in this folder, so they are left alone when the
-# images came from another binary.
-if [[ "$OWN_BUILD" == "yes" ]]; then
-  FINGERPRINT_TEST="asset_gen::tests::docs_screens_match_their_fingerprints"
-  (cd "$ROOT" && UPDATE_DOC_FINGERPRINTS=1 cargo test --quiet --lib "$FINGERPRINT_TEST")
-  echo "Wrote fingerprints to $PNG_DIR/fingerprints.txt"
-else
-  echo "Kept the fingerprints: PURPLE_BIN is set, so the images come from another binary"
-fi

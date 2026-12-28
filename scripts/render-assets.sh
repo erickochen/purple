@@ -32,14 +32,19 @@ if ! command -v rsvg-convert >/dev/null 2>&1; then
   exit 1
 fi
 
-SVG_DIR="$(mktemp -d)"
-trap 'rm -rf "$SVG_DIR"' EXIT
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+SVG_DIR="$WORK_DIR/svg"
+RUN_HOME="$WORK_DIR/home"
+mkdir -p "$RUN_HOME"
 
 gen_args=(gen-assets "$SVG_DIR" --font-dir "$FONT_DIR" --demo-out "$DEMO_OUT")
 if [[ -n "$DEMO_PAGES" ]]; then
   gen_args+=(--demo-pages "$DEMO_PAGES")
 fi
-"$PURPLE_BIN" "${gen_args[@]}"
+# purple gets an empty environment and home, so no user state reaches a screen.
+# rsvg-convert keeps the real home, where fontconfig finds the fonts.
+env -i HOME="$RUN_HOME" PATH="$PATH" "$PURPLE_BIN" "${gen_args[@]}"
 
 mkdir -p "$PNG_DIR"
 for svg in "$SVG_DIR"/*.svg; do

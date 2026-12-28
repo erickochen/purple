@@ -1,6 +1,6 @@
 name: Regenerate marketing assets
 
-# Keeps README and landing-page imagery in lockstep with the binary.
+# Keeps README, landing-page and docs imagery in lockstep with the binary.
 #
 # Screenshots: `purple gen-assets` renders each screen to an intermediate SVG
 # (box-drawing and blocks as shapes, text as Berkeley Mono with JetBrains Mono
@@ -11,10 +11,12 @@ name: Regenerate marketing assets
 # Berkeley Mono is fetched at build time from Cloudflare R2 (woff2 not committed, per
 # the foundry's webfont license) and decompressed to TTF for fontconfig.
 #
-# Regenerates whenever anything under src/, the render script, the fonts or
-# this workflow changes on master, then commits the refreshed PNGs and demo
-# data. The commit only touches assets/png and assets/demo, neither of which
-# is a trigger path, so it never loops.
+# Runs on a manual start and on a push to master that changes src/, Cargo.lock,
+# a render script, the fonts or this workflow. It commits the images and demo
+# data that differ to the branch it runs on: assets/png, assets/demo and the
+# docs screens. None of these is a trigger path and a push made with
+# GITHUB_TOKEN starts no workflow, so it never loops. For the same reason a
+# second job asks for the site deploy after a commit on master.
 
 on:
   workflow_dispatch:
@@ -22,12 +24,20 @@ on:
     branches: [master]
     paths:
       - "src/**"
+      - "Cargo.lock"
       - "scripts/render-assets.sh"
+      - "scripts/render-docs-screens.sh"
       - "assets/fonts/**"
       - ".github/workflows/assets.yml"
 
+# Each job adds what it needs on top of this.
 permissions:
-  contents: write
+  contents: read
+
+# Runs on one branch wait for each other, so their commits do not collide.
+concurrency:
+  group: assets-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   BERKELEY_BASE: https://assets.getpurple.sh/fonts
@@ -35,8 +45,15 @@ env:
 jobs:
   regenerate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      changes_detected: ${{ steps.commit.outputs.changes_detected }}
     steps:
+      # The branch head, so a run that waited builds on the commit made before it.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -68,10 +85,34 @@ jobs:
       - name: Render screenshots (PNG)
         run: bash scripts/render-assets.sh
 
+      - name: Render the docs screens (PNG)
+        env:
+          PURPLE_BIN: ${{ github.workspace }}/target/release/purple
+        run: bash scripts/render-docs-screens.sh
+
       - name: Commit refreshed assets
+        id: commit
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "chore: regenerate marketing assets from the live TUI"
-          file_pattern: "assets/png/*.png assets/demo/demo.json"
+          file_pattern: >-
+            assets/png/*.png assets/demo/demo.json
+            site/docs/src/assets/screens/*.png
+          # Git matches the patterns instead of the shell, so a deleted image is seen.
+          disable_globbing: true
           commit_user_name: "github-actions[bot]"
           commit_user_email: "github-actions[bot]@users.noreply.github.com"
+
+  trigger-site:
+    name: Trigger site deploy
+    needs: regenerate
+    if: github.ref == 'refs/heads/master' && needs.regenerate.outputs.changes_detected == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch site.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: gh workflow run site.yml --ref master --repo "$REPO"
