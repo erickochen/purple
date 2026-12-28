@@ -94,8 +94,8 @@ pub use password_prompt::{
     source_allows_prompt,
 };
 pub use ping::{
-    PingState, PingStatus, ProbeTarget, classify_ping, ping_sort_key, probe_target,
-    propagate_ping_to_dependents, status_glyph,
+    PingState, PingStatus, ProbeRoute, ProbeTarget, classify_ping, has_jump_host, ping_sort_key,
+    probe_route, probe_target, propagate_ping_to_dependents, shares_ping_of, status_glyph,
 };
 pub use provider_state::{
     LabelMigrationField, PendingLabelMigration, PendingPurge, ProviderRow, ProviderState,

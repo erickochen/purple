@@ -7,7 +7,7 @@ use crate::ping;
 
 /// The slice of App the ping handlers touch: the per-host ping state, the host
 /// list (read-only, for the ProxyJump bastion lookup) and the status center
-/// (for the "pinging…" / bastion-not-found toasts). The currently selected
+/// (for the "pinging…" and "ping skipped" toasts). The currently selected
 /// host is resolved in the thin wrapper while it still holds `&App`, because
 /// `App::selected_host` reads search, ui and hosts together; the slice never
 /// reaches into search, ui or any other domain.
@@ -86,24 +86,22 @@ fn refresh_stale(
     if !ctx.ping.is_stale(&alias) {
         return;
     }
-    if host.has_proxy_command {
-        // Reached through a helper process: nothing to probe directly.
-        log::debug!("[purple] stale-refresh: {alias} has a ProxyCommand, marked proxied");
-        ctx.ping
-            .insert_status(alias, crate::app::PingStatus::Skipped);
-        return;
-    }
-    let (ping_alias, hostname, port) = if !host.proxy_jump.is_empty() {
-        let bastion_alias = host.proxy_jump.clone();
-        match ctx.hosts.list().iter().find(|h| h.alias == bastion_alias) {
-            Some(b) if !b.hostname.is_empty() => (b.alias.clone(), b.hostname.clone(), b.port),
-            _ => return,
+    let (ping_alias, target) = match crate::app::probe_route(host, ctx.hosts.list()) {
+        crate::app::ProbeRoute::Proxied => {
+            // Reached through a helper process or a jump host a ping cannot check.
+            log::debug!("[purple] stale-refresh: {alias} has no address to probe, marked proxied");
+            ctx.ping
+                .insert_status(alias, crate::app::PingStatus::Skipped);
+            return;
         }
-    } else if host.hostname.is_empty() {
-        return;
-    } else {
-        (alias, host.hostname.clone(), host.port)
+        crate::app::ProbeRoute::Own(target) if target.hostname.is_empty() => return,
+        crate::app::ProbeRoute::Own(target) => (alias, target),
+        crate::app::ProbeRoute::Bastion {
+            alias: bastion,
+            target,
+        } => (bastion, target),
     };
+    let (hostname, port) = (target.hostname.clone(), target.port);
     if matches!(
         ctx.ping.status_of(&ping_alias),
         Some(crate::app::PingStatus::Checking)
@@ -116,10 +114,7 @@ fn refresh_stale(
         hostname,
         port
     );
-    ctx.ping.start_check(
-        ping_alias.clone(),
-        crate::app::ProbeTarget::new(hostname.as_str(), port),
-    );
+    ctx.ping.start_check(ping_alias.clone(), target);
     ping::ping_host(
         ping_alias,
         hostname,
@@ -135,67 +130,69 @@ pub(super) fn ping_selected_host(
     events_tx: &mpsc::Sender<AppEvent>,
     show_hint: bool,
 ) {
-    let Some(host) = app.selected_host().cloned() else {
+    let Some((alias, target)) = mark_selected_for_ping(app, show_hint) else {
         return;
     };
+    ping::ping_host(
+        alias,
+        target.hostname,
+        target.port,
+        events_tx.clone(),
+        app.ping.generation(),
+    );
+}
+
+/// Mark the selected host as being checked and return the probe to send:
+/// the alias the answer comes back under and the address. None when the host
+/// has nothing to probe.
+pub(super) fn mark_selected_for_ping(
+    app: &mut App,
+    show_hint: bool,
+) -> Option<(String, crate::app::ProbeTarget)> {
+    let host = app.selected_host().cloned()?;
     let mut ctx = PingCtx {
         ping: &mut app.ping,
         hosts: &app.hosts_state,
         status: &mut app.status_center,
     };
-    ping_host_now(&mut ctx, &host, events_tx, show_hint);
+    mark_for_ping(&mut ctx, &host, show_hint)
 }
 
-fn ping_host_now(
+fn mark_for_ping(
     ctx: &mut PingCtx,
     host: &crate::ssh_config::model::HostEntry,
-    events_tx: &mpsc::Sender<AppEvent>,
     show_hint: bool,
-) {
+) -> Option<(String, crate::app::ProbeTarget)> {
     let alias = host.alias.clone();
-    if host.has_proxy_command {
-        log::debug!("[purple] ping skipped for {alias}: ProxyCommand host");
-        ctx.ping
-            .insert_status(alias.clone(), crate::app::PingStatus::Skipped);
-        ctx.notify(crate::messages::ping_skipped_proxied(&alias));
-        return;
-    }
-    // For ProxyJump hosts, ping the bastion instead and propagate the
-    // result to all dependents (handled in main.rs PingResult handler).
-    let (ping_alias, hostname, port) = if !host.proxy_jump.is_empty() {
-        let bastion_alias = host.proxy_jump.clone();
-        if let Some(bastion) = ctx.hosts.list().iter().find(|h| h.alias == bastion_alias) {
-            ctx.ping.start_check(
-                alias.clone(),
-                crate::app::ProbeTarget::new(bastion.hostname.as_str(), bastion.port),
-            );
-            (
-                bastion.alias.clone(),
-                bastion.hostname.clone(),
-                bastion.port,
-            )
-        } else {
-            ctx.notify_warning(crate::messages::bastion_not_found(&bastion_alias));
-            return;
+    // A ProxyJump host is checked through its bastion. The result reaches
+    // every host behind that bastion when it arrives.
+    let (ping_alias, target) = match crate::app::probe_route(host, ctx.hosts.list()) {
+        crate::app::ProbeRoute::Proxied => {
+            log::debug!("[purple] ping skipped for {alias}: no address to probe, marked proxied");
+            ctx.ping
+                .insert_status(alias.clone(), crate::app::PingStatus::Skipped);
+            if host.has_proxy_command {
+                ctx.notify(crate::messages::ping_skipped_proxied(&alias));
+            } else {
+                ctx.notify(crate::messages::ping_skipped_jump(&alias));
+            }
+            return None;
         }
-    } else {
-        (alias.clone(), host.hostname.clone(), host.port)
+        crate::app::ProbeRoute::Own(target) => (alias, target),
+        crate::app::ProbeRoute::Bastion {
+            alias: bastion,
+            target,
+        } => {
+            ctx.ping.start_check(alias, target.clone());
+            (bastion, target)
+        }
     };
-    ctx.ping.start_check(
-        ping_alias.clone(),
-        crate::app::ProbeTarget::new(hostname.as_str(), port),
-    );
+    ctx.ping.start_check(ping_alias.clone(), target.clone());
     if show_hint && !ctx.ping.has_pinged() {
         ctx.notify(crate::messages::pinging_host(&ping_alias, true));
         ctx.ping.set_has_pinged(true);
     } else {
         ctx.notify(crate::messages::pinging_host(&ping_alias, false));
     }
-    ping::ping_host(
-        ping_alias,
-        hostname,
-        port,
-        events_tx.clone(),
-        ctx.ping.generation(),
-    );
+    Some((ping_alias, target))
 }

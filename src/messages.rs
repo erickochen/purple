@@ -71,8 +71,11 @@ pub fn pinging_host(alias: &str, show_hint: bool) -> String {
     }
 }
 
-pub fn bastion_not_found(alias: &str) -> String {
-    format!("Bastion {} not found in config.", alias)
+pub fn ping_skipped_jump(alias: &str) -> String {
+    format!(
+        "{} connects through a jump host purple cannot check. Ping skipped.",
+        alias
+    )
 }
 
 pub fn ping_skipped_proxied(alias: &str) -> String {

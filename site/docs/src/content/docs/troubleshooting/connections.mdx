@@ -292,35 +292,6 @@ Your terminal shows `Beaming you up to <host>...` and then nothing happens. For 
 
 </Steps>
 
-## Bastion not found in config
-
-**What you see**
-
-`Bastion <name> not found in config.` For example: `Bastion gateway not found in config.` You see this when you press <kbd>p</kbd> to check if a host is online.
-
-**Why**
-
-The host uses a jump host, a server you connect through. "Bastion" is another word for a jump host. The jump host is in the field **ProxyJump** of the host. To check the host, purple looks for a host with exactly the text in that field and finds none.
-
-This message is only about the check. The connection itself can still work.
-
-**What to do**
-
-<Steps>
-
-1. Press <kbd>Enter</kbd> on the host. If you can connect, you do not have to do anything.
-2. If you cannot connect, press <kbd>e</kbd> on the host. Press <kbd>Tab</kbd> until you are in the field **ProxyJump**.
-3. Look up what is in the field in the table below.
-
-</Steps>
-
-| In the field **ProxyJump** | What to do |
-| --- | --- |
-| A name with a typing error | Correct the name and press <kbd>Enter</kbd> to save |
-| The right name of a jump host that is not in purple | Press <kbd>Esc</kbd>. Then press <kbd>a</kbd> and add the jump host with that name |
-| A user or port, such as `deploy@gateway` | `ssh` accepts this, but purple cannot check it. To get rid of the message, set the user and port in the host `gateway`. Then write only `gateway` here |
-| Two or more names, such as `bastion,gateway` | Nothing. `ssh` accepts this, but purple cannot check it |
-
 ## A tmux window opens and closes at once
 
 **What you see**

@@ -197,12 +197,16 @@ pub(crate) fn handle_ping_result(
         // A dependent still checking against another address waits for that
         // answer, such as a bastion behind this one. Once the host's own check
         // has moved on, only dependents waiting for this very probe take it.
+        let bastion = app.hosts_state.list().iter().find(|h| h.alias == alias);
+        let shares = |h: &crate::ssh_config::model::HostEntry| {
+            bastion.is_some_and(|b| app::shares_ping_of(h, b))
+        };
         let waiting: std::collections::HashSet<String> = app
             .hosts_state
             .list()
             .iter()
             .filter(|h| {
-                if h.proxy_jump != alias {
+                if !shares(h) {
                     return false;
                 }
                 let checking = app.ping.status_of(&h.alias) == Some(&app::PingStatus::Checking);
@@ -231,15 +235,17 @@ pub(crate) fn handle_ping_result(
             &waiting,
         );
         let mut propagated = 0usize;
-        for h in app.hosts_state.list() {
-            if h.proxy_jump == alias && !waiting.contains(&h.alias) {
-                app.ping.record_check(h.alias.clone(), now);
-                // A ProxyCommand host is never checked through its ProxyJump.
-                if !h.has_proxy_command {
-                    app.ping.record_target(h.alias.clone(), target.clone());
-                }
-                propagated += 1;
-            }
+        let sharing: Vec<String> = app
+            .hosts_state
+            .list()
+            .iter()
+            .filter(|h| shares(h) && !waiting.contains(&h.alias))
+            .map(|h| h.alias.clone())
+            .collect();
+        for dependent in sharing {
+            app.ping.record_check(dependent.clone(), now);
+            app.ping.record_target(dependent, target.clone());
+            propagated += 1;
         }
         if propagated > 0 {
             log::debug!(

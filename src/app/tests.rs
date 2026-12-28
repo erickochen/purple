@@ -6904,6 +6904,52 @@ fn make_host_entry(alias: &str, hostname: &str, proxy_jump: &str) -> HostEntry {
 }
 
 #[test]
+fn propagate_ping_reaches_dependents_that_name_a_user_port_or_second_hop() {
+    let hosts = vec![
+        make_host_entry("bastion", "1.1.1.1", ""),
+        make_host_entry("web1", "10.0.0.1", "ops@bastion:22"),
+        make_host_entry("web2", "10.0.0.2", "bastion,inner"),
+        make_host_entry("web3", "10.0.0.3", "inner,bastion"),
+    ];
+    let mut ping_status = HashMap::new();
+    let status = PingStatus::Reachable { rtt_ms: 15 };
+    propagate_ping_to_dependents(
+        &hosts,
+        &mut ping_status,
+        "bastion",
+        &status,
+        &Default::default(),
+    );
+    assert_eq!(ping_status.get("web1"), Some(&status));
+    assert_eq!(ping_status.get("web2"), Some(&status));
+    assert!(!ping_status.contains_key("web3"));
+}
+
+#[test]
+fn propagate_ping_skips_a_dependent_that_jumps_on_another_port() {
+    let hosts = vec![
+        make_host_entry("bastion", "1.1.1.1", ""),
+        make_host_entry("web1", "10.0.0.1", "bastion:2222"),
+        make_host_entry("web2", "10.0.0.2", "bastion:22"),
+        make_host_entry("web3", "10.0.0.3", "none"),
+    ];
+    let mut ping_status = HashMap::new();
+    let status = PingStatus::Unreachable;
+    for alias in ["bastion", "none"] {
+        propagate_ping_to_dependents(
+            &hosts,
+            &mut ping_status,
+            alias,
+            &status,
+            &Default::default(),
+        );
+    }
+    assert_eq!(ping_status.get("web2"), Some(&status));
+    assert!(!ping_status.contains_key("web1"));
+    assert!(!ping_status.contains_key("web3"));
+}
+
+#[test]
 fn propagate_ping_bastion_reachable() {
     let bastion = make_host_entry("bastion", "1.1.1.1", "");
     let dep1 = make_host_entry("web1", "10.0.0.1", "bastion");

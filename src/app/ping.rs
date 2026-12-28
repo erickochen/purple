@@ -22,24 +22,120 @@ impl ProbeTarget {
     }
 }
 
-/// The address a ping of `host` checks. A ProxyJump host is checked through
-/// its bastion and gets the bastion's address. It gets None when that bastion
-/// is not in `hosts`. A ProxyCommand host has nothing to check and gets None.
-pub fn probe_target(host: &HostEntry, hosts: &[HostEntry]) -> Option<ProbeTarget> {
-    probe_target_with(host, |alias| hosts.iter().find(|h| h.alias == alias))
+/// The scheme that opens a ProxyJump hop written as a URI.
+const SSH_URI_SCHEME: &str = "ssh://";
+
+/// The ProxyJump value that means the host has no jump host.
+const NO_JUMP_HOST: &str = "none";
+
+/// True when `host` connects through a jump host.
+pub fn has_jump_host(host: &HostEntry) -> bool {
+    let value = host.proxy_jump.trim();
+    !value.is_empty() && !value.eq_ignore_ascii_case(NO_JUMP_HOST)
 }
 
-fn probe_target_with<'a>(
-    host: &HostEntry,
-    find: impl FnOnce(&str) -> Option<&'a HostEntry>,
-) -> Option<ProbeTarget> {
-    if host.has_proxy_command {
+/// The host and port of the first ProxyJump hop, the one ssh connects to
+/// directly. A hop is `[user@]host[:port]` or an `ssh://` URI.
+fn first_jump_hop(proxy_jump: &str) -> Option<(&str, Option<u16>)> {
+    if proxy_jump.trim().eq_ignore_ascii_case(NO_JUMP_HOST) {
         return None;
     }
-    if host.proxy_jump.is_empty() {
-        return Some(ProbeTarget::new(host.hostname.as_str(), host.port));
+    let hop = proxy_jump.split(',').next()?.trim();
+    let hop = match hop.strip_prefix(SSH_URI_SCHEME) {
+        Some(rest) => rest.split('/').next().unwrap_or(rest),
+        None => hop,
+    };
+    let hop = hop.rsplit_once('@').map_or(hop, |(_, host)| host);
+    let (host, port) = match hop.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, rest) = bracketed.split_once(']')?;
+            (host, rest.strip_prefix(':'))
+        }
+        None => match hop.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (hop, None),
+        },
+    };
+    let port = match port {
+        Some(port) => Some(port.parse().ok()?),
+        None => None,
+    };
+    (!host.is_empty()).then_some((host, port))
+}
+
+/// True when `host` takes the ping result of `bastion`: both are checked, the
+/// first hop names `bastion` and no other port than the one it is checked on.
+pub fn shares_ping_of(host: &HostEntry, bastion: &HostEntry) -> bool {
+    let checked = !host.has_proxy_command
+        && !bastion.has_proxy_command
+        && !bastion.hostname.is_empty()
+        && !has_jump_host(bastion);
+    checked
+        && first_jump_hop(&host.proxy_jump).is_some_and(|(name, port)| {
+            name == bastion.alias && port.is_none_or(|port| port == bastion.port)
+        })
+}
+
+/// What a ping of a host checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeRoute {
+    /// An address checked for this host alone: its own, or its bastion's on
+    /// the port the hop names.
+    Own(ProbeTarget),
+    /// The address of the bastion named `alias`, whose result the host shares.
+    Bastion { alias: String, target: ProbeTarget },
+    /// Nothing: the host is only reached through something a ping cannot check.
+    Proxied,
+}
+
+impl ProbeRoute {
+    pub fn target(&self) -> Option<&ProbeTarget> {
+        match self {
+            Self::Own(target) | Self::Bastion { target, .. } => Some(target),
+            Self::Proxied => None,
+        }
     }
-    find(&host.proxy_jump).map(|b| ProbeTarget::new(b.hostname.as_str(), b.port))
+}
+
+/// What a ping of `host` checks, shared by every way a ping starts. A ProxyJump
+/// host is checked through its first hop when that hop is a host in `hosts`
+/// that is reached directly.
+pub fn probe_route(host: &HostEntry, hosts: &[HostEntry]) -> ProbeRoute {
+    probe_route_with(host, |alias| hosts.iter().find(|h| h.alias == alias))
+}
+
+/// The address a ping of `host` checks, or None when the host is proxied.
+pub fn probe_target(host: &HostEntry, hosts: &[HostEntry]) -> Option<ProbeTarget> {
+    probe_route(host, hosts).target().cloned()
+}
+
+fn probe_route_with<'a>(
+    host: &HostEntry,
+    find: impl FnOnce(&str) -> Option<&'a HostEntry>,
+) -> ProbeRoute {
+    if host.has_proxy_command {
+        return ProbeRoute::Proxied;
+    }
+    if !has_jump_host(host) {
+        return ProbeRoute::Own(ProbeTarget::new(host.hostname.as_str(), host.port));
+    }
+    let Some((name, hop_port)) = first_jump_hop(&host.proxy_jump) else {
+        return ProbeRoute::Proxied;
+    };
+    match find(name) {
+        Some(b) if !b.hostname.is_empty() && !has_jump_host(b) && !b.has_proxy_command => {
+            match hop_port {
+                Some(port) if port != b.port => {
+                    ProbeRoute::Own(ProbeTarget::new(b.hostname.as_str(), port))
+                }
+                _ => ProbeRoute::Bastion {
+                    alias: b.alias.clone(),
+                    target: ProbeTarget::new(b.hostname.as_str(), b.port),
+                },
+            }
+        }
+        _ => ProbeRoute::Proxied,
+    }
 }
 
 /// Ping/health-check state for all hosts.
@@ -138,12 +234,36 @@ impl PingState {
         self.queued_refresh.take()
     }
 
-    /// Drop each status whose host now has another address than the one it
-    /// was checked against, so an old result never shows for a changed host.
-    /// A host other hosts jump through is also checked on its own address
-    /// for them, whatever its own route, so that address counts too. A
-    /// proxied mark goes once the host has no ProxyCommand and no ProxyJump.
-    /// A ProxyJump host keeps it until its bastion answers.
+    /// Mark every host for a check of all hosts and return the probes to
+    /// send as `(alias, hostname, port)`. A host that shares the result of
+    /// its bastion waits for it. A host with nothing to check is proxied.
+    pub fn start_all(&mut self, hosts: &[HostEntry]) -> Vec<(String, String, u16)> {
+        let mut probes: Vec<(String, String, u16)> = Vec::new();
+        let mut proxied = 0usize;
+        for h in hosts {
+            match probe_route(h, hosts) {
+                ProbeRoute::Own(target) if target.hostname.is_empty() => {}
+                ProbeRoute::Own(target) => {
+                    probes.push((h.alias.clone(), target.hostname.clone(), target.port));
+                    self.start_check(h.alias.clone(), target);
+                }
+                ProbeRoute::Bastion { target, .. } => self.start_check(h.alias.clone(), target),
+                ProbeRoute::Proxied => {
+                    self.insert_status(h.alias.clone(), PingStatus::Skipped);
+                    proxied += 1;
+                }
+            }
+        }
+        log::debug!(
+            "[purple] check of all hosts: {} probe(s), {proxied} host(s) marked proxied",
+            probes.len()
+        );
+        probes
+    }
+
+    /// Drop each status whose host is now checked against another address
+    /// than the one it was checked against, or is not checked at all. A
+    /// proxied mark goes once the host has an address of its own to check.
     /// Returns the aliases that were dropped.
     pub fn forget_moved(&mut self, hosts: &[HostEntry]) -> Vec<String> {
         let any_skipped = self.status.values().any(|s| *s == PingStatus::Skipped);
@@ -155,24 +275,14 @@ impl PingState {
         for h in hosts {
             by_alias.entry(h.alias.as_str()).or_insert(h);
         }
-        // A ProxyCommand host is never checked through its ProxyJump.
-        let bastions: std::collections::HashSet<&str> = hosts
-            .iter()
-            .filter(|h| !h.proxy_jump.is_empty() && !h.has_proxy_command)
-            .map(|h| h.proxy_jump.as_str())
-            .collect();
+        let route = |h: &HostEntry| probe_route_with(h, |a| by_alias.get(a).copied());
         let mut moved: Vec<String> = self
             .targets
             .iter()
             .filter(|(alias, target)| {
-                let Some(h) = by_alias.get(alias.as_str()) else {
-                    return true;
-                };
-                let own = || h.hostname == target.hostname && h.port == target.port;
-                let routed = probe_target_with(h, |a| by_alias.get(a).copied());
-                let still_valid = routed.as_ref() == Some(*target)
-                    || (bastions.contains(alias.as_str()) && own());
-                !still_valid
+                by_alias
+                    .get(alias.as_str())
+                    .is_none_or(|h| route(h).target() != Some(*target))
             })
             .map(|(alias, _)| alias.clone())
             .collect();
@@ -183,7 +293,7 @@ impl PingState {
                 .filter(|(alias, _)| {
                     by_alias
                         .get(alias.as_str())
-                        .is_some_and(|h| !h.has_proxy_command && h.proxy_jump.is_empty())
+                        .is_some_and(|h| matches!(route(h), ProbeRoute::Own(_)))
                 })
                 .map(|(alias, _)| alias.clone()),
         );
@@ -366,8 +476,8 @@ pub fn classify_ping(rtt_ms: Option<u32>, slow_threshold_ms: u16) -> PingStatus 
     }
 }
 
-/// Propagate a ping result to all hosts that use the given alias as ProxyJump
-/// bastion, except the ones in `waiting`.
+/// Propagate a ping result to all hosts that share the result of the bastion
+/// named `bastion_alias`, except the ones in `waiting`.
 pub fn propagate_ping_to_dependents(
     hosts: &[HostEntry],
     ping_status: &mut HashMap<String, PingStatus>,
@@ -375,8 +485,11 @@ pub fn propagate_ping_to_dependents(
     status: &PingStatus,
     waiting: &HashSet<String>,
 ) {
+    let Some(bastion) = hosts.iter().find(|h| h.alias == bastion_alias) else {
+        return;
+    };
     for h in hosts {
-        if h.proxy_jump == bastion_alias && !waiting.contains(&h.alias) {
+        if shares_ping_of(h, bastion) && !waiting.contains(&h.alias) {
             ping_status.insert(h.alias.clone(), status.clone());
         }
     }
@@ -581,6 +694,248 @@ mod tests {
     }
 
     #[test]
+    fn first_jump_hop_reads_host_and_port_of_the_first_hop() {
+        for (value, hop) in [
+            ("gw", Some(("gw", None))),
+            ("user@gw", Some(("gw", None))),
+            ("gw:2222", Some(("gw", Some(2222)))),
+            ("user@gw:2222", Some(("gw", Some(2222)))),
+            ("a,b:2222", Some(("a", None))),
+            (" a , b", Some(("a", None))),
+            ("ssh://user@gw:2222", Some(("gw", Some(2222)))),
+            ("ssh://gw/", Some(("gw", None))),
+            ("[::1]", Some(("::1", None))),
+            ("user@[fe80::1]:2222", Some(("fe80::1", Some(2222)))),
+            ("ssh://user@[fe80::1]:2222", Some(("fe80::1", Some(2222)))),
+            ("[::1", None),
+            ("gw:ssh", None),
+            ("gw:70000", None),
+            ("user@", None),
+            (",b", None),
+            ("", None),
+            ("none", None),
+            ("NONE", None),
+            ("none,b", Some(("none", None))),
+        ] {
+            assert_eq!(first_jump_hop(value), hop, "ProxyJump {value:?}");
+        }
+    }
+
+    #[test]
+    fn probe_route_names_the_bastion_a_proxyjump_host_is_checked_through() {
+        let hosts = vec![host("gw", "1.1.1.1", 2200), behind("web", "ops@gw:2200,b")];
+        assert_eq!(
+            probe_route(&hosts[1], &hosts),
+            ProbeRoute::Bastion {
+                alias: "gw".to_string(),
+                target: ProbeTarget::new("1.1.1.1", 2200),
+            }
+        );
+        assert_eq!(
+            probe_route(&hosts[0], &hosts),
+            ProbeRoute::Own(ProbeTarget::new("1.1.1.1", 2200))
+        );
+    }
+
+    #[test]
+    fn probe_route_is_proxied_when_the_first_hop_cannot_be_checked() {
+        let hosts = vec![
+            host("outer", "1.1.1.1", 22),
+            behind("inner", "outer"),
+            HostEntry {
+                has_proxy_command: true,
+                ..host("helper", "2.2.2.2", 22)
+            },
+            host("nameless", "", 22),
+        ];
+        for value in [
+            "inner",
+            "helper",
+            "nameless",
+            "gateway.example",
+            "ops@gateway.example:2222",
+            "inner,outer",
+            "web",
+        ] {
+            let web = behind("web", value);
+            let mut all = hosts.clone();
+            all.push(web.clone());
+            assert_eq!(
+                probe_route(&web, &all),
+                ProbeRoute::Proxied,
+                "ProxyJump {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn probe_route_gives_a_hop_on_another_port_its_own_probe() {
+        let gw = host("gw", "1.1.1.1", 22);
+        let v6 = host("fe80::1", "2.2.2.2", 22);
+        let hosts = vec![gw, v6];
+        for value in ["gw:2222", "ops@gw:2222,b", "ssh://ops@gw:2222"] {
+            assert_eq!(
+                probe_route(&behind("web", value), &hosts),
+                ProbeRoute::Own(ProbeTarget::new("1.1.1.1", 2222)),
+                "ProxyJump {value}"
+            );
+        }
+        assert_eq!(
+            probe_route(&behind("web", "[fe80::1]:2222"), &hosts),
+            ProbeRoute::Own(ProbeTarget::new("2.2.2.2", 2222))
+        );
+        for value in ["gw", "gw:22", "ops@gw:22"] {
+            assert_eq!(
+                probe_route(&behind("web", value), &hosts),
+                ProbeRoute::Bastion {
+                    alias: "gw".to_string(),
+                    target: ProbeTarget::new("1.1.1.1", 22),
+                },
+                "ProxyJump {value}"
+            );
+        }
+        assert_eq!(
+            probe_route(&behind("web", "gw:ssh"), &hosts),
+            ProbeRoute::Proxied
+        );
+    }
+
+    #[test]
+    fn probe_route_reads_none_as_no_jump_host() {
+        let hosts = vec![host("none", "1.1.1.1", 22)];
+        for value in ["none", "None", "NONE", " none "] {
+            assert_eq!(
+                probe_route(&behind("db", value), &hosts),
+                ProbeRoute::Own(ProbeTarget::new("10.0.0.9", 22)),
+                "ProxyJump {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn forget_moved_drops_the_result_of_a_bastion_that_became_proxied() {
+        let mut state = PingState::default();
+        checked(&mut state, "gw", "1.1.1.1", 22);
+        let gw = HostEntry {
+            hostname: "1.1.1.1".into(),
+            ..behind("gw", "gateway")
+        };
+        let hosts = vec![host("gateway", "9.9.9.9", 22), gw, behind("web", "gw")];
+        assert_eq!(state.forget_moved(&hosts), vec!["gw".to_string()]);
+    }
+
+    #[test]
+    fn shares_ping_of_reads_the_first_hop_and_its_port() {
+        let gw = host("gw", "1.1.1.1", 22);
+        assert!(shares_ping_of(&behind("web", "ops@gw,b"), &gw));
+        assert!(shares_ping_of(&behind("web", "gw:22"), &gw));
+        assert!(!shares_ping_of(&behind("web", "gw:2222"), &gw));
+        assert!(!shares_ping_of(&behind("web", "b,gw"), &gw));
+        assert!(!shares_ping_of(&host("web", "10.0.0.9", 22), &gw));
+        let none = host("none", "1.1.1.1", 22);
+        assert!(!shares_ping_of(&behind("web", "None"), &none));
+    }
+
+    #[test]
+    fn has_jump_host_is_false_for_an_empty_value_and_for_none() {
+        assert!(has_jump_host(&behind("web", "gw")));
+        assert!(!has_jump_host(&behind("web", "NONE")));
+        assert!(!has_jump_host(&host("web", "10.0.0.9", 22)));
+    }
+
+    #[test]
+    fn probe_target_reads_the_first_hop_of_a_proxyjump_value() {
+        let gw = host("gw", "1.1.1.1", 2200);
+        let v6 = host("fe80::1", "2.2.2.2", 22);
+        let hosts = vec![gw, v6, host("b", "3.3.3.3", 22)];
+        let via_gw = Some(ProbeTarget::new("1.1.1.1", 2200));
+        for value in [
+            "gw",
+            "user@gw",
+            "gw:2200",
+            "user@gw:2200",
+            "gw,b",
+            " user@gw:2200 , b",
+            "ssh://user@gw:2200",
+            "ssh://gw",
+        ] {
+            let web = behind("web", value);
+            assert_eq!(probe_target(&web, &hosts), via_gw, "ProxyJump {value}");
+        }
+        let web = behind("web", "user@[fe80::1]:22");
+        assert_eq!(
+            probe_target(&web, &hosts),
+            Some(ProbeTarget::new("2.2.2.2", 22))
+        );
+    }
+
+    #[test]
+    fn probe_target_is_none_behind_a_bastion_that_jumps_itself() {
+        let hosts = vec![
+            host("outer", "1.1.1.1", 22),
+            behind("inner", "outer"),
+            behind("web", "inner"),
+        ];
+        assert_eq!(probe_target(&hosts[2], &hosts), None);
+        assert_eq!(
+            probe_target(&hosts[1], &hosts),
+            Some(ProbeTarget::new("1.1.1.1", 22))
+        );
+    }
+
+    #[test]
+    fn start_all_marks_every_host_by_its_route_and_returns_the_probes() {
+        let hosts = vec![
+            host("gw", "1.1.1.1", 22),
+            host("plain", "2.2.2.2", 2200),
+            behind("shared", "ops@gw"),
+            behind("ported", "gw:2222"),
+            behind("chained", "shared"),
+            behind("direct", "None"),
+            behind("ghost", "gateway.example"),
+            HostEntry {
+                has_proxy_command: true,
+                ..host("helper", "3.3.3.3", 22)
+            },
+            host("nameless", "", 22),
+        ];
+        let mut state = PingState::default();
+        let probes = state.start_all(&hosts);
+        assert_eq!(
+            probes,
+            vec![
+                ("gw".to_string(), "1.1.1.1".to_string(), 22),
+                ("plain".to_string(), "2.2.2.2".to_string(), 2200),
+                ("ported".to_string(), "1.1.1.1".to_string(), 2222),
+                ("direct".to_string(), "10.0.0.9".to_string(), 22),
+            ]
+        );
+        for alias in ["gw", "plain", "shared", "ported", "direct"] {
+            assert_eq!(
+                state.status_of(alias),
+                Some(&PingStatus::Checking),
+                "{alias}"
+            );
+        }
+        assert_eq!(
+            state.target_of("shared"),
+            Some(&ProbeTarget::new("1.1.1.1", 22))
+        );
+        assert_eq!(
+            state.target_of("ported"),
+            Some(&ProbeTarget::new("1.1.1.1", 2222))
+        );
+        for alias in ["chained", "ghost", "helper"] {
+            assert_eq!(
+                state.status_of(alias),
+                Some(&PingStatus::Skipped),
+                "{alias}"
+            );
+        }
+        assert!(state.status_of("nameless").is_none());
+    }
+
+    #[test]
     fn start_check_expects_only_the_address_it_was_started_for() {
         let mut state = PingState::default();
         state.start_check("web".into(), ProbeTarget::new("10.0.0.1", 2222));
@@ -674,7 +1029,7 @@ mod tests {
     }
 
     #[test]
-    fn forget_moved_keeps_the_direct_result_of_a_proxied_bastion() {
+    fn forget_moved_drops_a_proxied_bastion_and_the_host_behind_it() {
         let mut state = PingState::default();
         checked(&mut state, "bastion", "1.1.1.1", 22);
         checked(&mut state, "web", "1.1.1.1", 22);
@@ -683,23 +1038,39 @@ mod tests {
             ..host("bastion", "1.1.1.1", 22)
         };
         let dropped = state.forget_moved(&[bastion, behind("web", "bastion")]);
-        assert!(dropped.is_empty());
+        assert_eq!(dropped, vec!["bastion".to_string(), "web".to_string()]);
     }
 
     #[test]
-    fn forget_moved_keeps_the_direct_result_of_a_bastion_behind_a_bastion() {
+    fn forget_moved_keeps_a_result_checked_through_a_hop_with_user_and_port() {
         let mut state = PingState::default();
         checked(&mut state, "bastion", "1.1.1.1", 22);
-        let bastion = HostEntry {
-            hostname: "1.1.1.1".into(),
-            ..behind("bastion", "gateway")
-        };
+        checked(&mut state, "web", "1.1.1.1", 22);
         let hosts = vec![
-            host("gateway", "9.9.9.9", 22),
-            bastion,
-            behind("web", "bastion"),
+            host("bastion", "1.1.1.1", 22),
+            behind("web", "ops@bastion:22,inner"),
         ];
         assert!(state.forget_moved(&hosts).is_empty());
+    }
+
+    #[test]
+    fn forget_moved_drops_a_shared_result_once_the_hop_names_another_port() {
+        let mut state = PingState::default();
+        checked(&mut state, "bastion", "1.1.1.1", 22);
+        checked(&mut state, "web", "1.1.1.1", 22);
+        let hosts = vec![
+            host("bastion", "1.1.1.1", 22),
+            behind("web", "bastion:2222"),
+        ];
+        assert_eq!(state.forget_moved(&hosts), vec!["web".to_string()]);
+    }
+
+    #[test]
+    fn forget_moved_drops_a_proxied_mark_once_the_host_jumps_through_none() {
+        let mut state = PingState::default();
+        state.insert_status("db".into(), PingStatus::Skipped);
+        let dropped = state.forget_moved(&[behind("db", "none")]);
+        assert_eq!(dropped, vec!["db".to_string()]);
     }
 
     #[test]

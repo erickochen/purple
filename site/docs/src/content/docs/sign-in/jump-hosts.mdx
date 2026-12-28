@@ -98,26 +98,26 @@ If the name of a jump host is red, purple has no host with that name. Check the 
 
 purple cannot check a host behind a jump host directly. It checks the jump host and gives the host the same result. A `●` in front of `web-1` means that `bastion` answers. It does not tell you if `web-1` itself is online.
 
-purple follows only one jump host. This table shows what you see in front of the host:
+purple follows only one jump host. It reads the first name in the **ProxyJump** field, the one `ssh` connects to first. This table shows what you see in front of the host:
 
 | Route to the host | Status in the list |
 | --- | --- |
 | One jump host that you reach directly | The status of the jump host |
+| A jump host with a user, such as `deploy@bastion` | The status of `bastion` |
+| A jump host with a port, such as `bastion:2222` | The result of a check of `bastion` on port 2222 |
+| Two or more names, such as `bastion,gateway` | The status of `bastion`, if you reach it directly |
 | A jump host that has a jump host itself | No symbol |
-| Two or more names in the **ProxyJump** field | No symbol |
 | A jump host that is not a host in purple | No symbol |
 | A `ProxyCommand`, another program that makes the connection | No symbol |
 
 For a host without a symbol, the panel on the right shows `-- (proxied)`. You can still connect to it.
 
-The shortcut <kbd>p</kbd>, which checks one host, does not help for such a host. What you see depends on the route:
+The shortcuts <kbd>p</kbd> and <kbd>P</kbd> follow this table too. On a host without a symbol, <kbd>p</kbd> starts no check and shows why:
 
-| Route to the host | What <kbd>p</kbd> does |
+| Route to the host | What <kbd>p</kbd> shows |
 | --- | --- |
-| A jump host that has a jump host itself | purple tries to reach the jump host directly. It can show `✖` although you can connect |
-| Two or more names in the **ProxyJump** field | No check. purple shows `Bastion bastion,gateway not found in config.` |
-| A jump host that is not a host in purple | No check. purple shows `Bastion gateway not found in config.` |
-| A `ProxyCommand` | No check. purple shows `web-1 connects through a ProxyCommand. Ping skipped.` |
+| A jump host that purple cannot check | `web-1 connects through a jump host purple cannot check. Ping skipped.` |
+| A `ProxyCommand` | `web-1 connects through a ProxyCommand. Ping skipped.` |
 
 ## Give each jump host its own password
 
@@ -179,7 +179,7 @@ If the **ProxyJump** field shows a name in gray, the jump host comes from a host
 
 </Steps>
 
-You now connect to this host without a jump host. purple shows no online status for it.
+You now connect to this host without a jump host. purple checks the host itself for its online status.
 
 This only works if the host is above the pattern in your SSH config. `ssh` uses the first value it reads. purple puts new hosts above the patterns at the end of the file. Your own file can have another order.
 
@@ -227,7 +227,6 @@ Some servers ask only `Password:`, without an address. Behind a jump host, purpl
 
 ## If something goes wrong
 
-- purple shows `Bastion gateway not found in config.`: purple has no host with exactly the text of the **ProxyJump** field. You may still be able to connect. See [Bastion not found in config](/docs/troubleshooting/connections/#bastion-not-found-in-config).
 - purple shows `refused the login on the way there`: see [A jump host refused the login](/docs/troubleshooting/passwords/#a-jump-host-refused-the-login).
 - purple shows `could not tell which machine asked for the password`: see [the steps for this message](/docs/troubleshooting/passwords/#purple-cannot-tell-which-server-asks-for-the-password).
 - The panel shows `ProxyJump loop`: see [Fix a jump host that points to itself](/docs/hosts/host-patterns/#fix-a-jump-host-that-points-to-itself).

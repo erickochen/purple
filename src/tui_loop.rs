@@ -148,26 +148,8 @@ fn spawn_startup_tasks(app: &mut App, events_tx: &std::sync::mpsc::Sender<AppEve
     }
 
     if app.ping.auto_ping() {
-        let hosts_to_ping: Vec<(String, String, u16)> = app
-            .hosts_state
-            .list()
-            .iter()
-            .filter(|h| !h.hostname.is_empty() && h.proxy_jump.is_empty() && !h.has_proxy_command)
-            .map(|h| (h.alias.clone(), h.hostname.clone(), h.port))
-            .collect();
-        for h in app.hosts_state.list() {
-            if !h.proxy_jump.is_empty() || h.has_proxy_command {
-                app.ping
-                    .insert_status(h.alias.clone(), app::PingStatus::Skipped);
-            }
-        }
+        let hosts_to_ping = app.ping.start_all(app.hosts_state.list());
         if !hosts_to_ping.is_empty() {
-            for (alias, hostname, port) in &hosts_to_ping {
-                app.ping.start_check(
-                    alias.clone(),
-                    app::ProbeTarget::new(hostname.as_str(), *port),
-                );
-            }
             ping::ping_all(&hosts_to_ping, events_tx.clone(), app.ping.generation());
         }
     }

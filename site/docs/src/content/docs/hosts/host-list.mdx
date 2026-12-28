@@ -124,7 +124,7 @@ To check by hand, use these shortcuts on the Hosts tab:
 
 If the list already shows results, the first press of <kbd>p</kbd> or <kbd>P</kbd> clears the results of all hosts. Press the same shortcut again to start the check.
 
-A host behind a jump host gets the result of its jump host. For this, the **ProxyJump** field must hold only the name of a host in your list. purple must also reach that jump host directly. With another value, such as `deploy@bastion`, there is no result.
+A host behind a jump host gets the result of its jump host. For this, the first name in the **ProxyJump** field must be a host in your list. A user with that name, such as `deploy@bastion`, is fine. With a port, such as `bastion:2222`, purple checks the jump host on that port. purple must also reach that jump host directly. In any other case, there is no result.
 
 purple does not check a host that connects through a `ProxyCommand`, another program that makes the connection.
 

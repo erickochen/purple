@@ -7459,6 +7459,69 @@ fn test_shift_p_key_clears_ping_increments_generation() {
 }
 
 #[test]
+fn test_p_key_marks_a_host_behind_an_unknown_jump_host_proxied() {
+    let mut app = make_app("Host web1\n  HostName 10.0.0.1\n  ProxyJump ops@gateway.example\n");
+    let (tx, _rx) = std::sync::mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('p')), &tx).unwrap();
+
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Skipped)
+    );
+    let expected = crate::messages::ping_skipped_jump("web1");
+    let shown = app.status_center.status().map(|m| m.text.clone());
+    let toast = app.status_center.toast().map(|m| m.text.clone());
+    assert!(
+        shown.as_deref() == Some(expected.as_str()) || toast.as_deref() == Some(expected.as_str()),
+        "status {shown:?}, toast {toast:?}"
+    );
+    assert!(
+        !app.status_center
+            .any_toast(|m| m.class == crate::app::MessageClass::Warning),
+        "a host ssh can still reach gets no warning"
+    );
+}
+
+#[test]
+fn test_p_and_shift_p_agree_on_a_host_behind_two_jump_hosts() {
+    // The outer jump host has a ProxyCommand, so no path opens a connection.
+    let config = "Host web1\n  HostName 10.0.0.1\n  ProxyJump inner\n\
+                  Host inner\n  HostName 10.0.0.2\n  ProxyJump outer\n\
+                  Host outer\n  HostName 10.0.0.3\n  ProxyCommand nc %h %p\n";
+    let (tx, _rx) = std::sync::mpsc::channel();
+
+    let mut one = make_app(config);
+    handle_key_event(&mut one, key(KeyCode::Char('p')), &tx).unwrap();
+    let mut all = make_app(config);
+    handle_key_event(&mut all, key(KeyCode::Char('P')), &tx).unwrap();
+
+    assert_eq!(
+        one.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Skipped)
+    );
+    assert_eq!(one.ping.status_of("web1"), all.ping.status_of("web1"));
+    assert!(one.ping.target_of("web1").is_none());
+    assert!(one.ping.status_of("inner").is_none(), "inner is not probed");
+    for alias in ["inner", "outer"] {
+        assert_eq!(
+            all.ping.status_of(alias),
+            Some(&crate::app::PingStatus::Skipped)
+        );
+    }
+}
+
+#[test]
+fn test_shift_p_marks_a_host_behind_an_unknown_jump_host_proxied() {
+    let mut app = make_app("Host web1\n  HostName 10.0.0.1\n  ProxyJump ops@gateway.example\n");
+    let (tx, _rx) = std::sync::mpsc::channel();
+    handle_key_event(&mut app, key(KeyCode::Char('P')), &tx).unwrap();
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Skipped)
+    );
+}
+
+#[test]
 fn test_p_key_clears_ping_increments_generation() {
     let mut app = make_app("Host web1\n  HostName 1.1.1.1\n");
     app.ping.insert_status(
@@ -7720,12 +7783,16 @@ fn refresh_selected_if_stale_probes_bastion_for_proxyjump_host() {
 }
 
 #[test]
-fn refresh_selected_if_stale_skips_proxyjump_when_bastion_missing() {
+fn refresh_selected_if_stale_marks_proxyjump_host_proxied_when_bastion_missing() {
     let mut app = make_app("Host web1\n  HostName 10.0.0.1\n  ProxyJump ghost\n");
     app.ping.set_auto_ping(true);
     let (tx, _rx) = std::sync::mpsc::channel();
     super::ping::refresh_selected_if_stale(&mut app, &tx);
-    assert!(app.ping.status_is_empty());
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Skipped)
+    );
+    assert_eq!(app.ping.status_len(), 1);
 }
 
 /// Stage two hosts where web1 has a stale timestamp and web2 does not. After
@@ -8054,55 +8121,48 @@ fn p_on_a_proxyjump_host_checks_it_against_the_bastion_address() {
 }
 
 #[test]
-fn a_bastion_behind_a_bastion_keeps_its_own_check_when_the_outer_one_answers() {
+fn a_bastion_behind_a_bastion_takes_the_answer_of_the_outer_one() {
     let mut app = make_app(
         "Host b2\n  HostName 127.0.0.2\n\
          Host b1\n  HostName 127.0.0.1\n  ProxyJump b2\n\
          Host web\n  HostName 10.0.0.1\n  ProxyJump b1\n\
          Host x\n  HostName 10.0.0.2\n  ProxyJump b2\n",
     );
-    let inner = crate::app::ProbeTarget::new("127.0.0.1", 22);
     let outer = crate::app::ProbeTarget::new("127.0.0.2", 22);
-    // `p` on web pings b1 itself; a stale refresh on x pings b2.
-    app.ping.start_check("web".to_string(), inner.clone());
-    app.ping.start_check("b1".to_string(), inner.clone());
+    // `p` on b1 and on x checks b2. `p` on web marks it proxied.
+    app.ping.start_check("b1".to_string(), outer.clone());
     app.ping.start_check("x".to_string(), outer.clone());
     app.ping.start_check("b2".to_string(), outer.clone());
+    app.ping
+        .insert_status("web".to_string(), crate::app::PingStatus::Skipped);
     let generation = app.ping.generation();
     super::event_loop::handle_ping_result(&mut app, "b2".into(), outer, Some(5), generation);
-    assert_eq!(
-        app.ping.status_of("b1"),
-        Some(&crate::app::PingStatus::Checking),
-        "b1 waits for its own answer"
-    );
-    assert_eq!(
-        app.ping.status_of("x"),
-        Some(&crate::app::PingStatus::Reachable { rtt_ms: 5 })
-    );
-    super::event_loop::handle_ping_result(&mut app, "b1".into(), inner, None, generation);
+    for alias in ["b1", "x"] {
+        assert_eq!(
+            app.ping.status_of(alias),
+            Some(&crate::app::PingStatus::Reachable { rtt_ms: 5 })
+        );
+    }
     assert_eq!(
         app.ping.status_of("web"),
-        Some(&crate::app::PingStatus::Unreachable),
-        "b1's own answer reaches the host behind it"
+        Some(&crate::app::PingStatus::Skipped),
+        "web is two jump hosts away"
     );
 }
 
 #[test]
 fn a_host_behind_a_bastion_takes_the_probe_it_waits_for_after_the_bastion_moves_on() {
     let mut app = make_app(
-        "Host b2\n  HostName 127.0.0.2\n\
-         Host b1\n  HostName 127.0.0.1\n  ProxyJump b2\n\
+        "Host b1\n  HostName 127.0.0.1\n\
          Host h\n  HostName 10.0.0.1\n  ProxyJump b1\n",
     );
-    let inner = crate::app::ProbeTarget::new("127.0.0.1", 22);
-    let outer = crate::app::ProbeTarget::new("127.0.0.2", 22);
-    // `p` on h probes b1 itself; `p` on b1 then probes b2.
-    app.ping.start_check("h".to_string(), inner.clone());
-    app.ping.start_check("b1".to_string(), inner.clone());
-    app.ping.start_check("b1".to_string(), outer.clone());
-    app.ping.start_check("b2".to_string(), outer.clone());
+    let first = crate::app::ProbeTarget::new("127.0.0.1", 22);
+    let second = crate::app::ProbeTarget::new("127.0.0.9", 22);
+    // h waits for the first probe of b1; b1 itself waits for a later one.
+    app.ping.start_check("h".to_string(), first.clone());
+    app.ping.start_check("b1".to_string(), second.clone());
     let generation = app.ping.generation();
-    super::event_loop::handle_ping_result(&mut app, "b1".into(), inner, None, generation);
+    super::event_loop::handle_ping_result(&mut app, "b1".into(), first, None, generation);
     assert_eq!(
         app.ping.status_of("h"),
         Some(&crate::app::PingStatus::Unreachable),
@@ -8111,12 +8171,109 @@ fn a_host_behind_a_bastion_takes_the_probe_it_waits_for_after_the_bastion_moves_
     assert_eq!(
         app.ping.status_of("b1"),
         Some(&crate::app::PingStatus::Checking),
-        "b1's own check is for b2 now"
+        "b1's own check is for another address now"
     );
-    super::event_loop::handle_ping_result(&mut app, "b2".into(), outer, Some(5), generation);
+}
+
+#[test]
+fn a_hop_on_another_port_keeps_its_own_result_when_the_jump_host_answers() {
+    let mut app = make_app(
+        "Host gw\n  HostName 127.0.0.1\n\
+         Host web\n  HostName 10.0.0.1\n  ProxyJump gw:2222\n\
+         Host db\n  HostName 10.0.0.2\n  ProxyJump gw:2200\n\
+         Host app\n  HostName 10.0.0.3\n  ProxyJump gw\n",
+    );
+    let row = app
+        .hosts_state
+        .display_list()
+        .iter()
+        .position(|item| match item {
+            crate::app::HostListItem::Host { index } => {
+                app.hosts_state.list()[*index].alias == "web"
+            }
+            _ => false,
+        })
+        .expect("web row");
+    app.ui.list_state_mut().select(Some(row));
+    let on_2222 = crate::app::ProbeTarget::new("127.0.0.1", 2222);
+    let probe = super::ping::mark_selected_for_ping(&mut app, false);
+    assert_eq!(probe, Some(("web".to_string(), on_2222.clone())));
+    assert!(
+        app.ping.status_of("gw").is_none(),
+        "gw's own row is untouched"
+    );
+
+    let generation = app.ping.generation();
+    let own = crate::app::ProbeTarget::new("127.0.0.1", 22);
+    app.ping.start_check("gw".to_string(), own.clone());
+    super::event_loop::handle_ping_result(&mut app, "gw".into(), own, None, generation);
     assert_eq!(
-        app.ping.status_of("b1"),
+        app.ping.status_of("web"),
+        Some(&crate::app::PingStatus::Checking),
+        "web waits for port 2222"
+    );
+    assert!(app.ping.status_of("db").is_none(), "db jumps on port 2200");
+    assert_eq!(
+        app.ping.status_of("app"),
+        Some(&crate::app::PingStatus::Unreachable)
+    );
+    super::event_loop::handle_ping_result(&mut app, "web".into(), on_2222, Some(5), generation);
+    assert_eq!(
+        app.ping.status_of("web"),
         Some(&crate::app::PingStatus::Reachable { rtt_ms: 5 })
+    );
+    assert_eq!(
+        app.ping.status_of("gw"),
+        Some(&crate::app::PingStatus::Unreachable)
+    );
+}
+
+#[test]
+fn p_on_a_host_behind_a_direct_jump_host_takes_its_answer_after_a_reload() {
+    let mut app = make_app(
+        "Host bastion\n  HostName 127.0.0.1\n  Port 59998\n\
+         Host web1\n  HostName 10.0.0.1\n  ProxyJump ops@bastion\n",
+    );
+    app.select_next();
+    assert_eq!(app.selected_host().map(|h| h.alias.as_str()), Some("web1"));
+    let target = crate::app::ProbeTarget::new("127.0.0.1", 59998);
+    let probe = super::ping::mark_selected_for_ping(&mut app, false);
+    assert_eq!(probe, Some(("bastion".to_string(), target.clone())));
+    assert_eq!(
+        app.ping.status_of("web1"),
+        Some(&crate::app::PingStatus::Checking)
+    );
+    app.reload_hosts();
+    let generation = app.ping.generation();
+    super::event_loop::handle_ping_result(
+        &mut app,
+        "bastion".to_string(),
+        target.clone(),
+        Some(7),
+        generation,
+    );
+    for alias in ["bastion", "web1"] {
+        assert_eq!(
+            app.ping.status_of(alias),
+            Some(&crate::app::PingStatus::Reachable { rtt_ms: 7 })
+        );
+    }
+    assert_eq!(app.ping.target_of("web1"), Some(&target));
+}
+
+#[test]
+fn p_on_a_host_with_proxyjump_none_checks_its_own_address() {
+    let mut app = make_app(
+        "Host db\n  HostName 127.0.0.1\n  Port 59998\n  ProxyJump None\n\
+         Host *\n  ProxyJump gw\n",
+    );
+    let probe = super::ping::mark_selected_for_ping(&mut app, false);
+    assert_eq!(
+        probe,
+        Some((
+            "db".to_string(),
+            crate::app::ProbeTarget::new("127.0.0.1", 59998)
+        ))
     );
 }
 
@@ -8306,7 +8463,7 @@ fn shift_p_shows_hosts_behind_an_unpinged_bastion_as_proxied() {
 }
 
 /// Press `p` on `web1` behind `bastion`, reload with nothing changed, then
-/// let the bastion answer. The answer must still reach `web1`.
+/// let an answer for the bastion's own address arrive.
 fn p_reload_then_bastion_answers(config: &str) -> App {
     let mut app = make_app(config);
     let row = app
@@ -8338,19 +8495,20 @@ fn p_reload_then_bastion_answers(config: &str) -> App {
 }
 
 #[test]
-fn a_bastion_with_a_proxycommand_keeps_its_check_across_a_reload() {
+fn a_host_behind_a_proxycommand_bastion_stays_proxied_across_a_reload() {
     let app = p_reload_then_bastion_answers(
         "Host bastion\n  HostName 127.0.0.1\n  Port 59998\n  ProxyCommand nc %h %p\n\
          Host web1\n  HostName 10.0.0.1\n  ProxyJump bastion\n",
     );
     assert_eq!(
         app.ping.status_of("web1"),
-        Some(&crate::app::PingStatus::Unreachable)
+        Some(&crate::app::PingStatus::Skipped)
     );
+    assert!(app.ping.status_of("bastion").is_none());
 }
 
 #[test]
-fn a_bastion_behind_another_bastion_keeps_its_check_across_a_reload() {
+fn a_host_behind_two_bastions_stays_proxied_across_a_reload() {
     let app = p_reload_then_bastion_answers(
         "Host gateway\n  HostName 10.0.0.254\n\
          Host bastion\n  HostName 127.0.0.1\n  Port 59998\n  ProxyJump gateway\n\
@@ -8358,8 +8516,9 @@ fn a_bastion_behind_another_bastion_keeps_its_check_across_a_reload() {
     );
     assert_eq!(
         app.ping.status_of("web1"),
-        Some(&crate::app::PingStatus::Unreachable)
+        Some(&crate::app::PingStatus::Skipped)
     );
+    assert!(app.ping.status_of("bastion").is_none());
 }
 
 #[test]
@@ -8407,7 +8566,7 @@ fn a_reload_during_startup_pings_keeps_chained_hosts_proxied() {
 }
 
 #[test]
-fn a_bastion_result_on_a_proxycommand_host_survives_a_reload() {
+fn a_proxycommand_host_takes_no_result_from_its_proxyjump() {
     let mut app = make_app(
         "Host bastion\n  HostName 127.0.0.1\n  Port 59998\n\
          Host web1\n  HostName 10.0.0.1\n  ProxyCommand nc %h %p\n  ProxyJump bastion\n",
@@ -8422,10 +8581,18 @@ fn a_bastion_result_on_a_proxycommand_host_survives_a_reload() {
         None,
         generation,
     );
-    let before = app.ping.status_of("web1").cloned();
+    assert_eq!(
+        app.ping.status_of("bastion"),
+        Some(&crate::app::PingStatus::Unreachable)
+    );
+    assert!(app.ping.status_of("web1").is_none());
     assert!(app.ping.target_of("web1").is_none());
     app.reload_hosts();
-    assert_eq!(app.ping.status_of("web1").cloned(), before);
+    assert!(app.ping.status_of("web1").is_none());
+    assert_eq!(
+        app.ping.status_of("bastion"),
+        Some(&crate::app::PingStatus::Unreachable)
+    );
 }
 
 #[test]
