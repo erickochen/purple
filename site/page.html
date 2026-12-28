@@ -218,10 +218,11 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
 .copy.done .k{color:var(--purple-hi)}
 
 .demo{position:relative}
-.try{display:flex;justify-content:space-between;align-items:center;height:calc(var(--line)*2)}
+.try{display:flex;flex-direction:column;padding:calc(var(--line)*.5) 0}
 .try.wait{visibility:hidden}
 .try .keys{display:flex;align-items:center}
 .try kbd{font:inherit;background:#3a3b49;color:var(--hi);padding:0 var(--cell);margin:0 var(--cell) 0 calc(var(--cell)*3);transition:background .28s ease,color .28s ease}
+.try kbd:first-child{margin-left:0}
 .try kbd+kbd{margin-left:calc(var(--cell)*-0.5)}
 .try kbd.hit{background:var(--purple);color:#fff;transition-duration:.06s}
 .try.off .keys{opacity:.35}
@@ -318,7 +319,7 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
 </div>
 
 <div class="demo" id="demo" data-src="/demo.json?v=__DEMO_HASH__">
-  <p class="try in wait" id="try" data-paused="Paused. Click the terminal to use the keys again."><span id="trymsg">Live demo. Use your keyboard.</span><span class="keys"><kbd id="k-Tab">Tab</kbd><span>page</span><kbd id="k-j">j</kbd><kbd id="k-k">k</kbd><span>move</span><kbd id="k-v">v</kbd><span>view</span><kbd id="k-:">:</kbd><span>jump</span><kbd id="k-?">?</kbd><span>help</span></span></p>
+  <p class="try in wait" id="try" data-paused="Paused. Click the terminal to use the keys again."><span id="trymsg">Live demo. Use your keyboard.</span><span class="keys"><kbd id="k-Tab">Tab</kbd><span>page</span><kbd id="k-j">j</kbd><kbd id="k-k">k</kbd><span>move</span><kbd id="k-v">v</kbd><span>view</span><kbd id="k-i">i</kbd><span>details</span><kbd id="k-T">T</kbd><span>tunnels</span><kbd id="k-C">C</kbd><span>containers</span><kbd id="k-:">:</kbd><span>jump</span><kbd id="k-?">?</kbd><span>help</span></span></p>
   <div class="shot" id="shot">
     <svg id="frame" viewBox="0 0 1108 712" role="img" aria-label="purple host list with the detail panel of the selected host">__DEMO_FIRST_FRAME__</svg>
     <div class="dim" id="d0"></div><div class="dim" id="d1"></div><div class="dim" id="d2"></div><div class="dim" id="d3"></div>
@@ -335,6 +336,9 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
     <p class="cap" data-cap="5" hidden>Connect an AI client, set a limit per tag and see every command it ran.</p>
     <p class="cap" data-cap="jump" hidden>Type to jump to any host, tunnel, container, snippet or action.</p>
     <p class="cap" data-cap="help" hidden>Every key is listed here. Esc closes it.</p>
+    <p class="cap" data-cap="i" hidden>All that purple knows about one host.</p>
+    <p class="cap" data-cap="t" hidden>The tunnels saved for this host.</p>
+    <p class="cap" data-cap="c" hidden>The containers on this host, read over SSH.</p>
     <p class="cap" data-cap="other" hidden>That key works in purple, not in this demo. Install it to try.</p>
   </div>
 </div>

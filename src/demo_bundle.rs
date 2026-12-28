@@ -2,7 +2,8 @@
 //!
 //! The demo app is driven with real key events through the real key handler.
 //! Each top page is walked on its own, and every frame is stored as indexes
-//! into a table of distinct rows.
+//! into a table of distinct rows. A row is a list of indexes into a table of
+//! distinct SVG elements.
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -14,12 +15,12 @@ use ratatui::buffer::Buffer;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::app::App;
+use crate::app::{App, MessageClass};
 use crate::demo;
 use crate::messages;
 use crate::runtime::env::Env;
 use crate::ui;
-use crate::ui::svg_export::{SvgOpts, buffer_row_fragments};
+use crate::ui::svg_export::{SvgOpts, buffer_row_fragments, fragment_elements};
 
 /// Terminal size of every demo frame.
 pub const DEMO_COLS: u16 = 120;
@@ -31,11 +32,22 @@ pub const PAGE_NAMES: [&str; 6] = ["hosts", "tunnels", "containers", "snippets",
 /// Keys the walk follows inside a page. The JSON names them `j`, `k` and `v`.
 const WALK_KEYS: [KeyCode; 3] = [KeyCode::Char('j'), KeyCode::Char('k'), KeyCode::Char('v')];
 
+/// The page whose states get overlay frames.
+const HOSTS_PAGE: usize = 0;
+
+/// Keys that open an overlay on a host, with the name an error shows. The
+/// JSON names them `i`, `t` and `c`.
+const OVERLAY_KEYS: [(KeyCode, &str); 3] = [
+    (KeyCode::Char('i'), "i"),
+    (KeyCode::Char('T'), "T"),
+    (KeyCode::Char('C'), "C"),
+];
+
 /// Margin around the cell grid, the same as the still screenshots use.
 const PANEL_PAD: u32 = 14;
 
 /// Shape version of the JSON. Raise it when a field changes meaning.
-const BUNDLE_VERSION: u32 = 1;
+const BUNDLE_VERSION: u32 = 2;
 
 /// Most states one page may have. A page beyond it carries state the walk
 /// keeps finding, which would make the bundle too large to ship.
@@ -61,6 +73,9 @@ struct State {
     j: usize,
     k: usize,
     v: usize,
+    i: Option<Vec<usize>>,
+    t: Option<Vec<usize>>,
+    c: Option<Vec<usize>>,
     regions: Vec<Region>,
 }
 
@@ -80,7 +95,8 @@ struct Bundle {
     cell_w: u32,
     cell_h: u32,
     pad: u32,
-    rows_table: Vec<String>,
+    elements: Vec<String>,
+    rows_table: Vec<Vec<usize>>,
     pages: Vec<Page>,
 }
 
@@ -89,6 +105,7 @@ struct Bundle {
 pub struct BundleStats {
     pub states: usize,
     pub rows: usize,
+    pub elements: usize,
     pub bytes: usize,
 }
 
@@ -260,28 +277,129 @@ fn walk_page(page: usize, max_states: usize) -> io::Result<Vec<Walked>> {
     Ok(out)
 }
 
-/// Stores each distinct row once and hands out its index.
+/// Make a showing warning toast sticky and tell whether there was one. A
+/// sticky toast has no drain bar, so its frame does not depend on the clock.
+fn hold_warning(app: &mut App) -> bool {
+    match app.status_center.toast_mut() {
+        Some(toast) if toast.class == MessageClass::Warning => {
+            toast.sticky = true;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The frame each of `keys` opens over the state `walked`. A key that leaves
+/// the frame as it is gives `None`. After each key, `Esc` has to give the
+/// frame of the state back.
+fn overlays_at(
+    page: usize,
+    state: usize,
+    walked: &Walked,
+    keys: &[(KeyCode, &str)],
+) -> io::Result<Vec<Option<Buffer>>> {
+    let (mut app, _) = app_on_page(page)?;
+    for &key in &walked.path {
+        press(&mut app, WALK_KEYS[key])?;
+    }
+    let base = digest(&walked.buf);
+    let mut out = Vec::with_capacity(keys.len());
+    for &(code, name) in keys {
+        let mut over = press(&mut app, code)?;
+        if digest(&over) == base {
+            out.push(None);
+            continue;
+        }
+        if hold_warning(&mut app) {
+            over = render(&mut app)?;
+        }
+        press(&mut app, KeyCode::Esc)?;
+        // A warning toast raised by the key outlives Esc and is not part of
+        // the state behind the overlay.
+        app.status_center
+            .drop_toasts_where(|toast| toast.class == MessageClass::Warning);
+        if digest(&render(&mut app)?) != base {
+            return Err(io::Error::other(messages::cli::demo_bundle_overlay_stays(
+                PAGE_NAMES[page],
+                name,
+                state,
+            )));
+        }
+        out.push(Some(over));
+    }
+    Ok(out)
+}
+
+/// Stores each distinct row and each distinct element once and hands out
+/// their indexes.
 #[derive(Default)]
 struct RowTable {
-    rows: Vec<String>,
-    index: HashMap<String, usize>,
+    elements: Vec<String>,
+    element_index: HashMap<String, usize>,
+    rows: Vec<Vec<usize>>,
+    row_index: HashMap<String, usize>,
 }
 
 impl RowTable {
+    fn element(&mut self, element: &str) -> usize {
+        if let Some(&known) = self.element_index.get(element) {
+            return known;
+        }
+        let index = self.elements.len();
+        self.element_index.insert(element.to_string(), index);
+        self.elements.push(element.to_string());
+        index
+    }
+
     fn frame(&mut self, buf: &Buffer, opts: &SvgOpts) -> Vec<usize> {
         buffer_row_fragments(buf, opts)
             .into_iter()
             .map(|row| {
-                if let Some(&known) = self.index.get(&row) {
+                if let Some(&known) = self.row_index.get(&row) {
                     return known;
                 }
+                let ids = fragment_elements(&row)
+                    .into_iter()
+                    .map(|element| self.element(element))
+                    .collect();
                 let index = self.rows.len();
-                self.index.insert(row.clone(), index);
-                self.rows.push(row);
+                self.rows.push(ids);
+                self.row_index.insert(row, index);
                 index
             })
             .collect()
     }
+}
+
+/// The bundle entry of state `index` on `page`, with its frames stored in
+/// `table`.
+fn build_state(
+    page: usize,
+    index: usize,
+    walked: &Walked,
+    table: &mut RowTable,
+    opts: &SvgOpts,
+) -> io::Result<State> {
+    let frames = if page == HOSTS_PAGE {
+        overlays_at(page, index, walked, &OVERLAY_KEYS)?
+    } else {
+        vec![None; OVERLAY_KEYS.len()]
+    };
+    let mut overlays: Vec<Option<Vec<usize>>> = Vec::new();
+    for frame in &frames {
+        overlays.push(frame.as_ref().map(|buf| table.frame(buf, opts)));
+    }
+    let mut overlays = overlays.into_iter();
+    Ok(State {
+        rows: table.frame(&walked.buf, opts),
+        j: walked.next[0],
+        k: walked.next[1],
+        v: walked.next[2],
+        i: overlays.next().flatten(),
+        t: overlays.next().flatten(),
+        c: overlays.next().flatten(),
+        regions: find_boxes(&walked.buf),
+    })
 }
 
 /// Build the bundle for `pages` (indexes into [`PAGE_NAMES`]) and return its
@@ -303,16 +421,10 @@ fn build_with_limit(pages: &[usize], max_states: usize) -> io::Result<(String, B
     for &page in pages {
         let walked = walk_page(page, max_states)?;
         state_count += walked.len();
-        let states = walked
-            .iter()
-            .map(|w| State {
-                rows: table.frame(&w.buf, &opts),
-                j: w.next[0],
-                k: w.next[1],
-                v: w.next[2],
-                regions: find_boxes(&w.buf),
-            })
-            .collect();
+        let mut states = Vec::with_capacity(walked.len());
+        for (index, w) in walked.iter().enumerate() {
+            states.push(build_state(page, index, w, &mut table, &opts)?);
+        }
 
         let (mut app, _) = app_on_page(page)?;
         let jump = table.frame(&press(&mut app, KeyCode::Char(':'))?, &opts);
@@ -334,6 +446,7 @@ fn build_with_limit(pages: &[usize], max_states: usize) -> io::Result<(String, B
         cell_w: opts.cell_w,
         cell_h: opts.cell_h,
         pad: PANEL_PAD,
+        elements: table.elements,
         rows_table: table.rows,
         pages: out_pages,
     };
@@ -341,6 +454,7 @@ fn build_with_limit(pages: &[usize], max_states: usize) -> io::Result<(String, B
     let stats = BundleStats {
         states: state_count,
         rows: bundle.rows_table.len(),
+        elements: bundle.elements.len(),
         bytes: json.len(),
     };
     Ok((json, stats))
@@ -356,10 +470,11 @@ pub fn generate(out_path: &Path, pages: &[usize]) -> io::Result<BundleStats> {
         );
     })?;
     log::debug!(
-        "[purple] gen-assets wrote {} ({} states, {} rows, {} bytes)",
+        "[purple] gen-assets wrote {} ({} states, {} rows, {} elements, {} bytes)",
         out_path.display(),
         stats.states,
         stats.rows,
+        stats.elements,
         stats.bytes
     );
     Ok(stats)
@@ -526,8 +641,16 @@ mod tests {
         assert_eq!(value["rows"], DEMO_ROWS);
         assert_eq!(value["pad"], PANEL_PAD);
 
-        let table_len = value["rows_table"].as_array().expect("table").len();
+        let elements = value["elements"].as_array().expect("elements");
+        assert_eq!(elements.len(), stats.elements);
+        let table = value["rows_table"].as_array().expect("table");
+        let table_len = table.len();
         assert_eq!(table_len, stats.rows);
+        for row in table {
+            for id in row.as_array().expect("row") {
+                assert!((id.as_u64().expect("id") as usize) < elements.len());
+            }
+        }
         assert_eq!(json.len(), stats.bytes);
 
         let page = &value["pages"][0];
@@ -560,6 +683,161 @@ mod tests {
             page["jump"].as_array().expect("jump").len(),
             usize::from(DEMO_ROWS)
         );
+        crate::demo_flag::disable();
+    }
+
+    /// The hosts page, the only one with overlays.
+    const HOSTS: usize = 0;
+    /// A key no screen binds, so it changes nothing.
+    const UNBOUND_KEY: KeyCode = KeyCode::F(24);
+
+    fn start_state(page: usize) -> Walked {
+        Walked {
+            buf: frame_at(page, &[]).expect("frame"),
+            path: Vec::new(),
+            next: [0; WALK_KEYS.len()],
+        }
+    }
+
+    #[test]
+    fn the_first_host_opens_three_different_overlays() {
+        let _lock = lock();
+        let start = start_state(HOSTS);
+        let frames = overlays_at(HOSTS, 0, &start, &OVERLAY_KEYS).expect("overlays");
+        let digests: Vec<_> = frames
+            .iter()
+            .map(|f| digest(f.as_ref().expect("an overlay opens")))
+            .collect();
+        assert_ne!(digests[0], digests[1]);
+        assert_ne!(digests[1], digests[2]);
+        assert_ne!(digests[0], digests[2]);
+        assert!(digests.iter().all(|d| *d != digest(&start.buf)));
+        crate::demo_flag::disable();
+    }
+
+    /// The row of the bottom border of a toast, where its drain bar is drawn.
+    const TOAST_BORDER_ROW: u16 = DEMO_ROWS - crate::ui::design::TOAST_INSET_Y - 1;
+    /// The glyph the drain bar is made of.
+    const DRAIN_BAR: &str = "\u{2501}";
+
+    fn row_text(buf: &Buffer, y: u16) -> String {
+        (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
+    }
+
+    #[test]
+    fn a_stale_host_keeps_its_warning_without_a_drain_bar() {
+        let _lock = lock();
+        let (mut app, mut buf) = app_on_page(HOSTS).expect("page");
+        let mut path = Vec::new();
+        while app.selected_host().is_none_or(|h| h.stale.is_none()) {
+            assert!(
+                path.len() < MAX_STATES_PER_PAGE,
+                "the demo has a stale host"
+            );
+            buf = press(&mut app, WALK_KEYS[0]).expect("j");
+            path.push(0);
+        }
+        let stale = Walked {
+            buf,
+            path,
+            next: [0; WALK_KEYS.len()],
+        };
+        let frames = overlays_at(HOSTS, 0, &stale, &OVERLAY_KEYS).expect("overlays");
+        assert!(frames.iter().all(Option::is_some));
+        let warning = messages::stale_host("");
+        // The T and C frames, the two keys that raise the warning.
+        for frame in frames.iter().skip(1).flatten() {
+            // The text sits on the row above the border.
+            let text = row_text(frame, TOAST_BORDER_ROW - 1);
+            assert!(text.contains(&warning), "{text}");
+            let border = row_text(frame, TOAST_BORDER_ROW);
+            assert!(border.contains('╰'), "{border}");
+            assert!(!border.contains(DRAIN_BAR), "{border}");
+        }
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn each_overlay_frame_is_stored_under_its_own_field() {
+        let _lock = lock();
+        let start = start_state(HOSTS);
+        let opts = SvgOpts::default();
+        let mut table = RowTable::default();
+        let state = build_state(HOSTS, 0, &start, &mut table, &opts).expect("state");
+        let frames = overlays_at(HOSTS, 0, &start, &OVERLAY_KEYS).expect("overlays");
+        let expected: Vec<_> = frames
+            .iter()
+            .map(|f| f.as_ref().map(|buf| table.frame(buf, &opts)))
+            .collect();
+        assert!(expected.iter().all(Option::is_some));
+        assert_eq!(vec![state.i, state.t, state.c], expected);
+        assert_eq!(state.rows, table.frame(&start.buf, &opts));
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn a_key_that_changes_nothing_gives_no_overlay() {
+        let _lock = lock();
+        let start = start_state(KEYS_PAGE);
+        let frames = overlays_at(KEYS_PAGE, 0, &start, &[(UNBOUND_KEY, "F24")]).expect("overlays");
+        assert!(frames[0].is_none());
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn a_key_that_esc_does_not_undo_fails_the_build() {
+        let _lock = lock();
+        let start = start_state(KEYS_PAGE);
+        let moved = [(KeyCode::Char('j'), "j")];
+        let err = overlays_at(KEYS_PAGE, 0, &start, &moved).expect_err("error");
+        assert_eq!(
+            err.to_string(),
+            messages::cli::demo_bundle_overlay_stays("keys", "j", 0)
+        );
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn the_json_names_each_overlay_field_and_writes_null_without_a_frame() {
+        let _lock = lock();
+        let (json, _) = build(&[KEYS_PAGE]).expect("build");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        for state in value["pages"][0]["states"].as_array().expect("states") {
+            for key in ["i", "t", "c"] {
+                assert_eq!(state.get(key), Some(&serde_json::Value::Null), "{key}");
+            }
+        }
+        crate::demo_flag::disable();
+    }
+
+    #[test]
+    fn rows_join_back_to_the_drawn_fragments() {
+        let _lock = lock();
+        let (json, _) = build(&[KEYS_PAGE]).expect("build");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        let elements = value["elements"].as_array().expect("elements");
+        let table = value["rows_table"].as_array().expect("table");
+        let joined = |row: &serde_json::Value| -> String {
+            let ids = table[row.as_u64().expect("row") as usize]
+                .as_array()
+                .expect("ids");
+            ids.iter()
+                .map(|id| {
+                    elements[id.as_u64().expect("id") as usize]
+                        .as_str()
+                        .expect("element")
+                })
+                .collect()
+        };
+        let (_, buf) = app_on_page(KEYS_PAGE).expect("page");
+        let drawn = buffer_row_fragments(&buf, &SvgOpts::default());
+        let rows = value["pages"][0]["states"][0]["rows"]
+            .as_array()
+            .expect("rows");
+        assert_eq!(rows.len(), drawn.len());
+        for (row, fragment) in rows.iter().zip(&drawn) {
+            assert_eq!(&joined(row), fragment);
+        }
         crate::demo_flag::disable();
     }
 

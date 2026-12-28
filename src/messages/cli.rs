@@ -40,8 +40,16 @@ pub fn gen_assets_hero_done(path: &str) -> String {
 
 /// Confirmation printed after `purple gen-assets --demo-out` writes the data
 /// file for the landing page demo.
-pub fn gen_assets_demo_done(path: &str, states: usize, bytes: usize) -> String {
-    format!("Wrote demo data to {path}: {states} states, {bytes} bytes.")
+pub fn gen_assets_demo_done(
+    path: &str,
+    states: usize,
+    rows: usize,
+    elements: usize,
+    bytes: usize,
+) -> String {
+    format!(
+        "Wrote demo data to {path}: {states} states, {rows} rows, {elements} elements, {bytes} bytes."
+    )
 }
 
 /// A page has more states than the walk allows.
@@ -57,6 +65,11 @@ pub fn demo_bundle_wrong_size(cols: u16, rows: u16) -> String {
 /// `--demo-pages` names a page that does not exist.
 pub fn demo_bundle_unknown_page(name: &str) -> String {
     format!("Unknown demo page '{name}'.")
+}
+
+/// A demo overlay key changed something that `Esc` did not undo.
+pub fn demo_bundle_overlay_stays(page: &str, key: &str, state: usize) -> String {
+    format!("Demo page '{page}': key '{key}' leaves a change behind in state {state}.")
 }
 
 // ── Import ──────────────────────────────────────────────────────

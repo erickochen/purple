@@ -130,6 +130,27 @@ pub fn buffer_row_fragments(buf: &Buffer, opts: &SvgOpts) -> Vec<String> {
         .collect()
 }
 
+/// Split a row fragment into its SVG elements, in drawing order. Joining the
+/// parts gives the fragment back.
+pub fn fragment_elements(fragment: &str) -> Vec<&str> {
+    const TEXT_OPEN: &str = "<text";
+    const TEXT_CLOSE: &str = "</text>";
+    const SELF_CLOSE: &str = "/>";
+    let mut out = Vec::new();
+    let mut rest = fragment;
+    while !rest.is_empty() {
+        let close = if rest.starts_with(TEXT_OPEN) {
+            TEXT_CLOSE
+        } else {
+            SELF_CLOSE
+        };
+        let end = rest.find(close).map_or(rest.len(), |at| at + close.len());
+        out.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
 /// One frame of an animated SVG: the buffer, how long it holds, and whether
 /// it is a self-contained keyframe (starts a scene, hides everything before
 /// it) or a delta painted over the frames since the last keyframe.
@@ -859,7 +880,7 @@ fn xml_escape(s: &str) -> String {
 mod tests {
     use super::*;
     use ratatui::layout::Rect;
-    use ratatui::style::{Modifier, Style};
+    use ratatui::style::{Color, Modifier, Style};
 
     fn test_opts() -> SvgOpts {
         SvgOpts {
@@ -887,6 +908,74 @@ mod tests {
             rows[0].contains(">A</text>"),
             "the glyph is in the fragment"
         );
+    }
+
+    #[test]
+    fn fragment_elements_split_and_join_back() {
+        let fragment = concat!(
+            "<rect x=\"0\" y=\"0\" width=\"9\" height=\"19\" fill=\"#9333ea\"/>",
+            "<text x=\"9\" y=\"15\" fill=\"#e0d6f0\">a &lt; b /&gt;</text>",
+            "<circle cx=\"4\" cy=\"4\" r=\"1\" fill=\"#e0d6f0\"/>",
+            "<path d=\"M 9,9.5 H 8.1\" fill=\"none\" stroke=\"#e0d6f0\"/>",
+        );
+        let parts = fragment_elements(fragment);
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts.concat(), fragment);
+        assert!(parts[1].starts_with("<text") && parts[1].ends_with("</text>"));
+        assert!(fragment_elements("").is_empty());
+    }
+
+    /// Every glyph that `glyph_shape` draws, one braille and block sample per
+    /// kind.
+    const SHAPE_GLYPHS: [&str; 25] = [
+        "─", "│", "┊", "╴", "├", "┤", "└", "╭", "╮", "╰", "╯", "█", "░", "▄", "▌", "⠿", "⢸", "✖",
+        "⇄", "●", "○", "◉", "◐", "␣", "▁",
+    ];
+
+    #[test]
+    fn fragment_elements_cut_real_rows_into_single_elements() {
+        const TEXT_RUN: &str = "a/></text>b";
+        const WIDTH: u16 = 40;
+        let mut buf = Buffer::empty(Rect::new(0, 0, WIDTH, 4));
+        for (x, glyph) in (0u16..).zip(SHAPE_GLYPHS) {
+            buf[(x, 0)].set_symbol(glyph);
+        }
+        buf.set_string(0, 1, TEXT_RUN, Style::default());
+        buf.set_string(0, 2, "bold", Style::default().add_modifier(Modifier::BOLD));
+        buf.set_string(
+            6,
+            2,
+            "dim ● ─",
+            Style::default()
+                .add_modifier(Modifier::DIM)
+                .bg(Color::Rgb(147, 51, 234)),
+        );
+        // Lines and text in one row, so shapes sit between text runs.
+        buf.set_string(0, 3, "│ x ├ y ╭ z", Style::default());
+
+        let rows = buffer_row_fragments(&buf, &test_opts());
+        assert_eq!(rows.len(), 4);
+        for row in &rows {
+            let parts = fragment_elements(row);
+            assert!(!parts.is_empty());
+            assert_eq!(parts.concat(), *row);
+            for part in parts {
+                assert!(
+                    ["<rect", "<circle", "<path", "<text"]
+                        .iter()
+                        .any(|open| part.starts_with(open)),
+                    "{part}"
+                );
+                if part.starts_with("<text") {
+                    assert!(part.ends_with("</text>"), "{part}");
+                    assert_eq!(part.matches("<text").count(), 1, "{part}");
+                    assert_eq!(part.matches("</text>").count(), 1, "{part}");
+                } else {
+                    assert!(part.ends_with("/>"), "{part}");
+                    assert_eq!(part.matches('<').count(), 1, "{part}");
+                }
+            }
+        }
     }
 
     #[test]

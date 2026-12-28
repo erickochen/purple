@@ -25,18 +25,28 @@
   var COPIED_MS = 1600;
   var COMMAND = "purple";
   var INSTALL = "curl -fsSL getpurple.sh | sh";
-  var SELF_KEYS = ["j", "j", "j", "v", "v", "k", "k", "Tab", "j", "j",
-    "Tab", "Tab", "Tab", "Tab", "Tab"];
+  var SELF_KEYS = ["j", "j", "j", "i", "Escape", "v", "v", "k", "k", "Tab",
+    "j", "j", "Tab", "Tab", "Tab", "Tab", "Tab"];
   var FOCUS_TAGS = /^(A|BUTTON|INPUT|TEXTAREA|SELECT)$/;
   var OVERLAYS = { ":": "jump", "?": "help" };
+  // Keys that open an overlay on the selected host, each mapped to the state
+  // field that holds its frame.
+  var HOST_OVERLAYS = { i: "i", T: "t", C: "c" };
   var TAB_TEXT = /<text x="(\d+)"[^>]*textLength="(\d+)"[^>]*>([^<]+)<\/text>/g;
+
+  function rowMarkup(bundle, row) {
+    var ids = bundle.rows_table[row];
+    var out = "";
+    for (var i = 0; i < ids.length; i++) out += bundle.elements[ids[i]];
+    return out;
+  }
 
   function frameMarkup(bundle, rows) {
     var out = "";
     for (var i = 0; i < rows.length; i++) {
       var top = bundle.pad + i * bundle.cell_h;
       out += '<g transform="translate(' + bundle.pad + "," + top + ')">';
-      out += bundle.rows_table[rows[i]] + "</g>";
+      out += rowMarkup(bundle, rows[i]) + "</g>";
     }
     return out;
   }
@@ -46,7 +56,7 @@
     var rows = bundle.pages[0].states[0].rows;
     var spans = [];
     for (var row = 0; row < TAB_BAR_ROWS; row++) {
-      var source = bundle.rows_table[rows[row]];
+      var source = rowMarkup(bundle, rows[row]);
       var match;
       TAB_TEXT.lastIndex = 0;
       while ((match = TAB_TEXT.exec(source))) {
@@ -74,12 +84,16 @@
 
     function state() { return bundle.pages[page].states[at[page]]; }
 
+    function overlayRows() {
+      return bundle.pages[page][overlay] || state()[overlay];
+    }
+
     function view() {
       return {
         page: page,
         overlay: overlay,
         paused: paused,
-        rows: overlay ? bundle.pages[page][overlay] : state().rows,
+        rows: overlay ? overlayRows() : state().rows,
         regions: overlay ? [] : state().regions,
         caption: overlay || String(page),
       };
@@ -99,6 +113,11 @@
       } else if (OVERLAYS[key]) {
         overlay = OVERLAYS[key];
         result.hint = key;
+      } else if (HOST_OVERLAYS[key]) {
+        if (!overlay && state()[HOST_OVERLAYS[key]]) {
+          overlay = HOST_OVERLAYS[key];
+          result.hint = key;
+        }
       } else if (key === "j" || key === "ArrowDown") {
         move("j");
         result.hint = "j";
@@ -368,10 +387,12 @@
   }
 
   var api = {
+    rowMarkup: rowMarkup,
     frameMarkup: frameMarkup,
     tabSpans: tabSpans,
     listens: listens,
     createDemo: createDemo,
+    SELF_KEYS: SELF_KEYS,
   };
   if (typeof module === "object" && module.exports) {
     module.exports = api;

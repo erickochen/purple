@@ -106,7 +106,13 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
             let stats = crate::demo_bundle::generate(Path::new(demo), &pages)?;
             println!(
                 "{}",
-                messages::cli::gen_assets_demo_done(demo, stats.states, stats.bytes)
+                messages::cli::gen_assets_demo_done(
+                    demo,
+                    stats.states,
+                    stats.rows,
+                    stats.elements,
+                    stats.bytes
+                )
             );
         }
         return Ok(());

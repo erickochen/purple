@@ -18,6 +18,14 @@ test("a frame has one group per terminal row", () => {
   assert.ok(markup.startsWith('<g transform="translate(14,14)">'));
 });
 
+test("every row points at elements that exist", () => {
+  assert.equal(bundle.version, 2);
+  for (const row of bundle.rows_table) {
+    for (const id of row) assert.equal(typeof bundle.elements[id], "string");
+  }
+  assert.equal(new Set(bundle.elements).size, bundle.elements.length);
+});
+
 test("every key target in the bundle exists", () => {
   for (const page of bundle.pages) {
     assert.equal(page.jump.length, bundle.rows, page.name);
@@ -132,6 +140,81 @@ test("select jumps to a page and closes an overlay", () => {
   assert.equal(demo.view().page, 3);
   assert.equal(demo.view().overlay, null);
   assert.equal(demo.view().caption, "3");
+});
+
+const HOST_KEYS = { i: "i", T: "t", C: "c" };
+
+test("overlay frames exist on the hosts page only", () => {
+  bundle.pages.forEach((page, index) => {
+    let open = 0;
+    for (const state of page.states) {
+      for (const field of Object.values(HOST_KEYS)) {
+        if (state[field] === null) continue;
+        assert.equal(state[field].length, bundle.rows, `${page.name} ${field}`);
+        open++;
+      }
+    }
+    assert.equal(open > 0, index === 0, page.name);
+  });
+});
+
+test("i, T and C open an overlay on a host that Esc closes", () => {
+  for (const [key, field] of Object.entries(HOST_KEYS)) {
+    const demo = demoJs.createDemo(bundle);
+    const start = bundle.pages[0].states[0];
+    const result = demo.press(key, key !== "i");
+    assert.deepEqual(result, { hint: key, caption: null, taken: false });
+    assert.deepEqual(demo.view().rows, start[field]);
+    assert.equal(demo.view().caption, field);
+    assert.deepEqual(demo.view().regions, []);
+    demo.press("j", false);
+    demo.press("Escape", false);
+    assert.equal(demo.view().paused, false);
+    assert.deepEqual(demo.view().rows, start.rows);
+  }
+});
+
+test("a key without an overlay changes nothing and says nothing", () => {
+  const demo = demoJs.createDemo(bundle);
+  demo.press("Tab", false);
+  const before = demo.view().rows;
+  for (const key of Object.keys(HOST_KEYS)) {
+    const result = demo.press(key, false);
+    assert.deepEqual(result, { hint: null, caption: null, taken: false });
+  }
+  assert.deepEqual(demo.view().rows, before);
+  assert.equal(demo.view().overlay, null);
+});
+
+test("Tab closes a host overlay and moves on", () => {
+  const demo = demoJs.createDemo(bundle);
+  demo.press("i", false);
+  assert.equal(demo.view().overlay, "i");
+  demo.press("Tab", false);
+  assert.equal(demo.view().overlay, null);
+  assert.equal(demo.view().page, 1);
+});
+
+test("an open host overlay does not switch to another one", () => {
+  const demo = demoJs.createDemo(bundle);
+  demo.press("i", false);
+  const result = demo.press("T", true);
+  assert.equal(result.hint, null);
+  assert.equal(demo.view().overlay, "i");
+  assert.deepEqual(demo.view().rows, bundle.pages[0].states[0].i);
+});
+
+test("the self-running start shows a detail overlay and ends at rest", () => {
+  const demo = demoJs.createDemo(bundle);
+  let shown = 0;
+  for (const key of demoJs.SELF_KEYS) {
+    demo.press(key, false);
+    assert.equal(demo.view().paused, false, `paused after ${key}`);
+    if (demo.view().overlay === "i") shown++;
+  }
+  assert.ok(shown > 0);
+  assert.equal(demo.view().page, 0);
+  assert.equal(demo.view().overlay, null);
 });
 
 test("the tab bar holds every page name, left to right", () => {

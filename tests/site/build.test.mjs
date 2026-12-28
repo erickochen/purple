@@ -11,8 +11,8 @@ import { build } from "../../scripts/site/build.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ROWS = 36;
-// One byte over the build's limit of 12 MiB.
-const OVERSIZED_BYTES = 12 * 1024 * 1024 + 1;
+// One byte over the build's limit of 4 MiB.
+const OVERSIZED_BYTES = 4 * 1024 * 1024 + 1;
 const PAGE = [
   "<html><style>__UI_MONO_FONT_CSS__</style>",
   '<div data-src="/demo.json?v=__DEMO_HASH__">',
@@ -52,8 +52,9 @@ function bundle() {
   });
   const names = ["hosts", "tunnels", "containers", "snippets", "keys", "ai"];
   return {
-    version: 1, cols: 120, rows: ROWS, cell_w: 9, cell_h: 19, pad: 14,
-    rows_table: ['<text x="0" y="15">$& row</text>'],
+    version: 2, cols: 120, rows: ROWS, cell_w: 9, cell_h: 19, pad: 14,
+    elements: ['<text x="0" y="15">$& row</text>'],
+    rows_table: [[0]],
     pages: names.map(page),
   };
 }
@@ -203,6 +204,15 @@ test("the build fails on an oversized bundle", (t) => {
   const path = join(root, "assets/demo/demo.json");
   writeFileSync(path, " ".repeat(OVERSIZED_BYTES));
   assert.throws(() => run(root), /over the limit/);
+});
+
+test("the build fails on a bundle of another version", (t) => {
+  const root = fixture(t);
+  writeFileSync(
+    join(root, "assets/demo/demo.json"),
+    JSON.stringify({ ...bundle(), version: 1 }),
+  );
+  assert.throws(() => run(root), /version 1, not 2/);
 });
 
 test("the build fails on a bundle that is not the full demo", (t) => {

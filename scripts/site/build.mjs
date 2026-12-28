@@ -20,10 +20,10 @@ import { assembleDocs, gitLastmod } from "./docs.mjs";
 import { sharedValues } from "./version.mjs";
 
 const STARS_PATTERN = /^\d+$/;
-// The bundle is 7.8 MB today. The limit leaves room to grow and stays far
+// A bundle over this size carries state nobody planned. The limit stays far
 // under the 64 MiB a Worker script may hold.
-const MAX_DEMO_BUNDLE_BYTES = 12 * 1024 * 1024;
-const DEMO_BUNDLE_VERSION = 1;
+const MAX_DEMO_BUNDLE_BYTES = 4 * 1024 * 1024;
+const DEMO_BUNDLE_VERSION = 2;
 const DEMO_PAGE_COUNT = 6;
 // The page draws the terminal at this size, in CSS pixels.
 const FRAME_WIDTH = 1108;
