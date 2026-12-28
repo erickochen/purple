@@ -149,9 +149,9 @@ pub struct ProviderState {
 /// Payload of the stale-host purge confirm dialog.
 #[derive(Debug, Clone)]
 pub struct PendingPurge {
-    /// Aliases the user will be told they are about to remove.
+    /// Aliases the dialog names. A yes removes the ones that are still stale.
     pub aliases: Vec<String>,
-    /// Provider scope filter; `None` purges across providers.
+    /// Provider named in the dialog and the toast. `None` on the Hosts tab.
     pub provider: Option<String>,
 }
 

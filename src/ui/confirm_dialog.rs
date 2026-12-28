@@ -201,8 +201,8 @@ pub fn render_confirm_purge_stale(
     let mut content: Vec<Line<'static>> = vec![Line::from(Span::styled(main_line, theme::bold()))];
     content.extend(host_lines);
 
-    // Stakes test: purge is destructive — removes stale hosts from config
-    // (only undoable through the per-session undo stack). Action verbs.
+    // Stakes test: the purge removes hosts from the config and has no undo.
+    // Action verbs.
     let footer_spans = design::confirm_footer_destructive("purge", "keep")
         .to_line()
         .spans;

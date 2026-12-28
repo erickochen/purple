@@ -195,6 +195,7 @@ pub(super) fn handle_purge_stale_key(app: &mut App, key: KeyEvent) {
         return;
     };
     let provider = payload.provider;
+    let aliases = payload.aliases;
     let return_screen = if provider.is_some() {
         Screen::Providers
     } else {
@@ -210,8 +211,8 @@ pub(super) fn handle_purge_stale_key(app: &mut App, key: KeyEvent) {
                 // Defer the purge (a whole-App op: deletes hosts, kills tunnels,
                 // reloads). It is the terminal action. moving it past the screen
                 // assignment is safe because it reads no screen state and emits
-                // the only toast either way.
-                ctx.defer(move |app| execute_purge_stale(app, provider.as_deref()));
+                // the only toast.
+                ctx.defer(move |app| execute_purge_stale(app, &aliases, provider.as_deref()));
                 ctx.set_screen(return_screen);
             }
             ConfirmAction::No => {
@@ -224,27 +225,19 @@ pub(super) fn handle_purge_stale_key(app: &mut App, key: KeyEvent) {
     effects.apply(app);
 }
 
-fn execute_purge_stale(app: &mut App, provider: Option<&str>) {
-    let stale = app.hosts_state.ssh_config().stale_hosts();
-    if stale.is_empty() {
-        return;
-    }
-    // Filter by provider if specified.
-    let targets: Vec<(String, u64)> = if let Some(prov) = provider {
-        stale
-            .into_iter()
-            .filter(|(alias, _)| {
-                app.hosts_state
-                    .ssh_config()
-                    .host_entries()
-                    .iter()
-                    .any(|e| e.alias == *alias && e.provider.as_deref() == Some(prov))
-            })
-            .collect()
-    } else {
-        stale
-    };
+/// Deletes the hosts the confirm dialog named that are still stale.
+/// `provider` only words the toast.
+fn execute_purge_stale(app: &mut App, named: &[String], provider: Option<&str>) {
+    let targets: Vec<(String, u64)> = app
+        .hosts_state
+        .ssh_config()
+        .stale_hosts()
+        .into_iter()
+        .filter(|(alias, _)| named.contains(alias))
+        .collect();
     if targets.is_empty() {
+        log::debug!("[purple] stale purge skipped: none of the named hosts is stale");
+        app.notify_warning(crate::messages::NO_STALE_HOSTS);
         return;
     }
     let config_backup = app.hosts_state.ssh_config().clone();
@@ -253,6 +246,7 @@ fn execute_purge_stale(app: &mut App, provider: Option<&str>) {
         app.hosts_state.ssh_config_mut().delete_host(alias);
     }
     if let Err(e) = app.hosts_state.ssh_config().write() {
+        log::warn!("[config] stale purge of {count} host(s) not saved: {e}");
         app.hosts_state.set_ssh_config(config_backup);
         app.notify_error(crate::messages::failed_to_save(&e));
         return;

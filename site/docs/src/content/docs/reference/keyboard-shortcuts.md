@@ -398,7 +398,7 @@ These shortcuts work in the list that <kbd>S</kbd> opens:
 | <kbd>a</kbd> | Add an account |
 | <kbd>s</kbd> | Sync the account. On a provider with several accounts: sync them all |
 | <kbd>d</kbd> | Remove the account. purple asks first |
-| <kbd>X</kbd> | Delete the stale hosts of the provider, in all its accounts. purple asks first |
+| <kbd>X</kbd> | Delete the stale hosts of the selected provider or account. purple asks first |
 | <kbd>?</kbd> | Open help |
 | <kbd>Esc</kbd> or <kbd>q</kbd> | Close the list and stop all syncs |
 

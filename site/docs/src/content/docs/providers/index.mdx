@@ -144,18 +144,19 @@ The panel on the right of the Hosts tab shows more details, such as the region a
 
 When a server is gone at the provider, purple does not delete its host. The host becomes stale: it gets a gray name and stays in your SSH config. If the server comes back, the next sync makes the host normal again.
 
-Follow these steps to delete the stale hosts of a provider. You cannot undo this. It works on all accounts of the provider at once:
+Follow these steps to delete the stale hosts of a provider or of one account. You cannot undo this:
 
 <Steps>
 
 1. Press <kbd>S</kbd> on the Hosts tab and select the provider. Behind its name you see how many hosts are stale. With several accounts, press <kbd>Enter</kbd> to see the number for each account.
-2. Press <kbd>X</kbd>, a capital X. purple shows the names of at most six hosts and how many more there are.
-3. Press <kbd>y</kbd> to delete them from your SSH config.
+2. Select the provider to delete the stale hosts of all its accounts. Select one account to delete only the stale hosts of that account.
+3. Press <kbd>X</kbd>, a capital X. purple shows the names of at most six hosts and how many more there are.
+4. Press <kbd>y</kbd> to delete the hosts in that question from your SSH config.
 
 </Steps>
 
 <Aside type="caution">
-Do you use several accounts of one provider? If you select one account and press <kbd>X</kbd>, purple lists only the stale hosts of that account. But <kbd>y</kbd> also deletes the stale hosts of the other accounts. The shortcut <kbd>u</kbd> on the Hosts tab, which brings back a deleted host, does not work for this.
+The shortcut <kbd>u</kbd> on the Hosts tab, which brings back a deleted host, does not work for this.
 </Aside>
 
 To see all stale hosts first, press <kbd>/</kbd> on the Hosts tab and type `tag:stale`. To delete the stale hosts of all providers, press <kbd>X</kbd> on the Hosts tab.

@@ -5188,6 +5188,188 @@ fn test_provider_purge_esc_returns_to_providers() {
     assert_eq!(app.hosts_state.list()[0].alias, "do-web");
 }
 
+const TWO_ACCOUNTS_ONE_STALE_HOST_EACH: &str = "Host do-work\n  HostName 1.2.3.4\n  # purple:provider digitalocean:work:1\n  # purple:stale 1711900000\n\nHost do-home\n  HostName 5.6.7.8\n  # purple:provider digitalocean:home:2\n  # purple:stale 1711900000\n";
+
+fn aliases_in_config(app: &App) -> Vec<String> {
+    app.hosts_state
+        .list()
+        .iter()
+        .map(|h| h.alias.clone())
+        .collect()
+}
+
+#[test]
+fn provider_purge_deletes_only_the_hosts_the_question_names() {
+    let mut app = make_app(TWO_ACCOUNTS_ONE_STALE_HOST_EACH);
+    app.providers.set_pending_purge(crate::app::PendingPurge {
+        aliases: vec!["do-work".to_string()],
+        provider: Some("digitalocean".to_string()),
+    });
+    app.screen = Screen::ConfirmPurgeStale;
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('y')), &tx);
+    assert_eq!(aliases_in_config(&app), vec!["do-home".to_string()]);
+    let toast = app.status_center.toast().expect("a toast after the purge");
+    assert!(toast.text.contains("Removed 1 stale"), "{}", toast.text);
+}
+
+fn digitalocean_account(label: &str) -> ProviderSection {
+    ProviderSection {
+        filter: String::new(),
+        interface: String::new(),
+        ssh_port: None,
+        id: crate::providers::config::ProviderConfigId::labeled("digitalocean", label),
+        token: "tok".to_string(),
+        alias_prefix: "do".to_string(),
+        user: "root".to_string(),
+        identity_file: String::new(),
+        url: String::new(),
+        verify_tls: true,
+        auto_sync: true,
+        profile: String::new(),
+        regions: String::new(),
+        project: String::new(),
+        compartment: String::new(),
+        vault_role: String::new(),
+        vault_addr: String::new(),
+        ssm: crate::providers::aws_ssm::SsmMode::default(),
+    }
+}
+
+#[test]
+fn x_on_one_account_deletes_the_stale_hosts_of_that_account_only() {
+    let mut app = make_app(TWO_ACCOUNTS_ONE_STALE_HOST_EACH);
+    app.screen = Screen::Providers;
+    *app.providers.config_mut() = test_provider_config();
+    app.providers
+        .config_mut()
+        .set_section(digitalocean_account("work"));
+    app.providers
+        .config_mut()
+        .set_section(digitalocean_account("home"));
+    app.providers
+        .expanded_providers_mut()
+        .insert("digitalocean".to_string());
+    let work = crate::providers::config::ProviderConfigId::labeled("digitalocean", "work");
+    let row = app
+        .providers
+        .provider_list_rows()
+        .iter()
+        .position(|r| matches!(r, crate::app::ProviderRow::Leaf { id } if *id == work))
+        .expect("a row for the work account");
+    app.ui.provider_list_state_mut().select(Some(row));
+    let (tx, _rx) = mpsc::channel();
+
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('X')), &tx);
+    let named = app
+        .providers
+        .pending_purge()
+        .expect("the question is open")
+        .aliases
+        .clone();
+    assert_eq!(named, vec!["do-work".to_string()]);
+
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('y')), &tx);
+    assert_eq!(aliases_in_config(&app), vec!["do-home".to_string()]);
+}
+
+#[test]
+fn x_on_the_provider_row_deletes_the_stale_hosts_of_every_account() {
+    let mut app = make_app(TWO_ACCOUNTS_ONE_STALE_HOST_EACH);
+    app.screen = Screen::Providers;
+    *app.providers.config_mut() = test_provider_config();
+    app.providers
+        .config_mut()
+        .set_section(digitalocean_account("work"));
+    app.providers
+        .config_mut()
+        .set_section(digitalocean_account("home"));
+    let row = app
+        .providers
+        .provider_list_rows()
+        .iter()
+        .position(
+            |r| matches!(r, crate::app::ProviderRow::Header { name, .. } if name == "digitalocean"),
+        )
+        .expect("a row for the provider");
+    app.ui.provider_list_state_mut().select(Some(row));
+    let (tx, _rx) = mpsc::channel();
+
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('X')), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('y')), &tx);
+    assert!(aliases_in_config(&app).is_empty());
+}
+
+#[test]
+fn purge_says_so_when_no_named_host_is_stale_anymore() {
+    let mut app =
+        make_app("Host do-web\n  HostName 1.2.3.4\n  # purple:provider digitalocean:123\n");
+    app.providers.set_pending_purge(crate::app::PendingPurge {
+        aliases: vec!["do-web".to_string()],
+        provider: Some("digitalocean".to_string()),
+    });
+    app.screen = Screen::ConfirmPurgeStale;
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('y')), &tx);
+    assert_eq!(aliases_in_config(&app), vec!["do-web".to_string()]);
+    let toast = app.status_center.toast().expect("a toast");
+    assert_eq!(toast.text, crate::messages::NO_STALE_HOSTS);
+}
+
+#[test]
+fn purge_keeps_every_host_when_the_save_fails() {
+    // A save does nothing in demo mode, so the forced failure needs it off.
+    let _guard = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let prior_demo = crate::demo_flag::is_demo();
+    crate::demo_flag::disable();
+
+    let mut app = make_app(TWO_ACCOUNTS_ONE_STALE_HOST_EACH);
+    // A folder with a file in it cannot be replaced by the new config.
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let folder = scratch.path().join("config");
+    std::fs::create_dir(&folder).expect("create dir");
+    std::fs::write(folder.join("kept"), "x").expect("write");
+    app.hosts_state.ssh_config_mut().path = folder;
+    app.providers.set_pending_purge(crate::app::PendingPurge {
+        aliases: vec!["do-work".to_string()],
+        provider: Some("digitalocean".to_string()),
+    });
+    app.screen = Screen::ConfirmPurgeStale;
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('y')), &tx);
+    let left: Vec<String> = app
+        .hosts_state
+        .ssh_config()
+        .host_entries()
+        .iter()
+        .map(|e| e.alias.clone())
+        .collect();
+    assert_eq!(left, vec!["do-work".to_string(), "do-home".to_string()]);
+    let toast = app.status_center.toast().expect("a toast");
+    assert!(toast.text.contains("Failed to save"), "{}", toast.text);
+
+    if prior_demo {
+        crate::demo_flag::enable();
+    }
+}
+
+#[test]
+fn purge_skips_a_named_host_that_is_no_longer_stale() {
+    let mut app = make_app(
+        "Host do-web\n  HostName 1.2.3.4\n  # purple:provider digitalocean:123\n\nHost do-old\n  HostName 5.6.7.8\n  # purple:provider digitalocean:456\n  # purple:stale 1711900000\n",
+    );
+    app.providers.set_pending_purge(crate::app::PendingPurge {
+        aliases: vec!["do-web".to_string(), "do-old".to_string()],
+        provider: None,
+    });
+    app.screen = Screen::ConfirmPurgeStale;
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('y')), &tx);
+    assert_eq!(aliases_in_config(&app), vec!["do-web".to_string()]);
+}
+
 // =========================================================================
 // Container handler tests
 // =========================================================================
