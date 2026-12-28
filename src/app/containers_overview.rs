@@ -260,6 +260,13 @@ pub struct ContainersOverviewState {
     /// Lets the helper skip a re-spawn while one is already pending.
     /// Cleared by `handle_container_listing` on arrival.
     pub(in crate::app) auto_list_in_flight: HashSet<String>,
+    /// Aliases whose pending listing was asked for by a key on the tab
+    /// (`r`, `a` or a finished action). A failure of such a listing is
+    /// shown; a background listing fails quietly.
+    pub(in crate::app) user_list_pending: HashSet<String>,
+    /// Aliases that need a fresh listing once the one in flight arrives,
+    /// because an action finished after that listing started.
+    pub(in crate::app) relist_wanted: HashSet<String>,
     /// Toggle for the per-row detail panel on the right. Mirrors the
     /// host-list `v` toggle. Default `Detailed` so the panel is visible
     /// whenever the terminal is wide enough.
@@ -294,6 +301,8 @@ impl Default for ContainersOverviewState {
             logs_cache: LogsCache::default(),
             refresh_batch: None,
             auto_list_in_flight: HashSet::new(),
+            user_list_pending: HashSet::new(),
+            relist_wanted: HashSet::new(),
             view_mode: ViewMode::Detailed,
             collapsed_hosts: HashSet::new(),
             view_cache: std::cell::RefCell::new(None),
@@ -400,6 +409,35 @@ impl ContainersOverviewState {
         self.auto_list_in_flight.remove(alias);
     }
 
+    /// Mark the pending listing of `alias` as asked for by the user.
+    pub fn mark_user_list_pending(&mut self, alias: String) {
+        self.user_list_pending.insert(alias);
+    }
+
+    /// Clear the user marker of `alias`. True when it was set.
+    pub fn take_user_list_pending(&mut self, alias: &str) -> bool {
+        self.user_list_pending.remove(alias)
+    }
+
+    /// Ask for a fresh listing of `alias` once the one in flight arrives.
+    pub fn mark_relist_wanted(&mut self, alias: String) {
+        self.relist_wanted.insert(alias);
+    }
+
+    /// Clear the relist request of `alias`. True when it was set.
+    pub fn take_relist_wanted(&mut self, alias: &str) -> bool {
+        self.relist_wanted.remove(alias)
+    }
+
+    /// True when a listing of `alias` is running or waits in the `R` batch.
+    pub fn listing_in_flight(&self, alias: &str) -> bool {
+        self.auto_list_in_flight.contains(alias)
+            || self.refresh_batch.as_ref().is_some_and(|batch| {
+                batch.in_flight_aliases.contains(alias)
+                    || batch.queue.iter().any(|item| item.alias == alias)
+            })
+    }
+
     pub fn inspect_cache(&self) -> &InspectCache {
         &self.inspect_cache
     }
@@ -476,6 +514,12 @@ impl ContainersOverviewState {
             );
             self.auto_list_in_flight.insert(new.to_string());
         }
+        if self.user_list_pending.remove(old) {
+            self.user_list_pending.insert(new.to_string());
+        }
+        if self.relist_wanted.remove(old) {
+            self.relist_wanted.insert(new.to_string());
+        }
         if let Some(batch) = self.refresh_batch.as_mut()
             && batch.in_flight_aliases.remove(old)
         {
@@ -539,6 +583,10 @@ impl ContainersOverviewState {
         // debug state clean and avoids a false-positive dedup hit if
         // the same alias is re-added before the stray listing returns.
         self.auto_list_in_flight
+            .retain(|alias| valid_aliases.contains(alias.as_str()));
+        self.user_list_pending
+            .retain(|alias| valid_aliases.contains(alias.as_str()));
+        self.relist_wanted
             .retain(|alias| valid_aliases.contains(alias.as_str()));
 
         // Container-overview refresh batch (R). Tracks in-flight aliases
@@ -697,6 +745,68 @@ mod tests {
         state.migrate_alias("old", "new");
         assert!(state.auto_list_in_flight.contains("new"));
         assert!(!state.auto_list_in_flight.contains("old"));
+    }
+
+    #[test]
+    fn listing_in_flight_sees_auto_batch_and_queued_listings() {
+        let mut state = ContainersOverviewState::default();
+        assert!(!state.listing_in_flight("auto"));
+        state.mark_auto_list_pending("auto".to_string());
+        let mut batch = batch_with_aliases(&["running"]);
+        batch.queue.push_back(RefreshQueueItem {
+            alias: "queued".to_string(),
+            askpass: None,
+            session_password: None,
+            cached_runtime: None,
+            has_tunnel: false,
+            skip_batch_mode: false,
+        });
+        state.start_refresh(batch);
+        for alias in ["auto", "running", "queued"] {
+            assert!(state.listing_in_flight(alias), "{alias}");
+        }
+        assert!(!state.listing_in_flight("other"));
+    }
+
+    #[test]
+    fn relist_wanted_follows_rename_and_prune() {
+        let mut state = ContainersOverviewState::default();
+        state.mark_relist_wanted("old".to_string());
+        state.mark_relist_wanted("drop".to_string());
+        state.migrate_alias("old", "new");
+        let valid: HashSet<&str> = ["new"].into_iter().collect();
+        state.prune_orphans(&valid);
+        assert!(state.take_relist_wanted("new"));
+        assert!(!state.take_relist_wanted("new"));
+        assert!(!state.take_relist_wanted("drop"));
+    }
+
+    #[test]
+    fn user_list_pending_is_taken_once() {
+        let mut state = ContainersOverviewState::default();
+        state.mark_user_list_pending("web".to_string());
+        assert!(state.take_user_list_pending("web"));
+        assert!(!state.take_user_list_pending("web"));
+    }
+
+    #[test]
+    fn migrate_alias_renames_user_list_pending() {
+        let mut state = ContainersOverviewState::default();
+        state.mark_user_list_pending("old".to_string());
+        state.migrate_alias("old", "new");
+        assert!(state.take_user_list_pending("new"));
+        assert!(!state.take_user_list_pending("old"));
+    }
+
+    #[test]
+    fn prune_orphans_drops_unknown_user_list_pending() {
+        let mut state = ContainersOverviewState::default();
+        state.mark_user_list_pending("keep".to_string());
+        state.mark_user_list_pending("drop".to_string());
+        let valid: HashSet<&str> = ["keep"].into_iter().collect();
+        state.prune_orphans(&valid);
+        assert!(state.take_user_list_pending("keep"));
+        assert!(!state.take_user_list_pending("drop"));
     }
 
     #[test]

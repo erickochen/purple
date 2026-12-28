@@ -12464,6 +12464,7 @@ fn container_action_complete_emits_success_toast() {
         "web".to_string(),
         crate::containers::ContainerAction::Restart,
         Ok(()),
+        false,
         &tx,
     );
     let toast = app.status_center.toast().expect("container action toast");
@@ -12960,6 +12961,9 @@ fn reload_hosts_ghost_sweep_clears_every_alias_keyed_collection() {
     app.containers_overview
         .mark_auto_list_pending(ghost.clone());
     app.containers_overview
+        .mark_user_list_pending(ghost.clone());
+    app.containers_overview.mark_relist_wanted(ghost.clone());
+    app.containers_overview
         .start_refresh(crate::app::RefreshBatch {
             queue: std::collections::VecDeque::new(),
             in_flight: 1,
@@ -13041,6 +13045,14 @@ fn reload_hosts_ghost_sweep_clears_every_alias_keyed_collection() {
     assert!(
         !app.containers_overview.auto_list_pending(&ghost),
         "containers_overview.auto_list_in_flight()"
+    );
+    assert!(
+        !app.containers_overview.take_user_list_pending(&ghost),
+        "containers_overview.user_list_pending"
+    );
+    assert!(
+        !app.containers_overview.take_relist_wanted(&ghost),
+        "containers_overview.relist_wanted"
     );
     if let Some(batch) = app.containers_overview.refresh_batch() {
         assert!(
@@ -16290,4 +16302,577 @@ fn demo_selection_never_starts_a_ping() {
         "selecting hosts in demo mode starts no probe: {checking:?}"
     );
     crate::demo_flag::disable();
+}
+
+/// Containers tab over two hosts that refuse a connection on the loopback
+/// address, so a listing spawned by a test never leaves the machine.
+fn make_containers_tab_app_offline() -> App {
+    let mut app = make_app(
+        "Host web\n  HostName 127.0.0.1\n  Port 1\n\nHost db\n  HostName 127.0.0.1\n  Port 1\n",
+    );
+    app.container_state.clear_cache();
+    for alias in ["web", "db"] {
+        app.container_state.insert_cache_entry(
+            alias.to_string(),
+            crate::containers::ContainerCacheEntry {
+                timestamp: 100,
+                runtime: crate::containers::ContainerRuntime::Docker,
+                engine_version: None,
+                containers: vec![make_container("c1", "nginx", "running")],
+            },
+        );
+    }
+    app.top_page = crate::app::TopPage::Containers;
+    app.screen = Screen::HostList;
+    app.ui.containers_overview_state_mut().select(Some(1));
+    app
+}
+
+#[test]
+fn tab_container_action_success_toasts_and_refreshes_the_host() {
+    let mut app = make_containers_tab_app_offline();
+    assert!(app.container_session.is_none());
+    let (tx, _rx) = mpsc::channel();
+    crate::handler::event_loop::handle_container_action_complete(
+        &mut app,
+        "web".to_string(),
+        crate::containers::ContainerAction::Restart,
+        Ok(()),
+        true,
+        &tx,
+    );
+    let toast = app.status_center.toast().expect("tab action toast");
+    assert_eq!(toast.class, crate::app::MessageClass::Success);
+    assert_eq!(
+        toast.text,
+        crate::messages::container_action_complete("restart")
+    );
+    assert!(
+        app.containers_overview.auto_list_pending("web"),
+        "a finished action on the tab lists the host again"
+    );
+}
+
+#[test]
+fn tab_container_action_failure_shows_the_error() {
+    let mut app = make_containers_tab_app_offline();
+    let (tx, _rx) = mpsc::channel();
+    crate::handler::event_loop::handle_container_action_complete(
+        &mut app,
+        "web".to_string(),
+        crate::containers::ContainerAction::Stop,
+        Err(crate::messages::CONTAINER_DAEMON_NOT_RUNNING.to_string()),
+        true,
+        &tx,
+    );
+    let toast = app.status_center.toast().expect("tab action error toast");
+    assert_eq!(toast.class, crate::app::MessageClass::Error);
+    assert!(toast.text.contains("web"));
+    assert!(
+        toast
+            .text
+            .contains(crate::messages::CONTAINER_DAEMON_NOT_RUNNING)
+    );
+    assert!(
+        !app.containers_overview.auto_list_pending("web"),
+        "a failed action starts no listing"
+    );
+}
+
+#[test]
+fn tab_container_action_for_another_host_than_the_open_overlay_still_toasts() {
+    let mut app = make_containers_tab_app_offline();
+    app.container_session = Some(make_container_state(
+        "db",
+        vec![make_container("c1", "nginx", "running")],
+    ));
+    let (tx, _rx) = mpsc::channel();
+    crate::handler::event_loop::handle_container_action_complete(
+        &mut app,
+        "web".to_string(),
+        crate::containers::ContainerAction::Restart,
+        Ok(()),
+        true,
+        &tx,
+    );
+    let toast = app.status_center.toast().expect("tab action toast");
+    assert_eq!(toast.class, crate::app::MessageClass::Success);
+    assert!(app.containers_overview.auto_list_pending("web"));
+}
+
+#[test]
+fn tab_refresh_key_shows_a_failed_listing() {
+    let mut app = make_containers_tab_app_offline();
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('r')), &tx);
+    let alias = if app.containers_overview.auto_list_pending("db") {
+        "db"
+    } else {
+        "web"
+    };
+    crate::handler::event_loop::handle_container_listing(
+        &mut app,
+        alias.to_string(),
+        Err(crate::containers::ContainerError {
+            runtime: None,
+            message: crate::messages::CONTAINER_CONNECTION_REFUSED.to_string(),
+        }),
+        &tx,
+    );
+    let toast = app.status_center.toast().expect("failed listing toast");
+    assert_eq!(toast.class, crate::app::MessageClass::Error);
+    assert!(toast.text.contains(alias));
+    assert!(
+        toast
+            .text
+            .contains(crate::messages::CONTAINER_CONNECTION_REFUSED)
+    );
+}
+
+#[test]
+fn tab_add_host_shows_a_failed_listing() {
+    let mut app = make_containers_tab_app_offline();
+    app.container_state.clear_cache();
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('a')), &tx);
+    assert!(matches!(app.screen, Screen::ContainerHostPicker));
+    let picked = crate::handler::container_host_picker::filtered_hosts(&app)[0]
+        .0
+        .clone();
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    crate::handler::event_loop::handle_container_listing(
+        &mut app,
+        picked.clone(),
+        Err(crate::containers::ContainerError {
+            runtime: None,
+            message: crate::messages::CONTAINER_RUNTIME_NOT_FOUND.to_string(),
+        }),
+        &tx,
+    );
+    let toast = app.status_center.toast().expect("failed listing toast");
+    assert_eq!(toast.class, crate::app::MessageClass::Error);
+    assert!(toast.text.contains(&picked));
+    assert!(
+        toast
+            .text
+            .contains(crate::messages::CONTAINER_RUNTIME_NOT_FOUND)
+    );
+}
+
+#[test]
+fn tab_background_listing_failure_stays_quiet() {
+    // A listing that no key asked for (scroll refresh, new host fetch)
+    // fails without a toast, so a host without Docker does not interrupt.
+    let mut app = make_containers_tab_app_offline();
+    let (tx, _rx) = mpsc::channel();
+    crate::handler::event_loop::handle_container_listing(
+        &mut app,
+        "web".to_string(),
+        Err(crate::containers::ContainerError {
+            runtime: None,
+            message: crate::messages::CONTAINER_RUNTIME_NOT_FOUND.to_string(),
+        }),
+        &tx,
+    );
+    assert!(app.status_center.toast().is_none());
+}
+
+#[test]
+fn overlay_listing_failure_after_refresh_key_stays_in_the_overlay() {
+    let mut app = make_containers_tab_app_offline();
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('r')), &tx);
+    let alias = if app.containers_overview.auto_list_pending("db") {
+        "db"
+    } else {
+        "web"
+    };
+    app.container_session = Some(make_container_state(alias, Vec::new()));
+    let before = app.status_center.toast().map(|t| t.text.clone());
+    crate::handler::event_loop::handle_container_listing(
+        &mut app,
+        alias.to_string(),
+        Err(crate::containers::ContainerError {
+            runtime: None,
+            message: crate::messages::CONTAINER_CONNECTION_REFUSED.to_string(),
+        }),
+        &tx,
+    );
+    assert_eq!(
+        app.container_session.as_ref().and_then(|s| s.error.clone()),
+        Some(crate::messages::CONTAINER_CONNECTION_REFUSED.to_string())
+    );
+    assert_eq!(
+        app.status_center.toast().map(|t| t.text.clone()),
+        before,
+        "the overlay shows the error, so no second message"
+    );
+}
+
+#[test]
+fn tab_container_action_for_a_removed_host_starts_no_listing() {
+    let mut app = make_app("");
+    let (tx, _rx) = mpsc::channel();
+    crate::handler::event_loop::handle_container_action_complete(
+        &mut app,
+        "ghost".to_string(),
+        crate::containers::ContainerAction::Restart,
+        Ok(()),
+        true,
+        &tx,
+    );
+    assert!(!app.containers_overview.auto_list_pending("ghost"));
+    assert_eq!(
+        app.status_center.toast().map(|t| t.class),
+        Some(crate::app::MessageClass::Success),
+        "the action ran, so its result is shown"
+    );
+}
+
+/// Queue one tab action per container id on `alias`, as a bulk confirm does.
+fn queue_tab_actions(app: &mut App, alias: &str, ids: &[&str]) {
+    for id in ids {
+        app.container_state
+            .queue_action(crate::app::ContainerActionRequest {
+                alias: alias.to_string(),
+                askpass: None,
+                runtime: crate::containers::ContainerRuntime::Docker,
+                container_id: (*id).to_string(),
+                container_name: (*id).to_string(),
+                action: crate::containers::ContainerAction::Restart,
+            });
+    }
+}
+
+fn tab_action_done(app: &mut App, alias: &str, result: Result<(), String>) {
+    let (tx, _rx) = mpsc::channel();
+    crate::handler::event_loop::handle_container_action_complete(
+        app,
+        alias.to_string(),
+        crate::containers::ContainerAction::Restart,
+        result,
+        true,
+        &tx,
+    );
+}
+
+fn tab_listing_failed(app: &mut App, alias: &str) {
+    let (tx, _rx) = mpsc::channel();
+    crate::handler::event_loop::handle_container_listing(
+        app,
+        alias.to_string(),
+        Err(crate::containers::ContainerError {
+            runtime: None,
+            message: crate::messages::CONTAINER_CONNECTION_REFUSED.to_string(),
+        }),
+        &tx,
+    );
+}
+
+#[test]
+fn tab_bulk_action_lists_the_host_once_and_toasts_once() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2", "c3"]);
+    while app.container_state.pop_next_action().is_some() {}
+    let before = crate::containers::listings_spawned();
+    for _ in 0..2 {
+        tab_action_done(&mut app, "web", Ok(()));
+        assert!(app.status_center.toast().is_none());
+        assert_eq!(crate::containers::listings_spawned(), before);
+    }
+    tab_action_done(&mut app, "web", Ok(()));
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+    let toast = app.status_center.toast().expect("one toast for the bulk");
+    assert_eq!(toast.class, crate::app::MessageClass::Success);
+    assert_eq!(app.status_center.toasts_queued(), 0);
+}
+
+#[test]
+fn tab_bulk_action_waits_for_actions_that_are_still_queued() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2"]);
+    let _ = app.container_state.pop_next_action();
+    let before = crate::containers::listings_spawned();
+    tab_action_done(&mut app, "web", Ok(()));
+    assert_eq!(crate::containers::listings_spawned(), before);
+    assert!(app.status_center.toast().is_none());
+}
+
+#[test]
+fn tab_bulk_action_that_fails_shows_one_error_and_lists_what_changed() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2", "c3"]);
+    let before = crate::containers::listings_spawned();
+    tab_action_done(&mut app, "web", Ok(()));
+    tab_action_done(
+        &mut app,
+        "web",
+        Err(crate::messages::CONTAINER_DAEMON_NOT_RUNNING.to_string()),
+    );
+    assert!(app.status_center.toast().is_none());
+    tab_action_done(
+        &mut app,
+        "web",
+        Err(crate::messages::CONTAINER_DAEMON_NOT_RUNNING.to_string()),
+    );
+    let toast = app.status_center.toast().expect("one error for the bulk");
+    assert_eq!(toast.class, crate::app::MessageClass::Error);
+    assert_eq!(app.status_center.toasts_queued(), 0);
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+}
+
+#[test]
+fn tab_bulk_action_where_all_fail_starts_no_listing() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2"]);
+    let before = crate::containers::listings_spawned();
+    for _ in 0..2 {
+        tab_action_done(
+            &mut app,
+            "web",
+            Err(crate::messages::CONTAINER_DAEMON_NOT_RUNNING.to_string()),
+        );
+    }
+    assert_eq!(crate::containers::listings_spawned(), before);
+    assert_eq!(
+        app.status_center.toast().map(|t| t.class),
+        Some(crate::app::MessageClass::Error)
+    );
+    assert_eq!(app.status_center.toasts_queued(), 0);
+}
+
+#[test]
+fn tab_bulk_action_on_two_hosts_is_counted_for_each_host() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2"]);
+    queue_tab_actions(&mut app, "db", &["c3"]);
+    let before = crate::containers::listings_spawned();
+    tab_action_done(&mut app, "db", Ok(()));
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+    tab_action_done(&mut app, "web", Ok(()));
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+    tab_action_done(&mut app, "web", Ok(()));
+    assert_eq!(crate::containers::listings_spawned(), before + 2);
+}
+
+#[test]
+fn tab_action_done_during_a_listing_lists_again_when_it_arrives() {
+    let mut app = make_containers_tab_app_offline();
+    app.containers_overview
+        .mark_auto_list_pending("web".to_string());
+    let before = crate::containers::listings_spawned();
+    tab_action_done(&mut app, "web", Ok(()));
+    assert_eq!(
+        crate::containers::listings_spawned(),
+        before,
+        "no second listing next to the one in flight"
+    );
+    app.status_center.set_toast_message(None);
+    tab_listing_failed(&mut app, "web");
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+    assert!(
+        app.status_center.toast().is_none(),
+        "the listing from before the action is not the answer"
+    );
+    tab_listing_failed(&mut app, "web");
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+    assert_eq!(
+        app.status_center.toast().map(|t| t.class),
+        Some(crate::app::MessageClass::Error)
+    );
+}
+
+#[test]
+fn tab_action_success_then_failed_listing_shows_the_error() {
+    let mut app = make_containers_tab_app_offline();
+    tab_action_done(&mut app, "web", Ok(()));
+    tab_listing_failed(&mut app, "web");
+    let toast = app.status_center.toast().expect("failed listing toast");
+    assert_eq!(toast.class, crate::app::MessageClass::Error);
+    assert!(toast.text.contains("web"));
+}
+
+#[test]
+fn listing_for_a_removed_host_clears_its_user_marker() {
+    let mut app = make_app("");
+    app.containers_overview
+        .mark_user_list_pending("ghost".to_string());
+    tab_listing_failed(&mut app, "ghost");
+    assert!(!app.containers_overview.take_user_list_pending("ghost"));
+    assert!(app.status_center.toast().is_none());
+}
+
+#[test]
+fn tab_refresh_key_joins_a_listing_that_is_in_flight() {
+    let mut app = make_containers_tab_app_offline();
+    let (tx, _rx) = mpsc::channel();
+    // The cursor is on a row of one of the two hosts; mark both as listing.
+    for alias in ["web", "db"] {
+        app.containers_overview
+            .mark_auto_list_pending(alias.to_string());
+    }
+    let before = crate::containers::listings_spawned();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('r')), &tx);
+    assert_eq!(crate::containers::listings_spawned(), before);
+    let alias = if app.containers_overview.take_user_list_pending("db") {
+        "db"
+    } else {
+        "web"
+    };
+    app.containers_overview
+        .mark_user_list_pending(alias.to_string());
+    app.status_center.set_toast_message(None);
+    tab_listing_failed(&mut app, alias);
+    assert_eq!(
+        app.status_center.toast().map(|t| t.class),
+        Some(crate::app::MessageClass::Error)
+    );
+}
+
+#[test]
+fn tab_add_host_joins_a_listing_that_is_in_flight() {
+    let mut app = make_containers_tab_app_offline();
+    app.container_state.clear_cache();
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('a')), &tx);
+    let picked = crate::handler::container_host_picker::filtered_hosts(&app)[0]
+        .0
+        .clone();
+    app.containers_overview
+        .mark_auto_list_pending(picked.clone());
+    let before = crate::containers::listings_spawned();
+    let _ = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    assert_eq!(crate::containers::listings_spawned(), before);
+    tab_listing_failed(&mut app, &picked);
+    assert_eq!(
+        app.status_center.toast().map(|t| t.class),
+        Some(crate::app::MessageClass::Error)
+    );
+}
+
+#[test]
+fn tab_bulk_counts_off_results_shown_in_the_overlay() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2"]);
+    app.container_session = Some(make_container_state(
+        "web",
+        vec![make_container("c1", "nginx", "running")],
+    ));
+    tab_action_done(&mut app, "web", Ok(()));
+    tab_action_done(&mut app, "web", Ok(()));
+    app.container_session = None;
+    app.status_center.set_toast_message(None);
+    app.containers_overview.clear_auto_list_pending("web");
+
+    queue_tab_actions(&mut app, "web", &["c1", "c2"]);
+    let before = crate::containers::listings_spawned();
+    tab_action_done(&mut app, "web", Ok(()));
+    tab_action_done(&mut app, "web", Ok(()));
+    assert_eq!(
+        app.status_center.toast().map(|t| t.class),
+        Some(crate::app::MessageClass::Success),
+        "the second bulk reports its result"
+    );
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+}
+
+#[test]
+fn tab_bulk_shown_in_the_overlay_lists_the_host_once() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2", "c3"]);
+    app.container_session = Some(make_container_state(
+        "web",
+        vec![make_container("c1", "nginx", "running")],
+    ));
+    let before = crate::containers::listings_spawned();
+    for _ in 0..3 {
+        tab_action_done(&mut app, "web", Ok(()));
+    }
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+}
+
+#[test]
+fn tab_bulk_partial_failure_names_how_many_failed() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2", "c3"]);
+    tab_action_done(&mut app, "web", Ok(()));
+    for _ in 0..2 {
+        tab_action_done(
+            &mut app,
+            "web",
+            Err(crate::messages::CONTAINER_DAEMON_NOT_RUNNING.to_string()),
+        );
+    }
+    let toast = app.status_center.toast().expect("bulk error toast");
+    assert_eq!(
+        toast.text,
+        crate::messages::container_host_error(
+            "web",
+            &format!(
+                "2 of 3 failed. {}",
+                crate::messages::CONTAINER_DAEMON_NOT_RUNNING
+            )
+        )
+    );
+}
+
+#[test]
+fn tab_action_for_a_renamed_host_still_shows_its_result() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "old-name", &["c1"]);
+    let before = crate::containers::listings_spawned();
+    tab_action_done(&mut app, "old-name", Ok(()));
+    assert_eq!(
+        app.status_center.toast().map(|t| t.class),
+        Some(crate::app::MessageClass::Success)
+    );
+    assert_eq!(crate::containers::listings_spawned(), before);
+}
+
+#[test]
+fn tab_bulk_partial_failure_in_the_overlay_lists_the_host_and_shows_the_error() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2", "c3"]);
+    app.container_session = Some(make_container_state(
+        "web",
+        vec![make_container("c1", "nginx", "running")],
+    ));
+    let before = crate::containers::listings_spawned();
+    tab_action_done(&mut app, "web", Ok(()));
+    tab_action_done(&mut app, "web", Ok(()));
+    tab_action_done(
+        &mut app,
+        "web",
+        Err(crate::messages::CONTAINER_DAEMON_NOT_RUNNING.to_string()),
+    );
+    assert_eq!(crate::containers::listings_spawned(), before + 1);
+    let toast = app.status_center.toast().expect("partial failure toast");
+    assert_eq!(toast.class, crate::app::MessageClass::Error);
+    assert!(toast.text.contains("1 of 3 failed"));
+    assert!(app.container_session.as_ref().is_some_and(|s| s.loading));
+}
+
+#[test]
+fn tab_bulk_total_failure_in_the_overlay_shows_the_error_without_a_listing() {
+    let mut app = make_containers_tab_app_offline();
+    queue_tab_actions(&mut app, "web", &["c1", "c2"]);
+    app.container_session = Some(make_container_state(
+        "web",
+        vec![make_container("c1", "nginx", "running")],
+    ));
+    let before = crate::containers::listings_spawned();
+    for _ in 0..2 {
+        tab_action_done(
+            &mut app,
+            "web",
+            Err(crate::messages::CONTAINER_DAEMON_NOT_RUNNING.to_string()),
+        );
+    }
+    assert_eq!(crate::containers::listings_spawned(), before);
+    assert!(
+        app.container_session
+            .as_ref()
+            .and_then(|s| s.error.as_deref())
+            .is_some_and(|e| e.contains("2 of 2 failed"))
+    );
 }

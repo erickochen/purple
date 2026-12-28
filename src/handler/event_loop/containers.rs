@@ -31,6 +31,8 @@ pub(crate) fn handle_container_listing(
         );
         crate::askpass::cleanup_marker(app.env.paths(), &alias);
         app.containers_overview.clear_auto_list_pending(&alias);
+        app.containers_overview.take_user_list_pending(&alias);
+        app.containers_overview.take_relist_wanted(&alias);
         drive_refresh_batch(app, &alias, events_tx);
         return;
     }
@@ -72,6 +74,15 @@ pub(crate) fn handle_container_listing(
             }
         }
     }
+    // A listing that started before an action finished is not the answer:
+    // the user marker stays for the fresh listing that follows it.
+    let relist = app.containers_overview.take_relist_wanted(&alias);
+    let user_asked = !relist && app.containers_overview.take_user_list_pending(&alias);
+    let failure = result.as_ref().err().map(|e| e.message.clone());
+    let overlay_open = app
+        .container_session
+        .as_ref()
+        .is_some_and(|state| state.alias == alias);
     // Update overlay state if open
     if let Some(ref mut state) = app.container_session
         && state.alias == alias
@@ -99,8 +110,21 @@ pub(crate) fn handle_container_listing(
             }
         }
     }
+    // The overlay shows its own error. Without it, a listing the user
+    // asked for on the tab reports the failure as a message.
+    if let Some(reason) = failure
+        && user_asked
+        && !overlay_open
+    {
+        log::debug!("[purple] container listing failure shown: alias={alias}");
+        app.notify_error(crate::messages::container_host_error(&alias, &reason));
+    }
     crate::askpass::cleanup_marker(app.env.paths(), &alias);
     app.containers_overview.clear_auto_list_pending(&alias);
+    if relist {
+        log::debug!("[purple] container listing: alias={alias} listed again after an action");
+        spawn_tab_listing(app, &alias, events_tx);
+    }
 
     // Drive the `R` batch refresh: a listing whose alias is in the
     // batch's in_flight set decrements the counter and pops the next
@@ -385,54 +409,148 @@ pub(crate) fn handle_container_logs_complete(
     );
 }
 
-/// Handle `AppEvent::ContainerActionComplete`.
+/// Handle `AppEvent::ContainerActionComplete`. Every result of a tab action
+/// is counted off here first. The outcome of the host is shown once: in the
+/// overlay of that host when it is open and as a message otherwise.
 pub(crate) fn handle_container_action_complete(
     app: &mut App,
     alias: String,
     action: containers::ContainerAction,
     result: Result<(), String>,
+    from_tab: bool,
     events_tx: &mpsc::Sender<AppEvent>,
 ) {
     log::debug!(
-        "[purple] container action result: {} alias={alias} ok={}",
+        "[purple] container action result: {} alias={alias} ok={} from_tab={from_tab}",
         action.as_str(),
         result.is_ok()
     );
-    // Check if overlay matches and extract refresh info before notify
-    let should_refresh = if let Some(ref mut state) = app.container_session {
-        if state.alias == alias {
-            state.action_in_progress = None;
-            match result {
-                Ok(()) => {
-                    state.loading = true;
-                    Some((state.alias.clone(), state.askpass.clone(), state.runtime))
-                }
-                Err(e) => {
-                    state.error = Some(e);
-                    None
-                }
-            }
-        } else {
-            None
+    crate::askpass::cleanup_marker(app.env.paths(), &alias);
+    let outcome = if from_tab {
+        match app.container_state.finish_tab_action(&alias, result) {
+            Some(outcome) => outcome,
+            None => return,
         }
     } else {
-        None
+        crate::app::TabActionOutcome::single(result)
     };
-    if let Some((refresh_alias, askpass, cached_runtime)) = should_refresh {
-        app.notify(crate::messages::container_action_complete(action.as_str()));
-        // Mark in-flight so the scroll-driven auto-refresh does not
-        // double-spawn for the same alias while this post-action
-        // listing is still pending.
-        app.containers_overview
-            .mark_auto_list_pending(refresh_alias.clone());
-        let ctx = app.ssh_context_for(refresh_alias, askpass);
-        let tx = events_tx.clone();
-        containers::spawn_container_listing(ctx, cached_runtime, move |a, r| {
-            let _ = tx.send(AppEvent::ContainerListing {
-                alias: a,
-                result: r,
-            });
-        });
+    let total = outcome.total();
+    let succeeded = outcome.succeeded;
+    let failed = outcome.failed;
+    log::debug!("[purple] container actions done: alias={alias} failed={failed} total={total}");
+    // A batch names how many failed; one action shows its reason as it is.
+    let error = outcome.first_error.map(|reason| {
+        if total > 1 {
+            crate::messages::container_actions_failed(failed, total, &reason)
+        } else {
+            reason
+        }
+    });
+    // One decision for both views: list the host again when a container changed.
+    let relist = succeeded > 0;
+    let overlay_open = app
+        .container_session
+        .as_ref()
+        .is_some_and(|state| state.alias == alias);
+    if !overlay_open {
+        show_tab_outcome(app, &alias, action, relist, error, events_tx);
+        return;
     }
-    crate::askpass::cleanup_marker(app.env.paths(), &alias);
+    let refresh_target = app.container_session.as_mut().and_then(|state| {
+        if !from_tab {
+            state.action_in_progress = None;
+        }
+        if relist {
+            state.loading = true;
+            Some((state.alias.clone(), state.askpass.clone(), state.runtime))
+        } else {
+            // Nothing changed, so the overlay shows the error in place of the list.
+            state.error = error.clone();
+            None
+        }
+    });
+    let Some((refresh_alias, askpass, cached_runtime)) = refresh_target else {
+        return;
+    };
+    // The fresh list replaces an error in the overlay, so a partial failure
+    // is shown as a message that stays next to it.
+    match error {
+        Some(reason) => app.notify_error(crate::messages::container_host_error(&alias, &reason)),
+        None => app.notify(crate::messages::container_action_complete(action.as_str())),
+    }
+    // The in-flight marker keeps the scroll refresh from listing twice.
+    app.containers_overview
+        .mark_auto_list_pending(refresh_alias.clone());
+    let ctx = app.ssh_context_for(refresh_alias, askpass);
+    let tx = events_tx.clone();
+    containers::spawn_container_listing(ctx, cached_runtime, move |a, r| {
+        let _ = tx.send(AppEvent::ContainerListing {
+            alias: a,
+            result: r,
+        });
+    });
+}
+
+/// Show the outcome of the actions of one host on the Containers tab: one
+/// message, and one listing when a container changed.
+fn show_tab_outcome(
+    app: &mut App,
+    alias: &str,
+    action: containers::ContainerAction,
+    relist: bool,
+    error: Option<String>,
+    events_tx: &mpsc::Sender<AppEvent>,
+) {
+    match error {
+        Some(reason) => app.notify_error(crate::messages::container_host_error(alias, &reason)),
+        None => app.notify(crate::messages::container_action_complete(action.as_str())),
+    }
+    if !relist {
+        return;
+    }
+    if !app.hosts_state.list().iter().any(|h| h.alias == alias) {
+        log::debug!("[purple] container actions done: alias={alias} not in config, no listing");
+        return;
+    }
+    if app.containers_overview.listing_in_flight(alias) {
+        // The listing in flight may predate the action: list again after it.
+        app.containers_overview
+            .mark_relist_wanted(alias.to_string());
+        app.containers_overview
+            .mark_user_list_pending(alias.to_string());
+    } else {
+        spawn_tab_listing(app, alias, events_tx);
+    }
+}
+
+/// Start a listing of `alias` whose failure is shown on the Containers tab.
+fn spawn_tab_listing(app: &mut App, alias: &str, events_tx: &mpsc::Sender<AppEvent>) {
+    let Some((alias, askpass, cached_runtime)) = tab_refresh_target(app, alias) else {
+        return;
+    };
+    // The in-flight marker keeps the scroll refresh from listing twice.
+    app.containers_overview
+        .mark_auto_list_pending(alias.clone());
+    app.containers_overview
+        .mark_user_list_pending(alias.clone());
+    let ctx = app.ssh_context_for(alias, askpass);
+    let tx = events_tx.clone();
+    containers::spawn_container_listing(ctx, cached_runtime, move |a, r| {
+        let _ = tx.send(AppEvent::ContainerListing {
+            alias: a,
+            result: r,
+        });
+    });
+}
+
+/// Listing inputs for a host on the Containers tab: alias, password source
+/// and cached runtime. `None` when the host has left the SSH config.
+fn tab_refresh_target(
+    app: &App,
+    alias: &str,
+) -> Option<(String, Option<String>, Option<containers::ContainerRuntime>)> {
+    let host = app.hosts_state.list().iter().find(|h| h.alias == alias)?;
+    let askpass = host.askpass.clone();
+    let runtime = app.container_state.cache_entry(alias).map(|e| e.runtime);
+    Some((alias.to_string(), askpass, runtime))
 }

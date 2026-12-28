@@ -554,6 +554,18 @@ pub fn fetch_containers(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Listings started on this thread, so a test can count them.
+    static LISTINGS_SPAWNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Listings started on the calling test thread so far.
+#[cfg(test)]
+pub(crate) fn listings_spawned() -> usize {
+    LISTINGS_SPAWNED.with(std::cell::Cell::get)
+}
+
 /// Spawn a background thread to fetch container listings.
 /// Follows the `spawn_remote_listing` pattern.
 pub fn spawn_container_listing<F>(
@@ -563,6 +575,8 @@ pub fn spawn_container_listing<F>(
 ) where
     F: FnOnce(String, Result<ContainerListing, ContainerError>) + Send + 'static,
 {
+    #[cfg(test)]
+    LISTINGS_SPAWNED.with(|n| n.set(n.get() + 1));
     std::thread::spawn(move || {
         let result = fetch_containers(&ctx.borrow(), cached_runtime);
         send(ctx.alias, result);

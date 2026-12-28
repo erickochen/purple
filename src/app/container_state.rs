@@ -41,6 +41,46 @@ pub struct LogsView {
     pub search: Option<crate::app::ContainerLogsSearch>,
 }
 
+/// Running result of the tab actions of one host: how many are still queued
+/// or running, how many succeeded and the first error.
+#[derive(Debug, Default)]
+pub(in crate::app) struct TabActionTally {
+    outstanding: usize,
+    succeeded: usize,
+    failed: usize,
+    first_error: Option<String>,
+}
+
+/// Result of all tab actions of one host, ready when the last one is done.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TabActionOutcome {
+    pub succeeded: usize,
+    pub failed: usize,
+    pub first_error: Option<String>,
+}
+
+impl TabActionOutcome {
+    /// Outcome of one action that is not part of a tab batch.
+    pub fn single(result: Result<(), String>) -> Self {
+        match result {
+            Ok(()) => Self {
+                succeeded: 1,
+                failed: 0,
+                first_error: None,
+            },
+            Err(e) => Self {
+                succeeded: 0,
+                failed: 1,
+                first_error: Some(e),
+            },
+        }
+    }
+
+    pub fn total(&self) -> usize {
+        self.succeeded + self.failed
+    }
+}
+
 /// Always-present container-domain state: cache and cross-host pending operations.
 /// Separate from `ContainerSession`, which is the per-host overlay session state.
 #[derive(Debug, Default)]
@@ -48,6 +88,8 @@ pub struct ContainerState {
     pub(in crate::app) pending_exec: Option<ContainerExecRequest>,
     pub(in crate::app) pending_logs: Option<ContainerLogsRequest>,
     pub(in crate::app) pending_actions: std::collections::VecDeque<ContainerActionRequest>,
+    /// Tab actions per host that are queued or running, see `TabActionTally`.
+    pub(in crate::app) tab_actions: std::collections::HashMap<String, TabActionTally>,
     pub(in crate::app) pending_fetch_aliases: Vec<String>,
     pub(in crate::app) cache:
         std::collections::HashMap<String, crate::containers::ContainerCacheEntry>,
@@ -180,7 +222,38 @@ impl ContainerState {
     /// Actions are FIFO via `VecDeque::push_back`; multiple actions
     /// against the same alias process in order.
     pub fn queue_action(&mut self, req: ContainerActionRequest) {
+        self.tab_actions
+            .entry(req.alias.clone())
+            .or_default()
+            .outstanding += 1;
         self.pending_actions.push_back(req);
+    }
+
+    /// Record the result of one tab action on `alias`. Returns the outcome of
+    /// the host once no action is queued or running for it, `None` before.
+    /// An action that was never queued counts as a batch of one.
+    pub fn finish_tab_action(
+        &mut self,
+        alias: &str,
+        result: Result<(), String>,
+    ) -> Option<TabActionOutcome> {
+        let tally = self.tab_actions.entry(alias.to_string()).or_default();
+        tally.outstanding = tally.outstanding.saturating_sub(1);
+        match result {
+            Ok(()) => tally.succeeded += 1,
+            Err(e) => {
+                tally.failed += 1;
+                tally.first_error.get_or_insert(e);
+            }
+        }
+        if tally.outstanding > 0 {
+            return None;
+        }
+        self.tab_actions.remove(alias).map(|done| TabActionOutcome {
+            succeeded: done.succeeded,
+            failed: done.failed,
+            first_error: done.first_error,
+        })
     }
 
     /// Enqueue an alias for the initial container-cache fetch. Drained by
@@ -351,6 +424,67 @@ mod tests {
         let drained = state.drain_pending_fetches();
         assert!(drained.is_empty());
         assert!(state.pending_fetch_aliases.is_empty());
+    }
+
+    fn make_action(alias: &str) -> ContainerActionRequest {
+        ContainerActionRequest {
+            alias: alias.to_string(),
+            askpass: None,
+            runtime: crate::containers::ContainerRuntime::Docker,
+            container_id: "c1".to_string(),
+            container_name: "c1".to_string(),
+            action: crate::containers::ContainerAction::Restart,
+        }
+    }
+
+    #[test]
+    fn finish_tab_action_reports_after_the_last_action_of_the_host() {
+        let mut state = ContainerState::default();
+        state.queue_action(make_action("web"));
+        state.queue_action(make_action("web"));
+        state.queue_action(make_action("db"));
+        assert_eq!(state.finish_tab_action("web", Ok(())), None);
+        assert_eq!(
+            state.finish_tab_action("web", Err("first".to_string())),
+            Some(TabActionOutcome {
+                succeeded: 1,
+                failed: 1,
+                first_error: Some("first".to_string()),
+            })
+        );
+        assert_eq!(
+            state.finish_tab_action("db", Ok(())),
+            Some(TabActionOutcome::single(Ok(())))
+        );
+        assert!(state.tab_actions.is_empty());
+    }
+
+    #[test]
+    fn finish_tab_action_keeps_the_first_error() {
+        let mut state = ContainerState::default();
+        state.queue_action(make_action("web"));
+        state.queue_action(make_action("web"));
+        assert_eq!(
+            state.finish_tab_action("web", Err("first".to_string())),
+            None
+        );
+        assert_eq!(
+            state.finish_tab_action("web", Err("second".to_string())),
+            Some(TabActionOutcome {
+                succeeded: 0,
+                failed: 2,
+                first_error: Some("first".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn finish_tab_action_without_a_queued_action_is_a_batch_of_one() {
+        let mut state = ContainerState::default();
+        assert_eq!(
+            state.finish_tab_action("web", Ok(())),
+            Some(TabActionOutcome::single(Ok(())))
+        );
     }
 
     #[test]

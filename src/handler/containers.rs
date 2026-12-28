@@ -200,6 +200,7 @@ impl ContainersCtx<'_> {
                     alias: a,
                     action: act,
                     result,
+                    from_tab: false,
                 });
             },
         );

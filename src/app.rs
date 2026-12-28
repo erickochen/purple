@@ -69,7 +69,7 @@ mod vault;
 
 pub use ai_state::{AiState, AiWork, ConnectLine, LimitRow, limit_rows};
 pub use baselines::{FormBaseline, ProviderFormBaseline, SnippetFormBaseline, TunnelFormBaseline};
-pub use container_state::{ContainerSession, ContainerState, LogsView};
+pub use container_state::{ContainerSession, ContainerState, LogsView, TabActionOutcome};
 pub use containers_overview::{
     BulkConfirmContext, BulkConfirmKind, ContainerActionRequest, ContainerExecRequest,
     ContainerLogsRequest, ContainersOverviewState, ContainersSortMode, InspectCacheEntry,

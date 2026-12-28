@@ -333,9 +333,10 @@ fn dispatch_event(
             alias,
             action,
             result,
+            from_tab,
         }) => {
             handler::event_loop::handle_container_action_complete(
-                app, alias, action, result, events_tx,
+                app, alias, action, result, from_tab, events_tx,
             );
         }
         Some(AppEvent::ContainerLogsComplete {
@@ -915,6 +916,7 @@ fn handle_pending_container_action(app: &mut App, events_tx: &std::sync::mpsc::S
                 alias,
                 action,
                 result,
+                from_tab: true,
             });
         },
     );

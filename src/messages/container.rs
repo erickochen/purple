@@ -62,6 +62,16 @@ pub fn container_action_complete(action: &str) -> String {
     format!("Container {} complete.", action)
 }
 
+/// A container error shown outside the list of one host, so it names the host.
+pub fn container_host_error(alias: &str, reason: &str) -> String {
+    format!("{}: {}", alias, reason)
+}
+
+/// Error of a bulk action: how many containers failed and the first reason.
+pub fn container_actions_failed(failed: usize, total: usize, reason: &str) -> String {
+    format!("{} of {} failed. {}", failed, total, reason)
+}
+
 pub const HOST_KEY_UNKNOWN: &str = "Host key unknown. Connect first (Enter) to trust the host.";
 pub const HOST_KEY_CHANGED: &str =
     "Host key changed. Possible tampering or server re-install. Clear with ssh-keygen -R.";

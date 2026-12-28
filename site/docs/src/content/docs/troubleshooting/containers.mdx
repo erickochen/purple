@@ -9,7 +9,7 @@ sidebar:
 
 import { Aside, Steps } from "@astrojs/starlight/components";
 
-The Containers tab shows no error if purple cannot list, restart or stop the containers of a host. To see what is wrong, open the list of that host:
+On the Containers tab, purple shows an error as a message that starts with the name of the host. You get it after <kbd>a</kbd>, <kbd>r</kbd>, a restart or a stop. To read the error again later, open the list of that host:
 
 <Steps>
 
@@ -189,38 +189,37 @@ The Containers tab does not show a host, although containers run on it.
 
 **Why**
 
-purple did not list the containers of this host yet or the list failed. The Containers tab shows no error for this.
+purple did not list the containers of this host yet or the list failed. A list that purple starts by itself fails without a message.
 
 **What to do**
 
 <Steps>
 
 1. On the Containers tab, press <kbd>a</kbd>. Type the name of the host and press <kbd>Enter</kbd>.
-2. If the host still does not appear, go to the Hosts tab. Select the host and press <kbd>C</kbd>.
-3. Look up the message on this page. If the list is empty without a message, the host has no containers for your user.
+2. If purple shows a message with the name of the host, look it up on this page.
+3. If the host does not appear and you see no message, the host has no containers for your user.
 
 </Steps>
 
 With Podman, each user has its own containers. Log in as the user who started them.
 
-## Restart or stop shows no message
+## A restart or stop fails
 
 **What you see**
 
-You press <kbd>K</kbd> or <kbd>S</kbd> on the Containers tab and confirm, but nothing seems to happen.
+You press <kbd>K</kbd> or <kbd>S</kbd> on the Containers tab and confirm. purple shows a message with the name of the host and an error.
 
 **Why**
 
-The Containers tab does not tell you when a restart or stop is ready. It also does not tell you when it fails.
+The login or the command on the server failed. The part after the name of the host says which one.
 
 **What to do**
 
 <Steps>
 
-1. Wait at least 10 seconds. A container normally gets that time to stop by itself, but some containers get more.
-2. Press <kbd>r</kbd> on the Containers tab. Look at the symbol in front of the container and the time under **UPTIME**. After a restart, the symbol is `●` and the time is short. After a stop, the symbol is `○` or `✖`.
-3. If nothing changed, go to the Hosts tab, select the host and press <kbd>C</kbd>.
-4. Select the container. Press <kbd>r</kbd> to restart it or <kbd>x</kbd> to stop it. This list does show errors.
+1. Look up the part after the name of the host on this page and solve it.
+2. Press <kbd>K</kbd> or <kbd>S</kbd> again. purple shows `Container restart complete.` or `Container stop complete.` when it is done.
+3. Look at the symbol in front of the container. After a restart it is `●`. After a stop it is `○` or `✖`.
 
 </Steps>
 

@@ -33,11 +33,14 @@ set -e
 # Sorted alphabetically. Comments mark whether the field is alias-keyed
 # (= must prune) or keys on something else.
 EXPECTED_LIST="app/container_state.rs:cache
+app/container_state.rs:tab_actions
 app/containers_overview.rs:auto_list_in_flight
 app/containers_overview.rs:collapsed_hosts
 app/containers_overview.rs:entries
 app/containers_overview.rs:in_flight
 app/containers_overview.rs:in_flight_aliases
+app/containers_overview.rs:relist_wanted
+app/containers_overview.rs:user_list_pending
 app/file_browser_state.rs:host_paths
 app/host_state.rs:group_alias_map
 app/host_state.rs:group_host_counts
@@ -68,9 +71,13 @@ app/vault.rs:sign_in_flight"
 #     vault::sign_in_flight,
 #     containers_overview::auto_list_in_flight,
 #     containers_overview::collapsed_hosts,
-#     containers_overview::in_flight_aliases (on refresh_batch).
+#     containers_overview::in_flight_aliases (on refresh_batch),
+#     containers_overview::user_list_pending,
+#     containers_overview::relist_wanted.
 #   alias, self-pruning:
 #     tunnel_state::active (worker drops entry when tunnel process exits).
+#     container_state::tab_actions (entry goes when the last result of a
+#     bulk arrives; every queued action sends one).
 #   transient, scoped to one push run, cleared by start_run, finish_run
 #   and cancel_run:
 #     key_push_state::pin_outcomes.

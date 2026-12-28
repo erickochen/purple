@@ -88,6 +88,9 @@ pub enum AppEvent {
         alias: String,
         action: crate::containers::ContainerAction,
         result: Result<(), String>,
+        /// True for an action from the queue of the Containers tab, false
+        /// for one started in the list of one host.
+        from_tab: bool,
     },
     /// Result of a `docker inspect` (or `podman inspect`) call fired by
     /// the containers overview detail panel. Cached per (alias,

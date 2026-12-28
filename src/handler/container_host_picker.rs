@@ -183,10 +183,17 @@ fn spawn_initial_listing(app: &mut App, alias: String, events_tx: &mpsc::Sender<
         .and_then(|h| h.askpass.clone());
     log::debug!("[purple] container cache add: alias={}", alias);
     app.notify(crate::messages::container_refreshing(&alias));
+    // A listing of this host already runs: its result answers this key.
+    if app.containers_overview.listing_in_flight(&alias) {
+        app.containers_overview.mark_user_list_pending(alias);
+        return;
+    }
     // Mark in-flight so the post-key auto-refresh does not spawn a
     // second `docker ps` for the same alias before this one returns.
     app.containers_overview
         .mark_auto_list_pending(alias.clone());
+    app.containers_overview
+        .mark_user_list_pending(alias.clone());
     let ctx = app.ssh_context_for(alias, askpass);
     let tx = events_tx.clone();
     crate::containers::spawn_container_listing(ctx, None, move |a, result| {

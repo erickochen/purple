@@ -556,6 +556,13 @@ fn refresh_selected_host(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
         });
         return;
     }
+    // A listing of this host already runs: its result answers this key.
+    if app.containers_overview.listing_in_flight(&alias) {
+        log::debug!("[purple] container refresh: alias={alias} joins the listing in flight");
+        app.notify(crate::messages::container_refreshing(&alias));
+        app.containers_overview.mark_user_list_pending(alias);
+        return;
+    }
     let cached_runtime = app.container_state.cache_entry(&alias).map(|e| e.runtime);
     let askpass = app
         .hosts_state
@@ -573,6 +580,8 @@ fn refresh_selected_host(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
     // `docker ps` for the same host on the very same keystroke.
     app.containers_overview
         .mark_auto_list_pending(alias.clone());
+    app.containers_overview
+        .mark_user_list_pending(alias.clone());
     spawn_refresh(
         app.reload.config_path().to_path_buf(),
         std::sync::Arc::clone(&app.env),

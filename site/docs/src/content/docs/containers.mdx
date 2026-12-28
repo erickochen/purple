@@ -47,7 +47,7 @@ purple lists the containers by itself when you add a host in purple. It does the
 
 A host without containers does not appear on the tab. After purple has looked once, that host is also not in the list of <kbd>a</kbd>. To look again later, press <kbd>R</kbd>, a capital R.
 
-If purple cannot list the containers, the host does not appear either. The Containers tab does not show that error. To see the error, select the host on the Hosts tab and press <kbd>C</kbd>, a capital C.
+If purple cannot list the containers, the host does not appear either. purple then shows a message with the name of the host and the reason.
 
 ## Read the list
 
@@ -72,8 +72,8 @@ The column **UPTIME** shows how long the container has been running. `2d` means 
 
 purple shows the containers as they were when it last looked. When you select a host or container on the Containers tab, purple checks the age of the list. If the list of that host is older than 30 seconds, purple updates it.
 
-- Press <kbd>r</kbd> to update the host you selected.
-- Press <kbd>R</kbd>, a capital R, to update all hosts on the tab. purple updates four hosts at a time.
+- Press <kbd>r</kbd> to update the host you selected. If that fails, purple shows a message with the name of the host and the reason.
+- Press <kbd>R</kbd>, a capital R, to update all hosts on the tab. purple updates four hosts at a time. A host that fails keeps its old list, without a message.
 
 ## Open a shell in a container
 
@@ -128,15 +128,13 @@ If you type only small letters, `error` also finds `ERROR`. If you type a capita
 1. On the Containers tab, select a container that runs.
 2. Press <kbd>K</kbd>, a capital K, to restart the container. Press <kbd>S</kbd>, a capital S, to stop it.
 3. Check the name of the container and the host in the question. Press <kbd>y</kbd> to confirm.
-4. Wait at least 10 seconds. Then press <kbd>r</kbd> to see the new state.
+4. Wait for the message `Container restart complete.` or `Container stop complete.` purple then updates the list of that host.
 
 </Steps>
 
-A container normally gets 10 seconds to stop by itself. After that, Docker or Podman ends it. The maker of a container can set another time. The question in purple always says 10 seconds, also for such a container.
+If the restart or stop fails, purple shows a message with the name of the host and the reason.
 
-<Aside type="caution">
-The Containers tab does not tell you when the restart or stop is done. It also shows no error when it fails. Press <kbd>r</kbd> and check the symbol and the **UPTIME** of the container.
-</Aside>
+A container normally gets 10 seconds to stop by itself. After that, Docker or Podman ends it. The maker of a container can set another time. The question in purple always says 10 seconds, also for such a container.
 
 ## Start a container that has stopped
 
@@ -152,7 +150,7 @@ You cannot start a container on the Containers tab. Use the list of one host on 
 
 When it is done, purple shows `Container start complete.`
 
-In this list you can also press <kbd>x</kbd> to stop a container and <kbd>r</kbd> to restart it. purple asks you to confirm those two. This list does show an error when something fails.
+In this list you can also press <kbd>x</kbd> to stop a container and <kbd>r</kbd> to restart it. purple asks you to confirm those two.
 
 ## Restart all containers of a project
 
@@ -174,7 +172,7 @@ If purple shows `Stack unknown for api: open the detail panel first.`, purple do
 
 1. Select the line with the name of the host on the Containers tab, such as `── web-1 ──`.
 2. Press <kbd>K</kbd> to restart all running containers. Press <kbd>S</kbd> to stop them.
-3. Check the list of containers in the question. Press <kbd>y</kbd> to confirm.
+3. Check the list of containers in the question. Press <kbd>y</kbd> to confirm. When all containers are done, purple shows one message. If containers fail, that message says how many and gives the first reason.
 
 </Steps>
 
@@ -273,7 +271,7 @@ Lists, logs, restarts and stops run in the background, so they cannot ask you fo
 
 ## If something goes wrong
 
-First select the host on the Hosts tab and press <kbd>C</kbd>. The list then shows the message.
+A message on the Containers tab starts with the name of the host. If you see no message, select the host on the Hosts tab and press <kbd>C</kbd>. The list then shows the message.
 
 - `Docker or Podman not found on remote host.` or `No container runtime found. Install Docker or Podman.`: see [Docker or Podman not found](/docs/troubleshooting/containers/#docker-or-podman-not-found-on-remote-host).
 - `Permission denied. Is your user in the docker group?`: see [the two reasons for this message](/docs/troubleshooting/containers/#permission-denied-is-your-user-in-the-docker-group).
