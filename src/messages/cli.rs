@@ -412,7 +412,7 @@ pub const WARN_PROFILE_NOT_USED: &str =
     "Warning: --profile is only used by the AWS and Oracle providers. Ignoring.";
 pub const WARN_SSM_NOT_USED: &str = "Warning: --ssm is only used by the AWS provider. Ignoring.";
 pub const WARN_PROJECT_NOT_USED: &str =
-    "Warning: --project is only used by the GCP provider. Ignoring.";
+    "Warning: --project is only used by the GCP and OVHcloud providers. Ignoring.";
 pub const WARN_COMPARTMENT_NOT_USED: &str =
     "Warning: --compartment is only used by the Oracle provider. Ignoring.";
 pub const WARN_NO_VERIFY_TLS_NOT_USED: &str =

@@ -424,15 +424,19 @@ fn apply_stored_provider_defaults(
     if kind == Some(ProviderKind::Aws) && ssm.is_none() && existing.ssm.is_enabled() {
         *ssm = Some(existing.ssm.to_string());
     }
-    // Providers that accept --regions: fall back to stored regions
-    if kind.is_some_and(ProviderKind::accepts_cli_regions)
+    // Providers with a regions field: fall back to stored regions. OVHcloud
+    // keeps its endpoint there and has no --regions option.
+    if kind.is_some_and(ProviderKind::has_regions_field)
         && regions.is_none()
         && !existing.regions.is_empty()
     {
         *regions = Some(existing.regions.clone());
     }
-    // GCP: fall back to stored project
-    if kind == Some(ProviderKind::Gcp) && project.is_none() && !existing.project.is_empty() {
+    // GCP and OVHcloud: fall back to stored project
+    if kind.is_some_and(ProviderKind::has_project_field)
+        && project.is_none()
+        && !existing.project.is_empty()
+    {
         *project = Some(existing.project.clone());
     }
     // Oracle: fall back to stored compartment
@@ -455,6 +459,14 @@ fn apply_stored_provider_defaults(
     {
         *ssh_port = Some(port.to_string());
     }
+}
+
+/// The Vault SSH role and address of the stored config. `provider add` has
+/// no option for them, so an update keeps the stored ones.
+fn stored_vault_ssh(existing: Option<&providers::config::ProviderSection>) -> (String, String) {
+    existing
+        .map(|s| (s.vault_role.clone(), s.vault_addr.clone()))
+        .unwrap_or_default()
 }
 
 /// The `--ssm` value as a mode. An unknown value is refused rather than
@@ -584,7 +596,7 @@ pub fn handle_provider_command(
                 }
             }
             // --profile is AWS/Oracle, --ssm is AWS-only, --regions is
-            // AWS/Scaleway/GCP/Azure, --project is GCP-only
+            // AWS/Scaleway/GCP/Azure/Oracle, --project is GCP/OVHcloud
             let mut ssm = ssm;
             if !kind.is_some_and(ProviderKind::has_profile_field) && profile.is_some() {
                 eprintln!("{}", crate::messages::cli::WARN_PROFILE_NOT_USED);
@@ -598,7 +610,7 @@ pub fn handle_provider_command(
                 eprintln!("{}", crate::messages::cli::WARN_REGIONS_NOT_USED);
                 regions = None;
             }
-            if kind != Some(ProviderKind::Gcp) && project.is_some() {
+            if !kind.is_some_and(ProviderKind::has_project_field) && project.is_some() {
                 eprintln!("{}", crate::messages::cli::WARN_PROJECT_NOT_USED);
                 project = None;
             }
@@ -875,6 +887,8 @@ pub fn handle_provider_command(
                 std::process::exit(1);
             }
 
+            let (stored_vault_role, stored_vault_addr) =
+                stored_vault_ssh(existing_section.as_ref());
             let section = providers::config::ProviderSection {
                 id: id.clone(),
                 token,
@@ -891,8 +905,8 @@ pub fn handle_provider_command(
                 filter: filter.unwrap_or_default(),
                 interface: interface.unwrap_or_default(),
                 ssh_port,
-                vault_role: String::new(),
-                vault_addr: String::new(),
+                vault_role: stored_vault_role,
+                vault_addr: stored_vault_addr,
                 ssm: ssm_mode,
             };
 
@@ -2370,5 +2384,118 @@ mod aliases_with_unreadable_tunnels_tests {
         };
         assert!(config.find_tunnel_directives("a").is_empty());
         assert_eq!(aliases_with_tunnels(&config), ["a"]);
+    }
+}
+
+/// `purple provider add` on a config that is already stored. Runs the command
+/// handler against a provider file in a temp home.
+#[cfg(test)]
+mod provider_add_tests {
+    use super::*;
+    use crate::providers::config::{ProviderConfig, ProviderConfigId, ProviderSection};
+    use crate::runtime::env::Env;
+
+    fn env_with_providers(content: &str) -> (Env, tempfile::TempDir) {
+        let home = tempfile::tempdir().expect("tempdir");
+        let env = Env::for_test(home.path());
+        let path = env
+            .paths()
+            .map(crate::runtime::env::Paths::providers_config)
+            .expect("paths");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("config dir");
+        std::fs::write(&path, content).expect("write providers");
+        (env, home)
+    }
+
+    /// `purple provider add <provider>` with only `--project` set or left out.
+    fn add(provider: &str, project: Option<&str>) -> ProviderCommands {
+        ProviderCommands::Add {
+            provider: provider.to_string(),
+            token: None,
+            token_stdin: false,
+            prefix: None,
+            user: None,
+            key: None,
+            url: None,
+            profile: None,
+            ssm: None,
+            regions: None,
+            project: project.map(str::to_string),
+            compartment: None,
+            filter: None,
+            interface: None,
+            ssh_port: None,
+            no_verify_tls: false,
+            verify_tls: false,
+            auto_sync: false,
+            no_auto_sync: false,
+            label: None,
+        }
+    }
+
+    fn saved(env: &Env, provider: &str) -> ProviderSection {
+        ProviderConfig::load(env.paths())
+            .section_by_id(&ProviderConfigId::bare(provider))
+            .cloned()
+            .expect("saved section")
+    }
+
+    #[test]
+    fn add_keeps_the_stored_vault_ssh_role_and_address() {
+        let (env, _home) = env_with_providers(
+            "[digitalocean]\ntoken=do-token\nalias_prefix=do\nuser=root\n\
+             vault_role=ssh/sign/ops\nvault_addr=https://vault.example.com:8200\n",
+        );
+
+        handle_provider_command(&env, add("digitalocean", None)).expect("add");
+
+        let section = saved(&env, "digitalocean");
+        assert_eq!(section.vault_role, "ssh/sign/ops");
+        assert_eq!(section.vault_addr, "https://vault.example.com:8200");
+        assert_eq!(section.token, "do-token");
+    }
+
+    #[test]
+    fn add_ovh_saves_the_project_option() {
+        let (env, _home) =
+            env_with_providers("[ovh]\ntoken=ak:as:ck\nalias_prefix=ovh\nuser=root\n");
+
+        handle_provider_command(&env, add("ovh", Some("project-one"))).expect("add");
+
+        assert_eq!(saved(&env, "ovh").project, "project-one");
+    }
+
+    #[test]
+    fn add_ovh_keeps_the_stored_project_and_endpoint() {
+        let (env, _home) = env_with_providers(
+            "[ovh]\ntoken=ak:as:ck\nalias_prefix=ovh\nuser=root\nregions=ca\nproject=project-one\n",
+        );
+
+        handle_provider_command(&env, add("ovh", None)).expect("add");
+
+        let section = saved(&env, "ovh");
+        assert_eq!(section.project, "project-one");
+        assert_eq!(section.regions, "ca");
+    }
+
+    #[test]
+    fn add_ovh_project_option_replaces_the_stored_project() {
+        let (env, _home) = env_with_providers(
+            "[ovh]\ntoken=ak:as:ck\nalias_prefix=ovh\nuser=root\nproject=project-one\n",
+        );
+
+        handle_provider_command(&env, add("ovh", Some("project-two"))).expect("add");
+
+        assert_eq!(saved(&env, "ovh").project, "project-two");
+    }
+
+    #[test]
+    fn add_ignores_the_project_option_for_a_provider_without_projects() {
+        let (env, _home) =
+            env_with_providers("[digitalocean]\ntoken=do-token\nalias_prefix=do\nuser=root\n");
+
+        handle_provider_command(&env, add("digitalocean", Some("project-one"))).expect("add");
+
+        assert_eq!(saved(&env, "digitalocean").project, "");
     }
 }

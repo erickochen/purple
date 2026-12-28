@@ -327,7 +327,7 @@ pub enum ProviderCommands {
         #[arg(long)]
         regions: Option<String>,
 
-        /// GCP project ID
+        /// Project ID (GCP and OVHcloud)
         #[arg(long)]
         project: Option<String>,
 

@@ -37,7 +37,21 @@ If you press <kbd>Esc</kbd> before the message, the sync stops. A `✖` in front
 
 For the other fields, see [Fill in the other fields](/docs/providers/#fill-in-the-other-fields).
 
-Add OVHcloud in the app and not from your terminal. The command `purple provider add ovh` does not save the project ID, so the sync fails.
+### Add it from your terminal
+
+Run this command with your own project ID. purple then waits for the three keys, but does not ask for them. Paste them as `app_key:app_secret:consumer_key` and press <kbd>Enter</kbd>.
+
+```bash
+purple provider add ovh --token-stdin --project 0123456789abcdef0123456789abcdef
+```
+
+The command has no option for the endpoint, so a new provider uses Europe. For Canada or the US, set the **Endpoint** field in the app.
+
+This command only saves the provider. Start the sync with this command:
+
+```bash
+purple sync ovh
+```
 
 ## What you get
 

@@ -97,7 +97,7 @@ Add or update a provider configuration
 | `--profile <PROFILE>` | AWS credential profile from \~/.aws/config or \~/.aws/credentials. A profile with role_arn and source_profile is assumed via STS, so one key pair reaches several accounts. For Oracle: the profile to read from the OCI config file (default: DEFAULT) |
 | `--ssm <MODE>` | Reach AWS instances through Systems Manager Session Manager: `off` (default), `auto` to route only the nodes Session Manager reports online or `always` to route every instance without asking |
 | `--regions <REGIONS>` | Comma-separated regions, zones or subscription IDs (e.g. us-east-1,eu-west-1 for AWS, fr-par-1,nl-ams-1 for Scaleway, us-central1-a for GCP zones or subscription UUIDs for Azure) |
-| `--project <PROJECT>` | GCP project ID |
+| `--project <PROJECT>` | Project ID (GCP and OVHcloud) |
 | `--compartment <COMPARTMENT>` | OCI compartment OCID (Oracle) |
 | `--filter <FILTER>` | NetBox filter query string (e.g. `"status=active&tag=ssh"`) |
 | `--interface <INTERFACE>` | NetBox interface whose address hosts get (empty for the primary IP) |

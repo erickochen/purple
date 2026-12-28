@@ -226,7 +226,7 @@ purple sync
 If one provider fails completely, `purple sync` saves nothing, also not for the other providers. If a provider only misses a part, purple saves what it did get. In the app, each provider is saved on its own.
 
 <Aside type="caution">
-`purple provider add` for a provider or account that you already have changes it. It also empties the **Vault SSH Role** and **Vault SSH Address** fields. Use the form in the app if you filled in those fields.
+`purple provider add` for a provider or account that you already have changes it. Every setting that you leave out of the command keeps its value.
 </Aside>
 
 For several accounts, each account needs a name. The option `--label` gives it: `purple provider add hetzner --label home --token-stdin` adds or changes the account `home`. This works in two cases:
