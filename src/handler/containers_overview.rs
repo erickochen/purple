@@ -693,6 +693,18 @@ pub(crate) fn auto_fetch_new_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEv
     }
 }
 
+/// Every cached host, in the order the host-grouped Containers tab lists them.
+fn cached_hosts_in_list_order(
+    app: &App,
+) -> Vec<(&String, &crate::containers::ContainerCacheEntry)> {
+    let mut hosts: Vec<_> = app.container_state.cache().iter().collect();
+    hosts.sort_by_cached_key(|(alias, _)| {
+        // The container name is empty because this orders hosts only.
+        crate::ui::containers_overview::alpha_host_key(alias, "")
+    });
+    hosts
+}
+
 /// `R` keypress: queue every host that already has a cache entry for
 /// a windowed-concurrency refresh. The batch is driven by the
 /// completion handler in `event_loop.rs`, which pops the next queued
@@ -709,12 +721,11 @@ fn refresh_all_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
         // that posts a ContainerListing event per host with a short
         // stagger. The standard handler bumps each entry's timestamp
         // to now, clearing every staleness banner in turn.
-        let snapshots: Vec<(String, crate::containers::ContainerCacheEntry)> = app
-            .container_state
-            .cache()
-            .iter()
-            .map(|(a, e)| (a.clone(), e.clone()))
-            .collect();
+        let snapshots: Vec<(String, crate::containers::ContainerCacheEntry)> =
+            cached_hosts_in_list_order(app)
+                .into_iter()
+                .map(|(a, e)| (a.clone(), e.clone()))
+                .collect();
         let total = snapshots.len();
         if total == 0 {
             app.notify_warning(crate::messages::REFRESH_NOTHING_TO_REFRESH);
@@ -757,7 +768,7 @@ fn refresh_all_hosts(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
         .skipping(app.container_state.cache().keys().map(String::as_str));
     let mut queue: std::collections::VecDeque<crate::app::RefreshQueueItem> =
         std::collections::VecDeque::new();
-    for (alias, entry) in app.container_state.cache() {
+    for (alias, entry) in cached_hosts_in_list_order(app) {
         let askpass = app
             .hosts_state
             .list()

@@ -146,6 +146,26 @@ fn alpha_container_sort_orders_by_name_then_host() {
 }
 
 #[test]
+fn sort_rows_orders_case_twin_hosts_the_same_from_either_input_order() {
+    // Both input orders are checked, so a key that leaves the twins tied fails every run.
+    let upper = make_row("nginx", "Web", "running", "Up 5 minutes");
+    let lower = make_row("Nginx", "web", "running", "Up 5 minutes");
+    for mode in [
+        ContainersSortMode::AlphaContainer,
+        ContainersSortMode::AlphaHost,
+    ] {
+        for mut rows in [
+            vec![upper.clone(), lower.clone()],
+            vec![lower.clone(), upper.clone()],
+        ] {
+            sort_rows(&mut rows, mode);
+            let aliases: Vec<&str> = rows.iter().map(|r| r.alias.as_str()).collect();
+            assert_eq!(aliases, ["Web", "web"], "mode {mode:?}");
+        }
+    }
+}
+
+#[test]
 fn search_filters_on_alias_name_or_image() {
     let _lock = demo_lock();
     let cache = cache_with(&[

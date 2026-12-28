@@ -12241,6 +12241,71 @@ fn containers_overview_refresh_all_caps_in_flight_at_max_parallel() {
     assert_eq!(batch.queue.len(), 10 - crate::app::REFRESH_MAX_PARALLEL);
 }
 
+/// Cached aliases in insertion order, with a pair that differs only in case.
+const UNSORTED_CACHE_ALIASES: [&str; 10] = [
+    "web", "node", "db", "Proxy", "mail", "Web", "build", "edge", "api", "Cache",
+];
+
+/// The same aliases in the order the Containers tab lists them.
+const LISTED_CACHE_ALIASES: [&str; 10] = [
+    "api", "build", "Cache", "db", "edge", "mail", "node", "Proxy", "Web", "web",
+];
+
+fn make_unsorted_cache_app() -> App {
+    let mut app = make_containers_overview_app();
+    app.container_state.clear_cache();
+    for alias in UNSORTED_CACHE_ALIASES {
+        app.container_state.insert_cache_entry(
+            alias.to_string(),
+            crate::containers::ContainerCacheEntry {
+                timestamp: 100,
+                runtime: crate::containers::ContainerRuntime::Docker,
+                engine_version: None,
+                containers: vec![],
+            },
+        );
+    }
+    app
+}
+
+#[test]
+fn containers_overview_refresh_all_queues_hosts_in_list_order() {
+    // With ten hosts an unordered walk almost never gives this order by luck.
+    let mut app = make_unsorted_cache_app();
+    let (tx, _rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('R')), &tx);
+
+    let batch = app
+        .containers_overview
+        .refresh_batch()
+        .expect("R must start a batch");
+    let (first, rest) = LISTED_CACHE_ALIASES.split_at(crate::app::REFRESH_MAX_PARALLEL);
+    let queued: Vec<&str> = batch.queue.iter().map(|i| i.alias.as_str()).collect();
+    assert_eq!(queued, rest);
+    let started: std::collections::HashSet<String> = first.iter().map(|a| a.to_string()).collect();
+    assert_eq!(batch.in_flight_aliases, started);
+}
+
+#[test]
+fn containers_overview_refresh_all_in_demo_mode_answers_in_list_order() {
+    // Ten hosts have one listed order out of 10!, so an unordered walk cannot pass by luck.
+    let mut app = make_unsorted_cache_app();
+    app.demo_mode = true;
+    let (tx, rx) = mpsc::channel();
+    let _ = handle_key_event(&mut app, key(KeyCode::Char('R')), &tx);
+
+    // Far above the stagger between two synthetic listings.
+    const LISTING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    let answered: Vec<String> = LISTED_CACHE_ALIASES
+        .iter()
+        .map(|_| match rx.recv_timeout(LISTING_TIMEOUT) {
+            Ok(crate::event::AppEvent::ContainerListing { alias, .. }) => alias,
+            _ => panic!("expected a container listing"),
+        })
+        .collect();
+    assert_eq!(answered, LISTED_CACHE_ALIASES);
+}
+
 #[test]
 fn containers_overview_refresh_all_marks_hosts_that_load_a_pkcs11_token() {
     // The listing worker has no App access, so the queued item carries it.
