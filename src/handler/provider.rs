@@ -119,9 +119,15 @@ pub(super) fn handle_provider_list_key(
                 let Some(name) = app.providers.take_pending_delete() else {
                     return;
                 };
+                if app.providers.config_unreadable() {
+                    log::debug!("[purple] provider delete refused: config file unreadable");
+                    app.notify_error(crate::messages::PROVIDER_CONFIG_UNREADABLE_ON_REMOVE);
+                    return;
+                }
                 if let Some(id) = pending_id {
                     let Some(old_section) = app.providers.config().section_by_id(&id).cloned()
                     else {
+                        notify_already_removed(app, &id.to_string(), &id.provider);
                         return;
                     };
                     app.providers.config_mut().remove_section_by_id(&id);
@@ -166,6 +172,8 @@ pub(super) fn handle_provider_list_key(
                         let display_name = crate::providers::provider_display_name(name.as_str());
                         app.notify(crate::messages::provider_removed(display_name));
                     }
+                } else {
+                    notify_already_removed(app, &name, &name);
                 }
             }
             super::ConfirmAction::No => {
@@ -432,6 +440,13 @@ pub(super) fn handle_provider_list_key(
         }
         _ => {}
     }
+}
+
+/// Say that the config picked for removal is missing from the provider file.
+fn notify_already_removed(app: &mut App, config: &str, provider: &str) {
+    log::debug!("[purple] provider delete skipped: [{config}] already gone");
+    let display_name = crate::providers::provider_display_name(provider);
+    app.notify(crate::messages::provider_already_removed(display_name));
 }
 
 /// Step 1 of the lazy add-second-config flow: pick labels for the existing
@@ -1047,6 +1062,13 @@ fn submit_provider_form(app: &mut App, events_tx: &mpsc::Sender<AppEvent>) {
             app.providers.form_mut().alias_prefix = format!("{}-{}", short, typed);
         }
         form_id = candidate;
+    }
+
+    // A file purple could not read is never replaced by a save.
+    if app.providers.config_unreadable() {
+        log::debug!("[purple] provider save refused: config file unreadable");
+        app.notify_error(crate::messages::PROVIDER_CONFIG_UNREADABLE);
+        return;
     }
 
     // Check for external provider config changes since form was opened
@@ -1855,6 +1877,11 @@ mod external_change_tests {
 
     /// An app whose provider config was read from a file in a temp home.
     fn make_app() -> (App, PathBuf, tempfile::TempDir) {
+        make_app_with(ON_DISK_AT_START.as_bytes())
+    }
+
+    /// Like `make_app`, with a provider file that holds `at_start`.
+    fn make_app_with(at_start: &[u8]) -> (App, PathBuf, tempfile::TempDir) {
         let home = tempfile::tempdir().expect("tempdir");
         let env = Arc::new(crate::runtime::env::Env::for_test(home.path()));
         let providers_path = env
@@ -1862,7 +1889,7 @@ mod external_change_tests {
             .map(crate::runtime::env::Paths::providers_config)
             .expect("paths");
         std::fs::create_dir_all(providers_path.parent().expect("parent")).expect("config dir");
-        write_providers(&providers_path, ON_DISK_AT_START, 0);
+        std::fs::write(&providers_path, at_start).expect("write providers");
         let config = SshConfigFile {
             elements: SshConfigFile::parse_content(""),
             path: home.path().join("test_config"),
@@ -1967,5 +1994,229 @@ mod external_change_tests {
         let on_disk = std::fs::read_to_string(&providers_path).expect("read providers");
         assert_eq!(on_disk, without_vultr);
         assert!(app.providers.config().section("vultr").is_none());
+        assert_eq!(
+            shown(&app),
+            crate::messages::provider_already_removed("Vultr")
+        );
+    }
+
+    /// Bytes that are not UTF-8, so the provider file cannot be read as text.
+    const NOT_UTF8: &[u8] = &[0xff, 0xfe, 0xfd];
+
+    fn write_unreadable_text(path: &Path) {
+        std::fs::write(path, NOT_UTF8).expect("write providers");
+        let when = std::time::SystemTime::now() + std::time::Duration::from_secs(MTIME_STEP_SECS);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open providers")
+            .set_modified(when)
+            .expect("set file time");
+    }
+
+    fn shown(app: &App) -> String {
+        let status = app.status_center.status().map(|s| s.text.clone());
+        let toast = app.status_center.toast().map(|t| t.text.clone());
+        toast.or(status).unwrap_or_default()
+    }
+
+    fn has_both_configs(app: &App) -> bool {
+        let config = app.providers.config();
+        config.section("digitalocean").is_some() && config.section("vultr").is_some()
+    }
+
+    #[test]
+    fn form_on_a_file_that_is_not_text_keeps_memory_and_refuses_the_save() {
+        let (mut app, providers_path, _home) = make_app();
+        write_unreadable_text(&providers_path);
+        let (tx, _rx) = mpsc::channel();
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+        assert_eq!(app.providers.form().token, "old-token");
+        assert!(has_both_configs(&app));
+
+        app.providers.form_mut().token = "typed-token".to_string();
+        handle_provider_form_key(&mut app, k(KeyCode::Enter), &tx);
+
+        assert_eq!(std::fs::read(&providers_path).expect("read"), NOT_UTF8);
+        assert!(matches!(app.screen, Screen::ProviderForm { .. }));
+        assert_eq!(shown(&app), crate::messages::PROVIDER_CONFIG_UNREADABLE);
+        assert_eq!(
+            app.providers
+                .config()
+                .section("digitalocean")
+                .map(|s| s.token.as_str()),
+            Some("old-token")
+        );
+    }
+
+    #[test]
+    fn form_on_a_file_that_is_not_text_keeps_the_time_of_the_last_read() {
+        let (mut app, providers_path, _home) = make_app();
+        write_unreadable_text(&providers_path);
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert!(app.provider_config_changed_since_form_open());
+    }
+
+    #[test]
+    fn form_reads_the_file_again_once_it_is_text() {
+        let (mut app, providers_path, _home) = make_app();
+        write_unreadable_text(&providers_path);
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+        app.close_provider_form();
+        write_providers(&providers_path, CHANGED_BY_OTHER_PROGRAM, 2);
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert_eq!(app.providers.form().token, "new-token");
+        assert!(!app.providers.config_unreadable());
+        assert!(!app.provider_config_changed_since_form_open());
+    }
+
+    #[test]
+    fn delete_on_a_file_that_is_not_text_keeps_memory_and_the_file() {
+        let (mut app, providers_path, _home) = make_app();
+        write_unreadable_text(&providers_path);
+        app.providers
+            .request_delete(ProviderConfigId::bare("vultr"));
+        let (tx, _rx) = mpsc::channel();
+
+        handle_provider_list_key(&mut app, k(KeyCode::Char('y')), &tx);
+
+        assert_eq!(std::fs::read(&providers_path).expect("read"), NOT_UTF8);
+        assert!(has_both_configs(&app));
+        assert!(app.providers.pending_delete().is_none());
+        assert_eq!(
+            shown(&app),
+            crate::messages::PROVIDER_CONFIG_UNREADABLE_ON_REMOVE
+        );
+    }
+
+    #[test]
+    fn providers_key_on_a_file_that_is_not_text_keeps_memory() {
+        let (mut app, providers_path, _home) = make_app();
+        app.screen = Screen::HostList;
+        write_unreadable_text(&providers_path);
+        let (tx, _rx) = mpsc::channel();
+
+        crate::handler::handle_key_event(&mut app, k(KeyCode::Char('S')), &tx)
+            .expect("key handled");
+
+        assert!(matches!(app.screen, Screen::Providers));
+        assert!(has_both_configs(&app));
+    }
+
+    #[test]
+    fn open_form_on_a_missing_file_starts_empty() {
+        let (mut app, providers_path, _home) = make_app();
+        std::fs::remove_file(&providers_path).expect("remove providers");
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert!(app.providers.config().configured_providers().is_empty());
+        assert!(!app.providers.config_unreadable());
+        assert_eq!(app.providers.form().token, "");
+    }
+
+    fn file_time(path: &Path) -> std::time::SystemTime {
+        std::fs::metadata(path)
+            .expect("metadata")
+            .modified()
+            .expect("file time")
+    }
+
+    fn write_with_time(path: &Path, content: &[u8], when: std::time::SystemTime) {
+        std::fs::write(path, content).expect("write providers");
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open providers")
+            .set_modified(when)
+            .expect("set file time");
+    }
+
+    #[test]
+    fn form_reads_a_repaired_file_that_kept_its_file_time() {
+        let (mut app, providers_path, _home) = make_app();
+        let at_start = file_time(&providers_path);
+        let (tx, _rx) = mpsc::channel();
+        write_with_time(&providers_path, NOT_UTF8, at_start);
+        app.screen = Screen::HostList;
+        crate::handler::handle_key_event(&mut app, k(KeyCode::Char('S')), &tx)
+            .expect("key handled");
+        assert!(app.providers.config_unreadable());
+        write_with_time(
+            &providers_path,
+            CHANGED_BY_OTHER_PROGRAM.as_bytes(),
+            at_start,
+        );
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert!(!app.providers.config_unreadable());
+        assert_eq!(app.providers.form().token, "new-token");
+    }
+
+    #[test]
+    fn delete_works_on_a_repaired_file_that_kept_its_file_time() {
+        let (mut app, providers_path, _home) = make_app();
+        let at_start = file_time(&providers_path);
+        let (tx, _rx) = mpsc::channel();
+        write_with_time(&providers_path, NOT_UTF8, at_start);
+        app.screen = Screen::HostList;
+        crate::handler::handle_key_event(&mut app, k(KeyCode::Char('S')), &tx)
+            .expect("key handled");
+        write_with_time(&providers_path, ON_DISK_AT_START.as_bytes(), at_start);
+        app.providers
+            .request_delete(ProviderConfigId::bare("vultr"));
+
+        handle_provider_list_key(&mut app, k(KeyCode::Char('y')), &tx);
+
+        let on_disk = std::fs::read_to_string(&providers_path).expect("read providers");
+        assert!(!on_disk.contains("[vultr]"), "got {on_disk}");
+        assert!(on_disk.contains("[digitalocean]"), "got {on_disk}");
+    }
+
+    #[test]
+    fn start_on_a_file_that_is_not_text_marks_the_config_unreadable() {
+        let (app, providers_path, _home) = make_app_with(NOT_UTF8);
+
+        assert!(app.providers.config_unreadable());
+        assert!(app.providers.config().configured_providers().is_empty());
+        assert_eq!(std::fs::read(&providers_path).expect("read"), NOT_UTF8);
+    }
+
+    #[test]
+    fn form_after_an_unreadable_start_reads_again_once_the_file_is_gone() {
+        let (mut app, providers_path, _home) = make_app_with(NOT_UTF8);
+        std::fs::remove_file(&providers_path).expect("remove providers");
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert!(!app.providers.config_unreadable());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn form_on_a_file_without_read_permission_keeps_memory() {
+        use std::os::unix::fs::PermissionsExt;
+        /// No permission bits at all, so only root can still read the file.
+        const NO_ACCESS: u32 = 0o000;
+        let (mut app, providers_path, _home) = make_app();
+        write_providers(&providers_path, CHANGED_BY_OTHER_PROGRAM, 1);
+        std::fs::set_permissions(&providers_path, std::fs::Permissions::from_mode(NO_ACCESS))
+            .expect("chmod");
+        if std::fs::read(&providers_path).is_ok() {
+            // Root reads the file anyway, so there is nothing to refuse.
+            return;
+        }
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert_eq!(app.providers.form().token, "old-token");
+        assert!(has_both_configs(&app));
+        assert!(app.providers.config_unreadable());
     }
 }

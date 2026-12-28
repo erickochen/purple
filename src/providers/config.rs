@@ -287,30 +287,33 @@ impl ProviderConfig {
     /// config when the file does not exist (normal first-use) or when no
     /// home directory is known. Logs a warning on real IO errors.
     pub fn load(paths: Option<&crate::runtime::env::Paths>) -> Self {
-        let path = match config_path(paths) {
-            Some(p) => p,
-            None => return Self::default(),
+        Self::try_load(paths).unwrap_or_else(|e| {
+            let path = config_path(paths);
+            if let Some(path) = &path {
+                log::warn!("[config] Could not read {}: {}", path.display(), e);
+            }
+            Self {
+                path_override: path,
+                ..Self::default()
+            }
+        })
+    }
+
+    /// Like `load`, but a file that exists and cannot be read is an error.
+    /// A missing file still gives an empty config.
+    pub fn try_load(paths: Option<&crate::runtime::env::Paths>) -> io::Result<Self> {
+        let Some(path) = config_path(paths) else {
+            return Ok(Self::default());
         };
         let content = match std::fs::read_to_string(&path) {
             Ok(c) => c,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Self {
-                    path_override: Some(path),
-                    ..Self::default()
-                };
-            }
-            Err(e) => {
-                log::warn!("[config] Could not read {}: {}", path.display(), e);
-                return Self {
-                    path_override: Some(path),
-                    ..Self::default()
-                };
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
         };
-        Self {
+        Ok(Self {
             path_override: Some(path),
             ..Self::parse(&content)
-        }
+        })
     }
 
     /// Parse INI-style provider config.

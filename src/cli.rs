@@ -461,6 +461,17 @@ fn apply_stored_provider_defaults(
     }
 }
 
+/// Load the provider config for a command that saves it. A file that exists
+/// and cannot be read stops the command, so the save never replaces it.
+fn load_provider_config_for_write(
+    env: &crate::runtime::env::Env,
+) -> Result<providers::config::ProviderConfig> {
+    providers::config::ProviderConfig::try_load(env.paths()).map_err(|e| {
+        log::warn!("[config] Could not read the provider config: {e}");
+        anyhow::anyhow!("{}", crate::messages::cli::provider_config_unreadable(&e))
+    })
+}
+
 /// The Vault SSH role and address of the stored config. `provider add` has
 /// no option for them, so an update keeps the stored ones.
 fn stored_vault_ssh(existing: Option<&providers::config::ProviderSection>) -> (String, String) {
@@ -628,9 +639,8 @@ pub fn handle_provider_command(
                 Some(l) => providers::config::ProviderConfigId::labeled(provider.clone(), l),
                 None => providers::config::ProviderConfigId::bare(provider.clone()),
             };
-            let existing_section = providers::config::ProviderConfig::load(env.paths())
-                .section_by_id(&target_id)
-                .cloned();
+            let mut config = load_provider_config_for_write(env)?;
+            let existing_section = config.section_by_id(&target_id).cloned();
 
             if let Some(ref existing) = existing_section {
                 apply_stored_provider_defaults(
@@ -852,8 +862,6 @@ pub fn handle_provider_command(
                 std::process::exit(1);
             }
 
-            let mut config = providers::config::ProviderConfig::load(env.paths());
-
             // Resolve the target ProviderConfigId given --label and the
             // provider's existing config layout. Rules:
             //   --label X:    add/update [provider:X]; refuse mix with bare
@@ -965,7 +973,7 @@ pub fn handle_provider_command(
                     std::process::exit(1);
                 }
             };
-            let mut config = providers::config::ProviderConfig::load(env.paths());
+            let mut config = load_provider_config_for_write(env)?;
             let removed = match &id.label {
                 Some(_) => {
                     if config.section_by_id(&id).is_none() {
@@ -2395,7 +2403,7 @@ mod provider_add_tests {
     use crate::providers::config::{ProviderConfig, ProviderConfigId, ProviderSection};
     use crate::runtime::env::Env;
 
-    fn env_with_providers(content: &str) -> (Env, tempfile::TempDir) {
+    fn env_with_providers(content: impl AsRef<[u8]>) -> (Env, tempfile::TempDir) {
         let home = tempfile::tempdir().expect("tempdir");
         let env = Env::for_test(home.path());
         let path = env
@@ -2453,6 +2461,40 @@ mod provider_add_tests {
         assert_eq!(section.vault_role, "ssh/sign/ops");
         assert_eq!(section.vault_addr, "https://vault.example.com:8200");
         assert_eq!(section.token, "do-token");
+    }
+
+    /// Bytes that are not UTF-8, so the provider file cannot be read as text.
+    const NOT_UTF8: &[u8] = &[0xff, 0xfe, 0xfd];
+
+    fn providers_bytes(env: &Env) -> Vec<u8> {
+        let path = env
+            .paths()
+            .map(crate::runtime::env::Paths::providers_config)
+            .expect("paths");
+        std::fs::read(path).expect("read providers")
+    }
+
+    #[test]
+    fn add_refuses_a_provider_file_that_is_not_text() {
+        let (env, _home) = env_with_providers(NOT_UTF8);
+
+        let result = handle_provider_command(&env, add("tailscale", None));
+
+        assert!(result.is_err(), "add must stop on an unreadable file");
+        assert_eq!(providers_bytes(&env), NOT_UTF8);
+    }
+
+    #[test]
+    fn remove_refuses_a_provider_file_that_is_not_text() {
+        let (env, _home) = env_with_providers(NOT_UTF8);
+        let command = ProviderCommands::Remove {
+            provider: "tailscale".to_string(),
+        };
+
+        let result = handle_provider_command(&env, command);
+
+        assert!(result.is_err(), "remove must stop on an unreadable file");
+        assert_eq!(providers_bytes(&env), NOT_UTF8);
     }
 
     #[test]

@@ -33,6 +33,13 @@ pub fn provider_not_configured(display_name: &str) -> String {
     format!("{} is not configured. Nothing to remove.", display_name)
 }
 
+pub fn provider_already_removed(display_name: &str) -> String {
+    format!(
+        "{} configuration is already gone from the provider config.",
+        display_name
+    )
+}
+
 pub fn provider_configure_first(display_name: &str) -> String {
     format!("Configure {} first. Press Enter to set up.", display_name)
 }
@@ -341,6 +348,10 @@ pub const VAULT_ROLE_FORMAT: &str = "Vault SSH role must be in the form <mount>/
 
 pub const PROVIDER_CONFIG_CHANGED_EXTERNALLY: &str =
     "Provider config changed externally. Press Esc and re-open to pick up changes.";
+pub const PROVIDER_CONFIG_UNREADABLE: &str =
+    "Can't read the provider config. Nothing saved. Fix the file, then open the form again.";
+pub const PROVIDER_CONFIG_UNREADABLE_ON_REMOVE: &str =
+    "Can't read the provider config. Nothing removed. Fix the file and try again.";
 pub const PROVIDER_URL_REQUIRES_HTTPS: &str =
     "URL must start with https://. Toggle Verify TLS off for self-signed certificates.";
 pub const PROVIDER_TOKEN_REQUIRED_GCP: &str =

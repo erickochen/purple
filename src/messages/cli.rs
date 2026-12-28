@@ -406,6 +406,13 @@ pub fn provider_replaced_hint(provider: &str) -> String {
     )
 }
 
+pub fn provider_config_unreadable(e: &impl std::fmt::Display) -> String {
+    format!(
+        "Can't read the provider config: {}. Nothing changed. Fix the file and run the command again.",
+        e
+    )
+}
+
 pub const WARN_URL_NOT_USED: &str =
     "Warning: --url is only used by self-hosted providers (Proxmox, NetBox). Ignoring.";
 pub const WARN_PROFILE_NOT_USED: &str =

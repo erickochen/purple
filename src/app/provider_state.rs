@@ -109,6 +109,8 @@ pub struct ProviderState {
     pub(in crate::app) config: ProviderConfig,
     /// File time of the provider config at the last read from disk.
     pub(in crate::app) config_mtime: Option<std::time::SystemTime>,
+    /// Set while the provider file exists but could not be read.
+    pub(in crate::app) config_unreadable: bool,
     pub(in crate::app) form: ProviderFormFields,
     pub(in crate::app) syncing: HashMap<String, Arc<AtomicBool>>,
     /// Names of providers that completed during this sync batch.
@@ -468,6 +470,7 @@ impl Default for ProviderState {
         Self {
             config: ProviderConfig::default(),
             config_mtime: None,
+            config_unreadable: false,
             form: ProviderFormFields::new(),
             syncing: HashMap::new(),
             sync_done: Vec::new(),
@@ -508,14 +511,36 @@ impl ProviderState {
 
     /// Read the provider config from disk and keep the file time it had. The
     /// time is taken first, so a write during the read shows up as a change.
-    pub fn load_config(&mut self, paths: Option<&crate::runtime::env::Paths>) {
-        self.config_mtime = Self::config_file_mtime(paths);
-        self.config = ProviderConfig::load(paths);
+    /// A file that cannot be read leaves the config and the file time as they
+    /// are, so the next call tries again. Returns whether the read worked.
+    pub fn load_config(&mut self, paths: Option<&crate::runtime::env::Paths>) -> bool {
+        let mtime = Self::config_file_mtime(paths);
+        match ProviderConfig::try_load(paths) {
+            Ok(config) => {
+                self.config = config;
+                self.config_mtime = mtime;
+                self.config_unreadable = false;
+                true
+            }
+            Err(e) => {
+                log::warn!("[config] Could not read the provider config: {e}");
+                self.config_unreadable = true;
+                false
+            }
+        }
     }
 
-    /// True when the provider config on disk differs from the last read.
+    /// True when the last read of the provider config failed on a file that
+    /// exists. Saving then would replace a file purple never saw.
+    pub fn config_unreadable(&self) -> bool {
+        self.config_unreadable
+    }
+
+    /// True when the provider config on disk differs from the last read. A
+    /// failed read always counts, so a repaired file is read whatever its
+    /// file time is.
     pub fn config_changed_on_disk(&self, paths: Option<&crate::runtime::env::Paths>) -> bool {
-        Self::config_file_mtime(paths) != self.config_mtime
+        self.config_unreadable || Self::config_file_mtime(paths) != self.config_mtime
     }
 
     /// One row in the provider list, in display order.

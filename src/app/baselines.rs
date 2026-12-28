@@ -90,15 +90,22 @@ impl App {
         if self.demo_mode || !self.providers.config_changed_on_disk(self.env.paths()) {
             return;
         }
-        self.providers.load_config(self.env.paths());
-        log::debug!(
-            "[purple] provider config read again from disk: {} config(s)",
-            self.providers.config().configured_providers().len()
-        );
+        if self.providers.load_config(self.env.paths()) {
+            log::debug!(
+                "[purple] provider config read again from disk: {} config(s)",
+                self.providers.config().configured_providers().len()
+            );
+        }
     }
 
-    /// Capture ~/.purple/providers mtime when opening a provider form.
+    /// Set the provider form baseline to the file time of the last read, so
+    /// the form data and its baseline come from one look at the file. Demo
+    /// mode never reads the file, so it takes the current file time.
     pub fn capture_provider_form_mtime(&mut self) {
+        if !self.demo_mode {
+            self.conflict.provider_form_mtime = self.providers.config_mtime;
+            return;
+        }
         let path = self
             .env
             .paths()

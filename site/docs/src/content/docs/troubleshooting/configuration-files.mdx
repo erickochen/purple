@@ -52,6 +52,42 @@ For the form of a provider, a service such as AWS that gives purple your servers
 
 If this happens often, check if a program changes `~/.ssh/config` by itself.
 
+## Can't read the provider config
+
+**What you see**
+
+One of these messages when you save or remove a provider:
+
+- `Can't read the provider config. Nothing saved. Fix the file, then open the form again.`
+- `Can't read the provider config. Nothing removed. Fix the file and try again.`
+
+The commands `purple provider add` and `purple provider remove` stop for the same reason.
+
+**Why**
+
+The file `~/.purple/providers` changed on disk and purple cannot read it. Your user may not read the file, or the file is not plain text. purple does not save, so the file stays as it is.
+
+**What to do**
+
+<Steps>
+
+1. Look who owns the file and who may read it:
+
+   ```bash
+   ls -la ~/.purple/providers
+   ```
+
+2. If you may not read the file, make it readable for your own user only:
+
+   ```bash
+   chmod 600 ~/.purple/providers
+   ```
+
+3. If the file is not plain text, put back a copy that is.
+4. In purple, open the form of the provider again or press <kbd>d</kbd> again. In your terminal, run the command again.
+
+</Steps>
+
 ## Failed to save
 
 **What you see**
