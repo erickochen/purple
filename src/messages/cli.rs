@@ -57,6 +57,16 @@ pub fn demo_bundle_too_many_states(page: &str, max: usize) -> String {
     format!("Demo page '{page}' has more than {max} states.")
 }
 
+/// A demo page draws another frame than it drew before in the same state. `key`
+/// is the last key pressed and `None` when the page has just opened. `text` is
+/// what `line`, the first line that differs, shows now.
+pub fn demo_bundle_unsteady_page(page: &str, key: Option<&str>, line: usize, text: &str) -> String {
+    let moment = key.map_or("on opening".to_string(), |key| format!("after key '{key}'"));
+    format!(
+        "Demo page '{page}' does not draw the same frame each time: {moment}, line {line} now shows '{text}'. Look there for a clock, a counter or a list that is not sorted."
+    )
+}
+
 /// A rendered demo frame is not the fixed demo size.
 pub fn demo_bundle_wrong_size(cols: u16, rows: u16) -> String {
     format!("Demo frame is {cols} by {rows} cells, not the fixed demo size.")
