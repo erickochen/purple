@@ -1,4 +1,10 @@
 {
+    "4.4.1": {
+        "Your provider tokens stay out of the log at every level.": "reference/logging",
+        "purple.log and its backup are readable by you alone.": "reference/files-and-paths",
+        "X on a provider account deletes that account's stale hosts.": "providers",
+        "The privacy text names every network call and cleanup.": "reference/privacy"
+    },
     "4.4.0": {
         "AUR installs show the right update command.": "start/install",
         "purple update points AUR users to their AUR program.": "troubleshooting/updates",

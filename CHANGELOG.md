@@ -1,3 +1,10 @@
+## 4.4.1 - 2026-12-28
+
+- feat: Your provider tokens stay out of the log at every level.
+- change: purple.log and its backup are readable by you alone.
+- change: X on a provider account deletes that account's stale hosts.
+- change: The privacy text names every network call and cleanup.
+
 ## 4.4.0 - 2026-12-28
 
 - feat: AUR installs show the right update command.
