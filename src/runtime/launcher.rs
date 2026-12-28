@@ -36,6 +36,16 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
     if let Some(report) = migration {
         log_migration(&report);
     }
+    if let Some((legacy, active)) = env
+        .paths()
+        .and_then(crate::runtime::layout::policy_left_behind)
+    {
+        log::warn!(
+            "[config] No MCP policy at {}, so the default limits apply. The limits in {} are not used",
+            active.display(),
+            legacy.display()
+        );
+    }
 
     if let Some(ref name) = cli.theme {
         if let Some(theme) = ui::theme::ThemeDef::find_builtin(name).or_else(|| {

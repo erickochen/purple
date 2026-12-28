@@ -12,7 +12,13 @@ use super::env::{Category, Paths};
 /// markers expire within a minute and are not carried over.
 fn legacy_entries(category: Category) -> &'static [&'static str] {
     match category {
-        Category::Config => &["preferences", "snippets", "providers", "themes"],
+        Category::Config => &[
+            "preferences",
+            "snippets",
+            "providers",
+            "themes",
+            "mcp-policy.toml",
+        ],
         Category::Data => &["certs", "config.original"],
         Category::State => &[
             "history.tsv",
@@ -22,6 +28,8 @@ fn legacy_entries(category: Category) -> &'static [&'static str] {
             "sync_history.tsv",
             "purple.log",
             "mcp-audit.log",
+            "mcp-clients.json",
+            "mcp-approvals",
         ],
         Category::Cache => &["container_cache.jsonl", "last_version_check"],
     }
@@ -103,6 +111,15 @@ pub fn migrate_legacy_layout(paths: &Paths) -> MigrationReport {
         }
     }
     report
+}
+
+/// The legacy policy file next to the place purple reads the policy from,
+/// when that place has no policy. A config directory that held files before
+/// the copy ran is never seeded, so its limits are the defaults.
+pub fn policy_left_behind(paths: &Paths) -> Option<(PathBuf, PathBuf)> {
+    let active = paths.mcp_policy();
+    let legacy = paths.legacy_dir().join(active.file_name()?);
+    (legacy != active && !active.exists() && legacy.exists()).then_some((legacy, active))
 }
 
 /// Create `dir` (and its parents) when absent, mode 0700 on the leaf. An
@@ -276,6 +293,187 @@ mod tests {
         assert!(legacy.join("preferences").exists());
         assert!(legacy.join("certs/web-cert.pub").exists());
         assert_eq!(report.copied.len(), 11, "{report:?}");
+    }
+
+    /// A policy that differs from the default in every field.
+    fn strict_policy() -> crate::mcp_policy::Policy {
+        use crate::mcp_policy::{Limit, Policy};
+        let mut policy = Policy {
+            default: Limit::NeverAsk,
+            paused: true,
+            log_commands: false,
+            ..Policy::default()
+        };
+        policy.tags.insert("prod".to_string(), Limit::ReadOnly);
+        policy.tags.insert("lab".to_string(), Limit::NeverAsk);
+        policy
+    }
+
+    fn seed_legacy_ai_files(legacy: &Path) {
+        crate::mcp_policy::save(&legacy.join("mcp-policy.toml"), &strict_policy()).unwrap();
+        fs::write(legacy.join("mcp-clients.json"), "[\"vscode\"]").unwrap();
+        fs::create_dir_all(legacy.join("mcp-approvals")).unwrap();
+        fs::write(legacy.join("mcp-approvals/abc.json"), "{}").unwrap();
+    }
+
+    #[test]
+    fn the_limits_for_ai_clients_move_with_every_category() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let legacy = seed_legacy(&home);
+        seed_legacy_ai_files(&legacy);
+        let paths = split_paths(&home, dir.path());
+
+        let report = migrate_legacy_layout(&paths);
+
+        assert!(report.failed.is_empty(), "{report:?}");
+        let loaded = crate::mcp_policy::load(&paths.mcp_policy());
+        assert!(!loaded.unreadable);
+        assert_eq!(loaded.policy, strict_policy());
+        let prod = ["prod".to_string()];
+        assert_eq!(
+            loaded.policy.limit_for(&prod).0,
+            crate::mcp_policy::Limit::ReadOnly
+        );
+        assert_eq!(
+            fs::read_to_string(paths.mcp_clients()).unwrap(),
+            "[\"vscode\"]"
+        );
+        assert_eq!(
+            fs::read_to_string(paths.mcp_approvals().join("abc.json")).unwrap(),
+            "{}"
+        );
+        // The legacy copies stay.
+        assert!(legacy.join("mcp-policy.toml").exists());
+        assert!(legacy.join("mcp-approvals/abc.json").exists());
+    }
+
+    #[test]
+    fn the_limits_for_ai_clients_move_with_the_config_folder_alone() {
+        for variable in ["PURPLE_CONFIG_DIR", "XDG_CONFIG_HOME"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("home");
+            let legacy = seed_legacy(&home);
+            seed_legacy_ai_files(&legacy);
+            let moved = dir.path().join("cfg").to_string_lossy().to_string();
+            let paths = Paths::resolve(&home, move |k| (k == variable).then(|| moved.clone()));
+
+            let report = migrate_legacy_layout(&paths);
+
+            assert!(report.failed.is_empty(), "{variable}: {report:?}");
+            assert_ne!(paths.mcp_policy(), legacy.join("mcp-policy.toml"));
+            let loaded = crate::mcp_policy::load(&paths.mcp_policy());
+            assert_eq!(loaded.policy, strict_policy(), "{variable}");
+            // State stays in the legacy folder, so its files are not copied.
+            assert_eq!(paths.mcp_clients(), legacy.join("mcp-clients.json"));
+        }
+    }
+
+    #[test]
+    fn a_config_folder_moved_earlier_reports_the_policy_it_did_not_get() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let legacy = seed_legacy(&home);
+        seed_legacy_ai_files(&legacy);
+        let paths = split_paths(&home, dir.path());
+        fs::create_dir_all(paths.config_dir()).unwrap();
+        fs::write(paths.preferences(), "theme=Nord\n").unwrap();
+
+        migrate_legacy_layout(&paths);
+
+        // The category is skipped, so the policy is not copied by itself.
+        assert!(!paths.mcp_policy().exists());
+        assert_eq!(
+            crate::mcp_policy::load(&paths.mcp_policy()).policy,
+            crate::mcp_policy::Policy::default()
+        );
+        assert_eq!(
+            policy_left_behind(&paths),
+            Some((legacy.join("mcp-policy.toml"), paths.mcp_policy()))
+        );
+
+        // A policy in the new folder ends the report, whatever it holds.
+        fs::write(paths.mcp_policy(), "").unwrap();
+        assert_eq!(policy_left_behind(&paths), None);
+    }
+
+    #[test]
+    fn no_policy_is_reported_when_none_is_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let legacy = seed_legacy(&home);
+
+        // No legacy policy at all.
+        let split = split_paths(&home, dir.path());
+        migrate_legacy_layout(&split);
+        assert_eq!(policy_left_behind(&split), None);
+
+        // The legacy layout reads the legacy file itself.
+        seed_legacy_ai_files(&legacy);
+        assert_eq!(policy_left_behind(&Paths::new(&home)), None);
+
+        // A first move copies the policy.
+        let fresh = tempfile::tempdir().unwrap();
+        let moved = split_paths(&home, fresh.path());
+        migrate_legacy_layout(&moved);
+        assert_eq!(policy_left_behind(&moved), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_moved_approvals_folder_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let legacy = seed_legacy(&home);
+        seed_legacy_ai_files(&legacy);
+        let paths = split_paths(&home, dir.path());
+
+        migrate_legacy_layout(&paths);
+
+        let mode = fs::metadata(paths.mcp_approvals())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn every_file_with_a_fixed_name_is_in_the_list_of_its_category() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = split_paths(&dir.path().join("home"), dir.path());
+        let files = [
+            paths.preferences(),
+            paths.snippets_file(),
+            paths.providers_config(),
+            paths.themes_dir(),
+            paths.mcp_policy(),
+            paths.certs_dir(),
+            paths.config_original(),
+            paths.history(),
+            paths.recents(),
+            paths.key_activity(),
+            paths.snippet_runs(),
+            paths.sync_history(),
+            paths.log_file(),
+            paths.mcp_approvals(),
+            paths.mcp_audit_log(),
+            paths.mcp_clients(),
+            paths.container_cache(),
+            paths.last_version_check(),
+        ];
+        for file in files {
+            let name = file.file_name().unwrap().to_str().unwrap();
+            let category = Category::ALL
+                .into_iter()
+                .find(|c| file.parent() == Some(paths.dir(*c)))
+                .unwrap();
+            assert!(
+                legacy_entries(category).contains(&name),
+                "{name} is missing from the {} list",
+                category.name()
+            );
+        }
     }
 
     #[cfg(unix)]

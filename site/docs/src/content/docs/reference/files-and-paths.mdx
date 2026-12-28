@@ -7,7 +7,7 @@ sidebar:
   order: 4
 ---
 
-import { Aside, FileTree } from "@astrojs/starlight/components";
+import { FileTree } from "@astrojs/starlight/components";
 
 purple keeps your hosts in your SSH config, with backups next to it. Its other files are in the folder `.purple` in your home folder. A file appears when purple first needs it.
 
@@ -134,9 +134,9 @@ XDG is a standard for the places where programs keep their files. purple ignores
 
 When a group moves, purple copies its files to the new folder at the next start. It does this only if none of these files are there yet. If a copy fails, purple tries again at the next start, under the same condition. If purple makes the new folder, only your own user can open it. The old files stay in `~/.purple`. If you remove the variable, purple uses the old files again.
 
-<Aside type="caution">
-purple does not copy `mcp-policy.toml`, `mcp-clients.json`, `mcp-approvals/` and `purple.log.1`. Copy `mcp-policy.toml` yourself. Without it, your limits for AI clients do not count.
-</Aside>
+purple copies every file of the group, with four exceptions. It leaves `purple.log.1`, `mcp-audit.log.1`, the `.askpass_` notes and the `.corrupt-` files behind.
+
+A settings folder that already held files gets no copy of `mcp-policy.toml`. Without that file, every host has the limit **Ask always**. Copy `mcp-policy.toml` from `~/.purple` to that folder yourself. purple writes a warning to [the log](/docs/reference/logging/) until you do.
 
 A host with a signed certificate keeps the old path in its `CertificateFile` line. To see where your files are, run `purple logs`. It shows the path of the log. The start of [the log](/docs/reference/logging/#the-start-of-a-session) lists all four folders.
 
