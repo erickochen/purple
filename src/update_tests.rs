@@ -301,15 +301,210 @@ fn test_nix_store_rejects_short_and_deeper_paths() {
 #[test]
 fn test_hint_per_install_method() {
     assert_eq!(
-        hint_for(InstallMethod::Homebrew),
+        hint_for(&InstallMethod::Homebrew),
         "run brew upgrade erickochen/purple/purple"
     );
     assert_eq!(
-        hint_for(InstallMethod::Cargo),
+        hint_for(&InstallMethod::Cargo),
         "run cargo install purple-ssh"
     );
-    assert_eq!(hint_for(InstallMethod::Nix), "update with Nix");
-    assert_eq!(hint_for(InstallMethod::CurlOrManual), "run purple update");
+    assert_eq!(hint_for(&InstallMethod::Nix), "update with Nix");
+    assert_eq!(hint_for(&InstallMethod::CurlOrManual), "run purple update");
+    assert_eq!(
+        hint_for(&InstallMethod::Package(Some("paru -S purple-bin".into()))),
+        "run paru -S purple-bin"
+    );
+    assert_eq!(
+        hint_for(&InstallMethod::Package(None)),
+        "update with your package manager"
+    );
+}
+
+// --- package install tests ---
+
+/// A package layout in a temp folder: `<root>/usr/bin/purple`, plus the
+/// update command file when `command` is given. Returns the binary path.
+fn package_layout(root: &Path, command: Option<&[u8]>) -> std::path::PathBuf {
+    let bin = root.join("usr").join("bin");
+    std::fs::create_dir_all(&bin).expect("bin folder");
+    if let Some(command) = command {
+        let file = root.join("usr").join(PACKAGE_COMMAND_FILE);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("lib folder");
+        std::fs::write(&file, command).expect("command file");
+    }
+    bin.join("purple")
+}
+
+#[test]
+fn package_file_names_the_update_command() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let exe = package_layout(root.path(), Some(b"paru -S purple-bin\n"));
+    assert_eq!(
+        detect_package_install(&exe),
+        Some(InstallMethod::Package(Some("paru -S purple-bin".into())))
+    );
+}
+
+#[test]
+fn no_package_file_means_no_package_install() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let exe = package_layout(root.path(), None);
+    assert_eq!(detect_package_install(&exe), None);
+}
+
+#[test]
+fn package_file_is_only_read_next_to_a_bin_folder() {
+    let root = tempfile::tempdir().expect("tempdir");
+    package_layout(root.path(), Some(b"paru -S purple-bin\n"));
+    // Same parent folder as `bin/`, but the binary sits in `sbin/`.
+    let sbin = root.path().join("usr").join("sbin");
+    std::fs::create_dir_all(&sbin).expect("sbin folder");
+    assert_eq!(detect_package_install(&sbin.join("purple")), None);
+    assert_eq!(detect_package_install(Path::new("/purple")), None);
+    assert_eq!(detect_package_install(Path::new("purple")), None);
+}
+
+#[test]
+fn unusable_package_file_still_marks_a_package_install() {
+    let too_long = vec![b'a'; PACKAGE_COMMAND_MAX_BYTES + 1];
+    let right_to_left = "paru -S \u{202e}purple\n";
+    let zero_width = "paru -S pur\u{200b}ple\n";
+    let cases: [&[u8]; 9] = [
+        b"",
+        b"\n",
+        b"   \n",
+        b"paru -S \x1b[31mpurple\n",
+        b"paru -S\tpurple\n",
+        b"paru -S purple\xff\n",
+        right_to_left.as_bytes(),
+        zero_width.as_bytes(),
+        &too_long,
+    ];
+    for content in cases {
+        let root = tempfile::tempdir().expect("tempdir");
+        let exe = package_layout(root.path(), Some(content));
+        assert_eq!(
+            detect_package_install(&exe),
+            Some(InstallMethod::Package(None)),
+            "content {content:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_regular_file_marks_a_package_install() {
+    // A folder in place of the file.
+    let root = tempfile::tempdir().expect("tempdir");
+    let exe = package_layout(root.path(), None);
+    std::fs::create_dir_all(root.path().join("usr").join(PACKAGE_COMMAND_FILE)).expect("folder");
+    assert_eq!(detect_package_install(&exe), None);
+
+    // A file in place of the folder that holds it.
+    let root = tempfile::tempdir().expect("tempdir");
+    let exe = package_layout(root.path(), None);
+    let lib = root.path().join("usr").join("lib");
+    std::fs::create_dir_all(&lib).expect("lib folder");
+    std::fs::write(lib.join("purple"), "not a folder").expect("file");
+    assert_eq!(detect_package_install(&exe), None);
+}
+
+#[test]
+fn longest_command_is_read_from_the_file() {
+    let command = "a".repeat(PACKAGE_COMMAND_MAX_BYTES);
+    let root = tempfile::tempdir().expect("tempdir");
+    let exe = package_layout(root.path(), Some(format!("{command}\n").as_bytes()));
+    assert_eq!(
+        detect_package_install(&exe),
+        Some(InstallMethod::Package(Some(command)))
+    );
+}
+
+#[test]
+fn package_command_is_the_first_line_without_its_line_end() {
+    assert_eq!(
+        parse_package_command(b"  apk upgrade purple  \r\nsecond line\n"),
+        Some("apk upgrade purple".into())
+    );
+    let longest = vec![b'a'; PACKAGE_COMMAND_MAX_BYTES];
+    assert_eq!(
+        parse_package_command(&longest),
+        Some("a".repeat(PACKAGE_COMMAND_MAX_BYTES))
+    );
+}
+
+#[test]
+fn long_line_is_not_cut_into_a_shorter_command() {
+    // Spaces at the read limit must not turn the head into a command.
+    let mut content = b"paru -S purple-bin".to_vec();
+    content.resize(PACKAGE_COMMAND_MAX_BYTES + 1, b' ');
+    content.extend_from_slice(b"--noconfirm\n");
+    let root = tempfile::tempdir().expect("tempdir");
+    let exe = package_layout(root.path(), Some(&content));
+    assert_eq!(
+        detect_package_install(&exe),
+        Some(InstallMethod::Package(None))
+    );
+}
+
+#[test]
+fn package_file_wins_over_the_path_checks() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let cargo_bin = root.path().join(".cargo").join("bin");
+    std::fs::create_dir_all(&cargo_bin).expect("bin folder");
+    let exe = cargo_bin.join("purple");
+    let env = crate::runtime::env::Env::empty();
+    assert_eq!(install_method(&exe, &env), InstallMethod::Cargo);
+
+    let file = root.path().join(".cargo").join(PACKAGE_COMMAND_FILE);
+    std::fs::create_dir_all(file.parent().expect("parent")).expect("lib folder");
+    std::fs::write(&file, "pkg upgrade purple\n").expect("command file");
+    assert_eq!(
+        install_method(&exe, &env),
+        InstallMethod::Package(Some("pkg upgrade purple".into()))
+    );
+}
+
+// --- self_update_refusal tests ---
+
+#[test]
+fn self_update_refuses_every_managed_install() {
+    assert_eq!(
+        self_update_refusal(&InstallMethod::Homebrew).as_deref(),
+        Some(
+            "purple appears to be installed via Homebrew.\n  \
+             Update with: brew upgrade erickochen/purple/purple"
+        )
+    );
+    assert_eq!(
+        self_update_refusal(&InstallMethod::Cargo).as_deref(),
+        Some(
+            "purple appears to be installed via cargo.\n  \
+             Update with: cargo install purple-ssh"
+        )
+    );
+    assert!(
+        self_update_refusal(&InstallMethod::Nix)
+            .is_some_and(|reason| reason.starts_with("purple appears to be installed via Nix."))
+    );
+    assert_eq!(
+        self_update_refusal(&InstallMethod::Package(Some("paru -S purple-bin".into()))).as_deref(),
+        Some(
+            "purple appears to be installed by a package manager.\n  \
+             Update with: paru -S purple-bin"
+        )
+    );
+    assert_eq!(
+        self_update_refusal(&InstallMethod::Package(None)).as_deref(),
+        Some(
+            "purple appears to be installed by a package manager.\n  \
+             Update it with that package manager."
+        )
+    );
+}
+
+#[test]
+fn self_update_goes_ahead_for_a_script_install() {
+    assert_eq!(self_update_refusal(&InstallMethod::CurlOrManual), None);
 }
 
 #[test]

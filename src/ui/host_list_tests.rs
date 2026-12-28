@@ -193,6 +193,32 @@ fn label_nix_hint() {
 }
 
 #[test]
+fn label_package_hint() {
+    let hint = crate::messages::update::hint_package("paru -S purple-bin");
+    assert_eq!(
+        build_update_label("2.7.0", Some("Fix"), &hint, 80),
+        " v2.7.0: Fix (run paru -S purple-bin) "
+    );
+    assert_eq!(
+        build_update_label("2.7.0", None, crate::messages::update::HINT_PACKAGE, 80),
+        " v2.7.0 available, update with your package manager "
+    );
+}
+
+#[test]
+fn label_longest_package_hint_fits_80_columns() {
+    const TERMINAL_WIDTH: u16 = 80;
+    /// The two border corners of the block that carries the badge.
+    const BORDER_COLUMNS: usize = 2;
+    /// Mirrors `PACKAGE_COMMAND_MAX_BYTES` in the update module.
+    const LONGEST_COMMAND: usize = 48;
+    let hint = crate::messages::update::hint_package(&"a".repeat(LONGEST_COMMAND));
+    let label = build_update_label("10.10.10", Some("Headline"), &hint, TERMINAL_WIDTH);
+    assert!(label.contains(&hint), "the command is whole");
+    assert!(label.len() <= TERMINAL_WIDTH as usize - BORDER_COLUMNS);
+}
+
+#[test]
 fn label_zero_width() {
     let label = build_update_label("2.7.0", Some("Headline"), "run purple update", 0);
     assert_eq!(label, " v2.7.0 available, run purple update ");

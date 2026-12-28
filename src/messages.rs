@@ -412,10 +412,29 @@ pub mod update {
     pub const HINT_HOMEBREW: &str = "run brew upgrade erickochen/purple/purple";
     pub const HINT_CARGO: &str = "run cargo install purple-ssh";
     pub const HINT_NIX: &str = "update with Nix";
+    pub const HINT_PACKAGE: &str = "update with your package manager";
 
+    /// The badge phrase for a package that names its update command.
+    pub fn hint_package(command: &str) -> String {
+        format!("run {command}")
+    }
+
+    pub const HOMEBREW_INSTALL: &str = "purple appears to be installed via Homebrew.\n  \
+         Update with: brew upgrade erickochen/purple/purple";
+    pub const CARGO_INSTALL: &str = "purple appears to be installed via cargo.\n  \
+         Update with: cargo install purple-ssh";
     pub const NIX_INSTALL: &str = "purple appears to be installed via Nix.\n  \
          Upgrade your Nix profile. With a flake input or a channel, \
          update that and rebuild.";
+
+    /// With the update command when the package names one.
+    pub fn package_install(command: Option<&str>) -> String {
+        let how = match command {
+            Some(command) => format!("Update with: {command}"),
+            None => "Update it with that package manager.".to_string(),
+        };
+        format!("purple appears to be installed by a package manager.\n  {how}")
+    }
 
     /// Two-space-indented progress prefixes printed before each step.
     /// Trailing space is intentional so the success/fail glyph or

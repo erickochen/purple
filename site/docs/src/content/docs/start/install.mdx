@@ -246,9 +246,10 @@ Use the method you installed purple with:
   </TabItem>
 </Tabs>
 
-purple shows `run purple update` for every install that is not from Homebrew, crates.io or Nix. Ignore that text in these cases:
+purple shows how to update an install from Homebrew, crates.io, Nix or the AUR. For an AUR package that is `run paru -S` and the package name.
 
-- **AUR:** use your AUR program, as shown above.
+For every other install, purple shows `run purple update`. Ignore that text in these cases:
+
 - **Alpine Linux:** follow the steps under [Install on Alpine Linux](#install-on-alpine-linux) again.
 - **Built from source:** run `git pull` in the folder with the source code. Then run `cargo build --release` again.
 

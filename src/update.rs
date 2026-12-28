@@ -412,12 +412,75 @@ fn bold_purple(text: &str, no_color: bool) -> String {
     }
 }
 
-/// Install method detected from binary path.
+/// How purple was installed.
+#[derive(Debug, PartialEq, Eq)]
 enum InstallMethod {
     Homebrew,
     Cargo,
     Nix,
+    /// A package ships the binary. Holds the update command the package
+    /// names, when it names a usable one.
+    Package(Option<String>),
     CurlOrManual,
+}
+
+/// Where a package names the command that updates it, relative to the
+/// folder that holds `bin/`. `/usr/bin/purple` reads
+/// `/usr/lib/purple/update-command`.
+const PACKAGE_COMMAND_FILE: &str = "lib/purple/update-command";
+
+/// Longest update command taken from that file, in bytes. With it the
+/// update badge still fits a terminal of 80 columns.
+const PACKAGE_COMMAND_MAX_BYTES: usize = 48;
+
+/// The first line of the package file as an update command. `None` when it
+/// is empty, too long or holds anything but printable ASCII and spaces.
+fn parse_package_command(content: &[u8]) -> Option<String> {
+    let first = content.split(|byte| *byte == b'\n').next()?;
+    if first.len() > PACKAGE_COMMAND_MAX_BYTES {
+        return None;
+    }
+    let line = std::str::from_utf8(first).ok()?.trim();
+    let usable = !line.is_empty() && line.chars().all(|c| c.is_ascii_graphic() || c == ' ');
+    usable.then(|| line.to_string())
+}
+
+/// Check whether a package ships the binary at `exe_path`. A package says so
+/// with a regular file next to its `bin/` folder. `None` when there is none.
+fn detect_package_install(exe_path: &Path) -> Option<InstallMethod> {
+    let bin_dir = exe_path.parent()?;
+    if bin_dir.file_name().and_then(|n| n.to_str()) != Some("bin") {
+        return None;
+    }
+    let path = bin_dir.parent()?.join(PACKAGE_COMMAND_FILE);
+    // Anything but a regular file is no statement from a package.
+    if !std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(e) => {
+            debug!("[config] Cannot read {}: {e}", path.display());
+            return Some(InstallMethod::Package(None));
+        }
+    };
+    // One byte past the limit shows that the line is too long.
+    let mut content = Vec::new();
+    let command = match file
+        .take(PACKAGE_COMMAND_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut content)
+    {
+        Ok(_) => parse_package_command(&content),
+        Err(e) => {
+            debug!("[config] Cannot read {}: {e}", path.display());
+            None
+        }
+    };
+    debug!(
+        "[purple] Package install found at {}: update command {command:?}",
+        path.display()
+    );
+    Some(InstallMethod::Package(command))
 }
 
 /// Check if exe_path is under a Homebrew Cellar directory.
@@ -514,27 +577,48 @@ fn detect_install_method(exe_path: &Path, env: &crate::runtime::env::Env) -> Ins
     InstallMethod::CurlOrManual
 }
 
+/// How the binary at `exe_path` was installed. A package that names itself
+/// wins over the path checks.
+fn install_method(exe_path: &Path, env: &crate::runtime::env::Env) -> InstallMethod {
+    detect_package_install(exe_path).unwrap_or_else(|| detect_install_method(exe_path, env))
+}
+
 /// The update badge phrase for an install method.
-fn hint_for(method: InstallMethod) -> &'static str {
+fn hint_for(method: &InstallMethod) -> String {
     use crate::messages::update as msg;
     match method {
-        InstallMethod::Homebrew => msg::HINT_HOMEBREW,
-        InstallMethod::Cargo => msg::HINT_CARGO,
-        InstallMethod::Nix => msg::HINT_NIX,
-        InstallMethod::CurlOrManual => msg::HINT_SELF_UPDATE,
+        InstallMethod::Homebrew => msg::HINT_HOMEBREW.to_string(),
+        InstallMethod::Cargo => msg::HINT_CARGO.to_string(),
+        InstallMethod::Nix => msg::HINT_NIX.to_string(),
+        InstallMethod::Package(Some(command)) => msg::hint_package(command),
+        InstallMethod::Package(None) => msg::HINT_PACKAGE.to_string(),
+        InstallMethod::CurlOrManual => msg::HINT_SELF_UPDATE.to_string(),
+    }
+}
+
+/// Why `purple update` leaves this install alone. `None` when purple
+/// updates itself.
+fn self_update_refusal(method: &InstallMethod) -> Option<String> {
+    use crate::messages::update as msg;
+    match method {
+        InstallMethod::Homebrew => Some(msg::HOMEBREW_INSTALL.to_string()),
+        InstallMethod::Cargo => Some(msg::CARGO_INSTALL.to_string()),
+        InstallMethod::Nix => Some(msg::NIX_INSTALL.to_string()),
+        InstallMethod::Package(command) => Some(msg::package_install(command.as_deref())),
+        InstallMethod::CurlOrManual => None,
     }
 }
 
 /// Detect the update phrase appropriate for how purple was installed.
-pub fn update_hint(env: &crate::runtime::env::Env) -> &'static str {
+pub fn update_hint(env: &crate::runtime::env::Env) -> String {
     if !matches!(std::env::consts::OS, "macos" | "linux") {
-        return hint_for(InstallMethod::Cargo);
+        return hint_for(&InstallMethod::Cargo);
     }
     if let Ok(exe) = std::env::current_exe() {
         let path = std::fs::canonicalize(&exe).unwrap_or(exe);
-        return hint_for(detect_install_method(&path, env));
+        return hint_for(&install_method(&path, env));
     }
-    hint_for(InstallMethod::CurlOrManual)
+    hint_for(&InstallMethod::CurlOrManual)
 }
 
 /// Self-update the purple binary to the latest release.
@@ -559,23 +643,10 @@ pub fn self_update(env: &crate::runtime::env::Env) -> Result<()> {
     println!("{}", crate::messages::update::binary_path(&exe_path));
 
     // Detect package manager installations
-    match detect_install_method(&exe_path, env) {
-        InstallMethod::Homebrew => {
-            anyhow::bail!(
-                "purple appears to be installed via Homebrew.\n  \
-                 Update with: brew upgrade erickochen/purple/purple"
-            );
-        }
-        InstallMethod::Cargo => {
-            anyhow::bail!(
-                "purple appears to be installed via cargo.\n  \
-                 Update with: cargo install purple-ssh"
-            );
-        }
-        InstallMethod::Nix => {
-            anyhow::bail!(crate::messages::update::NIX_INSTALL);
-        }
-        InstallMethod::CurlOrManual => {}
+    let method = install_method(&exe_path, env);
+    if let Some(reason) = self_update_refusal(&method) {
+        info!("[purple] Self-update refused, install method: {method:?}");
+        anyhow::bail!(reason);
     }
 
     // Fetch latest version (needs redirects for GitHub release asset downloads)

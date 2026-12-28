@@ -31,6 +31,7 @@ package() {
     cd "$pkgname-$pkgver"
     install -Dm0755 -t "$pkgdir/usr/bin" 'target/release/purple'
     install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/" LICENSE
+    echo "paru -S $pkgname" | install -Dm644 /dev/stdin "$pkgdir/usr/lib/purple/update-command"
     install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname/" README.md
 }
 

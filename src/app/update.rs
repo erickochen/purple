@@ -10,7 +10,7 @@ pub struct UpdateState {
     /// Update announcement headline.
     pub(in crate::app) headline: Option<String>,
     /// Update hint string (install command suggestion).
-    pub(in crate::app) hint: &'static str,
+    pub(in crate::app) hint: String,
 }
 
 impl UpdateState {
@@ -30,8 +30,8 @@ impl UpdateState {
         self.headline.as_deref()
     }
 
-    pub fn hint(&self) -> &'static str {
-        self.hint
+    pub fn hint(&self) -> &str {
+        &self.hint
     }
 
     pub fn announce(&mut self, version: String, headline: Option<String>) {

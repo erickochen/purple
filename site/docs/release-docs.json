@@ -1,4 +1,10 @@
 {
+    "4.4.0": {
+        "AUR installs show the right update command.": "start/install",
+        "purple update points AUR users to their AUR program.": "troubleshooting/updates",
+        "A package for any distribution can name its update command.": "none: no page is written for people who package purple",
+        "A build with the Rust of Arch Linux shows no warnings.": "none: no page describes what the compiler prints"
+    },
     "4.3.3": {
         "purple brings its own TLS. Your system needs no OpenSSL.": "none: no page names the TLS library",
         "With Verify TLS off, the server needs a modern TLS cipher.": "troubleshooting/provider-sync",

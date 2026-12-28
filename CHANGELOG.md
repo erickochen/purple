@@ -1,3 +1,10 @@
+## 4.4.0 - 2026-12-28
+
+- feat: AUR installs show the right update command.
+- feat: purple update points AUR users to their AUR program.
+- change: A package for any distribution can name its update command.
+- change: A build with the Rust of Arch Linux shows no warnings.
+
 ## 4.3.3 - 2026-12-27
 
 - fix: purple runs on Arch Linux again.

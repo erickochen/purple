@@ -20,6 +20,7 @@ One of these messages after you run `purple update`:
 - `purple appears to be installed via Homebrew.`
 - `purple appears to be installed via cargo.`
 - `purple appears to be installed via Nix.`
+- `purple appears to be installed by a package manager.`
 
 **Why**
 
@@ -32,6 +33,7 @@ One of these messages after you run `purple update`:
 | `Homebrew` | `brew upgrade erickochen/purple/purple` |
 | `cargo` | `cargo install purple-ssh` |
 | `Nix` | `nix profile upgrade purple` |
+| `a package manager` | The command after `Update with:` in the message. For an AUR package that is `paru -S` and the package name. With `yay`, type `yay` instead of `paru`. Without a command in the message, use the update command of your package manager |
 
 Did you add purple to your own `flake.nix`, the file with the packages of a Nix setup? Then run these commands in the folder of that file. The first one gets the new version. The second one installs it on NixOS:
 
@@ -55,7 +57,7 @@ purple wants to replace its own program in that folder. Your user may not write 
 
 **What to do**
 
-- **You installed purple from the AUR on Arch Linux:** do not use `purple update`. Use your AUR program, for example `paru -S purple-bin`.
+- **The folder is `/usr/bin`:** a package installed purple there. Do not use `purple update`. Update purple with your package manager, for example `paru -S purple-bin` on Arch Linux.
 - **You used the install script:** run the update as administrator. Your terminal asks for the password of your own user on this computer:
 
   ```bash
