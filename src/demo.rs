@@ -48,6 +48,7 @@ Host monitoring
 Host gateway-vpn
   HostName 185.199.108.5
   User openvpn
+  DynamicForward 1081
   # purple:tags infra,vpn
   # purple:vault-ssh ssh-client-signer/sign/infra
 
@@ -134,6 +135,7 @@ Host aws-batch-us
 Host aws-ml-eu
   HostName 3.120.55.18
   User ec2-user
+  LocalForward 8888 localhost:8888
   # purple:tags ml
   # purple:provider aws:i-0a1b2c3d4e5f60005
   # purple:meta region=eu-central-1,instance=g5.xlarge,os=Ubuntu 22.04,status=running
@@ -151,6 +153,7 @@ Host aws-cache-eu
 Host do-work-web-ams
   HostName 104.248.38.91
   User deploy
+  LocalForward 8084 localhost:80
   # purple:tags production,web
   # purple:provider digitalocean:work:382010
   # purple:meta region=ams3,size=s-2vcpu-4gb,image=Ubuntu 22.04,status=active
@@ -219,6 +222,7 @@ Host pve-db-01
 Host pve-db-02
   HostName 192.168.1.31
   User postgres
+  LocalForward 5433 localhost:5432
   # purple:tags database,internal
   # purple:provider proxmox:103
   # purple:meta node=pve2,type=qemu,specs=8c/32GiB,os=Debian 12,status=running
@@ -293,6 +297,7 @@ Host nb-core-sw01
 Host nb-app-01
   HostName 10.40.0.21
   User root
+  LocalForward 9443 localhost:443
   # purple:provider netbox:vm-2044
   # purple:provider_tags prod,ssh
   # purple:meta location=ams1,role=server,os=debian-13,cluster=prod-vmw,status=active
@@ -454,6 +459,11 @@ const DEMO_HISTORY_SPEC: &[(&str, u32, u64)] = &[
     ("pve-mail", 18, 90),
     ("pve-monitor", 60, 200),
     ("pve-backup", 6, 120),
+    ("db-proton", 12, 90),
+    ("tp-db-1", 22, 120),
+    ("tp-legacy-1", 5, 60),
+    ("nb-core-sw01", 9, 150),
+    ("nb-app-01", 28, 140),
 ];
 
 fn build_demo_history() -> ConnectionHistory {
@@ -537,8 +547,15 @@ fn build_demo_container_cache() -> String {
     let ts6 = now - 800;
     let ts7 = now - 1100;
     let ts8 = now - 700;
+    let ts9 = now - 240;
+    let ts10 = now - 180;
+    let ts11 = now - 420;
+    let ts12 = now - 150;
+    let ts13 = now - 540;
+    let ts14 = now - 210;
+    let ts15 = now - 660;
     // The `podman-edge` row is the only podman host in the demo. Key
-    // shape differences vs the docker fleet above:
+    // shape differences vs the docker hosts:
     //   - runtime: "Podman", engine_version 5.x
     //   - Status is empty (podman emits no "Up Xd" / "Exited (N)" text)
     //   - Image uses the docker.io/library/ registry-prefixed form
@@ -553,10 +570,21 @@ fn build_demo_container_cache() -> String {
 {{"alias":"aws-api-staging","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"f9a0b1c2d3e4","Names":"api","Image":"myteam/api:v4.1.0-rc2","State":"running","Status":"Up 2 days","Ports":"0.0.0.0:8080->8080/tcp"}},{{"ID":"a0b1c2d3e4f5","Names":"nginx","Image":"nginx:1.25-alpine","State":"running","Status":"Up 2 days","Ports":"0.0.0.0:443->443/tcp"}},{{"ID":"b1c2d3e4f5a6","Names":"datadog-agent","Image":"datadog/agent:7","State":"running","Status":"Up 2 days","Ports":""}},{{"ID":"c2d3e4f5a6b7","Names":"redis","Image":"redis:7-alpine","State":"running","Status":"Up 2 days","Ports":"127.0.0.1:6379->6379/tcp"}}]}}
 {{"alias":"aws-batch-us","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"d3e4f5a6b7c8","Names":"scheduler","Image":"myteam/batch:2.9.0","State":"running","Status":"Up 14 days","Ports":"127.0.0.1:8080->8080/tcp"}},{{"ID":"e4f5a6b7c8d9","Names":"worker-1","Image":"myteam/batch:2.9.0","State":"running","Status":"Up 14 days","Ports":""}},{{"ID":"f5a6b7c8d9e0","Names":"worker-2","Image":"myteam/batch:2.9.0","State":"running","Status":"Up 14 days","Ports":""}},{{"ID":"a6b7c8d9e0f1","Names":"rabbitmq","Image":"rabbitmq:3.13-management","State":"running","Status":"Up 14 days","Ports":"127.0.0.1:5672->5672/tcp, 127.0.0.1:15672->15672/tcp"}},{{"ID":"b7c8d9e0f1a2","Names":"flower","Image":"mher/flower:2.0","State":"running","Status":"Up 14 days","Ports":"127.0.0.1:5555->5555/tcp"}}]}}
 {{"alias":"gateway-vpn","timestamp":{},"runtime":"Docker","containers":[{{"ID":"c8d9e0f1a2b3","Names":"wireguard","Image":"linuxserver/wireguard:1.0","State":"running","Status":"Up 45 days","Ports":"0.0.0.0:51820->51820/udp"}},{{"ID":"d9e0f1a2b3c4","Names":"pihole","Image":"pihole/pihole:2024.07","State":"running","Status":"Up 45 days","Ports":"0.0.0.0:53->53/tcp, 0.0.0.0:53->53/udp, 127.0.0.1:8080->80/tcp"}},{{"ID":"e0f1a2b3c4d5","Names":"unbound","Image":"mvance/unbound:1.20","State":"running","Status":"Up 45 days","Ports":"127.0.0.1:5335->5335/tcp"}}]}}
-{{"alias":"podman-edge","timestamp":{},"runtime":"Podman","engine_version":"5.8.2","containers":[{{"ID":"a1b2c3d4e5f6","Names":"caddy","Image":"docker.io/library/caddy:2.8-alpine","State":"running","Status":"","Ports":"443->443/tcp"}},{{"ID":"b2c3d4e5f6a7","Names":"podman-api","Image":"docker.io/library/python:3.13-slim","State":"running","Status":"","Ports":"127.0.0.1:8000->8000/tcp"}},{{"ID":"c3d4e5f6a7b8","Names":"valkey","Image":"docker.io/valkey/valkey:8-alpine","State":"running","Status":"","Ports":"127.0.0.1:6379->6379/tcp"}},{{"ID":"d4e5f6a7b8c9","Names":"loki","Image":"docker.io/grafana/loki:3.2","State":"exited","Status":"","Ports":""}}]}}"#,
-        ts1, ts2, ts3, ts4, ts5, ts6, ts7, ts8,
+{{"alias":"podman-edge","timestamp":{},"runtime":"Podman","engine_version":"5.8.2","containers":[{{"ID":"a1b2c3d4e5f6","Names":"caddy","Image":"docker.io/library/caddy:2.8-alpine","State":"running","Status":"","Ports":"443->443/tcp"}},{{"ID":"b2c3d4e5f6a7","Names":"podman-api","Image":"docker.io/library/python:3.13-slim","State":"running","Status":"","Ports":"127.0.0.1:8000->8000/tcp"}},{{"ID":"c3d4e5f6a7b8","Names":"valkey","Image":"docker.io/valkey/valkey:8-alpine","State":"running","Status":"","Ports":"127.0.0.1:6379->6379/tcp"}},{{"ID":"d4e5f6a7b8c9","Names":"loki","Image":"docker.io/grafana/loki:3.2","State":"exited","Status":"","Ports":""}}]}}
+{{"alias":"monitoring","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"2b8d4f0c6e31","Names":"grafana","Image":"grafana/grafana:10.2","State":"running","Status":"Up 18 days","Ports":"127.0.0.1:3000->3000/tcp"}}]}}
+{{"alias":"prod-eu2","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"6f2b8d4a0c75","Names":"api","Image":"myteam/api:v4.0.3","State":"restarting","Status":"Restarting (1) 12 seconds ago","Ports":""}}]}}
+{{"alias":"aws-ml-eu","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"4b0d6f2c8efd","Names":"api","Image":"myteam/ml-api:1.4.0","State":"running","Status":"Up 3 days","Ports":"127.0.0.1:8888->8888/tcp"}},{{"ID":"5c1e7a3d9f0e","Names":"worker","Image":"myteam/ml-api:1.4.0","State":"paused","Status":"Up 3 days (Paused)","Ports":""}}]}}
+{{"alias":"do-work-worker-ams","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"1c7e3a9d5f6e","Names":"worker","Image":"myapp:3.2.1","State":"running","Status":"Up 8 days","Ports":""}}]}}
+{{"alias":"do-personal-blog","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"4f0b6d2a8c9b","Names":"ghost","Image":"ghost:5.87","State":"running","Status":"Up 17 days","Ports":"127.0.0.1:2368->2368/tcp"}},{{"ID":"5a1c7e3b9dac","Names":"certbot","Image":"certbot/certbot:v2.7","State":"exited","Status":"Exited (0) 2 days ago","Ports":""}}]}}
+{{"alias":"pve-db-02","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"2c9e5a1b7d33","Names":"postgres","Image":"postgres:16-alpine","State":"running","Status":"Up 5 days","Ports":"127.0.0.1:5432->5432/tcp"}}]}}
+{{"alias":"pve-redis","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"4e1a7c3d9f55","Names":"redis","Image":"redis:7-alpine","State":"running","Status":"Up 19 days","Ports":"127.0.0.1:6379->6379/tcp"}}]}}"#,
+        ts1, ts2, ts3, ts4, ts5, ts6, ts7, ts8, ts9, ts10, ts11, ts12, ts13, ts14, ts15,
     )
 }
+
+/// Failed health checks in a row on the unhealthy demo container. Docker
+/// calls a container unhealthy after three by default.
+const DEMO_FAILING_STREAK: u32 = 3;
 
 /// Pre-populate the inspect-detail cache with deterministic synthetic
 /// data for every container in the demo cache. Real builds fire SSH
@@ -583,7 +611,9 @@ fn seed_demo_inspect_cache(app: &mut App) {
         .collect();
     for (alias, containers) in aliases {
         for c in containers {
-            let running = c.state.eq_ignore_ascii_case("running");
+            // A paused container keeps its process, so its inspect data reads
+            // like that of a running one.
+            let running = matches!(c.state.as_str(), "running" | "paused");
             let profile = container_demo_profile(&c.names);
             let optional_str = |s: &'static str| {
                 if s.is_empty() {
@@ -599,9 +629,12 @@ fn seed_demo_inspect_cache(app: &mut App) {
                     .fold(2000u32, |acc, b| acc.wrapping_add(b as u32 * 7));
             // The demo deliberately surfaces a restart loop on
             // `app-backend` (bastion-ams) and an OOM kill on `sidekiq`
-            // (do-web-ams) so the host detail panel's ATTENTION card
+            // (do-work-web-ams) so the host detail panel's ATTENTION card
             // demonstrates inspect-aggregate signals.
             let demo_oom_killed = c.names == "sidekiq";
+            // One database reports a failing health check, so the demo shows
+            // the unhealthy state beside the healthy ones.
+            let demo_unhealthy = alias == "pve-db-02" && c.names == "postgres";
             let demo_restart_count = match c.names.as_str() {
                 "app-backend" => 14u32,
                 _ if running => 0,
@@ -610,8 +643,10 @@ fn seed_demo_inspect_cache(app: &mut App) {
             // The `loki` container on the podman-edge host is exited
             // with code 137 (SIGKILL / OOM) so the state-glyph fallback
             // path warns even though podman emits an empty Status.
+            // `certbot` ends cleanly after each renewal check.
             let demo_exit_code = match c.names.as_str() {
                 _ if running => 0,
+                "certbot" => 0,
                 "loki" => 137,
                 _ => 1,
             };
@@ -629,7 +664,12 @@ fn seed_demo_inspect_cache(app: &mut App) {
                 },
                 created_at: "2026-04-27T07:59:55Z".to_string(),
                 health: if running && profile.has_healthcheck {
-                    Some("healthy".to_string())
+                    let health = if demo_unhealthy {
+                        "unhealthy"
+                    } else {
+                        "healthy"
+                    };
+                    Some(health.to_string())
                 } else {
                     None
                 },
@@ -694,7 +734,9 @@ fn seed_demo_inspect_cache(app: &mut App) {
                 } else {
                     None
                 },
-                health_failing_streak: if profile.has_healthcheck {
+                health_failing_streak: if demo_unhealthy {
+                    Some(DEMO_FAILING_STREAK)
+                } else if profile.has_healthcheck {
                     Some(0)
                 } else {
                     None
@@ -707,7 +749,16 @@ fn seed_demo_inspect_cache(app: &mut App) {
                     result: Ok(inspect),
                 },
             );
-            let log_lines = container_demo_logs(&c.names, running);
+            // A killed container has no time to log a shutdown, so its log
+            // stops after its normal output.
+            let mut log_lines = if c.state == "restarting" {
+                container_crash_logs()
+            } else {
+                container_demo_logs(&c.names)
+            };
+            if demo_oom_killed {
+                log_lines.extend(memory_pressure_logs());
+            }
             app.containers_overview.logs_cache_mut().entries.insert(
                 c.id.clone(),
                 LogsCacheEntry {
@@ -719,6 +770,33 @@ fn seed_demo_inspect_cache(app: &mut App) {
     }
 }
 
+/// Log lines of a container that keeps restarting. They end on the failure
+/// that stops it.
+fn container_crash_logs() -> Vec<String> {
+    [
+        "[INFO] connected to redis at cache:6379",
+        "[INFO] connecting to postgres at db-primary:5432",
+        "[ERROR] postgres at db-primary:5432: connection refused (attempt 1 of 3)",
+        "[ERROR] postgres at db-primary:5432: connection refused (attempt 2 of 3)",
+        "[ERROR] postgres at db-primary:5432: connection refused (attempt 3 of 3)",
+        "[FATAL] no database connection, process exited code=1",
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
+/// The last lines a worker logs before the kernel kills it for its memory
+/// use. The task that runs at that moment has no result.
+fn memory_pressure_logs() -> [String; 4] {
+    [
+        r#"level=warn msg="memory use is high" rss=212MB limit=256MB"#,
+        "task=report.build id=c7d4 queue=default state=running",
+        r#"level=warn msg="memory use is high" rss=239MB limit=256MB"#,
+        r#"level=warn msg="memory use is high" rss=254MB limit=256MB"#,
+    ]
+    .map(str::to_string)
+}
+
 /// Synthetic recent log lines per container profile. Returned in
 /// chronological order (oldest first) so the LOGS card's tail-render
 /// shows the most recent line at the bottom. Lines are deterministic
@@ -726,27 +804,12 @@ fn seed_demo_inspect_cache(app: &mut App) {
 ///
 /// Long enough (~15 lines) that a tall LOGS card has content to fill
 /// instead of empty padding when the panel grows.
-fn container_demo_logs(name: &str, running: bool) -> Vec<String> {
+fn container_demo_logs(name: &str) -> Vec<String> {
     let stem = name
         .rsplit_once('-')
         .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
         .map(|(s, _)| s)
         .unwrap_or(name);
-    if !running {
-        return vec![
-            "[2026-05-07 16:41:50] INFO shutdown signal received".to_string(),
-            "[2026-05-07 16:41:51] INFO draining 4 active connections".to_string(),
-            "[2026-05-07 16:41:55] INFO connection 7f3a closed".to_string(),
-            "[2026-05-07 16:41:55] INFO connection 8b1c closed".to_string(),
-            "[2026-05-07 16:41:56] INFO connection a4d2 closed".to_string(),
-            "[2026-05-07 16:41:56] INFO connection b2e8 closed".to_string(),
-            "[2026-05-07 16:41:58] INFO shutting down workers".to_string(),
-            "[2026-05-07 16:41:59] INFO worker 1 stopped".to_string(),
-            "[2026-05-07 16:41:59] INFO worker 2 stopped".to_string(),
-            "[2026-05-07 16:42:00] INFO graceful shutdown complete".to_string(),
-            "[2026-05-07 16:42:00] INFO process exited code=1".to_string(),
-        ];
-    }
     match stem {
         "nginx" | "nginx-proxy" => vec![
             r#"172.18.0.5 - - [27/Apr/2026:07:58:12 +0000] "GET /healthz HTTP/1.1" 200 2"#
@@ -785,7 +848,18 @@ fn container_demo_logs(name: &str, running: bool) -> Vec<String> {
             "The following certificates are not due for renewal yet:".to_string(),
             "  /etc/letsencrypt/live/example.com/fullchain.pem expires on 2026-07-19".to_string(),
             "No renewals were attempted.".to_string(),
-            "Sleeping until next scheduled run".to_string(),
+            "Renewal check complete, exiting".to_string(),
+        ],
+        "ghost" => vec![
+            "[2026-04-27 08:00:02] INFO Ghost is running in production...".to_string(),
+            "[2026-04-27 08:00:02] INFO Your site is now available on https://blog.example.com/"
+                .to_string(),
+            "[2026-04-27 08:00:03] INFO Database is in a ready state.".to_string(),
+            "[2026-04-27 08:00:04] INFO Ghost booted in 2.314s".to_string(),
+            r#"[2026-04-27 08:01:12] INFO "GET /" 200 38ms"#.to_string(),
+            r#"[2026-04-27 08:01:13] INFO "GET /assets/built/screen.css" 200 4ms"#.to_string(),
+            r#"[2026-04-27 08:01:47] INFO "GET /rss/" 200 21ms"#.to_string(),
+            r#"[2026-04-27 08:02:05] INFO "GET /about/" 200 27ms"#.to_string(),
         ],
         "app-backend" | "app" | "webapp" | "api" => vec![
             "[INFO] worker booted, listening on 0.0.0.0:8080".to_string(),
@@ -1008,6 +1082,23 @@ fn container_demo_profile(name: &str) -> ContainerDemoProfile {
             memory_mb: None,
             cpu_cores: None,
             pids_limit: None,
+            has_healthcheck: false,
+        },
+        "ghost" => ContainerDemoProfile {
+            compose_project: Some("blog".into()),
+            user: "node",
+            privileged: false,
+            cap_add: &[],
+            cap_drop: &["NET_RAW"],
+            mounts: vec![volume("ghost_content", "/var/lib/ghost/content", false)],
+            env_count: 5,
+            image_version: "5.87.0",
+            image_revision: "",
+            image_source: "github.com/docker-library/ghost",
+            working_dir: "/var/lib/ghost",
+            memory_mb: Some(512),
+            cpu_cores: Some(1.0),
+            pids_limit: Some(100),
             has_healthcheck: false,
         },
         "app-backend" | "app" | "webapp" | "api" => ContainerDemoProfile {
@@ -1278,9 +1369,6 @@ fn synthetic_digest(container_id: &str) -> String {
     format!("sha256:{}{}", half, half.chars().rev().collect::<String>())
 }
 
-/// Seed the per-snippet run ledger so the Snippets detail TRACK RECORD verdict
-/// and trend chart render with realistic data in `--demo`. Timestamps are
-/// pinned relative to `DEMO_NOW_SECS` so visual goldens stay byte-stable.
 /// Clients for the AI tab: two connected, one found, two not on the machine.
 fn demo_ai_clients() -> Vec<crate::mcp_install::ClientState> {
     use crate::mcp_install::{ClientId, ClientState, Connected};
@@ -1493,49 +1581,107 @@ pub fn seed_file_browser(app: &mut App) {
     app.set_screen(crate::app::Screen::FileBrowser { alias });
 }
 
+/// Record `runs` for `name`. Each run is (timestamp, hosts, hosts that
+/// succeeded).
+fn record_runs(
+    log: &mut crate::snippet_runs::SnippetRunLog,
+    name: &str,
+    runs: &[(u64, usize, usize)],
+) {
+    use crate::snippet_runs::RunRecord;
+    for &(ts, hosts, ok) in runs {
+        log.record(
+            name,
+            RunRecord {
+                ts,
+                hosts,
+                ok,
+                failed: hosts - ok,
+            },
+        );
+    }
+}
+
+/// Seed the per-snippet run ledger so the Snippets detail TRACK RECORD verdict
+/// and trend chart render with realistic data in `--demo`. Timestamps are
+/// pinned relative to `DEMO_NOW_SECS` so visual goldens stay byte-stable.
 fn seed_demo_snippet_runs(log: &mut crate::snippet_runs::SnippetRunLog) {
     use crate::key_activity::DEMO_NOW_SECS as NOW;
-    use crate::snippet_runs::RunRecord;
-    let day = 86_400u64;
+    const DAY: u64 = 86_400;
     // deploy: a busy, mostly-reliable snippet (one partial failure).
-    let deploy = [
-        (NOW - 9 * day, 3, 3),
-        (NOW - 7 * day, 3, 3),
-        (NOW - 6 * day, 4, 4),
-        (NOW - 5 * day, 4, 3),
-        (NOW - 3 * day, 4, 4),
-        (NOW - 2 * day, 5, 5),
-        (NOW - day, 3, 3),
-        (NOW - 7200, 3, 3),
-    ];
-    for (ts, hosts, ok) in deploy {
-        log.record(
-            "deploy",
-            RunRecord {
-                ts,
-                hosts,
-                ok,
-                failed: hosts - ok,
-            },
-        );
-    }
+    record_runs(
+        log,
+        "deploy",
+        &[
+            (NOW - 9 * DAY, 3, 3),
+            (NOW - 7 * DAY, 3, 3),
+            (NOW - 6 * DAY, 4, 4),
+            (NOW - 5 * DAY, 4, 3),
+            (NOW - 3 * DAY, 4, 4),
+            (NOW - 2 * DAY, 5, 5),
+            (NOW - DAY, 3, 3),
+            (NOW - 7200, 3, 3),
+        ],
+    );
     // backup-db: occasional, with one full failure.
-    let backup = [
-        (NOW - 4 * day, 1, 1),
-        (NOW - 2 * day, 1, 0),
-        (NOW - day, 1, 1),
-    ];
-    for (ts, hosts, ok) in backup {
-        log.record(
-            "backup-db",
-            RunRecord {
-                ts,
-                hosts,
-                ok,
-                failed: hosts - ok,
-            },
-        );
-    }
+    record_runs(
+        log,
+        "backup-db",
+        &[
+            (NOW - 4 * DAY, 1, 1),
+            (NOW - 2 * DAY, 1, 0),
+            (NOW - DAY, 1, 1),
+        ],
+    );
+    record_runs(
+        log,
+        "uptime",
+        &[
+            (NOW - 6 * DAY, 12, 12),
+            (NOW - 3 * DAY, 12, 12),
+            (NOW - DAY, 14, 14),
+        ],
+    );
+    record_runs(
+        log,
+        "disk-usage",
+        &[
+            (NOW - 8 * DAY, 20, 20),
+            (NOW - 4 * DAY, 20, 19),
+            (NOW - DAY, 22, 22),
+        ],
+    );
+    record_runs(
+        log,
+        "docker-ps",
+        &[(NOW - 5 * DAY, 8, 8), (NOW - 2 * DAY, 8, 8)],
+    );
+    record_runs(
+        log,
+        "tail-logs",
+        &[(NOW - 7 * DAY, 2, 2), (NOW - DAY, 3, 3)],
+    );
+    record_runs(
+        log,
+        "restart-nginx",
+        &[(NOW - 9 * DAY, 4, 4), (NOW - 3 * DAY, 4, 3)],
+    );
+    record_runs(
+        log,
+        "log-rotate",
+        &[(NOW - 10 * DAY, 6, 6), (NOW - 2 * DAY, 6, 6)],
+    );
+    record_runs(
+        log,
+        "container-prune",
+        &[(NOW - 12 * DAY, 5, 5), (NOW - 4 * DAY, 5, 4)],
+    );
+    record_runs(
+        log,
+        "certbot-renew",
+        &[(NOW - 14 * DAY, 3, 3), (NOW - 7 * DAY, 3, 3)],
+    );
+    record_runs(log, "pm2-status", &[(NOW - 2 * DAY, 1, 1)]);
 }
 
 pub fn build_demo_app() -> App {
@@ -1584,8 +1730,8 @@ fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> A
     // One pre-folded host group so a fresh `--demo` boot already
     // showcases the divider's `(N hidden)` summary without the user
     // hunting for the Space binding. Picked `aws-batch-us` because it
-    // is mid-list (not the first group) and homogeneous (all running),
-    // so the folded summary reads cleanly.
+    // is not the first group and every container in it runs, so the
+    // folded summary reads cleanly.
     app.containers_overview
         .toggle_host_collapsed("aws-batch-us");
 
@@ -1745,6 +1891,45 @@ fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> A
                 CertStatus::Valid {
                     expires_at: 0,
                     remaining_secs: 90,
+                    total_secs: 28800,
+                },
+                None,
+            ),
+        );
+        // aws-api-staging: valid cert, 6h 30m remaining out of 8h
+        app.vault.insert_cert(
+            "aws-api-staging".into(),
+            (
+                now,
+                CertStatus::Valid {
+                    expires_at: 0,
+                    remaining_secs: 23400,
+                    total_secs: 28800,
+                },
+                None,
+            ),
+        );
+        // pve-db-01: valid cert, 2h 30m remaining out of 8h
+        app.vault.insert_cert(
+            "pve-db-01".into(),
+            (
+                now,
+                CertStatus::Valid {
+                    expires_at: 0,
+                    remaining_secs: 9000,
+                    total_secs: 28800,
+                },
+                None,
+            ),
+        );
+        // pve-monitor: valid cert, 4h 30m remaining out of 8h
+        app.vault.insert_cert(
+            "pve-monitor".into(),
+            (
+                now,
+                CertStatus::Valid {
+                    expires_at: 0,
+                    remaining_secs: 16200,
                     total_secs: 28800,
                 },
                 None,
@@ -2004,13 +2189,188 @@ fn demo_key_activity() -> crate::key_activity::KeyActivityLog {
     KeyActivityLog { events }
 }
 
+/// Peak rate of a single-client tunnel, as a multiple of its current rate. It
+/// leaves room above the current value, as a tunnel past its first burst has.
+const TUNNEL_PEAK_FACTOR: u64 = 3;
+
+/// A demo tunnel with one client on one open channel.
+struct SingleClientTunnel {
+    alias: &'static str,
+    kind: crate::tunnel_live::ChannelKind,
+    uptime_secs: u64,
+    peak_concurrent: u32,
+    total_opens: u32,
+    idle_secs: u64,
+    src: &'static str,
+    process: &'static str,
+    app: Option<&'static str>,
+    pid: u32,
+    client_age_secs: u64,
+    rx_bps: u64,
+    tx_bps: u64,
+    /// Recent rx and tx of the client together, oldest first.
+    viz_history: [u64; crate::tunnel_live::PEER_VIZ_BUCKETS],
+}
+
+/// The demo tunnels with one client. The last history cell is the current
+/// rate.
+const SINGLE_CLIENT_TUNNELS: &[SingleClientTunnel] = &[
+    // A shell that downloads through the SOCKS proxy.
+    SingleClientTunnel {
+        alias: "gateway-vpn",
+        kind: crate::tunnel_live::ChannelKind::Dynamic,
+        uptime_secs: 6 * 3600 + 2 * 60,
+        peak_concurrent: 4,
+        total_opens: 86,
+        idle_secs: 0,
+        src: "127.0.0.1:41873",
+        process: "curl",
+        app: None,
+        pid: 14_208,
+        client_age_secs: 21,
+        rx_bps: 180_000,
+        tx_bps: 22_000,
+        viz_history: [
+            0, 24_000, 88_000, 140_000, 196_000, 240_000, 228_000, 210_000, 236_000, 218_000,
+            194_000, 202_000,
+        ],
+    },
+    // A browser that uses the model API in the `api` container.
+    SingleClientTunnel {
+        alias: "aws-ml-eu",
+        kind: crate::tunnel_live::ChannelKind::Direct,
+        uptime_secs: 3 * 3600 + 41 * 60,
+        peak_concurrent: 5,
+        total_opens: 42,
+        idle_secs: 0,
+        src: "127.0.0.1:46651",
+        process: "Chrome",
+        app: Some("Google Chrome"),
+        pid: 2_811,
+        client_age_secs: 48 * 60 + 17,
+        rx_bps: 520_000,
+        tx_bps: 48_000,
+        viz_history: [
+            320_000, 360_000, 410_000, 440_000, 480_000, 460_000, 510_000, 540_000, 530_000,
+            560_000, 580_000, 568_000,
+        ],
+    },
+    // A browser that opens the website in the `nginx` container.
+    SingleClientTunnel {
+        alias: "do-work-web-ams",
+        kind: crate::tunnel_live::ChannelKind::Direct,
+        uptime_secs: 26 * 60 + 30,
+        peak_concurrent: 4,
+        total_opens: 21,
+        idle_secs: 2,
+        src: "127.0.0.1:58863",
+        process: "Firefox",
+        app: Some("Firefox"),
+        pid: 3_459,
+        client_age_secs: 5 * 60 + 2,
+        rx_bps: 36_000,
+        tx_bps: 8_000,
+        viz_history: [
+            12_000, 28_000, 12_000, 8_000, 104_000, 76_000, 20_000, 12_000, 8_000, 16_000, 68_000,
+            44_000,
+        ],
+    },
+    // A session that checks the second database.
+    SingleClientTunnel {
+        alias: "pve-db-02",
+        kind: crate::tunnel_live::ChannelKind::Direct,
+        uptime_secs: 4 * 60 + 51,
+        peak_concurrent: 1,
+        total_opens: 2,
+        idle_secs: 0,
+        src: "127.0.0.1:53748",
+        process: "psql",
+        app: Some("Ghostty"),
+        pid: 15_920,
+        client_age_secs: 58,
+        rx_bps: 150_000,
+        tx_bps: 24_000,
+        viz_history: [
+            0, 32_000, 120_000, 48_000, 16_000, 96_000, 208_000, 88_000, 24_000, 112_000, 224_000,
+            174_000,
+        ],
+    },
+    // A check of the application endpoint from a shell.
+    SingleClientTunnel {
+        alias: "nb-app-01",
+        kind: crate::tunnel_live::ChannelKind::Direct,
+        uptime_secs: 17 * 60 + 33,
+        peak_concurrent: 3,
+        total_opens: 29,
+        idle_secs: 1,
+        src: "127.0.0.1:59482",
+        process: "curl",
+        app: None,
+        pid: 16_455,
+        client_age_secs: 11,
+        rx_bps: 90_000,
+        tx_bps: 15_000,
+        viz_history: [
+            0, 0, 0, 0, 0, 0, 0, 36_000, 78_000, 124_000, 116_000, 105_000,
+        ],
+    },
+];
+
+/// The live snapshot of a tunnel with one client. Its only open channel is the
+/// last one opened.
+fn single_client_snapshot(tunnel: &SingleClientTunnel) -> crate::tunnel_live::TunnelLiveSnapshot {
+    use crate::tunnel_live::{
+        ChannelEventKind, DisplayClient, DisplayEvent, HISTORY_BUCKETS, TunnelLiveSnapshot,
+    };
+    let channel_id = tunnel.total_opens;
+    TunnelLiveSnapshot {
+        uptime_secs: tunnel.uptime_secs,
+        active_channels: 1,
+        peak_concurrent: tunnel.peak_concurrent,
+        total_opens: tunnel.total_opens,
+        idle_secs: tunnel.idle_secs,
+        rx_history: [0u64; HISTORY_BUCKETS],
+        tx_history: [0u64; HISTORY_BUCKETS],
+        current_rx_bps: tunnel.rx_bps,
+        current_tx_bps: tunnel.tx_bps,
+        peak_rx_bps: tunnel.rx_bps * TUNNEL_PEAK_FACTOR,
+        peak_tx_bps: tunnel.tx_bps * TUNNEL_PEAK_FACTOR,
+        throughput_ready: true,
+        clients: vec![DisplayClient {
+            src: tunnel.src.into(),
+            process: tunnel.process.into(),
+            age_secs: tunnel.client_age_secs,
+            pid: tunnel.pid,
+            responsible_app: tunnel.app.map(Into::into),
+            current_rx_bps: tunnel.rx_bps,
+            current_tx_bps: tunnel.tx_bps,
+            viz_history: tunnel.viz_history,
+            throughput_ready: true,
+        }],
+        events: vec![DisplayEvent {
+            age_secs: tunnel.client_age_secs,
+            channel_id,
+            kind: ChannelEventKind::Open,
+            channel_kind: tunnel.kind,
+            duration_secs: None,
+            count: 1,
+        }],
+        currently_open: vec![(channel_id, tunnel.client_age_secs, tunnel.kind)],
+        conflict: None,
+        last_exit: None,
+    }
+}
+
 /// Seed deterministic tunnel-live snapshots for `--demo` and visual
 /// regression tests. The detail panel reads these instead of the
 /// runtime mpsc state when `App.demo_mode == true`, so the LIVE,
 /// CLIENTS and EVENTS cards render byte-stably across runs.
 ///
-/// Currently seeds one host (`bastion-ams`) with a representative
-/// active state: a fresh open, two clients, a small history bump.
+/// Every host with a forward gets a snapshot. The hosts with several clients
+/// are written out here: `bastion-ams`, `db-primary`, `pve-redis`,
+/// `monitoring`, `do-work-staging-ams`, `pve-db-01` and `pve-monitor`. The
+/// hosts with one client come from `SINGLE_CLIENT_TUNNELS`: `gateway-vpn`,
+/// `aws-ml-eu`, `do-work-web-ams`, `pve-db-02` and `nb-app-01`.
 #[allow(clippy::too_many_lines)] // one long hand-written deterministic data literal
 pub fn seed_tunnel_live_snapshots(app: &mut App) {
     use crate::tunnel_live::{
@@ -2693,6 +3053,12 @@ pub fn seed_tunnel_live_snapshots(app: &mut App) {
             last_exit: None,
         },
     );
+
+    for tunnel in SINGLE_CLIENT_TUNNELS {
+        app.tunnels
+            .demo_live_snapshots_mut()
+            .insert(tunnel.alias.to_string(), single_client_snapshot(tunnel));
+    }
 }
 
 /// Seed the upgrade toast so `--demo` always demonstrates the what's new flow.
@@ -2772,13 +3138,238 @@ mod tests {
         }
     }
 
+    /// Hosts in the demo config, without the `pve-*` pattern. The landing page
+    /// bundle grows with it.
+    const DEMO_HOST_COUNT: usize = 35;
+    /// Hosts that carry at least one forward.
+    const HOSTS_WITH_FORWARDS: usize = 12;
+    /// Hosts with a container listing.
+    const HOSTS_WITH_CONTAINERS: usize = 15;
+    /// Hosts with a signed Vault SSH certificate.
+    const HOSTS_WITH_CERT: usize = 10;
+    /// Snippets in the demo store, each with a run history.
+    const DEMO_SNIPPET_COUNT: usize = 11;
+
     #[test]
     fn demo_app_has_expected_hosts() {
         let (app, _guard) = demo_app();
-        // 22 original + 2 do-personal + 1 podman-edge + 1 db-proton
-        // + 5 (prod-eu1, prod-eu2, customer-jump, customer-db-1, legacy-prod)
-        // + 2 teleport + 2 netbox = 35
-        assert_eq!(app.hosts_state.list().len(), 35);
+        assert_eq!(app.hosts_state.list().len(), DEMO_HOST_COUNT);
+    }
+
+    #[test]
+    fn demo_data_covers_the_agreed_share_of_hosts() {
+        let (mut app, _guard) = demo_app();
+        seed_tunnel_live_snapshots(&mut app);
+        let hosts = app.hosts_state.list().to_vec();
+        assert_eq!(hosts.len(), DEMO_HOST_COUNT);
+
+        let with_forwards: Vec<&str> = hosts
+            .iter()
+            .filter(|h| h.tunnel_count > 0)
+            .map(|h| h.alias.as_str())
+            .collect();
+        assert_eq!(with_forwards.len(), HOSTS_WITH_FORWARDS);
+        let live = app.tunnels.demo_live_snapshots();
+        assert_eq!(live.len(), HOSTS_WITH_FORWARDS);
+        for alias in with_forwards {
+            assert!(
+                live.contains_key(alias),
+                "{alias} has forwards and no live data"
+            );
+        }
+
+        assert_eq!(app.container_state.cache_len(), HOSTS_WITH_CONTAINERS);
+        for alias in app.container_state.cache().keys() {
+            assert!(
+                hosts.iter().any(|h| &h.alias == alias),
+                "{alias} is no demo host"
+            );
+        }
+
+        assert_eq!(app.vault.cert_cache().len(), HOSTS_WITH_CERT);
+        for alias in app.vault.cert_cache().keys() {
+            let host = hosts
+                .iter()
+                .find(|h| &h.alias == alias)
+                .expect("a demo host");
+            let role = crate::vault_ssh::resolve_vault_role(
+                host.vault_ssh.as_deref(),
+                host.provider.as_deref(),
+                host.provider_label.as_deref(),
+                app.providers.config(),
+            );
+            assert!(role.is_some(), "{alias} has a certificate and no role");
+        }
+
+        assert_eq!(app.history.entries().len(), DEMO_HOST_COUNT);
+        for host in &hosts {
+            assert!(
+                app.history.entry(&host.alias).is_some(),
+                "{} has no history",
+                host.alias
+            );
+        }
+
+        let snippets = &app.snippets.store().snippets;
+        assert_eq!(snippets.len(), DEMO_SNIPPET_COUNT);
+        for snippet in snippets {
+            assert!(
+                app.snippets.runs().run_count(&snippet.name) > 0,
+                "{} has no runs",
+                snippet.name
+            );
+        }
+    }
+
+    #[test]
+    fn demo_containers_show_every_state() {
+        let (app, _guard) = demo_app();
+        for (alias, name, state, health) in [
+            ("prod-eu2", "api", "restarting", None),
+            ("aws-ml-eu", "worker", "paused", None),
+            ("pve-db-02", "postgres", "running", Some("unhealthy")),
+            ("do-personal-blog", "certbot", "exited", None),
+        ] {
+            let container = demo_container(&app, alias, name);
+            assert_eq!(container.state, state, "{alias}/{name}");
+            let inspect = app.containers_overview.inspect_cache().entries[&container.id]
+                .result
+                .as_ref()
+                .expect("inspect data");
+            assert_eq!(inspect.health.as_deref(), health, "{alias}/{name}");
+        }
+        let unhealthy = app
+            .containers_overview
+            .inspect_cache()
+            .entries
+            .values()
+            .filter_map(|e| e.result.as_ref().ok())
+            .filter(|i| i.health.as_deref() == Some("unhealthy"))
+            .count();
+        assert_eq!(unhealthy, 1, "one unhealthy container");
+    }
+
+    fn demo_container<'a>(
+        app: &'a App,
+        alias: &str,
+        name: &str,
+    ) -> &'a crate::containers::ContainerInfo {
+        app.container_state
+            .cache_entry(alias)
+            .and_then(|entry| entry.containers.iter().find(|c| c.names == name))
+            .unwrap_or_else(|| panic!("no {name} on {alias}"))
+    }
+
+    #[test]
+    fn demo_container_logs_end_on_what_their_state_says() {
+        let (app, _guard) = demo_app();
+        for (alias, name, tail) in [
+            ("prod-eu2", "api", "process exited code=1"),
+            ("bastion-ams", "certbot", "Renewal check complete, exiting"),
+            (
+                "do-personal-blog",
+                "certbot",
+                "Renewal check complete, exiting",
+            ),
+            ("do-work-web-ams", "sidekiq", "rss=254MB limit=256MB"),
+            ("podman-edge", "loki", "heartbeat ok"),
+        ] {
+            let id = &demo_container(&app, alias, name).id;
+            let logs = app.containers_overview.logs_cache().entries[id]
+                .result
+                .as_ref()
+                .expect("logs");
+            let last = logs.last().expect("a last line");
+            assert!(last.ends_with(tail), "{alias}/{name}: {last}");
+            assert!(
+                !logs.iter().any(|l| l.contains("shutdown")),
+                "{alias}/{name} shows a shutdown"
+            );
+        }
+    }
+
+    /// The `v` key switches the Containers page between two views.
+    const CONTAINER_VIEWS: usize = 2;
+
+    /// The bundle has a state for each scroll position, each selected row in
+    /// view and each view of the page.
+    #[test]
+    fn demo_container_list_fits_the_landing_page_bundle() {
+        let (mut app, _guard) = demo_app();
+        app.top_page = crate::app::TopPage::Containers;
+        let rows = crate::ui::containers_overview::visible_items(&app).len();
+        app.ui
+            .containers_overview_state_mut()
+            .select(Some(rows - 1));
+        crate::ui::render_to_buffer(
+            &mut app,
+            crate::demo_bundle::DEMO_COLS,
+            crate::demo_bundle::DEMO_ROWS,
+        );
+        // With the last row selected, the offset is the furthest scroll.
+        let offset = app.ui.containers_overview_state().offset();
+        assert!(offset > 0, "the list scrolls");
+        let states = (offset + 1) * (rows - offset) * CONTAINER_VIEWS;
+        assert!(
+            states <= crate::demo_bundle::MAX_STATES_PER_PAGE,
+            "{rows} rows give {states} states"
+        );
+    }
+
+    /// The tunnel list takes the rows it needs and the live panel gets the
+    /// rest, so a long list would hide part of the panel.
+    #[test]
+    fn demo_tunnel_panel_shows_every_client_and_channel() {
+        let (mut app, _guard) = demo_app();
+        app.top_page = crate::app::TopPage::Tunnels;
+        seed_tunnel_live_snapshots(&mut app);
+        app.ui.tunnels_overview_state_mut().select(Some(0));
+        let buf = crate::ui::render_to_buffer(
+            &mut app,
+            crate::demo_bundle::DEMO_COLS,
+            crate::demo_bundle::DEMO_ROWS,
+        );
+        let text: String = (0..buf.area.height)
+            .map(|y| {
+                let row: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+                row + "\n"
+            })
+            .collect();
+        for client in ["curl", "→ psql", "→ ssh", "→ 2 conn"] {
+            assert!(text.contains(client), "no client {client}:\n{text}");
+        }
+        for channel in ["ch#25", "ch#23", "ch#20", "ch#24"] {
+            assert!(text.contains(channel), "no channel {channel}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn demo_container_ids_are_unique() {
+        let (app, _guard) = demo_app();
+        let mut seen = std::collections::HashSet::new();
+        for (alias, entry) in app.container_state.cache() {
+            for c in &entry.containers {
+                assert!(seen.insert(&c.id), "{alias}/{} reuses an id", c.names);
+            }
+        }
+    }
+
+    #[test]
+    fn demo_inspect_data_agrees_with_the_listing() {
+        let (app, _guard) = demo_app();
+        for entry in app.container_state.cache().values() {
+            for c in &entry.containers {
+                let inspect = app.containers_overview.inspect_cache().entries[&c.id]
+                    .result
+                    .as_ref()
+                    .expect("inspect data");
+                let live = matches!(c.state.as_str(), "running" | "paused");
+                assert_eq!(inspect.pid.is_some(), live, "{} pid", c.names);
+                if let Some(code) = crate::ui::design::parse_container_exit_code(&c.status) {
+                    assert_eq!(inspect.exit_code, code, "{} exit code", c.names);
+                }
+            }
+        }
     }
 
     #[test]
@@ -2815,16 +3406,13 @@ mod tests {
     #[test]
     fn demo_app_has_history() {
         let (app, _guard) = demo_app();
-        // 23 original + 5 new EU/customer/legacy + 2 do-personal = 30
-        assert_eq!(app.history.entries().len(), 30);
+        assert_eq!(app.history.entries().len(), DEMO_HOST_COUNT);
     }
 
     #[test]
     fn demo_app_has_snippets() {
         let (app, _guard) = demo_app();
-        // 5 original + 5 new (deploy, backup-db, log-rotate, container-prune, certbot-renew)
-        // + pm2-status = 11
-        assert_eq!(app.snippets.store().snippets.len(), 11);
+        assert_eq!(app.snippets.store().snippets.len(), DEMO_SNIPPET_COUNT);
     }
 
     #[test]
@@ -2843,14 +3431,14 @@ mod tests {
         // deploy is mostly reliable; backup-db has one full failure (2/3).
         assert!(runs.success_rate("deploy").unwrap() > 0.9);
         assert!((runs.success_rate("backup-db").unwrap() - 2.0 / 3.0).abs() < 1e-9);
-        // A never-run snippet has no ledger entry.
-        assert_eq!(runs.run_count("uptime"), 0);
+        // A name without runs has no ledger entry.
+        assert_eq!(runs.run_count("no-such-snippet"), 0);
     }
 
     #[test]
     fn demo_app_has_containers() {
         let (app, _guard) = demo_app();
-        assert_eq!(app.container_state.cache_len(), 8);
+        assert_eq!(app.container_state.cache_len(), HOSTS_WITH_CONTAINERS);
         assert!(app.container_state.cache_contains("bastion-ams"));
         assert!(app.container_state.cache_contains("db-primary"));
         assert!(app.container_state.cache_contains("do-work-web-ams"));

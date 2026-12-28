@@ -7,7 +7,7 @@
 │▌  ● bastion-ams ⇄   │                │ ││ ││  │ │ │ ├─╯                    │─────────────────────╯
 │   ● db-primary ↗ ⇄  │                ├─╯╰─╯╵  ├─╯╶┴╴╰─╴ ▪                  │─────────────────────╮
 │   ● monitoring ↗ ⇄  │                ╵        ╵                            │0.82.121.3           │
-│   ● gateway-vpn     │                                                      │s                    │
+│   ● gateway-vpn ⇄   │                                                      │s                    │
 │   ● podman-edge     │                                                      │_ed25519             │
 │   ● prod-eu1        │                                                      │ychain               │
 │   ● prod-eu2        │           Your SSH config, supercharged.             │s                    │
@@ -18,7 +18,7 @@
 │   ● aws-api-staging │                                                      │7                    │
 │   ● aws-worker-eu   │         22 hosts loaded from ~/.ssh/config.          │                     │
 │   ● aws-batch-us    │                                                      │▄▂▁▁ ▅  ▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-eu       │       Your original config has been backed up        │████▆██▇████▇██▆█▇▄▂ │
+│   ● aws-ml-eu ⇄     │       Your original config has been backed up        │████▆██▇████▇██▆█▇▄▂ │
 │   ● do-work-web-ams │            to ~/.purple/config.original              │6mo              now │
 │   ● do-work-staging-│                                                      │─────────────────────╯
 │   ● do-work-worker-a│                   Enter  continue                    │─────────────────────╮

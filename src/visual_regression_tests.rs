@@ -319,10 +319,9 @@ fn visual_tunnels_overview_active() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Tunnels;
-    // Seed a deterministic live snapshot for the host the cursor lands
-    // on after `build_demo_app` (sorted alphabetically the first row is
-    // bastion-ams). The detail panel reads from `demo_live_snapshots`
-    // so the LIVE/CLIENTS/EVENTS cards render byte-stably.
+    // Every row shows live speed and uptime from `demo_live_snapshots`. The
+    // list leaves a short detail panel at this height, which sums up the
+    // clients that do not fit. The tall variant below shows them all.
     demo::seed_tunnel_live_snapshots(&mut app);
     app.ui.tunnels_overview_state_mut().select(Some(0));
     let actual = render_screen(&mut app);
@@ -2441,8 +2440,7 @@ fn visual_host_detail_no_containers() {
     // container cache has no entry for it.
     let _g = setup();
     let mut app = demo::build_demo_app();
-    // Ensure there is definitely no container cache entry.
-    app.container_state.remove_cache_entry("prod-eu1");
+    assert!(!app.container_state.cache_contains("prod-eu1"));
     select_host_by_alias(&mut app, "prod-eu1");
     app.hosts_state
         .set_view_mode(crate::app::ViewMode::Detailed);
@@ -2533,7 +2531,7 @@ fn visual_match_block_detail_may_match() {
 #[test]
 fn visual_host_detail_pattern_and_match_block() {
     // Rows to scroll so the PATTERN MATCH and MATCH BLOCK cards are in view.
-    const SCROLL_TO_INHERITED_CARDS: u16 = 37;
+    const SCROLL_TO_INHERITED_CARDS: u16 = 36;
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.select_host_by_alias("pve-db-01");
@@ -2549,7 +2547,7 @@ fn visual_host_detail_pattern_and_match_block() {
 #[test]
 fn visual_host_detail_match_tagged_gives_a_tag() {
     // Rows to scroll so the last MATCH BLOCK cards are in view.
-    const SCROLL_TO_MATCH_BLOCKS: u16 = 49;
+    const SCROLL_TO_MATCH_BLOCKS: u16 = 48;
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.select_host_by_alias("pve-db-01");
@@ -2627,7 +2625,7 @@ fn visual_host_detail_many_inherited_tags() {
 #[test]
 fn visual_host_detail_match_block_undecided() {
     // Rows to scroll so the whole MATCH BLOCK card, hint included, is in view.
-    const SCROLL_TO_CARD_END: u16 = 4;
+    const SCROLL_TO_CARD_END: u16 = 12;
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.select_host_by_alias("db-proton");

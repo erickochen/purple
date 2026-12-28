@@ -7,7 +7,7 @@
 │▌  ● bastion-ams ⇄                    production     <1m  │╰──────────────────────────────────────╯
 │   ● db-primary ↗ ⇄                   production      1h  │╭─ CONNECTION ─────────────────────────╮
 │   ● monitoring ↗ ⇄                   production      2h  ││ Host          140.82.121.3           │
-│   ● gateway-vpn                      infra           3h  ││ User          ops                    │
+│   ● gateway-vpn ⇄                    infra           3h  ││ User          ops                    │
 │   ● podman-edge                      edge            4h  ││ Key           id_ed25519             │
 │   ● prod-eu1                         production      5h  ││ Password      keychain               │
 │   ● prod-eu2          ╭ Import ──────────────────────────────────────────╮7ms                    │
@@ -18,8 +18,8 @@
 │   ● aws-api-staging    y  import    n/Esc  skip                           247                    │
 │   ● aws-worker-eu                    production     12h  ││                                      │
 │   ● aws-batch-us                     production     13h  ││       █▄▃▁ ▁▄▅ ▂▄▂▁▁ ▅  ▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-eu                        ml             14h  ││ ······████▅███▅█████▆██▇████▇██▆█▇▄▂ │
-│   ● do-work-web-ams                  production     16h  ││ 1y             ~6mo              now │
+│   ● aws-ml-eu ⇄                      ml             14h  ││ ······████▅███▅█████▆██▇████▇██▆█▇▄▂ │
+│   ● do-work-web-ams ⇄                production     16h  ││ 1y             ~6mo              now │
 │   ● do-work-staging-ams ⇄            staging        17h  │╰──────────────────────────────────────╯
 │   ● do-work-worker-ams               worker         18h  │╭─ TAGS ───────────────────────────────╮
 │   ● do-work-ci-runner ↗              ci             19h  ││ production, vpn                      │

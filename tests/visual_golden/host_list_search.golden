@@ -8,7 +8,7 @@
 │   ● aws-api-staging    52.47.100.24                      │╭─ CONNECTION ─────────────────────────╮
 │   ● aws-worker-eu      i-0a1b2c3d4e5f60003               ││ Host          52.47.100.23           │
 │   ● aws-batch-us       52.47.100.25                      ││ User          ec2-user               │
-│   ● aws-ml-eu          3.120.55.18                       ││ Key           id_ed25519             │
+│   ● aws-ml-eu          3.120.55.18 ⇄                     ││ Key           id_ed25519             │
 │   ✖ aws-cache-eu       3.120.55.19                       ││ Ping          89ms                   │
 │                                                          ││ AI            Read only (production) │
 │                                                          │╰──────────────────────────────────────╯
@@ -882,6 +882,8 @@
 (33,10) fg=Reset bg=Reset mod=DIM
 (34,10) fg=Reset bg=Reset mod=DIM
 (35,10) fg=Reset bg=Reset mod=DIM
+(36,10) fg=Reset bg=Reset mod=DIM
+(37,10) fg=Reset bg=Reset mod=DIM
 (59,10) fg=Magenta bg=Reset mod=-
 (60,10) fg=Reset bg=Reset mod=DIM
 (61,10) fg=Reset bg=Reset mod=DIM

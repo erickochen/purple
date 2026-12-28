@@ -7,7 +7,7 @@
 │   ● bastion-ams ⇄                    production     <1m  │╰──────────────────────────────────────╯
 │   ● db-primary ↗ ⇄                   production      1h  │╭─ CONNECTION ─────────────────────────╮
 │   ● monitoring ↗ ⇄                   production      2h  ││ Host          185.199.108.5          │
-│▌  ● gateway-vpn                      infra           3h  ││ User          openvpn                │
+│▌  ● gateway-vpn ⇄                    infra           3h  ││ User          openvpn                │
 │   ● podman-edge                      edge            4h  ││ Ping          11ms                   │
 │   ● prod-eu1                         production      5h  ││ AI            Ask always             │
 │   ● prod-eu2                         production      6h  │╰──────────────────────────────────────╯
@@ -18,8 +18,8 @@
 │   ● aws-api-staging                  staging        11h  ││        ▄        █   █         ▄      │
 │   ● aws-worker-eu                    production     12h  ││ ·······██·▄█·▄·▄█··▄█▄·▄·▄▄▄▄▄█▄···▄ │
 │   ● aws-batch-us                     production     13h  ││ 1y             ~6mo              now │
-│   ● aws-ml-eu                        ml             14h  │╰──────────────────────────────────────╯
-│   ● do-work-web-ams                  production     16h  │╭─ TAGS ───────────────────────────────╮
+│   ● aws-ml-eu ⇄                      ml             14h  │╰──────────────────────────────────────╯
+│   ● do-work-web-ams ⇄                production     16h  │╭─ TAGS ───────────────────────────────╮
 │   ● do-work-staging-ams ⇄            staging        17h  ││ infra, vpn                           │
 │   ● do-work-worker-ams               worker         18h  │╰──────────────────────────────────────╯
 │   ● do-work-ci-runner ↗              ci             19h  │╭─ VAULT SSH ──────────────────────────╮
@@ -1422,6 +1422,8 @@
 (12,20) fg=Reset bg=Reset mod=BOLD
 (13,20) fg=Reset bg=Reset mod=BOLD
 (14,20) fg=Reset bg=Reset mod=BOLD
+(15,20) fg=Reset bg=Reset mod=DIM
+(16,20) fg=Reset bg=Reset mod=DIM
 (39,20) fg=Magenta bg=Reset mod=-
 (40,20) fg=Magenta bg=Reset mod=-
 (53,20) fg=Reset bg=Reset mod=DIM
@@ -1489,6 +1491,8 @@
 (18,21) fg=Reset bg=Reset mod=BOLD
 (19,21) fg=Reset bg=Reset mod=BOLD
 (20,21) fg=Reset bg=Reset mod=BOLD
+(21,21) fg=Reset bg=Reset mod=DIM
+(22,21) fg=Reset bg=Reset mod=DIM
 (39,21) fg=Magenta bg=Reset mod=-
 (40,21) fg=Magenta bg=Reset mod=-
 (41,21) fg=Magenta bg=Reset mod=-

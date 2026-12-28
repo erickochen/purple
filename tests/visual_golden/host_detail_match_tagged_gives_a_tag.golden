@@ -5,7 +5,7 @@
 │     NAME                             TAGS          LAST▾ ││ HashKnownHosts yes                   │
 │──────────────────────────────────────────────────────────││ Ciphers       aes256-gcm@openssh.co… │
 │   ● monitoring ↗ ⇄                   production      2h  ││ ServerAliveInterval 60               │
-│   ● gateway-vpn                      infra           3h  ││ ServerAliveCountMax 3                │
+│   ● gateway-vpn ⇄                    infra           3h  ││ ServerAliveCountMax 3                │
 │   ● podman-edge                      edge            4h  ││ ControlMaster auto                   │
 │   ● prod-eu1                         production      5h  ││ ControlPath   ~/.ssh/cm/%r@%h:%p     │
 │   ● prod-eu2                         production      6h  ││ ControlPersist 10m                   │
@@ -16,8 +16,8 @@
 │   ● aws-api-staging                  staging        11h  ││ originalhost pve-*               yes │
 │   ● aws-worker-eu                    production     12h  ││ IdentityFile  ~/.ssh/id_pve          │
 │   ● aws-batch-us                     production     13h  ││ Compression   yes                    │
-│   ● aws-ml-eu                        ml             14h  │╰──────────────────────────────────────╯
-│   ● do-work-web-ams                  production     16h  │╭─ MATCH BLOCK ────────────────────────╮
+│   ● aws-ml-eu ⇄                      ml             14h  │╰──────────────────────────────────────╯
+│   ● do-work-web-ams ⇄                production     16h  │╭─ MATCH BLOCK ────────────────────────╮
 │   ● do-work-staging-ams ⇄            staging        17h  ││ tagged hypervisor                yes │
 │   ● do-work-worker-ams               worker         18h  ││ Tags          hypervisor             │
 │   ● do-work-ci-runner ↗              ci             19h  │╰──────────────────────────────────────╯
@@ -610,6 +610,8 @@
 (14,7) fg=Reset bg=Reset mod=BOLD
 (15,7) fg=Reset bg=Reset mod=BOLD
 (16,7) fg=Reset bg=Reset mod=BOLD
+(17,7) fg=Reset bg=Reset mod=DIM
+(18,7) fg=Reset bg=Reset mod=DIM
 (39,7) fg=Magenta bg=Reset mod=-
 (40,7) fg=Magenta bg=Reset mod=-
 (41,7) fg=Magenta bg=Reset mod=-
@@ -1253,6 +1255,8 @@
 (12,18) fg=Reset bg=Reset mod=BOLD
 (13,18) fg=Reset bg=Reset mod=BOLD
 (14,18) fg=Reset bg=Reset mod=BOLD
+(15,18) fg=Reset bg=Reset mod=DIM
+(16,18) fg=Reset bg=Reset mod=DIM
 (39,18) fg=Magenta bg=Reset mod=-
 (40,18) fg=Magenta bg=Reset mod=-
 (53,18) fg=Reset bg=Reset mod=DIM
@@ -1320,6 +1324,8 @@
 (18,19) fg=Reset bg=Reset mod=BOLD
 (19,19) fg=Reset bg=Reset mod=BOLD
 (20,19) fg=Reset bg=Reset mod=BOLD
+(21,19) fg=Reset bg=Reset mod=DIM
+(22,19) fg=Reset bg=Reset mod=DIM
 (39,19) fg=Magenta bg=Reset mod=-
 (40,19) fg=Magenta bg=Reset mod=-
 (41,19) fg=Magenta bg=Reset mod=-

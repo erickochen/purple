@@ -4,7 +4,7 @@
 ╭ 39 ── ●27 ✖3 ○3 ─────────────────────────────────────────╮╭─ PATTERN MATCH ──────────────────────╮
 │     NAME                             TAGS          LAST▾ ││ pve-*                                │
 │──────────────────────────────────────────────────────────│╰──────────────────────────────────────╯
-│   ● do-work-web-ams                  production     16h  │╭─ CONNECTION ─────────────────────────╮
+│   ● do-work-web-ams ⇄                production     16h  │╭─ CONNECTION ─────────────────────────╮
 │   ● do-work-staging-ams ⇄            staging        17h  ││ User          ops                    │
 │   ● do-work-worker-ams               worker         18h  │╰──────────────────────────────────────╯
 │   ● do-work-ci-runner ↗              ci             19h  │╭─ AUTHENTICATION ─────────────────────╮
@@ -13,15 +13,15 @@
 │   ● pve-web-01                       web            22h  ││ PubkeyAcceptedAlgorithms ssh-ed2551… │
 │   ● pve-web-02                       web            23h  │╰──────────────────────────────────────╯
 │   ● pve-db-01 ⇄                      database        1d  │╭─ FORWARDING ─────────────────────────╮
-│   ● pve-db-02                        database        1d  ││ ForwardAgent  no                     │
+│   ● pve-db-02 ⇄                      database        1d  ││ ForwardAgent  no                     │
 │   ● pve-redis ⇄                      cache           1d  │╰──────────────────────────────────────╯
 │   ● pve-mail                         mail            1d  │╭─ HOST KEYS ──────────────────────────╮
 │   ● pve-monitor ⇄                    monitoring      1d  ││ StrictHostKeyChecking accept-new     │
-│   ○ db-proton ↗                      production       -  ││ HashKnownHosts yes                   │
-│     tp-db-1                          database         -  │╰──────────────────────────────────────╯
-│     tp-legacy-1                      env:prod         -  │╭─ CRYPTO ─────────────────────────────╮
-│   ○ nb-core-sw01                     prod             -  ││ Ciphers       aes256-gcm@openssh.co… │
-│   ○ nb-app-01                        prod             -  │╰──────────────────────────────────────╯
+│   ○ db-proton ↗                      production      1d  ││ HashKnownHosts yes                   │
+│     tp-db-1                          database        1d  │╰──────────────────────────────────────╯
+│     tp-legacy-1                      env:prod        1d  │╭─ CRYPTO ─────────────────────────────╮
+│   ○ nb-core-sw01                     prod            1d  ││ Ciphers       aes256-gcm@openssh.co… │
+│   ○ nb-app-01 ⇄                      prod            1d  │╰──────────────────────────────────────╯
 │   ✖ aws-cache-eu                     cache          15h  │╭─ KEEPALIVE ──────────────────────────╮
 │   ✖ pve-backup                       backup          1d  ││ ServerAliveInterval 60               │
 │ ── PATTERNS (1) ───────────────────────────────────────  ││ ServerAliveCountMax 3                │
@@ -548,6 +548,8 @@
 (18,6) fg=Reset bg=Reset mod=BOLD
 (19,6) fg=Reset bg=Reset mod=BOLD
 (20,6) fg=Reset bg=Reset mod=BOLD
+(21,6) fg=Reset bg=Reset mod=DIM
+(22,6) fg=Reset bg=Reset mod=DIM
 (39,6) fg=Magenta bg=Reset mod=-
 (40,6) fg=Magenta bg=Reset mod=-
 (41,6) fg=Magenta bg=Reset mod=-
@@ -1124,6 +1126,8 @@
 (12,15) fg=Reset bg=Reset mod=BOLD
 (13,15) fg=Reset bg=Reset mod=BOLD
 (14,15) fg=Reset bg=Reset mod=BOLD
+(15,15) fg=Reset bg=Reset mod=DIM
+(16,15) fg=Reset bg=Reset mod=DIM
 (39,15) fg=Magenta bg=Reset mod=-
 (40,15) fg=Magenta bg=Reset mod=-
 (41,15) fg=Magenta bg=Reset mod=-
@@ -1613,6 +1617,8 @@
 (12,23) fg=Reset bg=Reset mod=BOLD
 (13,23) fg=Reset bg=Reset mod=BOLD
 (14,23) fg=Reset bg=Reset mod=BOLD
+(15,23) fg=Reset bg=Reset mod=DIM
+(16,23) fg=Reset bg=Reset mod=DIM
 (39,23) fg=Reset bg=Reset mod=DIM
 (40,23) fg=Reset bg=Reset mod=DIM
 (41,23) fg=Reset bg=Reset mod=DIM

@@ -7,7 +7,7 @@
 │▌  ● bastion-ams ⇄                    production     <1m  │╰──────────────────────────────────────╯
 │   ● db-primary ↗ ⇄                   production      1h  │╭─ CONNECTION ─────────────────────────╮
 │   ● monitoring ↗ ⇄                   production      2h  ││ Host          140.82.121.3           │
-│   ● gateway-vpn                      infra           3h  ││ User          ops                    │
+│   ● gateway-vpn ⇄                    infra           3h  ││ User          ops                    │
 │   ● podman-edge     ╭ Run Snippet ─────────────────────────────────────────╮_ed25519             │
 │   ● prod-eu1        │                                                      │ychain               │
 │   ● prod-eu2        │  Run deploy on 3 hosts?                              │s                    │
@@ -18,8 +18,8 @@
 │   ● aws-api-staging │                                                      │7                    │
 │   ● aws-worker-eu   ╰──────────────────────────────────────────────────────╯                     │
 │   ● aws-batch-us     y  run    n/Esc  keep                                  ▄▂▁▁ ▅  ▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-eu                        ml             14h  ││ ······████▅███▅█████▆██▇████▇██▆█▇▄▂ │
-│   ● do-work-web-ams                  production     16h  ││ 1y             ~6mo              now │
+│   ● aws-ml-eu ⇄                      ml             14h  ││ ······████▅███▅█████▆██▇████▇██▆█▇▄▂ │
+│   ● do-work-web-ams ⇄                production     16h  ││ 1y             ~6mo              now │
 │   ● do-work-staging-ams ⇄            staging        17h  │╰──────────────────────────────────────╯
 │   ● do-work-worker-ams               worker         18h  │╭─ TAGS ───────────────────────────────╮
 │   ● do-work-ci-runner ↗              ci             19h  ││ production, vpn                      │

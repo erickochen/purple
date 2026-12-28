@@ -51,7 +51,7 @@ const BUNDLE_VERSION: u32 = 2;
 
 /// Most states one page may have. A page beyond it carries state the walk
 /// keeps finding, which would make the bundle too large to ship.
-const MAX_STATES_PER_PAGE: usize = 1500;
+pub(crate) const MAX_STATES_PER_PAGE: usize = 1500;
 
 /// Smallest box worth a spotlight: two borders around one cell of content.
 const MIN_BOX_WIDTH: u16 = 4;

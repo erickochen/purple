@@ -11,15 +11,15 @@
 │   ● pve-web-01                       web            22h  │╰──────────────────────────────────────╯
 │   ● pve-web-02                       web            23h  │╭─ CRYPTO ─────────────────────────────╮
 │   ● pve-db-01 ⇄                      database        1d  ││ Compression   yes                    │
-│   ● pve-db-02                        database        1d  │╰──────────────────────────────────────╯
+│   ● pve-db-02 ⇄                      database        1d  │╰──────────────────────────────────────╯
 │   ● pve-redis ⇄                      cache           1d  │╭─ MATCHES (8) ────────────────────────╮
 │   ● pve-mail                         mail            1d  ││ pve-web-01                           │
 │   ● pve-monitor ⇄                    monitoring      1d  ││ pve-web-02                           │
-│   ○ db-proton ↗                      production       -  ││ pve-db-01                            │
-│     tp-db-1                          database         -  ││ pve-db-02                            │
-│     tp-legacy-1                      env:prod         -  ││ pve-redis                            │
-│   ○ nb-core-sw01                     prod             -  ││ pve-mail                             │
-│   ○ nb-app-01                        prod             -  ││ pve-monitor                          │
+│   ○ db-proton ↗                      production      1d  ││ pve-db-01                            │
+│     tp-db-1                          database        1d  ││ pve-db-02                            │
+│     tp-legacy-1                      env:prod        1d  ││ pve-redis                            │
+│   ○ nb-core-sw01                     prod            1d  ││ pve-mail                             │
+│   ○ nb-app-01 ⇄                      prod            1d  ││ pve-monitor                          │
 │   ✖ aws-cache-eu                     cache          15h  ││ pve-backup                           │
 │   ✖ pve-backup                       backup          1d  ││                                      │
 │ ── PATTERNS (1) ───────────────────────────────────────  ││                                      │
@@ -981,6 +981,8 @@
 (12,13) fg=Reset bg=Reset mod=BOLD
 (13,13) fg=Reset bg=Reset mod=BOLD
 (14,13) fg=Reset bg=Reset mod=BOLD
+(15,13) fg=Reset bg=Reset mod=DIM
+(16,13) fg=Reset bg=Reset mod=DIM
 (39,13) fg=Magenta bg=Reset mod=-
 (40,13) fg=Magenta bg=Reset mod=-
 (41,13) fg=Magenta bg=Reset mod=-
@@ -1349,6 +1351,8 @@
 (12,21) fg=Reset bg=Reset mod=BOLD
 (13,21) fg=Reset bg=Reset mod=BOLD
 (14,21) fg=Reset bg=Reset mod=BOLD
+(15,21) fg=Reset bg=Reset mod=DIM
+(16,21) fg=Reset bg=Reset mod=DIM
 (39,21) fg=Reset bg=Reset mod=DIM
 (40,21) fg=Reset bg=Reset mod=DIM
 (41,21) fg=Reset bg=Reset mod=DIM

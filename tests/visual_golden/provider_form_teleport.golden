@@ -18,8 +18,8 @@
 │   ● aws-api-s│ no (sync manually)                                                 │              │
 │   ● aws-worke╰────────────────────────────────────────────────────────────────────╯              │
 │   ● aws-batch Enter  save    Tab  next    Esc  cancel                               ▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-eu                        ml             14h  ││ ······████▅███▅█████▆██▇████▇██▆█▇▄▂ │
-│   ● do-work-web-ams                  production     16h  ││ 1y             ~6mo              now │
+│   ● aws-ml-eu ⇄                      ml             14h  ││ ······████▅███▅█████▆██▇████▇██▆█▇▄▂ │
+│   ● do-work-web-ams ⇄                production     16h  ││ 1y             ~6mo              now │
 │   ● do-work-staging-ams ⇄            staging        17h  │╰──────────────────────────────────────╯
 │   ● do-work-worker-ams               worker         18h  │╭─ TAGS ───────────────────────────────╮
 │   ● do-work-ci-runner ↗              ci             19h  ││ production, vpn                      │
