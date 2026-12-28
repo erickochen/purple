@@ -89,6 +89,23 @@ pub fn parse_target(target: &str) -> Result<ParsedTarget, String> {
     })
 }
 
+/// The alias a new host gets when the user gives none. An IP address keeps
+/// its full form, a hostname gives its first label (`web-1.example.com` to
+/// `web-1`).
+pub fn default_alias(hostname: &str) -> String {
+    // A colon only occurs in an IPv6 address, with or without a zone.
+    let is_ip = hostname.contains(':') || hostname.parse::<std::net::Ipv4Addr>().is_ok();
+    if is_ip {
+        return hostname.to_string();
+    }
+    first_label(hostname).to_string()
+}
+
+/// The text before the first dot, or the whole name when it has no dot.
+pub fn first_label(hostname: &str) -> &str {
+    hostname.split('.').next().unwrap_or(hostname)
+}
+
 /// Check if a string looks like a smart-paste target (contains @ or host:port).
 pub fn looks_like_target(s: &str) -> bool {
     if s.contains('@') {
@@ -254,5 +271,32 @@ mod tests {
     #[test]
     fn test_user_with_control_char() {
         assert!(parse_target("bad\x01user@host").is_err());
+    }
+
+    #[test]
+    fn default_alias_keeps_an_ip_address_whole() {
+        assert_eq!(default_alias("10.0.0.13"), "10.0.0.13");
+        assert_eq!(default_alias("192.168.1.100"), "192.168.1.100");
+        assert_eq!(default_alias("2001:db8::1"), "2001:db8::1");
+        assert_eq!(default_alias("::ffff:192.0.2.1"), "::ffff:192.0.2.1");
+        assert_eq!(default_alias("fe80::1%eth0.100"), "fe80::1%eth0.100");
+    }
+
+    #[test]
+    fn default_alias_takes_the_first_label_of_a_hostname() {
+        assert_eq!(default_alias("web-1.example.com"), "web-1");
+        assert_eq!(default_alias("web-1"), "web-1");
+        assert_eq!(default_alias("10.example.com"), "10");
+        // Not four numbers of 0 to 255, so not an IPv4 address.
+        assert_eq!(default_alias("10.0.0"), "10");
+        assert_eq!(default_alias("10.0.0.256"), "10");
+    }
+
+    #[test]
+    fn default_alias_of_a_parsed_target() {
+        let alias = |target: &str| default_alias(&parse_target(target).unwrap().hostname);
+        assert_eq!(alias("deploy@10.0.0.13:2222"), "10.0.0.13");
+        assert_eq!(alias("root@[2001:db8::1]:2222"), "2001:db8::1");
+        assert_eq!(alias("deploy@web-1.example.com:2222"), "web-1");
     }
 }

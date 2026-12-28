@@ -35,17 +35,28 @@ pub fn import_from_file(
         })
         .collect();
 
+    let existing = config.host_entries();
+    let mut known_addresses = 0;
     let mut entries = Vec::new();
     for line in &lines {
         let trimmed = line.trim();
         match quick_add::parse_target(trimmed) {
             Ok(parsed) => {
-                let alias = parsed
-                    .hostname
-                    .split('.')
-                    .next()
-                    .unwrap_or(&parsed.hostname)
-                    .to_string();
+                let alias = quick_add::default_alias(&parsed.hostname);
+                // An address can already be a host under its first number.
+                let short = quick_add::first_label(&parsed.hostname);
+                if short != alias
+                    && existing
+                        .iter()
+                        .any(|h| h.alias == short && h.hostname == parsed.hostname)
+                {
+                    debug!(
+                        "[purple] Import: skipped {}, host '{short}' has that address",
+                        parsed.hostname
+                    );
+                    known_addresses += 1;
+                    continue;
+                }
                 // Skip entries whose derived alias is an SSH pattern (*, ?, [, !)
                 if crate::ssh_config::model::is_host_pattern(&alias) {
                     parse_failures += 1;
@@ -67,6 +78,7 @@ pub fn import_from_file(
     }
 
     let (imported, skipped) = add_entries(config, &entries, group)?;
+    let skipped = skipped + known_addresses;
     info!("[config] Import completed: {imported} hosts added, {skipped} skipped");
     Ok((imported, skipped, parse_failures, read_errors))
 }
@@ -841,5 +853,68 @@ mod tests {
         assert!(!is_bare_ip("123.example.com"));
         assert!(!is_bare_ip("deadbeef"));
         assert!(!is_bare_ip(""));
+    }
+
+    fn parsed(content: &str) -> SshConfigFile {
+        SshConfigFile {
+            elements: SshConfigFile::parse_content(content),
+            path: std::path::PathBuf::new(),
+            crlf: false,
+            bom: false,
+        }
+    }
+
+    #[test]
+    fn test_import_from_file_keeps_ipv4_addresses_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts_file = dir.path().join("hosts.txt");
+        std::fs::write(
+            &hosts_file,
+            "deploy@10.0.0.13\n10.0.0.14:2222\nweb-1.example.com\n",
+        )
+        .unwrap();
+        let mut config = parsed("");
+        let (imported, skipped, failed, _) =
+            import_from_file(&mut config, &hosts_file, None).unwrap();
+        assert_eq!((imported, skipped, failed), (3, 0, 0));
+        let output = config.serialize();
+        assert_eq!(
+            output,
+            "Host 10.0.0.13\n  HostName 10.0.0.13\n  User deploy\n\n\
+             Host 10.0.0.14\n  HostName 10.0.0.14\n  Port 2222\n\n\
+             Host web-1\n  HostName web-1.example.com\n"
+        );
+        let aliases: Vec<String> = parsed(&output)
+            .host_entries()
+            .into_iter()
+            .map(|e| e.alias)
+            .collect();
+        assert_eq!(aliases, ["10.0.0.13", "10.0.0.14", "web-1"]);
+    }
+
+    fn import_lines(config: &mut SshConfigFile, lines: &str) -> (usize, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts_file = dir.path().join("hosts.txt");
+        std::fs::write(&hosts_file, lines).unwrap();
+        let (imported, skipped, _, _) = import_from_file(config, &hosts_file, None).unwrap();
+        (imported, skipped)
+    }
+
+    #[test]
+    fn test_import_skips_an_address_that_has_a_host_under_its_short_name() {
+        let existing = "Host 10\n  HostName 10.0.0.13\n  User deploy\n";
+        let mut config = parsed(existing);
+        assert_eq!(import_lines(&mut config, "deploy@10.0.0.13\n"), (0, 1));
+        assert_eq!(config.serialize(), existing);
+    }
+
+    #[test]
+    fn test_import_adds_an_address_when_the_short_name_is_another_machine() {
+        let mut config = parsed("Host 10\n  HostName 10.9.9.9\n");
+        assert_eq!(import_lines(&mut config, "10.0.0.13\n"), (1, 0));
+        assert_eq!(
+            config.serialize(),
+            "Host 10\n  HostName 10.9.9.9\n\nHost 10.0.0.13\n  HostName 10.0.0.13\n"
+        );
     }
 }

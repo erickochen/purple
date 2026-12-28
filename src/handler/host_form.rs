@@ -200,12 +200,7 @@ fn smart_paste(forms: &mut FormState, status: &mut StatusCenter) {
     let alias_value = forms.host().alias.clone();
     if quick_add::looks_like_target(&alias_value) {
         if let Ok(parsed) = quick_add::parse_target(&alias_value) {
-            let clean_alias = parsed
-                .hostname
-                .split('.')
-                .next()
-                .unwrap_or(&parsed.hostname)
-                .to_string();
+            let clean_alias = quick_add::default_alias(&parsed.hostname);
             forms.host_mut().apply_smart_paste(parsed, clean_alias);
             status.notify(crate::messages::SMART_PARSED);
             log::debug!(

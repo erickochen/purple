@@ -30,14 +30,9 @@ pub fn handle_quick_add(
     );
     let parsed = quick_add::parse_target(target).map_err(|e| anyhow::anyhow!(e))?;
 
-    let alias_str = alias.map(|a| a.to_string()).unwrap_or_else(|| {
-        parsed
-            .hostname
-            .split('.')
-            .next()
-            .unwrap_or(&parsed.hostname)
-            .to_string()
-    });
+    let alias_str = alias
+        .map(|a| a.to_string())
+        .unwrap_or_else(|| quick_add::default_alias(&parsed.hostname));
 
     if alias_str.trim().is_empty() {
         eprintln!("{}", crate::messages::cli::ALIAS_EMPTY);
@@ -2776,5 +2771,35 @@ mod print_parallel_results_tests {
         drop(tx);
         let failed = print_parallel_results(&rx, &aliases(&["web1", "web2", "web3"]), false);
         assert_eq!(failed, 2);
+    }
+}
+
+#[cfg(test)]
+mod quick_add_tests {
+    use super::*;
+
+    #[test]
+    fn quick_add_gives_two_ipv4_hosts_their_own_alias() {
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::demo_flag::disable();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config");
+        let load = || {
+            let content = std::fs::read_to_string(&path).unwrap_or_default();
+            SshConfigFile {
+                elements: SshConfigFile::parse_content(&content),
+                path: path.clone(),
+                crlf: false,
+                bom: false,
+            }
+        };
+        handle_quick_add(load(), "deploy@10.0.0.13", None, None).unwrap();
+        // A second address in the same range is a new host.
+        assert!(!load().has_host("10"), "the first number is not an alias");
+        handle_quick_add(load(), "deploy@10.0.0.14", None, None).unwrap();
+        let aliases: Vec<String> = load().host_entries().into_iter().map(|e| e.alias).collect();
+        assert_eq!(aliases, ["10.0.0.13", "10.0.0.14"]);
     }
 }

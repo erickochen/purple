@@ -9647,6 +9647,21 @@ fn host_form_smart_paste_detects_ip_address() {
 }
 
 #[test]
+fn host_form_smart_paste_keeps_an_ipv4_address_as_the_name() {
+    let mut app = make_app("");
+    *app.forms.host_mut() = HostForm::new();
+    app.forms.host_mut().alias = "deploy@10.0.0.13:2222".to_string();
+    app.forms.host_mut().focused_field = FormField::Alias;
+    app.screen = Screen::AddHost;
+    let tx = mpsc::channel().0;
+    handle_key_event(&mut app, key(KeyCode::Tab), &tx).unwrap();
+    assert_eq!(app.forms.host_mut().alias, "10.0.0.13");
+    assert_eq!(app.forms.host_mut().hostname, "10.0.0.13");
+    assert_eq!(app.forms.host_mut().user, "deploy");
+    assert_eq!(app.forms.host_mut().port, "2222");
+}
+
+#[test]
 fn host_form_smart_paste_skips_plain_name() {
     let mut app = make_app("");
     *app.forms.host_mut() = HostForm::new();
