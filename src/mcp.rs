@@ -525,7 +525,7 @@ fn iso8601_now() -> String {
     format_iso8601_utc(secs)
 }
 
-fn format_iso8601_utc(secs: u64) -> String {
+pub(crate) fn format_iso8601_utc(secs: u64) -> String {
     let days_since_epoch = secs / 86_400;
     let day_secs = secs % 86_400;
     let hour = day_secs / 3600;

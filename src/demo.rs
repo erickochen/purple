@@ -575,9 +575,9 @@ fn build_demo_container_cache() -> String {
 {{"alias":"prod-eu2","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"6f2b8d4a0c75","Names":"api","Image":"myteam/api:v4.0.3","State":"restarting","Status":"Restarting (1) 12 seconds ago","Ports":""}}]}}
 {{"alias":"aws-ml-eu","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"4b0d6f2c8efd","Names":"api","Image":"myteam/ml-api:1.4.0","State":"running","Status":"Up 3 days","Ports":"127.0.0.1:8888->8888/tcp"}},{{"ID":"5c1e7a3d9f0e","Names":"worker","Image":"myteam/ml-api:1.4.0","State":"paused","Status":"Up 3 days (Paused)","Ports":""}}]}}
 {{"alias":"do-work-worker-ams","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"1c7e3a9d5f6e","Names":"worker","Image":"myapp:3.2.1","State":"running","Status":"Up 8 days","Ports":""}}]}}
-{{"alias":"do-personal-blog","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"4f0b6d2a8c9b","Names":"ghost","Image":"ghost:5.87","State":"running","Status":"Up 17 days","Ports":"127.0.0.1:2368->2368/tcp"}},{{"ID":"5a1c7e3b9dac","Names":"certbot","Image":"certbot/certbot:v2.7","State":"exited","Status":"Exited (0) 2 days ago","Ports":""}}]}}
+{{"alias":"do-personal-blog","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"4f0b6d2a8c9b","Names":"ghost","Image":"ghost:5.87","State":"running","Status":"Up 52 days","Ports":"127.0.0.1:2368->2368/tcp"}},{{"ID":"5a1c7e3b9dac","Names":"certbot","Image":"certbot/certbot:v2.7","State":"exited","Status":"Exited (0) 2 days ago","Ports":""}}]}}
 {{"alias":"pve-db-02","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"2c9e5a1b7d33","Names":"postgres","Image":"postgres:16-alpine","State":"running","Status":"Up 5 days","Ports":"127.0.0.1:5432->5432/tcp"}}]}}
-{{"alias":"pve-redis","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"4e1a7c3d9f55","Names":"redis","Image":"redis:7-alpine","State":"running","Status":"Up 19 days","Ports":"127.0.0.1:6379->6379/tcp"}}]}}"#,
+{{"alias":"pve-redis","timestamp":{},"runtime":"Docker","engine_version":"25.0.3","containers":[{{"ID":"4e1a7c3d9f55","Names":"redis","Image":"redis:7-alpine","State":"running","Status":"Up 73 days","Ports":"127.0.0.1:6379->6379/tcp"}}]}}"#,
         ts1, ts2, ts3, ts4, ts5, ts6, ts7, ts8, ts9, ts10, ts11, ts12, ts13, ts14, ts15,
     )
 }
@@ -586,21 +586,96 @@ fn build_demo_container_cache() -> String {
 /// calls a container unhealthy after three by default.
 const DEMO_FAILING_STREAK: u32 = 3;
 
-/// Pre-populate the inspect-detail cache with deterministic synthetic
-/// data for every container in the demo cache. Real builds fire SSH
-/// `docker inspect` calls; the demo skips that path so the panel
-/// renders fully without any network activity.
+const HOUR_SECS: u64 = 3_600;
+const DAY_SECS: u64 = 86_400;
+
+/// Time between the creation and the start of a demo container. Docker needs
+/// a moment to set up the network and the mounts.
+const CREATE_TO_START_SECS: u64 = 5;
+
+/// Uptime or time since the stop of the podman containers, whose listing has
+/// no Status text.
+const DEMO_PODMAN_AGES: &[(&str, u64)] = &[
+    ("caddy", 26 * DAY_SECS),
+    ("podman-api", 26 * DAY_SECS),
+    ("valkey", 26 * DAY_SECS),
+    ("loki", 4 * DAY_SECS),
+];
+
+/// How long a stopped demo container ran before it stopped.
+fn demo_run_secs(name: &str) -> u64 {
+    match name {
+        // Checks the certificates once and ends.
+        "certbot" => 42,
+        "sidekiq" => 31 * HOUR_SECS,
+        "loki" => 9 * DAY_SECS,
+        // Three connection attempts, then it gives up.
+        _ => 9,
+    }
+}
+
+/// When a demo container was created, started and stopped, in seconds since
+/// the epoch.
+struct ContainerDates {
+    created: u64,
+    started: u64,
+    finished: Option<u64>,
+}
+
+/// The dates that belong to the age of `c`, from its listing or from
+/// `DEMO_PODMAN_AGES`. They count back from `DEMO_NOW_SECS`, because the
+/// panel shows them as full dates and the frozen clock of `demo_flag` starts
+/// at the real time.
+fn demo_container_dates(c: &containers::ContainerInfo, running: bool) -> ContainerDates {
+    let podman_age = || {
+        DEMO_PODMAN_AGES
+            .iter()
+            .find(|(name, _)| *name == c.names)
+            .map(|(_, age)| *age)
+    };
+    let age = status_age_secs(&c.status)
+        .or_else(podman_age)
+        .unwrap_or_default();
+    let since = crate::key_activity::DEMO_NOW_SECS - age;
+    let (started, finished) = if running {
+        (since, None)
+    } else {
+        (since - demo_run_secs(&c.names), Some(since))
+    };
+    ContainerDates {
+        created: started - CREATE_TO_START_SECS,
+        started,
+        finished,
+    }
+}
+
+/// The age in a listing Status such as `Up 12 days`, `Up 3 days (Paused)` or
+/// `Exited (0) 2 days ago`. `None` when the text holds none.
+fn status_age_secs(status: &str) -> Option<u64> {
+    let age = status
+        .strip_prefix("Up ")
+        .or_else(|| status.split_once(") ").map(|(_, age)| age))?;
+    let mut words = age.split_whitespace();
+    let count: u64 = words.next()?.parse().ok()?;
+    let unit = match words.next()? {
+        "seconds" => 1,
+        "hours" => HOUR_SECS,
+        "days" => DAY_SECS,
+        _ => return None,
+    };
+    Some(count * unit)
+}
+
+/// Fill the inspect and log caches for every container in the demo cache, so
+/// the panel is complete without a call over SSH.
 ///
-/// The seed varies digest, mounts, compose-project, user and privs by
-/// container name so the demo renders a plausibly heterogeneous fleet
-/// (db containers get `/var/lib/postgresql/data`, nginx gets
-/// `/etc/letsencrypt`, datadog-agent gets `/var/run/docker.sock`).
-/// Earlier versions seeded a single uniform record per container which
-/// made the stack-restart demo group every container on a host into
-/// one fictional project.
+/// Each container gets the profile of its name, with the compose project of
+/// that service where it has one. A stack restart then groups only related
+/// containers.
 fn seed_demo_inspect_cache(app: &mut App) {
     use crate::app::{InspectCacheEntry, LogsCacheEntry};
     use crate::containers::{ContainerInspect, NetworkInfo};
+    use crate::mcp::format_iso8601_utc;
 
     let now = crate::demo_flag::now_secs();
     let aliases: Vec<(String, Vec<crate::containers::ContainerInfo>)> = app
@@ -614,6 +689,7 @@ fn seed_demo_inspect_cache(app: &mut App) {
             // A paused container keeps its process, so its inspect data reads
             // like that of a running one.
             let running = matches!(c.state.as_str(), "running" | "paused");
+            let dates = demo_container_dates(&c, running);
             let profile = container_demo_profile(&c.names);
             let optional_str = |s: &'static str| {
                 if s.is_empty() {
@@ -653,16 +729,10 @@ fn seed_demo_inspect_cache(app: &mut App) {
             let inspect = ContainerInspect {
                 exit_code: demo_exit_code,
                 oom_killed: demo_oom_killed,
-                // Deterministic timestamps so the visual regression
-                // golden does not drift with wall-clock. Running
-                // containers carry a Started; exited carry both.
-                started_at: "2026-04-27T08:00:00Z".to_string(),
-                finished_at: if running {
-                    String::new()
-                } else {
-                    "2026-05-07T16:42:00Z".to_string()
-                },
-                created_at: "2026-04-27T07:59:55Z".to_string(),
+                // A running container has no stop date.
+                started_at: format_iso8601_utc(dates.started),
+                finished_at: dates.finished.map(format_iso8601_utc).unwrap_or_default(),
+                created_at: format_iso8601_utc(dates.created),
                 health: if running && profile.has_healthcheck {
                     let health = if demo_unhealthy {
                         "unhealthy"
@@ -754,7 +824,7 @@ fn seed_demo_inspect_cache(app: &mut App) {
             let mut log_lines = if c.state == "restarting" {
                 container_crash_logs()
             } else {
-                container_demo_logs(&c.names)
+                container_demo_logs(&c.names, &dates)
             };
             if demo_oom_killed {
                 log_lines.extend(memory_pressure_logs());
@@ -797,14 +867,61 @@ fn memory_pressure_logs() -> [String; 4] {
     .map(str::to_string)
 }
 
-/// Synthetic recent log lines per container profile. Returned in
-/// chronological order (oldest first) so the LOGS card's tail-render
-/// shows the most recent line at the bottom. Lines are deterministic
-/// per service name so visual goldens stay stable.
-///
-/// Long enough (~15 lines) that a tall LOGS card has content to fill
-/// instead of empty padding when the panel grows.
-fn container_demo_logs(name: &str) -> Vec<String> {
+/// The place of a log line in the life of its container.
+enum LogAt {
+    /// Seconds after the start.
+    Boot(u64),
+    /// Seconds before the stop or before the demo clock when it still runs.
+    Tail(u64),
+}
+
+impl LogAt {
+    fn secs(&self, dates: &ContainerDates) -> u64 {
+        match self {
+            Self::Boot(after) => dates.started + after,
+            Self::Tail(before) => {
+                dates.finished.unwrap_or(crate::key_activity::DEMO_NOW_SECS) - before
+            }
+        }
+    }
+}
+
+/// Fill the time marks of a log line. Each program writes its own format:
+/// `{iso}`, `{date}`, `{time}`, `{clf}` for web servers, `{long}` for Redis
+/// and `{syslog}`, which has no year.
+fn dated_log_line(line: &str, secs: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let iso = crate::mcp::format_iso8601_utc(secs);
+    let (date, time) = iso
+        .trim_end_matches('Z')
+        .split_once('T')
+        .unwrap_or_default();
+    let mut parts = date.split('-');
+    let mut next = || parts.next().unwrap_or_default();
+    let (year, month, day) = (next(), next(), next());
+    let month = month
+        .parse::<usize>()
+        .ok()
+        .and_then(|m| MONTHS.get(m.checked_sub(1)?))
+        .unwrap_or(&"");
+    line.replace("{iso}", &iso)
+        .replace("{date}", date)
+        .replace("{time}", time)
+        .replace("{clf}", &format!("{day}/{month}/{year}:{time}"))
+        .replace("{long}", &format!("{day} {month} {year}"))
+        .replace(
+            "{syslog}",
+            &format!("{month} {:>2}", day.trim_start_matches('0')),
+        )
+}
+
+/// Log lines of a demo container, oldest first. The text follows the service
+/// name and the times follow the dates of the container.
+fn container_demo_logs(name: &str, dates: &ContainerDates) -> Vec<String> {
+    use LogAt::{Boot, Tail};
+    let at = |when: LogAt, line: &str| dated_log_line(line, when.secs(dates));
     let stem = name
         .rsplit_once('-')
         .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
@@ -812,36 +929,66 @@ fn container_demo_logs(name: &str) -> Vec<String> {
         .unwrap_or(name);
     match stem {
         "nginx" | "nginx-proxy" => vec![
-            r#"172.18.0.5 - - [27/Apr/2026:07:58:12 +0000] "GET /healthz HTTP/1.1" 200 2"#
-                .to_string(),
-            r#"172.18.0.5 - - [27/Apr/2026:07:58:42 +0000] "GET /healthz HTTP/1.1" 200 2"#
-                .to_string(),
-            r#"203.0.113.42 - - [27/Apr/2026:07:59:01 +0000] "GET / HTTP/1.1" 200 4218"#
-                .to_string(),
-            r#"203.0.113.42 - - [27/Apr/2026:07:59:01 +0000] "GET /assets/main.css HTTP/1.1" 200 8421"#
-                .to_string(),
-            r#"203.0.113.42 - - [27/Apr/2026:07:59:01 +0000] "GET /assets/main.js HTTP/1.1" 200 124816"#
-                .to_string(),
-            r#"172.18.0.5 - - [27/Apr/2026:07:59:12 +0000] "GET /healthz HTTP/1.1" 200 2"#
-                .to_string(),
-            r#"198.51.100.7 - - [27/Apr/2026:07:59:43 +0000] "POST /api/v1/login HTTP/1.1" 200 187"#
-                .to_string(),
-            r#"198.51.100.7 - - [27/Apr/2026:07:59:44 +0000] "GET /api/v1/users HTTP/1.1" 200 2147"#
-                .to_string(),
-            r#"172.18.0.5 - - [27/Apr/2026:07:59:42 +0000] "GET /healthz HTTP/1.1" 200 2"#
-                .to_string(),
-            r#"198.51.100.7 - - [27/Apr/2026:08:00:14 +0000] "GET /api/v1/orders HTTP/1.1" 200 8124"#
-                .to_string(),
-            r#"172.18.0.5 - - [27/Apr/2026:08:01:12 +0000] "GET /healthz HTTP/1.1" 200 2"#
-                .to_string(),
-            r#"172.18.0.5 - - [27/Apr/2026:08:01:43 +0000] "GET /api/v1/users HTTP/1.1" 200 2147"#
-                .to_string(),
-            r#"172.18.0.5 - - [27/Apr/2026:08:02:02 +0000] "POST /api/v1/login HTTP/1.1" 200 187"#
-                .to_string(),
-            r#"172.18.0.5 - - [27/Apr/2026:08:02:14 +0000] "GET /assets/main.js HTTP/1.1" 304 0"#
-                .to_string(),
-            r#"172.18.0.5 - - [27/Apr/2026:08:02:31 +0000] "GET /healthz HTTP/1.1" 200 2"#
-                .to_string(),
+            at(
+                Boot(12),
+                r#"172.18.0.5 - - [{clf} +0000] "GET /healthz HTTP/1.1" 200 2"#,
+            ),
+            at(
+                Boot(42),
+                r#"172.18.0.5 - - [{clf} +0000] "GET /healthz HTTP/1.1" 200 2"#,
+            ),
+            at(
+                Boot(61),
+                r#"203.0.113.42 - - [{clf} +0000] "GET / HTTP/1.1" 200 4218"#,
+            ),
+            at(
+                Boot(61),
+                r#"203.0.113.42 - - [{clf} +0000] "GET /assets/main.css HTTP/1.1" 200 8421"#,
+            ),
+            at(
+                Boot(61),
+                r#"203.0.113.42 - - [{clf} +0000] "GET /assets/main.js HTTP/1.1" 200 124816"#,
+            ),
+            at(
+                Boot(72),
+                r#"172.18.0.5 - - [{clf} +0000] "GET /healthz HTTP/1.1" 200 2"#,
+            ),
+            at(
+                Tail(190),
+                r#"198.51.100.7 - - [{clf} +0000] "POST /api/v1/login HTTP/1.1" 200 187"#,
+            ),
+            at(
+                Tail(189),
+                r#"198.51.100.7 - - [{clf} +0000] "GET /api/v1/users HTTP/1.1" 200 2147"#,
+            ),
+            at(
+                Tail(183),
+                r#"172.18.0.5 - - [{clf} +0000] "GET /healthz HTTP/1.1" 200 2"#,
+            ),
+            at(
+                Tail(159),
+                r#"198.51.100.7 - - [{clf} +0000] "GET /api/v1/orders HTTP/1.1" 200 8124"#,
+            ),
+            at(
+                Tail(93),
+                r#"172.18.0.5 - - [{clf} +0000] "GET /healthz HTTP/1.1" 200 2"#,
+            ),
+            at(
+                Tail(51),
+                r#"172.18.0.5 - - [{clf} +0000] "GET /api/v1/users HTTP/1.1" 200 2147"#,
+            ),
+            at(
+                Tail(32),
+                r#"172.18.0.5 - - [{clf} +0000] "POST /api/v1/login HTTP/1.1" 200 187"#,
+            ),
+            at(
+                Tail(20),
+                r#"172.18.0.5 - - [{clf} +0000] "GET /assets/main.js HTTP/1.1" 304 0"#,
+            ),
+            at(
+                Tail(3),
+                r#"172.18.0.5 - - [{clf} +0000] "GET /healthz HTTP/1.1" 200 2"#,
+            ),
         ],
         "certbot" => vec![
             "Cert not yet due for renewal".to_string(),
@@ -851,15 +998,26 @@ fn container_demo_logs(name: &str) -> Vec<String> {
             "Renewal check complete, exiting".to_string(),
         ],
         "ghost" => vec![
-            "[2026-04-27 08:00:02] INFO Ghost is running in production...".to_string(),
-            "[2026-04-27 08:00:02] INFO Your site is now available on https://blog.example.com/"
-                .to_string(),
-            "[2026-04-27 08:00:03] INFO Database is in a ready state.".to_string(),
-            "[2026-04-27 08:00:04] INFO Ghost booted in 2.314s".to_string(),
-            r#"[2026-04-27 08:01:12] INFO "GET /" 200 38ms"#.to_string(),
-            r#"[2026-04-27 08:01:13] INFO "GET /assets/built/screen.css" 200 4ms"#.to_string(),
-            r#"[2026-04-27 08:01:47] INFO "GET /rss/" 200 21ms"#.to_string(),
-            r#"[2026-04-27 08:02:05] INFO "GET /about/" 200 27ms"#.to_string(),
+            at(
+                Boot(2),
+                "[{date} {time}] INFO Ghost is running in production...",
+            ),
+            at(
+                Boot(2),
+                "[{date} {time}] INFO Your site is now available on https://blog.example.com/",
+            ),
+            at(
+                Boot(3),
+                "[{date} {time}] INFO Database is in a ready state.",
+            ),
+            at(Boot(4), "[{date} {time}] INFO Ghost booted in 2.314s"),
+            at(Tail(312), r#"[{date} {time}] INFO "GET /" 200 38ms"#),
+            at(
+                Tail(311),
+                r#"[{date} {time}] INFO "GET /assets/built/screen.css" 200 4ms"#,
+            ),
+            at(Tail(107), r#"[{date} {time}] INFO "GET /rss/" 200 21ms"#),
+            at(Tail(24), r#"[{date} {time}] INFO "GET /about/" 200 27ms"#),
         ],
         "app-backend" | "app" | "webapp" | "api" => vec![
             "[INFO] worker booted, listening on 0.0.0.0:8080".to_string(),
@@ -897,73 +1055,155 @@ fn container_demo_logs(name: &str) -> Vec<String> {
             r#"task=metrics.flush id=ff10 queue=metrics state=success duration=4ms"#.to_string(),
         ],
         "redis" => vec![
-            "1:M 27 Apr 2026 08:00:01.123 * Ready to accept connections".to_string(),
-            "1:M 27 Apr 2026 08:01:14.881 * 1 changes in 3600 seconds. Saving...".to_string(),
-            "1:M 27 Apr 2026 08:01:14.882 * Background saving started by pid 39".to_string(),
-            "39:C 27 Apr 2026 08:01:14.911 * DB saved on disk".to_string(),
-            "1:M 27 Apr 2026 08:01:14.982 * Background saving terminated with success".to_string(),
+            at(
+                Boot(1),
+                "1:M {long} {time}.123 * Ready to accept connections",
+            ),
+            at(
+                Tail(1_126),
+                "1:M {long} {time}.881 * 1 changes in 3600 seconds. Saving...",
+            ),
+            at(
+                Tail(1_126),
+                "1:M {long} {time}.882 * Background saving started by pid 39",
+            ),
+            at(Tail(1_126), "39:C {long} {time}.911 * DB saved on disk"),
+            at(
+                Tail(1_126),
+                "1:M {long} {time}.982 * Background saving terminated with success",
+            ),
         ],
         "postgres" | "postgres-primary" => vec![
-            "2026-04-27 08:00:14.121 UTC [1] LOG:  starting PostgreSQL 16.4".to_string(),
-            "2026-04-27 08:00:14.245 UTC [1] LOG:  listening on IPv4 address \"0.0.0.0\""
-                .to_string(),
-            "2026-04-27 08:00:14.512 UTC [42] LOG:  database system is ready to accept connections"
-                .to_string(),
-            "2026-04-27 08:01:00.114 UTC [89] LOG:  checkpoint starting: time".to_string(),
-            "2026-04-27 08:01:01.882 UTC [89] LOG:  checkpoint complete: wrote 12 buffers".to_string(),
+            at(
+                Boot(14),
+                "{date} {time}.121 UTC [1] LOG:  starting PostgreSQL 16.4",
+            ),
+            at(
+                Boot(14),
+                "{date} {time}.245 UTC [1] LOG:  listening on IPv4 address \"0.0.0.0\"",
+            ),
+            at(
+                Boot(14),
+                "{date} {time}.512 UTC [42] LOG:  database system is ready to accept connections",
+            ),
+            at(
+                Tail(162),
+                "{date} {time}.114 UTC [89] LOG:  checkpoint starting: time",
+            ),
+            at(
+                Tail(161),
+                "{date} {time}.882 UTC [89] LOG:  checkpoint complete: wrote 12 buffers",
+            ),
         ],
         "pgbouncer" => vec![
-            "2026-04-27 08:00:00.001 UTC [1] LOG kernel file descriptor limit: 1048576".to_string(),
-            "2026-04-27 08:00:00.018 UTC [1] LOG listening on 0.0.0.0:6432".to_string(),
-            "2026-04-27 08:01:14.219 UTC [1] LOG C-0xc12: db=app login attempt: user=app db=app"
-                .to_string(),
-            "2026-04-27 08:01:14.221 UTC [1] LOG C-0xc12: db=app closing because: client close request"
-                .to_string(),
-            "2026-04-27 08:02:00.001 UTC [1] LOG stats: 12 xacts/s, 24 queries/s, in 14kB out 38kB"
-                .to_string(),
+            at(
+                Boot(0),
+                "{date} {time}.001 UTC [1] LOG kernel file descriptor limit: 1048576",
+            ),
+            at(
+                Boot(0),
+                "{date} {time}.018 UTC [1] LOG listening on 0.0.0.0:6432",
+            ),
+            at(
+                Tail(70),
+                "{date} {time}.219 UTC [1] LOG C-0xc12: db=app login attempt: user=app db=app",
+            ),
+            at(
+                Tail(70),
+                "{date} {time}.221 UTC [1] LOG C-0xc12: db=app closing because: client close request",
+            ),
+            at(
+                Tail(24),
+                "{date} {time}.001 UTC [1] LOG stats: 12 xacts/s, 24 queries/s, in 14kB out 38kB",
+            ),
         ],
         "prometheus" => vec![
-            r#"ts=2026-04-27T08:00:14Z level=info caller=main.go:451 msg="Starting Prometheus""#
-                .to_string(),
-            r#"ts=2026-04-27T08:00:14Z level=info caller=web.go:526 msg="Start listening for connections" address=0.0.0.0:9090"#
-                .to_string(),
-            r#"ts=2026-04-27T08:01:00Z level=info caller=head.go:651 msg="Replaying on-disk memory mappable chunks if any""#
-                .to_string(),
-            r#"ts=2026-04-27T08:01:00Z level=info caller=main.go:1136 msg="Server is ready to receive web requests""#
-                .to_string(),
-            r#"ts=2026-04-27T08:02:00Z level=info caller=compact.go:518 msg="write block" duration=42ms"#
-                .to_string(),
+            at(
+                Boot(14),
+                r#"ts={iso} level=info caller=main.go:451 msg="Starting Prometheus""#,
+            ),
+            at(
+                Boot(14),
+                r#"ts={iso} level=info caller=web.go:526 msg="Start listening for connections" address=0.0.0.0:9090"#,
+            ),
+            at(
+                Boot(15),
+                r#"ts={iso} level=info caller=head.go:651 msg="Replaying on-disk memory mappable chunks if any""#,
+            ),
+            at(
+                Boot(17),
+                r#"ts={iso} level=info caller=main.go:1136 msg="Server is ready to receive web requests""#,
+            ),
+            at(
+                Tail(3_580),
+                r#"ts={iso} level=info caller=compact.go:518 msg="write block" duration=42ms"#,
+            ),
         ],
         "grafana" => vec![
-            r#"logger=server t=2026-04-27T08:00:14Z level=info msg="Starting Grafana" version=11.3.0"#
-                .to_string(),
-            r#"logger=migrator t=2026-04-27T08:00:14Z level=info msg="migrations completed""#
-                .to_string(),
-            r#"logger=http.server t=2026-04-27T08:00:15Z level=info msg="HTTP Server Listen" address=0.0.0.0:3000"#
-                .to_string(),
-            r#"logger=context t=2026-04-27T08:01:14Z level=info msg="Request completed" method=GET path=/api/health status=200"#
-                .to_string(),
-            r#"logger=context t=2026-04-27T08:02:14Z level=info msg="Request completed" method=GET path=/api/health status=200"#
-                .to_string(),
+            at(
+                Boot(14),
+                r#"logger=server t={iso} level=info msg="Starting Grafana" version=11.3.0"#,
+            ),
+            at(
+                Boot(14),
+                r#"logger=migrator t={iso} level=info msg="migrations completed""#,
+            ),
+            at(
+                Boot(15),
+                r#"logger=http.server t={iso} level=info msg="HTTP Server Listen" address=0.0.0.0:3000"#,
+            ),
+            at(
+                Tail(76),
+                r#"logger=context t={iso} level=info msg="Request completed" method=GET path=/api/health status=200"#,
+            ),
+            at(
+                Tail(16),
+                r#"logger=context t={iso} level=info msg="Request completed" method=GET path=/api/health status=200"#,
+            ),
         ],
         "rabbitmq" => vec![
-            "2026-04-27 08:00:00.001 [info] <0.42.0> Server startup complete".to_string(),
-            "2026-04-27 08:00:00.018 [info] <0.42.0> Listening on 0.0.0.0:5672 amqp".to_string(),
-            "2026-04-27 08:01:14.882 [info] <0.91.0> connection accepted from 172.18.0.5:54321"
-                .to_string(),
-            "2026-04-27 08:01:14.901 [info] <0.91.0> connection accepted: user=app vhost=/"
-                .to_string(),
-            "2026-04-27 08:02:00.001 [info] <0.91.0> consumer handed off to channel 1".to_string(),
+            at(
+                Boot(0),
+                "{date} {time}.001 [info] <0.42.0> Server startup complete",
+            ),
+            at(
+                Boot(0),
+                "{date} {time}.018 [info] <0.42.0> Listening on 0.0.0.0:5672 amqp",
+            ),
+            at(
+                Tail(255),
+                "{date} {time}.882 [info] <0.91.0> connection accepted from 172.18.0.5:54321",
+            ),
+            at(
+                Tail(255),
+                "{date} {time}.901 [info] <0.91.0> connection accepted: user=app vhost=/",
+            ),
+            at(
+                Tail(254),
+                "{date} {time}.001 [info] <0.91.0> consumer handed off to channel 1",
+            ),
         ],
         "datadog-agent" => vec![
-            r#"2026-04-27 08:00:00 UTC | CORE | INFO | running on platform: linux"#.to_string(),
-            r#"2026-04-27 08:00:01 UTC | CORE | INFO | hostname configured to ip-10-30-0-6"#
-                .to_string(),
-            r#"2026-04-27 08:01:00 UTC | CORE | INFO | Sent series. payload_size=12834 bytes"#
-                .to_string(),
-            r#"2026-04-27 08:01:30 UTC | CORE | INFO | Sent metadata payload"#.to_string(),
-            r#"2026-04-27 08:02:00 UTC | CORE | INFO | Sent series. payload_size=11240 bytes"#
-                .to_string(),
+            at(
+                Boot(0),
+                "{date} {time} UTC | CORE | INFO | running on platform: linux",
+            ),
+            at(
+                Boot(1),
+                "{date} {time} UTC | CORE | INFO | hostname configured to ip-10-30-0-6",
+            ),
+            at(
+                Tail(70),
+                "{date} {time} UTC | CORE | INFO | Sent series. payload_size=12834 bytes",
+            ),
+            at(
+                Tail(40),
+                "{date} {time} UTC | CORE | INFO | Sent metadata payload",
+            ),
+            at(
+                Tail(10),
+                "{date} {time} UTC | CORE | INFO | Sent series. payload_size=11240 bytes",
+            ),
         ],
         "wireguard" => vec![
             "[#] iptables-restore -n".to_string(),
@@ -973,23 +1213,45 @@ fn container_demo_logs(name: &str) -> Vec<String> {
             "Successfully connected to WireGuard interface wg0".to_string(),
         ],
         "pihole" | "unbound" => vec![
-            "Apr 27 08:00:01 dnsmasq[1]: started, version 2.90".to_string(),
-            "Apr 27 08:00:01 dnsmasq[1]: read /etc/hosts - 6 addresses".to_string(),
-            "Apr 27 08:01:14 dnsmasq[1]: query[A] api.example.com from 192.168.1.42".to_string(),
-            "Apr 27 08:01:14 dnsmasq[1]: forwarded api.example.com to 1.1.1.1".to_string(),
-            "Apr 27 08:01:14 dnsmasq[1]: reply api.example.com is 203.0.113.42".to_string(),
+            at(Boot(1), "{syslog} {time} dnsmasq[1]: started, version 2.90"),
+            at(
+                Boot(1),
+                "{syslog} {time} dnsmasq[1]: read /etc/hosts - 6 addresses",
+            ),
+            at(
+                Tail(18),
+                "{syslog} {time} dnsmasq[1]: query[A] api.example.com from 192.168.1.42",
+            ),
+            at(
+                Tail(18),
+                "{syslog} {time} dnsmasq[1]: forwarded api.example.com to 1.1.1.1",
+            ),
+            at(
+                Tail(18),
+                "{syslog} {time} dnsmasq[1]: reply api.example.com is 203.0.113.42",
+            ),
         ],
         "pg-exporter" => vec![
-            r#"ts=2026-04-27T08:00:00Z caller=main.go:155 level=info msg="Starting postgres_exporter""#
-                .to_string(),
-            r#"ts=2026-04-27T08:00:01Z caller=server.go:33 level=info msg="Listening on" address=0.0.0.0:9187"#
-                .to_string(),
-            r#"ts=2026-04-27T08:01:00Z caller=postgres_exporter.go:1672 level=info msg="Established new database connection""#
-                .to_string(),
-            r#"ts=2026-04-27T08:01:30Z caller=postgres_exporter.go:1789 level=info msg="Scrape complete" duration=42ms"#
-                .to_string(),
-            r#"ts=2026-04-27T08:02:00Z caller=postgres_exporter.go:1789 level=info msg="Scrape complete" duration=38ms"#
-                .to_string(),
+            at(
+                Boot(0),
+                r#"ts={iso} caller=main.go:155 level=info msg="Starting postgres_exporter""#,
+            ),
+            at(
+                Boot(1),
+                r#"ts={iso} caller=server.go:33 level=info msg="Listening on" address=0.0.0.0:9187"#,
+            ),
+            at(
+                Boot(60),
+                r#"ts={iso} caller=postgres_exporter.go:1672 level=info msg="Established new database connection""#,
+            ),
+            at(
+                Tail(37),
+                r#"ts={iso} caller=postgres_exporter.go:1789 level=info msg="Scrape complete" duration=42ms"#,
+            ),
+            at(
+                Tail(7),
+                r#"ts={iso} caller=postgres_exporter.go:1789 level=info msg="Scrape complete" duration=38ms"#,
+            ),
         ],
         _ => vec![
             "service started".to_string(),
@@ -3369,6 +3631,214 @@ mod tests {
                     assert_eq!(inspect.exit_code, code, "{} exit code", c.names);
                 }
             }
+        }
+    }
+
+    /// An age in the words of a listing Status.
+    fn age_in_words(secs: u64) -> String {
+        match secs {
+            s if s >= DAY_SECS => format!("{} days", s / DAY_SECS),
+            s if s >= HOUR_SECS => format!("{} hours", s / HOUR_SECS),
+            s => format!("{s} seconds"),
+        }
+    }
+
+    #[test]
+    fn demo_container_dates_agree_with_the_listing() {
+        let (app, _guard) = demo_app();
+        let clock = crate::key_activity::DEMO_NOW_SECS;
+        let mut wrong = Vec::new();
+        for (alias, entry) in app.container_state.cache() {
+            for c in &entry.containers {
+                let inspect = app.containers_overview.inspect_cache().entries[&c.id]
+                    .result
+                    .as_ref()
+                    .expect("inspect data");
+                let at = |ts: &str| crate::mcp_feed::parse_ts(ts).expect("a UTC time");
+                let (created, started) = (at(&inspect.created_at), at(&inspect.started_at));
+                let live = matches!(c.state.as_str(), "running" | "paused");
+                assert_eq!(inspect.finished_at.is_empty(), live, "{alias}/{}", c.names);
+                let since = if live {
+                    started
+                } else {
+                    at(&inspect.finished_at)
+                };
+                if created >= started || started > since || since > clock {
+                    wrong.push(format!("{alias}/{}: dates out of order", c.names));
+                    continue;
+                }
+                let age = clock - since;
+                let agrees = if c.status.is_empty() {
+                    DEMO_PODMAN_AGES.contains(&(c.names.as_str(), age))
+                } else if live {
+                    c.status.trim_end_matches(" (Paused)") == format!("Up {}", age_in_words(age))
+                } else {
+                    c.status.ends_with(&format!(") {} ago", age_in_words(age)))
+                };
+                if !agrees {
+                    wrong.push(format!(
+                        "{alias}/{}: listing '{}', inspect {}",
+                        c.names,
+                        c.status,
+                        age_in_words(age)
+                    ));
+                }
+            }
+        }
+        wrong.sort();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The time a log line carries, in any format of the demo logs. A syslog
+    /// line has no year, so it gets the year of the demo clock.
+    fn log_line_secs(line: &str) -> Option<u64> {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let is_time = |s: &str| {
+            s.char_indices().all(|(i, c)| match i {
+                2 | 5 => c == ':',
+                _ => c.is_ascii_digit(),
+            })
+        };
+        // A digit in front means that the match starts inside a year.
+        let at = (0..line.len().saturating_sub(7)).find(|&i| {
+            !line[..i].ends_with(|c: char| c.is_ascii_digit())
+                && line.get(i..i + 8).is_some_and(is_time)
+        })?;
+        let time = &line[at..at + 8];
+        let words: Vec<&str> = line[..at]
+            .trim_end_matches(['T', ' ', ':'])
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let month = |name: &str| MONTHS.iter().position(|m| *m == name).map(|i| i + 1);
+        let last = *words.last()?;
+        let before = words[words.len().checked_sub(2)?];
+        let (year, month, day) = match month(before) {
+            Some(m) if last.len() == 4 => (last, m, words[words.len().checked_sub(3)?]),
+            Some(m) => ("2026", m, last),
+            None => (
+                words[words.len().checked_sub(3)?],
+                before.parse().ok()?,
+                last,
+            ),
+        };
+        crate::mcp_feed::parse_ts(&format!("{year}-{month:02}-{day:0>2}T{time}Z"))
+    }
+
+    #[test]
+    fn log_line_times_are_read_in_every_format() {
+        let expected = crate::mcp_feed::parse_ts("2026-05-04T08:01:12Z");
+        for line in [
+            r#"172.18.0.5 - - [04/May/2026:08:01:12 +0000] "GET / HTTP/1.1" 200 2"#,
+            "[2026-05-04 08:01:12] INFO ready",
+            "1:M 04 May 2026 08:01:12.123 * Ready",
+            "ts=2026-05-04T08:01:12Z level=info",
+            "May  4 08:01:12 dnsmasq[1]: started",
+        ] {
+            assert_eq!(log_line_secs(line), expected, "{line}");
+        }
+        assert_eq!(log_line_secs("tick: heartbeat ok"), None);
+    }
+
+    /// Latest first log line of a container, counted from its start.
+    const FIRST_LOG_SPAN_SECS: u64 = 30;
+
+    /// Number of containers whose log lines carry a time.
+    const CONTAINERS_WITH_DATED_LOGS: usize = 21;
+
+    /// Names of the containers whose log lines carry no time.
+    const NAMES_WITH_UNDATED_LOGS: &[&str] = &[
+        "api",
+        "app",
+        "app-backend",
+        "caddy",
+        "celery",
+        "certbot",
+        "flower",
+        "loki",
+        "podman-api",
+        "scheduler",
+        "sidekiq",
+        "valkey",
+        "webapp",
+        "wireguard",
+        "worker",
+        "worker-1",
+        "worker-2",
+    ];
+
+    #[test]
+    fn demo_log_lines_lie_between_the_start_and_the_end() {
+        let (app, _guard) = demo_app();
+        let mut dated = 0;
+        let mut wrong = Vec::new();
+        for (alias, entry) in app.container_state.cache() {
+            for c in &entry.containers {
+                let inspect = app.containers_overview.inspect_cache().entries[&c.id]
+                    .result
+                    .as_ref()
+                    .expect("inspect data");
+                let logs = app.containers_overview.logs_cache().entries[&c.id]
+                    .result
+                    .as_ref()
+                    .expect("logs");
+                let times: Vec<u64> = logs.iter().filter_map(|l| log_line_secs(l)).collect();
+                let (Some(first), Some(last)) = (times.first(), times.last()) else {
+                    assert!(
+                        NAMES_WITH_UNDATED_LOGS.contains(&c.names.as_str()),
+                        "{alias}/{}: no time read in its log and not listed as undated",
+                        c.names
+                    );
+                    continue;
+                };
+                dated += 1;
+                assert_eq!(times.len(), logs.len(), "{alias}/{} dates all", c.names);
+                let start = crate::mcp_feed::parse_ts(&inspect.started_at).expect("start");
+                let end = crate::mcp_feed::parse_ts(&inspect.finished_at)
+                    .unwrap_or(crate::key_activity::DEMO_NOW_SECS);
+                if !times.is_sorted() {
+                    wrong.push(format!("{alias}/{}: lines out of order", c.names));
+                }
+                if *first < start || *first > start + FIRST_LOG_SPAN_SECS {
+                    let line = &logs[0];
+                    wrong.push(format!(
+                        "{alias}/{}: starts {}, first line {line}",
+                        c.names, inspect.started_at
+                    ));
+                }
+                if *last > end {
+                    wrong.push(format!("{alias}/{}: a line after the end", c.names));
+                }
+            }
+        }
+        wrong.sort();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!(dated, CONTAINERS_WITH_DATED_LOGS);
+    }
+
+    #[test]
+    fn the_last_log_line_of_a_stopped_container_sits_at_its_stop() {
+        let started = crate::key_activity::DEMO_NOW_SECS - 9 * DAY_SECS;
+        let finished = started + 2 * DAY_SECS;
+        let dates = ContainerDates {
+            created: started,
+            started,
+            finished: Some(finished),
+        };
+        for name in ["nginx", "postgres", "grafana"] {
+            let logs = container_demo_logs(name, &dates);
+            let last = log_line_secs(logs.last().expect("a line")).expect("a time");
+            assert!(last <= finished, "{name}");
+            assert!(finished - last < HOUR_SECS, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_status_without_an_age_gives_none() {
+        for status in ["", "Up", "Up many days", "Created", "Exited (0)"] {
+            assert_eq!(status_age_secs(status), None, "{status}");
         }
     }
 

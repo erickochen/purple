@@ -8,8 +8,8 @@
 │ ▌ ● api                 myteam/api:v4.1.0-rc2                                                    2d  │╭─ LIFECYCLE ──────────────────────────────────────────────────────────────────────────────────╮
 │   ● datadog-agent       datadog/agent:7                                                          2d  ││ Restart       unless-stopped                                                                 │
 │   ● nginx               nginx:1.25-alpine                                                        2d  ││ Restarts      0                                                                              │
-│   ● redis               redis:7-alpine                                                           2d  ││ Created       2026-04-27 07:59:55                                                            │
-│  ── aws-batch-us ──────────────────────────────────────────────────────────────────────────────────  ││ Started       2026-04-27 08:00:00                                                            │
+│   ● redis               redis:7-alpine                                                           2d  ││ Created       2026-05-14 11:59:55                                                            │
+│  ── aws-batch-us ──────────────────────────────────────────────────────────────────────────────────  ││ Started       2026-05-14 12:00:00                                                            │
 │  ── aws-ml-eu ─────────────────────────────────────────────────────────────────────────────────────  ││ Pid           8328                                                                           │
 │   ● api                 myteam/ml-api:1.4.0                                                      3d  ││ Synced        16m ago                                                                        │
 │   ◐ worker              myteam/ml-api:1.4.0                                                      3d  │╰──────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -27,7 +27,7 @@
 │   ● postgres-primary    postgres:16-alpine                                                      30d  │╭─ HEALTH ─────────────────────────────────────────────────────────────────────────────────────╮
 │  ── do-personal-blog ──────────────────────────────────────────────────────────────────────────────  ││ Status        healthy                                                                        │
 │   ○ certbot             certbot/certbot:v2.7                                                      -  ││ Check         curl -fs http://localhost/healthz || exit 1                                    │
-│   ● ghost               ghost:5.87                                                              17d  ││ Streak        0 failing · 30s interval                                                       │
+│   ● ghost               ghost:5.87                                                              52d  ││ Streak        0 failing · 30s interval                                                       │
 │  ── do-work-web-ams ───────────────────────────────────────────────────────────────────────────────  │╰──────────────────────────────────────────────────────────────────────────────────────────────╯
 │   ● app                 myapp:3.2.1                                                              8d  │╭─ SECURITY ───────────────────────────────────────────────────────────────────────────────────╮
 │   ● nginx               nginx:1.25                                                               8d  ││ User          app                                                                            │
@@ -52,7 +52,7 @@
 │  ── pve-db-02 ─────────────────────────────────────────────────────────────────────────────────────  ││ [INFO] request_id=4f34 method=POST path=/api/login status=200 duration=22ms                  │
 │   ● postgres            postgres:16-alpine                                                       5d  ││ [INFO] request_id=4f35 method=GET path=/api/dashboard status=200 duration=64ms               │
 │  ── pve-redis ─────────────────────────────────────────────────────────────────────────────────────  ││ [INFO] request_id=4f36 method=GET path=/api/healthz status=200 duration=1ms                  │
-│   ● redis               redis:7-alpine                                                          19d  ││ [INFO] request_id=4f3a method=GET path=/healthz status=200 duration=2ms                      │
+│   ● redis               redis:7-alpine                                                          73d  ││ [INFO] request_id=4f3a method=GET path=/healthz status=200 duration=2ms                      │
 │  ── pve-web-01 ────────────────────────────────────────────────────────────────────────────────────  ││ [INFO] request_id=4f3b method=POST path=/api/users status=201 duration=18ms                  │
 │   ● celery              internal/webapp:1.8.3                                                   20d  ││ [INFO] request_id=4f3c method=GET path=/api/orders status=200 duration=42ms                  │
 │   ● nginx               nginx:1.25                                                              20d  ││ [INFO] request_id=4f3d method=GET path=/api/healthz status=200 duration=1ms                  │

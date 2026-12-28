@@ -15,7 +15,7 @@
 │   ○ do-personal-blog      certbot             certbot/certbot:v2.7                            -  │
 │   ● aws-api-staging       datadog-agent       datadog/agent:7                                2d  │
 │   ● aws-batch-us          flower              mher/flower:2.0                               14d  │
-│   ● do-personal-blog      ghost               ghost:5.87                                    17d  │
+│   ● do-personal-blog      ghost               ghost:5.87                                    52d  │
 │   ● bastion-ams           grafana             grafana/grafana:10.2                           5d  │
 │   ● monitoring            grafana             grafana/grafana:10.2                          18d  │
 │   ✖ podman-edge           loki                docker.io/grafana/loki:3.2                      -  │
