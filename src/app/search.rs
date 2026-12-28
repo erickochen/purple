@@ -2,8 +2,6 @@
 //! query mode entry/exit, fuzzy filter, scope computation, and the snippet
 //! search helper.
 
-use std::collections::HashSet;
-
 use super::{HostListItem, PingStatus};
 use crate::app::App;
 
@@ -15,9 +13,6 @@ pub struct SearchState {
     pub(in crate::app) filtered_pattern_indices: Vec<usize>,
     pub(in crate::app) filtered_match_indices: Vec<usize>,
     pub(in crate::app) pre_search_selection: Option<usize>,
-    /// When a group tab is active, holds the host indices visible in that group.
-    /// Search results are intersected with this set to scope the search.
-    pub(in crate::app) scope_indices: Option<HashSet<usize>>,
 }
 
 impl SearchState {
@@ -35,10 +30,6 @@ impl SearchState {
 
     pub fn filtered_match_indices(&self) -> &[usize] {
         &self.filtered_match_indices
-    }
-
-    pub fn scope_indices(&self) -> Option<&HashSet<usize>> {
-        self.scope_indices.as_ref()
     }
 
     pub fn set_query(&mut self, value: Option<String>) {
@@ -73,28 +64,9 @@ impl SearchState {
 }
 
 impl App {
-    /// Compute the search scope from the current display list when group-filtered.
-    fn compute_search_scope(&self) -> Option<HashSet<usize>> {
-        self.hosts_state.group_filter.as_ref()?;
-        Some(
-            self.hosts_state
-                .display_list
-                .iter()
-                .filter_map(|item| {
-                    if let HostListItem::Host { index } = item {
-                        Some(*index)
-                    } else {
-                        None
-                    }
-                })
-                .collect(),
-        )
-    }
-
     /// Enter search mode.
     pub fn start_search(&mut self) {
         self.search.pre_search_selection = self.ui.list_state.selected();
-        self.search.scope_indices = self.compute_search_scope();
         self.search.query = Some(String::new());
         self.apply_filter();
     }
@@ -102,7 +74,6 @@ impl App {
     /// Start search with an initial query (for positional arg).
     pub fn start_search_with(&mut self, query: &str) {
         self.search.pre_search_selection = self.ui.list_state.selected();
-        self.search.scope_indices = self.compute_search_scope();
         self.search.query = Some(query.to_string());
         self.apply_filter();
     }
@@ -114,7 +85,6 @@ impl App {
         self.search.filtered_indices.clear();
         self.search.filtered_pattern_indices.clear();
         self.search.filtered_match_indices.clear();
-        self.search.scope_indices = None;
         // Restore pre-search position (bounds-checked)
         if let Some(pos) = self.search.pre_search_selection.take() {
             if pos < self.hosts_state.display_list.len() {
@@ -133,10 +103,9 @@ impl App {
     /// Apply the current search query to filter hosts.
     pub fn apply_filter(&mut self) {
         log::debug!(
-            "[purple] apply_filter: query={:?} down_only={} scope={}",
+            "[purple] apply_filter: query={:?} down_only={}",
             self.search.query.as_deref().unwrap_or(""),
-            self.ping.filter_down_only,
-            self.search.scope_indices.as_ref().map_or(0, |s| s.len())
+            self.ping.filter_down_only
         );
         // Filtered index lists drive the search-mode render path which also
         // consumes the render cache; recompute fresh.
@@ -149,10 +118,6 @@ impl App {
                     (0..self.hosts_state.patterns.len()).collect();
                 self.search.filtered_match_indices =
                     (0..self.hosts_state.match_blocks.len()).collect();
-                // Scope to group if active
-                if let Some(ref scope) = self.search.scope_indices {
-                    self.search.filtered_indices.retain(|i| scope.contains(i));
-                }
                 if !self.ping.filter_down_only {
                     let total = self.search_result_count();
                     if total == 0 {
@@ -173,10 +138,6 @@ impl App {
                 self.search.filtered_indices = (0..self.hosts_state.list.len()).collect();
                 self.search.filtered_pattern_indices = Vec::new();
                 self.search.filtered_match_indices = Vec::new();
-                // Scope to group if active
-                if let Some(ref scope) = self.search.scope_indices {
-                    self.search.filtered_indices.retain(|i| scope.contains(i));
-                }
                 // Fall through to down-only filtering below
                 String::new()
             }
@@ -356,11 +317,6 @@ impl App {
                 })
                 .map(|(i, _)| i)
                 .collect();
-        }
-
-        // Scope results to the active group if set
-        if let Some(ref scope) = self.search.scope_indices {
-            self.search.filtered_indices.retain(|i| scope.contains(i));
         }
 
         // Post-filter: keep only unreachable hosts when down-only mode is active

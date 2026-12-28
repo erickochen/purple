@@ -26,11 +26,7 @@ pub struct HostState {
     pub(in crate::app) sort_mode: SortMode,
     pub(in crate::app) group_by: GroupBy,
     pub(in crate::app) view_mode: ViewMode,
-    /// Currently active group filter. None = show all groups.
-    pub(in crate::app) group_filter: Option<String>,
-    /// Ordered list of group names from the current display list.
-    pub(in crate::app) group_tab_order: Vec<String>,
-    /// Host/pattern counts per group (computed before group filtering).
+    /// Host/pattern counts per group.
     pub(in crate::app) group_host_counts: HashMap<String, usize>,
 }
 
@@ -56,18 +52,12 @@ impl HostState {
             sort_mode: SortMode::Original,
             group_by: GroupBy::None,
             view_mode: ViewMode::Compact,
-            group_filter: None,
-            group_tab_order: Vec::new(),
             group_host_counts: HashMap::new(),
         }
     }
 
-    /// Change the group-by mode and reset any active group filter in
-    /// lockstep. Callers that change `group_by` directly would leave a
-    /// stale `group_filter` referring to a group that no longer exists.
     pub fn set_group_by(&mut self, by: GroupBy) {
         self.group_by = by;
-        self.group_filter = None;
     }
 
     /// Flip the host list between Compact and Detailed view.
@@ -197,30 +187,12 @@ impl HostState {
         &self.group_by
     }
 
-    /// Set the group-by mode without touching the active group filter.
-    /// Use when restoring saved state. `set_group_by` resets the filter.
-    pub fn set_group_by_raw(&mut self, by: GroupBy) {
-        self.group_by = by;
-    }
-
     pub fn view_mode(&self) -> ViewMode {
         self.view_mode
     }
 
     pub fn set_view_mode(&mut self, mode: ViewMode) {
         self.view_mode = mode;
-    }
-
-    pub fn group_filter(&self) -> Option<&String> {
-        self.group_filter.as_ref()
-    }
-
-    pub fn set_group_filter(&mut self, filter: Option<String>) {
-        self.group_filter = filter;
-    }
-
-    pub fn group_tab_order(&self) -> &Vec<String> {
-        &self.group_tab_order
     }
 
     pub fn group_host_counts(&self) -> &HashMap<String, usize> {
@@ -248,8 +220,6 @@ impl Default for HostState {
             sort_mode: SortMode::Original,
             group_by: GroupBy::None,
             view_mode: ViewMode::Compact,
-            group_filter: None,
-            group_tab_order: Vec::new(),
             group_host_counts: HashMap::new(),
         }
     }
@@ -400,7 +370,6 @@ pub fn health_summary_spans_for<'a>(
 pub enum GroupBy {
     None,
     Provider,
-    Tag(String),
 }
 
 impl GroupBy {
@@ -408,7 +377,6 @@ impl GroupBy {
         match self {
             GroupBy::None => "none".to_string(),
             GroupBy::Provider => "provider".to_string(),
-            GroupBy::Tag(tag) => format!("tag:{}", tag),
         }
     }
 
@@ -416,10 +384,6 @@ impl GroupBy {
         match s {
             "none" => GroupBy::None,
             "provider" => GroupBy::Provider,
-            s if s.starts_with("tag:") => match s.strip_prefix("tag:") {
-                Some(tag) => GroupBy::Tag(tag.to_string()),
-                _ => GroupBy::None,
-            },
             _ => GroupBy::None,
         }
     }
@@ -428,7 +392,6 @@ impl GroupBy {
         match self {
             GroupBy::None => "ungrouped".to_string(),
             GroupBy::Provider => "provider".to_string(),
-            GroupBy::Tag(tag) => format!("tag: {}", tag),
         }
     }
 }
@@ -496,46 +459,7 @@ mod tests {
         assert!(s.display_list.is_empty());
         assert!(s.undo_stack.is_empty());
         assert!(s.multi_select.is_empty());
-        assert!(s.group_filter.is_none());
-        assert!(s.group_tab_order.is_empty());
         assert!(s.group_host_counts.is_empty());
-    }
-
-    #[test]
-    fn set_group_by_provider_clears_filter() {
-        let mut s = HostState {
-            group_filter: Some("acme".to_string()),
-            ..Default::default()
-        };
-        s.set_group_by(GroupBy::Provider);
-        assert!(matches!(s.group_by, GroupBy::Provider));
-        assert!(s.group_filter.is_none());
-    }
-
-    #[test]
-    fn set_group_by_none_clears_filter() {
-        let mut s = HostState {
-            group_by: GroupBy::Provider,
-            group_filter: Some("acme".to_string()),
-            ..Default::default()
-        };
-        s.set_group_by(GroupBy::None);
-        assert!(matches!(s.group_by, GroupBy::None));
-        assert!(s.group_filter.is_none());
-    }
-
-    #[test]
-    fn set_group_by_tag_clears_filter() {
-        let mut s = HostState {
-            group_filter: Some("prod".to_string()),
-            ..Default::default()
-        };
-        s.set_group_by(GroupBy::Tag("staging".to_string()));
-        match &s.group_by {
-            GroupBy::Tag(t) => assert_eq!(t, "staging"),
-            _ => panic!("expected Tag, got {:?}", s.group_by),
-        }
-        assert!(s.group_filter.is_none());
     }
 
     #[test]
@@ -610,17 +534,6 @@ mod tests {
         };
         s.advance_sort_mode();
         assert_eq!(s.sort_mode, SortMode::Original);
-    }
-
-    #[test]
-    fn set_group_by_raw_keeps_active_filter() {
-        let mut s = HostState {
-            group_filter: Some("acme".to_string()),
-            ..Default::default()
-        };
-        s.set_group_by_raw(GroupBy::Provider);
-        assert!(matches!(s.group_by, GroupBy::Provider));
-        assert_eq!(s.group_filter.as_deref(), Some("acme"));
     }
 
     #[test]

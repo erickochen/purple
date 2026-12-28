@@ -1779,7 +1779,7 @@ fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> A
     app.containers_overview
         .set_view_mode_ephemeral(ViewMode::Detailed);
     app.hosts_state.set_sort_mode(SortMode::MostRecent);
-    app.hosts_state.set_group_by_raw(GroupBy::None);
+    app.hosts_state.set_group_by(GroupBy::None);
     app.ping.set_auto_ping(true);
 
     // Rebuild display list with sort/group applied

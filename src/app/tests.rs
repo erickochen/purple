@@ -1043,270 +1043,6 @@ Host vultr-app
 }
 
 #[test]
-fn group_by_tag_groups_hosts_with_tag() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host web2
-  HostName 2.2.2.2
-  # purple:tags production
-
-Host dev1
-  HostName 3.3.3.3
-  # purple:tags staging
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-    // dev1 ungrouped first, then production header + 2 hosts
-    assert_eq!(app.hosts_state.display_list.len(), 4);
-    assert!(matches!(
-        &app.hosts_state.display_list[0],
-        HostListItem::Host { .. }
-    ));
-    assert!(
-        matches!(&app.hosts_state.display_list[1], HostListItem::GroupHeader(s) if s == "production")
-    );
-    assert!(matches!(
-        &app.hosts_state.display_list[2],
-        HostListItem::Host { .. }
-    ));
-    assert!(matches!(
-        &app.hosts_state.display_list[3],
-        HostListItem::Host { .. }
-    ));
-    // Verify config order preserved within group
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[2] {
-        assert_eq!(app.hosts_state.list[*index].alias, "web1");
-    } else {
-        panic!("Expected Host item at position 2");
-    }
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[3] {
-        assert_eq!(app.hosts_state.list[*index].alias, "web2");
-    } else {
-        panic!("Expected Host item at position 3");
-    }
-}
-
-#[test]
-fn group_by_tag_no_hosts_have_tag() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags staging
-
-Host web2
-  HostName 2.2.2.2
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-    assert_eq!(app.hosts_state.display_list.len(), 2);
-    assert!(
-        app.hosts_state
-            .display_list
-            .iter()
-            .all(|item| matches!(item, HostListItem::Host { .. }))
-    );
-}
-
-#[test]
-fn group_by_tag_all_hosts_have_tag() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host web2
-  HostName 2.2.2.2
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(
-        matches!(&app.hosts_state.display_list[0], HostListItem::GroupHeader(s) if s == "production")
-    );
-}
-
-#[test]
-fn group_by_tag_host_with_multiple_tags() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production,frontend
-
-Host dev1
-  HostName 3.3.3.3
-  # purple:tags staging
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(matches!(
-        &app.hosts_state.display_list[0],
-        HostListItem::Host { .. }
-    ));
-    assert!(
-        matches!(&app.hosts_state.display_list[1], HostListItem::GroupHeader(s) if s == "production")
-    );
-}
-
-#[test]
-fn group_by_tag_empty_host_list() {
-    let content = "";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-    assert!(app.hosts_state.display_list.is_empty());
-}
-
-#[test]
-fn group_by_tag_case_sensitive() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags Production
-
-Host web2
-  HostName 2.2.2.2
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(matches!(
-        &app.hosts_state.display_list[0],
-        HostListItem::Host { .. }
-    ));
-    assert!(
-        matches!(&app.hosts_state.display_list[1], HostListItem::GroupHeader(s) if s == "production")
-    );
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[2] {
-        assert_eq!(app.hosts_state.list[*index].alias, "web2");
-    } else {
-        panic!("Expected Host item");
-    }
-}
-
-#[test]
-fn group_by_tag_with_alpha_sort() {
-    let content = "\
-Host zeta
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host alpha
-  HostName 2.2.2.2
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.hosts_state.sort_mode = SortMode::AlphaAlias;
-    app.apply_sort();
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(
-        matches!(&app.hosts_state.display_list[0], HostListItem::GroupHeader(s) if s == "production")
-    );
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[1] {
-        assert_eq!(app.hosts_state.list[*index].alias, "alpha");
-    } else {
-        panic!("Expected Host item");
-    }
-}
-
-#[test]
-fn group_by_tag_preserves_ordering_within_ungrouped() {
-    let content = "\
-Host charlie
-  HostName 3.3.3.3
-
-Host alpha
-  HostName 1.1.1.1
-
-Host bravo
-  HostName 2.2.2.2
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.hosts_state.sort_mode = SortMode::AlphaAlias;
-    app.apply_sort();
-    assert_eq!(app.hosts_state.display_list.len(), 4);
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[0] {
-        assert_eq!(app.hosts_state.list[*index].alias, "alpha");
-    } else {
-        panic!("Expected Host item");
-    }
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[1] {
-        assert_eq!(app.hosts_state.list[*index].alias, "charlie");
-    } else {
-        panic!("Expected Host item");
-    }
-    assert!(
-        matches!(&app.hosts_state.display_list[2], HostListItem::GroupHeader(s) if s == "production")
-    );
-}
-
-#[test]
-fn group_by_tag_does_not_mutate_config() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host web2
-  HostName 2.2.2.2
-  # purple:tags staging
-  # purple:provider_tags cloud,frontend
-  # purple:provider digitalocean:123
-";
-    let app = make_app(content);
-    let original_len = app.hosts_state.ssh_config.elements.len();
-
-    let mut app2 = make_app(content);
-    app2.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app2.apply_sort();
-
-    // Config elements must be identical — grouping is display-only
-    assert_eq!(
-        app.hosts_state.ssh_config.elements.len(),
-        app2.hosts_state.ssh_config.elements.len()
-    );
-    assert_eq!(original_len, app2.hosts_state.ssh_config.elements.len());
-}
-
-#[test]
-fn group_by_tag_then_provider_then_none_config_unchanged() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-  # purple:provider digitalocean:1
-
-Host dev1
-  HostName 2.2.2.2
-  # purple:tags staging
-";
-    let mut app = make_app(content);
-    let original_len = app.hosts_state.ssh_config.elements.len();
-
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-    app.hosts_state.group_by = GroupBy::Provider;
-    app.apply_sort();
-    app.hosts_state.group_by = GroupBy::None;
-    app.apply_sort();
-
-    assert_eq!(app.hosts_state.ssh_config.elements.len(), original_len);
-}
-
-#[test]
 fn provider_grouping_still_works_after_refactor() {
     let content = "\
 Host do-web
@@ -1383,14 +1119,6 @@ fn group_by_to_key_provider() {
 }
 
 #[test]
-fn group_by_to_key_tag() {
-    assert_eq!(
-        GroupBy::Tag("production".to_string()).to_key(),
-        "tag:production"
-    );
-}
-
-#[test]
 fn group_by_from_key_none() {
     assert_eq!(GroupBy::from_key("none"), GroupBy::None);
 }
@@ -1401,21 +1129,8 @@ fn group_by_from_key_provider() {
 }
 
 #[test]
-fn group_by_from_key_tag() {
-    assert_eq!(
-        GroupBy::from_key("tag:production"),
-        GroupBy::Tag("production".to_string())
-    );
-}
-
-#[test]
 fn group_by_from_key_unknown_falls_back_to_none() {
     assert_eq!(GroupBy::from_key("garbage"), GroupBy::None);
-}
-
-#[test]
-fn group_by_from_key_empty_tag_name() {
-    assert_eq!(GroupBy::from_key("tag:"), GroupBy::Tag(String::new()));
 }
 
 #[test]
@@ -1426,11 +1141,6 @@ fn group_by_label_none() {
 #[test]
 fn group_by_label_provider() {
     assert_eq!(GroupBy::Provider.label(), "provider");
-}
-
-#[test]
-fn group_by_label_tag() {
-    assert_eq!(GroupBy::Tag("env".to_string()).label(), "tag: env");
 }
 
 // --- Host form validation ---
@@ -4093,24 +3803,6 @@ fn collect_unique_tags_includes_inherited_tags() {
 }
 
 #[test]
-fn group_by_tag_groups_a_host_under_an_inherited_tag() {
-    let mut app = make_app(INHERITED_TAGS_CONFIG);
-    app.hosts_state.group_by = GroupBy::Tag("gated".to_string());
-    app.apply_sort();
-    let grouped: Vec<&str> = app
-        .hosts_state
-        .display_list
-        .iter()
-        .skip_while(|item| !matches!(item, HostListItem::GroupHeader(s) if s == "gated"))
-        .filter_map(|item| match item {
-            HostListItem::Host { index } => Some(app.hosts_state.list[*index].alias.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(grouped, vec!["web.example"]);
-}
-
-#[test]
 fn select_display_tags_puts_inherited_tags_last() {
     let mut host = HostEntry {
         tags: vec!["own".into()],
@@ -4125,22 +3817,6 @@ fn select_display_tags_puts_inherited_tags_last() {
     host.provider = Some("aws".into());
     let tags = select_display_tags(&host, &GroupBy::None, false);
     assert_eq!(tag_names(&tags), vec!["own", "cloud", "aws"]);
-    let grouped = select_display_tags(&host, &GroupBy::Tag("fleet".into()), false);
-    assert_eq!(tag_names(&grouped), vec!["own", "cloud", "aws"]);
-}
-
-#[test]
-fn a_saved_group_tag_that_is_only_inherited_stays() {
-    for tag in ["fleet", "gated"] {
-        let mut app = make_app(INHERITED_TAGS_CONFIG);
-        app.hosts_state.set_group_by(GroupBy::Tag(tag.to_string()));
-        assert!(!app.clear_stale_group_tag(), "{tag}");
-        assert_eq!(app.hosts_state.group_by(), &GroupBy::Tag(tag.to_string()));
-    }
-    let mut app = make_app(INHERITED_TAGS_CONFIG);
-    app.hosts_state
-        .set_group_by(GroupBy::Tag("gone".to_string()));
-    assert!(app.clear_stale_group_tag());
 }
 
 #[test]
@@ -4661,182 +4337,9 @@ fn pattern_form_from_entry_roundtrip() {
 
 // --- GroupBy::from_key edge cases ---
 
-#[test]
-fn group_by_from_key_tag_with_colon_in_name() {
-    // "tag:prod:us-east" — everything after first "tag:" is the tag name
-    assert_eq!(
-        GroupBy::from_key("tag:prod:us-east"),
-        GroupBy::Tag("prod:us-east".to_string())
-    );
-}
-
-#[test]
-fn group_by_from_key_tag_with_special_chars() {
-    assert_eq!(
-        GroupBy::from_key("tag:prod-v2.1"),
-        GroupBy::Tag("prod-v2.1".to_string())
-    );
-}
-
-#[test]
-fn group_by_from_key_tag_with_unicode() {
-    assert_eq!(
-        GroupBy::from_key("tag:生产"),
-        GroupBy::Tag("生产".to_string())
-    );
-}
-
-#[test]
-fn group_by_from_key_tag_with_spaces() {
-    assert_eq!(
-        GroupBy::from_key("tag:my servers"),
-        GroupBy::Tag("my servers".to_string())
-    );
-}
-
 // --- group_indices_by_tag with stale hosts ---
 
-#[test]
-fn group_by_tag_stale_host_with_tag() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-  # purple:stale 1700000000
-
-Host web2
-  HostName 2.2.2.2
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-
-    // Both hosts have the tag, stale or not — both in group
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(
-        matches!(&app.hosts_state.display_list[0], HostListItem::GroupHeader(s) if s == "production")
-    );
-}
-
-#[test]
-fn group_by_tag_host_with_provider_and_user_tags() {
-    let content = "\
-Host do-web
-  HostName 1.1.1.1
-  # purple:tags production
-  # purple:provider_tags cloud,frontend
-  # purple:provider digitalocean:123
-
-Host manual
-  HostName 2.2.2.2
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-
-    // Both hosts have user tag "production" — both grouped
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(
-        matches!(&app.hosts_state.display_list[0], HostListItem::GroupHeader(s) if s == "production")
-    );
-}
-
-#[test]
-fn group_by_tag_provider_tag_not_matched() {
-    // provider_tags should NOT be matched by group_indices_by_tag
-    let content = "\
-Host do-web
-  HostName 1.1.1.1
-  # purple:provider_tags production
-
-Host manual
-  HostName 2.2.2.2
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-
-    // "production" is a provider_tag, not a user tag — no grouping
-    assert_eq!(app.hosts_state.display_list.len(), 2);
-    assert!(
-        app.hosts_state
-            .display_list
-            .iter()
-            .all(|item| matches!(item, HostListItem::Host { .. }))
-    );
-}
-
 // --- apply_sort() — missing SortMode x GroupBy combinations ---
-
-#[test]
-fn group_by_tag_with_original_sort() {
-    let content = "\
-Host zeta
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host alpha
-  HostName 2.2.2.2
-  # purple:tags production
-
-Host manual
-  HostName 3.3.3.3
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.hosts_state.sort_mode = SortMode::Original;
-    app.apply_sort();
-
-    // manual ungrouped, then production header + zeta + alpha (config order)
-    assert_eq!(app.hosts_state.display_list.len(), 4);
-    assert!(matches!(
-        &app.hosts_state.display_list[0],
-        HostListItem::Host { .. }
-    ));
-    assert!(
-        matches!(&app.hosts_state.display_list[1], HostListItem::GroupHeader(s) if s == "production")
-    );
-    // Verify config order preserved within group
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[2] {
-        assert_eq!(app.hosts_state.list[*index].alias, "zeta");
-    } else {
-        panic!("Expected Host item at position 2");
-    }
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[3] {
-        assert_eq!(app.hosts_state.list[*index].alias, "alpha");
-    } else {
-        panic!("Expected Host item at position 3");
-    }
-}
-
-#[test]
-fn group_by_tag_with_hostname_sort() {
-    let content = "\
-Host web1
-  HostName zebra.example.com
-  # purple:tags production
-
-Host web2
-  HostName alpha.example.com
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.hosts_state.sort_mode = SortMode::AlphaHostname;
-    app.apply_sort();
-
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(
-        matches!(&app.hosts_state.display_list[0], HostListItem::GroupHeader(s) if s == "production")
-    );
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[1] {
-        assert_eq!(app.hosts_state.list[*index].hostname, "alpha.example.com");
-    } else {
-        panic!("Expected Host item");
-    }
-}
 
 #[test]
 fn group_by_provider_with_hostname_sort() {
@@ -4896,37 +4399,6 @@ Host alpha
 
 // --- Search + grouping interaction ---
 
-#[test]
-fn search_works_with_tag_grouping() {
-    let content = "\
-Host web-prod
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host web-staging
-  HostName 2.2.2.2
-  # purple:tags staging
-
-Host db-prod
-  HostName 3.3.3.3
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-
-    // Before search: 1 ungrouped + 1 header + 2 grouped = 4
-    assert_eq!(app.hosts_state.display_list.len(), 4);
-
-    // Start search and filter for "web"
-    app.start_search();
-    app.search.query = Some("web".to_string());
-    app.apply_filter();
-
-    // Search should filter to web-prod and web-staging
-    assert_eq!(app.search.filtered_indices.len(), 2);
-}
-
 // --- Multi-select cleared on group change ---
 
 #[test]
@@ -4944,62 +4416,13 @@ Host web2
     app.hosts_state.multi_select.insert(1);
     assert_eq!(app.hosts_state.multi_select.len(), 2);
 
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
+    app.hosts_state.group_by = GroupBy::Provider;
     app.apply_sort();
 
     assert!(app.hosts_state.multi_select.is_empty());
 }
 
-// --- Pattern entries with tag grouping ---
-
-#[test]
-fn patterns_appear_at_bottom_with_tag_grouping() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host 10.0.0.*
-  User debian
-  # purple:tags internal
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.hosts_state.sort_mode = SortMode::AlphaAlias;
-    app.apply_sort();
-
-    // Should have: production header + web1, then Patterns header + pattern
-    let has_patterns_header = app
-        .hosts_state
-        .display_list
-        .iter()
-        .any(|item| matches!(item, HostListItem::GroupHeader(s) if s == "Patterns"));
-    assert!(
-        has_patterns_header,
-        "Patterns header should appear at bottom"
-    );
-
-    // Patterns header should be after all hosts
-    let patterns_pos = app
-        .hosts_state
-        .display_list
-        .iter()
-        .position(|item| matches!(item, HostListItem::GroupHeader(s) if s == "Patterns"))
-        .unwrap();
-    let last_host_pos = app
-        .hosts_state
-        .display_list
-        .iter()
-        .rposition(|item| matches!(item, HostListItem::Host { .. }));
-    if let Some(host_pos) = last_host_pos {
-        assert!(
-            patterns_pos > host_pos,
-            "Patterns header should be after last host"
-        );
-    }
-}
-
-// --- Proptest: group_by_tag display_list consistency ---
+// --- Proptest: display_list consistency per grouping ---
 
 use proptest::prelude::*;
 
@@ -5016,125 +4439,6 @@ fn prop_host_block(alias: String, hostname: String, tags: Option<Vec<String>>) -
 
 proptest! {
     #![proptest_config(proptest::test_runner::Config::with_cases(200))]
-
-    /// GroupBy::Tag display_list is consistent:
-    /// - Total host items == app.hosts_state.list.len()
-    /// - No duplicate host indices
-    /// - At most one GroupHeader per apply_sort call
-    /// - All indices are in-bounds
-    #[test]
-    fn group_by_tag_display_list_consistent(
-        hosts in prop::collection::vec(
-            (
-                "[a-z][a-z0-9]{2,10}".prop_map(|s| s),
-                "[a-z]{3,8}\\.(com|net|io)".prop_map(|s| s),
-                prop::option::of(
-                    prop::collection::vec("[a-z]{2,8}", 1..=3)
-                ),
-            ),
-            1..=15,
-        ),
-        tag_index in 0usize..10,
-    ) {
-        // Build config content from generated host data
-        let mut blocks: Vec<String> = Vec::new();
-        let mut all_tags: Vec<String> = Vec::new();
-
-        for (alias, hostname, tags) in &hosts {
-            if let Some(ts) = tags {
-                for t in ts {
-                    if !all_tags.contains(t) {
-                        all_tags.push(t.clone());
-                    }
-                }
-            }
-            blocks.push(prop_host_block(alias.clone(), hostname.clone(), tags.clone()));
-        }
-
-        let content = blocks.join("\n\n") + "\n";
-        let mut app = make_app(&content);
-
-        // Pick a tag to group by (or use a nonexistent one if no tags)
-        let chosen_tag = if all_tags.is_empty() {
-            "nonexistent".to_string()
-        } else {
-            all_tags[tag_index % all_tags.len()].clone()
-        };
-
-        app.hosts_state.group_by = GroupBy::Tag(chosen_tag.clone());
-        app.apply_sort();
-
-        let host_count = app.hosts_state.list.len();
-        let display_host_count = app.hosts_state.display_list.iter()
-            .filter(|item| matches!(item, HostListItem::Host { .. }))
-            .count();
-
-        // All hosts must appear exactly once
-        prop_assert_eq!(
-            host_count,
-            display_host_count,
-            "host count mismatch: {} hosts but {} in display_list",
-            host_count,
-            display_host_count,
-        );
-
-        // No duplicate host indices
-        let indices: Vec<usize> = app.hosts_state.display_list.iter()
-            .filter_map(|item| {
-                if let HostListItem::Host { index } = item {
-                    Some(*index)
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        let mut seen = std::collections::HashSet::new();
-        for &idx in &indices {
-            prop_assert!(
-                seen.insert(idx),
-                "duplicate host index {} in display_list",
-                idx,
-            );
-            prop_assert!(
-                idx < host_count,
-                "host index {} out of bounds (hosts len {})",
-                idx,
-                host_count,
-            );
-        }
-
-        // At most one GroupHeader with the chosen tag name
-        let header_count = app.hosts_state.display_list.iter()
-            .filter(|item| matches!(item, HostListItem::GroupHeader(s) if s == &chosen_tag))
-            .count();
-        prop_assert!(
-            header_count <= 1,
-            "expected at most 1 GroupHeader for '{}', got {}",
-            chosen_tag,
-            header_count,
-        );
-
-        // If header is present, all tagged hosts appear after it
-        if header_count == 1 {
-            let header_pos = app.hosts_state.display_list.iter()
-                .position(|item| matches!(item, HostListItem::GroupHeader(s) if s == &chosen_tag))
-                .unwrap();
-            for (pos, item) in app.hosts_state.display_list.iter().enumerate() {
-                if let HostListItem::Host { index } = item {
-                    let has_tag = app.hosts_state.list[*index].tags.iter().any(|t| t == &chosen_tag);
-                    if has_tag {
-                        prop_assert!(
-                            pos > header_pos,
-                            "tagged host at pos {} is before header at pos {}",
-                            pos,
-                            header_pos,
-                        );
-                    }
-                }
-            }
-        }
-    }
 
     /// GroupBy::None produces no GroupHeaders and all hosts appear exactly once.
     #[test]
@@ -5175,474 +4479,9 @@ proptest! {
         );
     }
 
-    /// Switching GroupBy::Tag → GroupBy::None always removes the GroupHeader.
-    #[test]
-    fn group_by_tag_to_none_removes_header(
-        alias in "[a-z][a-z0-9]{2,8}",
-        hostname in "[a-z]{3,8}\\.(com|net|io)",
-        tag in "[a-z]{2,8}",
-    ) {
-        let content = format!(
-            "Host {alias}\n  HostName {hostname}\n  # purple:tags {tag}\n"
-        );
-        let mut app = make_app(&content);
-
-        // Apply tag grouping
-        app.hosts_state.group_by = GroupBy::Tag(tag.clone());
-        app.apply_sort();
-        let has_header_grouped = app.hosts_state.display_list.iter()
-            .any(|item| matches!(item, HostListItem::GroupHeader(s) if s == &tag));
-        prop_assert!(has_header_grouped, "expected GroupHeader for tag '{}'", tag);
-
-        // Switch to None
-        app.hosts_state.group_by = GroupBy::None;
-        app.apply_sort();
-        let has_header_none = app.hosts_state.display_list.iter()
-            .any(|item| matches!(item, HostListItem::GroupHeader(s) if s == &tag));
-        prop_assert!(!has_header_none, "GroupHeader should be gone after GroupBy::None");
-    }
 }
 
-#[test]
-fn group_by_tag_graceful_when_tag_removed_from_all_hosts() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags staging
-
-Host web2
-  HostName 2.2.2.2
-";
-    let mut app = make_app(content);
-    // Group by a tag that no host has
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-
-    // All hosts ungrouped, no header, no panic
-    assert_eq!(app.hosts_state.display_list.len(), 2);
-    assert!(
-        app.hosts_state
-            .display_list
-            .iter()
-            .all(|item| matches!(item, HostListItem::Host { .. }))
-    );
-}
-
-#[test]
-fn group_by_tag_original_sort_preserves_stale_position() {
-    // In Original sort mode, stale hosts stay in config order even when grouped.
-    // This differs from other sort modes which push stale hosts to the bottom.
-    let content = "\
-Host stale-first
-  HostName 1.1.1.1
-  # purple:tags production
-  # purple:stale 1700000000
-
-Host healthy-second
-  HostName 2.2.2.2
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.hosts_state.sort_mode = SortMode::Original;
-    app.apply_sort();
-
-    // Original order preserved: stale host first within group
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(
-        matches!(&app.hosts_state.display_list[0], HostListItem::GroupHeader(s) if s == "production")
-    );
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[1] {
-        assert_eq!(app.hosts_state.list[*index].alias, "stale-first");
-    } else {
-        panic!("Expected Host item");
-    }
-}
-
-#[test]
-fn group_by_tag_alpha_sort_pushes_stale_to_bottom() {
-    // Non-Original sort modes push stale hosts to the bottom of each group.
-    let content = "\
-Host alpha-stale
-  HostName 1.1.1.1
-  # purple:tags production
-  # purple:stale 1700000000
-
-Host beta-healthy
-  HostName 2.2.2.2
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.hosts_state.sort_mode = SortMode::AlphaAlias;
-    app.apply_sort();
-
-    // Alpha sort: stale host pushed to bottom of group
-    assert_eq!(app.hosts_state.display_list.len(), 3);
-    assert!(
-        matches!(&app.hosts_state.display_list[0], HostListItem::GroupHeader(s) if s == "production")
-    );
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[1] {
-        assert_eq!(app.hosts_state.list[*index].alias, "beta-healthy");
-    } else {
-        panic!("Expected Host item");
-    }
-    if let HostListItem::Host { index } = &app.hosts_state.display_list[2] {
-        assert_eq!(app.hosts_state.list[*index].alias, "alpha-stale");
-    } else {
-        panic!("Expected Host item");
-    }
-}
-
-#[test]
-fn clear_stale_group_tag_clears_when_tag_missing() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags staging
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-
-    let cleared = app.clear_stale_group_tag();
-
-    assert!(cleared);
-    assert_eq!(app.hosts_state.group_by, GroupBy::None);
-}
-
-#[test]
-fn clear_stale_group_tag_keeps_when_tag_exists() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-
-    let cleared = app.clear_stale_group_tag();
-
-    assert!(!cleared);
-    assert_eq!(
-        app.hosts_state.group_by,
-        GroupBy::Tag("production".to_string())
-    );
-}
-
-#[test]
-fn clear_stale_group_tag_noop_for_provider() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Provider;
-
-    let cleared = app.clear_stale_group_tag();
-
-    assert!(!cleared);
-    assert_eq!(app.hosts_state.group_by, GroupBy::Provider);
-}
-
-#[test]
-fn clear_stale_group_tag_noop_for_none() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::None;
-
-    let cleared = app.clear_stale_group_tag();
-
-    assert!(!cleared);
-    assert_eq!(app.hosts_state.group_by, GroupBy::None);
-}
-
-#[test]
-fn clear_stale_group_tag_empty_hosts() {
-    let content = "";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-
-    let cleared = app.clear_stale_group_tag();
-
-    assert!(cleared);
-    assert_eq!(app.hosts_state.group_by, GroupBy::None);
-}
-
-#[test]
-fn clear_stale_group_tag_keeps_empty_tag_sentinel() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag(String::new());
-
-    let cleared = app.clear_stale_group_tag();
-
-    assert!(!cleared, "empty tag sentinel should not be cleared");
-    assert_eq!(app.hosts_state.group_by, GroupBy::Tag(String::new()));
-}
-
-#[test]
-fn clear_stale_group_tag_keeps_when_tag_only_on_pattern() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags staging
-
-Host 10.0.0.*
-  User root
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-
-    let cleared = app.clear_stale_group_tag();
-
-    assert!(
-        !cleared,
-        "tag existing only on a pattern should not be cleared"
-    );
-    assert_eq!(
-        app.hosts_state.group_by,
-        GroupBy::Tag("production".to_string())
-    );
-}
-
-// --- Group filter (tab navigation) ---
-
-#[test]
-fn group_filter_shows_only_group_hosts() {
-    let content = "\
-Host web-prod
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host web-staging
-  HostName 2.2.2.2
-  # purple:tags staging
-
-Host db-prod
-  HostName 3.3.3.3
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-
-    // Without filter: header + all 3 hosts visible
-    let hosts_before: Vec<_> = app
-        .hosts_state
-        .display_list
-        .iter()
-        .filter(|item| matches!(item, HostListItem::Host { .. }))
-        .collect();
-    assert_eq!(hosts_before.len(), 3, "all 3 hosts should be visible");
-
-    // group_host_counts should show 2 for production
-    assert_eq!(
-        app.hosts_state.group_host_counts.get("production"),
-        Some(&2),
-        "production group should have 2 hosts"
-    );
-
-    // Filter to production group only
-    app.hosts_state.group_filter = Some("production".to_string());
-    app.apply_sort();
-
-    // Only production hosts should be visible (no header, no staging host)
-    let hosts_after: Vec<_> = app
-        .hosts_state
-        .display_list
-        .iter()
-        .filter(|item| matches!(item, HostListItem::Host { .. }))
-        .collect();
-    assert_eq!(
-        hosts_after.len(),
-        2,
-        "only production hosts should be visible when filtered"
-    );
-
-    // group_host_counts should still show the correct count
-    assert_eq!(
-        app.hosts_state.group_host_counts.get("production"),
-        Some(&2),
-        "count should still be 2 with filter active"
-    );
-}
-
-#[test]
-fn group_filter_cleared_restores_display_list() {
-    let content = "\
-Host web-prod
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host web-staging
-  HostName 2.2.2.2
-  # purple:tags staging
-
-Host db-prod
-  HostName 3.3.3.3
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-
-    // Filter
-    app.hosts_state.group_filter = Some("production".to_string());
-    app.apply_sort();
-
-    let hosts_filtered: Vec<_> = app
-        .hosts_state
-        .display_list
-        .iter()
-        .filter(|item| matches!(item, HostListItem::Host { .. }))
-        .collect();
-    assert_eq!(hosts_filtered.len(), 2);
-
-    // Clear filter
-    app.hosts_state.group_filter = None;
-    app.apply_sort();
-
-    let hosts_unfiltered: Vec<_> = app
-        .hosts_state
-        .display_list
-        .iter()
-        .filter(|item| matches!(item, HostListItem::Host { .. }))
-        .collect();
-    assert_eq!(
-        hosts_unfiltered.len(),
-        3,
-        "all hosts should reappear after clearing filter"
-    );
-}
-
-#[test]
-fn group_filter_cleared_on_stale_group_by_change() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-  # purple:provider aws:i-123
-
-Host web2
-  HostName 2.2.2.2
-  # purple:tags staging
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Provider;
-    app.hosts_state.group_filter = Some("aws".to_string());
-
-    // Change group_by to Tag, which triggers clear_stale_group_tag
-    app.hosts_state.group_by = GroupBy::Tag("nonexistent".to_string());
-    let cleared = app.clear_stale_group_tag();
-
-    assert!(cleared);
-    assert!(
-        app.hosts_state.group_filter.is_none(),
-        "group_filter should be cleared when group_by tag is stale"
-    );
-}
-
-#[test]
-fn group_tab_order_populated_by_apply_sort() {
-    let content = "\
-Host web-prod
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host web-staging
-  HostName 2.2.2.2
-  # purple:tags staging
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    app.apply_sort();
-
-    // group_tab_order should contain "production"
-    assert!(
-        app.hosts_state
-            .group_tab_order
-            .contains(&"production".to_string()),
-        "group_tab_order should include production group"
-    );
-}
-
-#[test]
-fn group_tab_order_tag_mode_tiebreaker_is_alphabetical() {
-    let content = "\
-Host h1
-  HostName 1.1.1.1
-  # purple:tags beta
-
-Host h2
-  HostName 2.2.2.2
-  # purple:tags alpha
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("alpha".to_string());
-    app.apply_sort();
-
-    assert_eq!(app.hosts_state.group_tab_order.len(), 2);
-    assert_eq!(app.hosts_state.group_tab_order[0], "alpha");
-    assert_eq!(app.hosts_state.group_tab_order[1], "beta");
-}
-
-#[test]
-fn ctrl_a_with_group_filter_skips_hidden_hosts() {
-    let content = "\
-Host web-prod
-  HostName 1.1.1.1
-  # purple:tags production
-
-Host db-prod
-  HostName 3.3.3.3
-  # purple:tags production
-
-Host web-staging
-  HostName 2.2.2.2
-  # purple:tags staging
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("production".to_string());
-    // Filter to staging: only web-staging visible (it's the ungrouped host)
-    app.hosts_state.group_filter = Some("production".to_string());
-    app.apply_sort();
-
-    // Simulate Ctrl+A: select all visible Host items
-    let visible_indices: Vec<usize> = app
-        .hosts_state
-        .display_list
-        .iter()
-        .filter_map(|item| match item {
-            HostListItem::Host { index } => Some(*index),
-            _ => None,
-        })
-        .collect();
-    for idx in &visible_indices {
-        app.hosts_state.multi_select.insert(*idx);
-    }
-
-    // Only production hosts should be selected when filter is active
-    assert_eq!(app.hosts_state.multi_select.len(), 2);
-    for idx in &app.hosts_state.multi_select {
-        let host = &app.hosts_state.list[*idx];
-        assert!(
-            host.tags.contains(&"production".to_string()),
-            "only production hosts should be selected"
-        );
-    }
-}
-
-// --- Ping generation ---
-// Handler-level test: test_p_key_clears_ping_increments_generation in handler.rs
-
-// --- Ctrl+A select all / deselect all ---
+// --- Select all visible ---
 
 #[test]
 fn ctrl_a_selects_all_visible_hosts() {
@@ -5714,45 +4553,6 @@ Host web3
     app.hosts_state.multi_select.clear();
 
     assert!(app.hosts_state.multi_select.is_empty());
-}
-
-// --- clear_group_filter ---
-
-#[test]
-fn clear_group_filter_resets_to_all() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:provider digitalocean:1
-
-Host db1
-  HostName 2.2.2.2
-  # purple:provider digitalocean:2
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Provider;
-    app.apply_sort();
-
-    // Activate a group filter directly (Tab no longer wires this).
-    let first_group = app.hosts_state.group_tab_order[0].clone();
-    app.hosts_state.group_filter = Some(first_group);
-    assert!(app.hosts_state.group_filter.is_some());
-
-    app.clear_group_filter();
-
-    assert_eq!(app.hosts_state.group_filter, None);
-}
-
-#[test]
-fn clear_group_filter_noop_when_already_none() {
-    let content = "Host web1\n  HostName 1.1.1.1\n";
-    let mut app = make_app(content);
-    assert_eq!(app.hosts_state.group_filter, None);
-
-    // Should not panic or change state
-    app.clear_group_filter();
-
-    assert_eq!(app.hosts_state.group_filter, None);
 }
 
 // --- select_next / select_prev: header skipping + wrap-around ---
@@ -5914,58 +4714,10 @@ Host web2
     );
 }
 
-// --- Scoped search ---
+// --- Search with groups ---
 
 #[test]
-fn scoped_search_filters_within_group() {
-    let content = "\
-Host web-do
-  HostName 1.1.1.1
-  # purple:provider digitalocean:1
-
-Host db-do
-  HostName 3.3.3.3
-  # purple:provider digitalocean:2
-
-Host web-aws
-  HostName 2.2.2.2
-  # purple:provider aws:3
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Provider;
-    app.apply_sort();
-
-    // Navigate into the DigitalOcean group
-    let do_group = app
-        .hosts_state
-        .group_tab_order
-        .iter()
-        .find(|g| g.to_lowercase().contains("digital"))
-        .cloned()
-        .unwrap_or_else(|| app.hosts_state.group_tab_order[0].clone());
-    app.hosts_state.group_filter = Some(do_group.clone());
-    app.apply_sort();
-
-    // Start search with "web" - matches hosts in both providers
-    app.start_search();
-    app.search.query = Some("web".to_string());
-    app.apply_filter();
-
-    // Only web-do should match (web-aws is outside the scoped group)
-    assert_eq!(
-        app.search.filtered_indices.len(),
-        1,
-        "scoped search should only return hosts in the active group"
-    );
-    let matched_idx = app.search.filtered_indices[0];
-    assert_eq!(
-        app.hosts_state.list[matched_idx].provider.as_deref(),
-        Some("digitalocean")
-    );
-}
-
-#[test]
-fn global_search_when_no_filter() {
+fn search_covers_every_provider_group() {
     let content = "\
 Host web-do
   HostName 1.1.1.1
@@ -5977,13 +4729,9 @@ Host web-aws
 ";
     let mut app = make_app(content);
     app.hosts_state.group_by = GroupBy::Provider;
-    // No group_filter
     app.apply_sort();
 
     app.start_search();
-    // scope_indices should be None when no group filter is active
-    assert!(app.search.scope_indices.is_none());
-
     app.search.query = Some("web".to_string());
     app.apply_filter();
 
@@ -5991,210 +4739,36 @@ Host web-aws
     assert_eq!(app.search.filtered_indices.len(), 2);
 }
 
-// --- group_tab_order computation ---
-
-#[test]
-fn group_tab_order_tag_mode_sorted_by_count() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags common
-
-Host web2
-  HostName 2.2.2.2
-  # purple:tags common
-
-Host db1
-  HostName 3.3.3.3
-  # purple:tags common
-
-Host cache1
-  HostName 4.4.4.4
-  # purple:tags rare
-";
-    let mut app = make_app(content);
-    // Use "common" as the active groupBy tag; group_tab_order is computed from all host tags
-    app.hosts_state.group_by = GroupBy::Tag("common".to_string());
-    app.apply_sort();
-
-    // group_tab_order should be sorted by frequency descending
-    // "common" appears 3 times, "rare" once
-    assert!(!app.hosts_state.group_tab_order.is_empty());
-    assert_eq!(app.hosts_state.group_tab_order[0], "common");
-    assert_eq!(app.hosts_state.group_tab_order[1], "rare");
-}
-
-#[test]
-fn group_tab_order_tag_mode_includes_pattern_tags() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags prod
-
-Host 10.0.0.*
-  User root
-  # purple:tags internal
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("prod".to_string());
-    app.apply_sort();
-
-    assert!(
-        app.hosts_state
-            .group_tab_order
-            .contains(&"internal".to_string()),
-        "pattern-only tag should appear in group_tab_order"
-    );
-    assert!(
-        app.hosts_state
-            .group_tab_order
-            .contains(&"prod".to_string()),
-        "host tag should also appear"
-    );
-}
+// --- Group header counts ---
 
 #[test]
 fn group_host_counts_includes_patterns() {
     let content = "\
 Host web1
   HostName 1.1.1.1
-  # purple:tags prod
+  # purple:provider aws:i-1
 
 Host 10.0.0.*
   User root
-  # purple:tags prod
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("prod".to_string());
-    app.apply_sort();
-
-    // group_host_counts for "prod" should count both the host and the pattern
-    assert_eq!(
-        app.hosts_state.group_host_counts.get("prod"),
-        Some(&2),
-        "prod group should count both hosts and patterns"
-    );
-}
-
-#[test]
-fn group_tab_order_tag_mode_max_ten() {
-    // Build a config with 12 unique tags
-    let mut blocks = Vec::new();
-    for i in 0..12 {
-        blocks.push(format!(
-            "Host host{i}\n  HostName {i}.{i}.{i}.{i}\n  # purple:tags tag{i}"
-        ));
-    }
-    let content = blocks.join("\n\n") + "\n";
-
-    let mut app = make_app(&content);
-    app.hosts_state.group_by = GroupBy::Tag("tag0".to_string());
-    app.apply_sort();
-
-    assert_eq!(
-        app.hosts_state.group_tab_order.len(),
-        10,
-        "group_tab_order should be capped at exactly 10, got {}",
-        app.hosts_state.group_tab_order.len()
-    );
-}
-
-#[test]
-fn group_tab_order_provider_mode_from_headers() {
-    let content = "\
-Host do-web
-  HostName 1.1.1.1
-  # purple:provider digitalocean:1
-
-Host aws-db
-  HostName 2.2.2.2
-  # purple:provider aws:2
 ";
     let mut app = make_app(content);
     app.hosts_state.group_by = GroupBy::Provider;
     app.apply_sort();
 
-    // group_tab_order should reflect GroupHeader order
-    assert!(!app.hosts_state.group_tab_order.is_empty());
-    for name in &app.hosts_state.group_tab_order {
-        let header_exists = app
-            .hosts_state
-            .display_list
-            .iter()
-            .any(|item| matches!(item, HostListItem::GroupHeader(s) if s == name));
-        assert!(
-            header_exists,
-            "group_tab_order entry '{name}' should have a corresponding GroupHeader"
-        );
-    }
+    assert_eq!(
+        app.hosts_state.group_host_counts.get("Patterns"),
+        Some(&1),
+        "the Patterns header counts the pattern"
+    );
+}
+
+#[test]
+fn group_by_from_key_reads_a_tag_key_as_none() {
+    assert_eq!(GroupBy::from_key("tag:production"), GroupBy::None);
+    assert_eq!(GroupBy::from_key("tag:"), GroupBy::None);
 }
 
 // --- Tag mode filtering ---
-
-#[test]
-fn tag_filter_shows_hosts_with_matching_tag() {
-    let content = "\
-Host web-prod
-  HostName 1.1.1.1
-  # purple:tags prod
-
-Host web-staging
-  HostName 2.2.2.2
-  # purple:tags staging
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("prod".to_string());
-    app.hosts_state.group_filter = Some("prod".to_string());
-    app.apply_sort();
-
-    // Only hosts with the prod tag should appear
-    for item in &app.hosts_state.display_list {
-        if let HostListItem::Host { index } = item {
-            assert!(
-                app.hosts_state.list[*index]
-                    .tags
-                    .contains(&"prod".to_string()),
-                "only hosts with 'prod' tag should appear when filtered"
-            );
-        }
-    }
-
-    let host_count = app
-        .hosts_state
-        .display_list
-        .iter()
-        .filter(|item| matches!(item, HostListItem::Host { .. }))
-        .count();
-    assert_eq!(host_count, 1, "exactly one prod host should be visible");
-}
-
-#[test]
-fn tag_filter_includes_patterns_with_matching_tag() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags prod
-
-Host 10.0.0.*
-  User root
-  # purple:tags prod
-";
-    let mut app = make_app(content);
-    app.hosts_state.group_by = GroupBy::Tag("prod".to_string());
-    app.hosts_state.group_filter = Some("prod".to_string());
-    app.apply_sort();
-
-    let pattern_count = app
-        .hosts_state
-        .display_list
-        .iter()
-        .filter(|item| matches!(item, HostListItem::Pattern { .. }))
-        .count();
-    assert_eq!(
-        pattern_count, 1,
-        "pattern with matching tag should be visible"
-    );
-}
 
 // --- page_down header skipping ---
 
@@ -6305,22 +4879,6 @@ Host web2
 }
 
 // --- GroupBy::Tag round-trip ---
-
-#[test]
-fn group_by_tag_empty_round_trips() {
-    let gb = GroupBy::Tag(String::new());
-    let key = gb.to_key();
-    let restored = GroupBy::from_key(&key);
-    assert_eq!(restored, gb);
-}
-
-#[test]
-fn group_by_tag_nonempty_round_trips() {
-    let gb = GroupBy::Tag("production".to_string());
-    let key = gb.to_key();
-    let restored = GroupBy::from_key(&key);
-    assert_eq!(restored, gb);
-}
 
 #[test]
 fn group_by_none_round_trips() {
@@ -6668,33 +5226,6 @@ fn select_display_tags_detail_mode_only_primary() {
 }
 
 #[test]
-fn select_display_tags_group_name_suppression() {
-    let host = HostEntry {
-        tags: vec!["prod".into()],
-        provider_tags: vec![],
-        provider: None,
-        ..Default::default()
-    };
-    // Group by tag "prod" -> prod suppressed from user tags
-    let tags = select_display_tags(&host, &GroupBy::Tag("prod".into()), false);
-    assert!(tags.is_empty());
-}
-
-#[test]
-fn select_display_tags_group_by_tag_shows_remaining() {
-    let host = HostEntry {
-        tags: vec!["prod".into(), "us-east".into(), "api".into()],
-        provider: Some("aws".into()),
-        ..Default::default()
-    };
-    // Group by "prod": "prod" suppressed, remaining user tags shown,
-    // and the provider name "aws" (which does not match "prod") stays.
-    let tags = select_display_tags(&host, &GroupBy::Tag("prod".into()), false);
-    assert_eq!(tag_names(&tags), vec!["us-east", "api", "aws"]);
-    assert_eq!(tag_sources(&tags), vec![true, true, false]);
-}
-
-#[test]
 fn health_summary_for_empty_aliases() {
     // Empty alias iterator with non-empty ping_status: all counters stay 0,
     // returns empty spans (no health summary to display).
@@ -6788,21 +5319,6 @@ fn select_display_tags_flat_one_user_tag_with_provider_tags() {
 }
 
 #[test]
-fn select_display_tags_grouped_user_tags_fill_limit() {
-    let host = HostEntry {
-        tags: vec!["prod".into(), "us-east".into(), "api".into(), "db".into()],
-        provider_tags: vec!["web".into()],
-        provider: Some("aws".into()),
-        ..Default::default()
-    };
-    // Group by "prod" -> suppressed; user tags fill the limit of 3 before
-    // any provider tags get a chance.
-    let tags = select_display_tags(&host, &GroupBy::Tag("prod".into()), false);
-    assert_eq!(tag_names(&tags), vec!["us-east", "api", "db"]);
-    assert_eq!(tag_sources(&tags), vec![true, true, true]);
-}
-
-#[test]
 fn select_display_tags_detail_mode_grouped() {
     let host = HostEntry {
         tags: vec!["prod".into(), "us-east".into()],
@@ -6828,38 +5344,6 @@ fn select_display_tags_proxmox_pve_tag_visible_in_provider_group() {
     let tags = select_display_tags(&host, &GroupBy::Provider, false);
     assert_eq!(tag_names(&tags), vec!["opentofu"]);
     assert_eq!(tag_sources(&tags), vec![false]);
-}
-
-#[test]
-fn select_display_tags_group_by_tag_keeps_provider_name() {
-    // When grouping by a tag, the host's provider name (not matching the
-    // group tag) still surfaces so the user can see which cloud the host
-    // belongs to even within a tag-grouped section.
-    let host = HostEntry {
-        tags: vec!["opentofu".into()],
-        provider_tags: vec![],
-        provider: Some("proxmox".into()),
-        ..Default::default()
-    };
-    let tags = select_display_tags(&host, &GroupBy::Tag("opentofu".into()), false);
-    assert_eq!(tag_names(&tags), vec!["proxmox"]);
-    assert_eq!(tag_sources(&tags), vec![false]);
-}
-
-#[test]
-fn select_display_tags_group_by_tag_suppresses_matching_provider_tag() {
-    // GroupBy::Tag("web") matches a provider_tag of the same name and that
-    // tag must be suppressed (it lives in the group header). The other
-    // provider_tag stays.
-    let host = HostEntry {
-        tags: vec![],
-        provider_tags: vec!["web".into(), "cache".into()],
-        provider: Some("aws".into()),
-        ..Default::default()
-    };
-    let tags = select_display_tags(&host, &GroupBy::Tag("web".into()), false);
-    assert_eq!(tag_names(&tags), vec!["cache", "aws"]);
-    assert_eq!(tag_sources(&tags), vec![false, false]);
 }
 
 #[test]
@@ -10689,16 +9173,6 @@ fn down_only_filter_hides_match_blocks() {
     app.search.set_query(Some(String::new()));
     app.apply_filter();
     assert!(app.search.filtered_match_indices().is_empty());
-}
-
-#[test]
-fn tag_group_filter_keeps_match_blocks_with_that_tag() {
-    let mut app = make_app(MATCH_CONFIG);
-    app.hosts_state.group_by = GroupBy::Tag("lab".to_string());
-    app.hosts_state.group_filter = Some("lab".to_string());
-    app.apply_sort();
-    assert_eq!(match_rows(&app), vec![0]);
-    assert!(app.hosts_state.group_tab_order.contains(&"lab".to_string()));
 }
 
 #[test]

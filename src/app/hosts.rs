@@ -2,7 +2,7 @@
 //! edit, deletion, sync-result application, and the nearby selection helpers
 //! that skip group headers.
 
-use super::{GroupBy, HostListItem};
+use super::HostListItem;
 use crate::app::App;
 use crate::ssh_config::model::HostEntry;
 
@@ -723,37 +723,6 @@ impl App {
             result.updated,
             result.stale,
         )
-    }
-
-    /// Clear group-by-tag if the tag no longer exists in any host.
-    /// Returns true if the tag was cleared.
-    pub fn clear_stale_group_tag(&mut self) -> bool {
-        if let GroupBy::Tag(ref tag) = self.hosts_state.group_by {
-            // Empty tag = "show all tags as tabs" mode, always valid
-            if tag.is_empty() {
-                return false;
-            }
-            let tag_exists = self.hosts_state.list.iter().any(|h| {
-                h.tags
-                    .iter()
-                    .chain(h.inherited_tags.iter())
-                    .any(|t| t == tag)
-            }) || self
-                .hosts_state
-                .patterns
-                .iter()
-                .any(|p| p.tags.iter().any(|t| t == tag))
-                || self
-                    .hosts_state
-                    .match_blocks
-                    .iter()
-                    .any(|m| m.tags.iter().any(|t| t == tag));
-            if !tag_exists {
-                self.hosts_state.set_group_by(GroupBy::None);
-                return true;
-            }
-        }
-        false
     }
 }
 

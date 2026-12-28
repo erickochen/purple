@@ -107,9 +107,7 @@ pub(super) fn handle_main_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Se
             app.running = false;
         }
         KeyCode::Esc => {
-            if app.hosts_state.group_filter().is_some() {
-                app.clear_group_filter();
-            } else if !app.hosts_state.multi_select().is_empty() {
+            if !app.hosts_state.multi_select().is_empty() {
                 app.hosts_state.clear_multi_select();
             } else if !app.ui.esc_quit_hint_shown() && !app.status_center.toast_holds_its_place() {
                 // Esc never quits the app. The first time a user presses Esc

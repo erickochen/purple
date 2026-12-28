@@ -542,13 +542,13 @@ mod tests {
     }
 
     #[test]
-    fn load_group_by_new_key_tag() {
-        let content = "group_by=tag:production\n";
-        let val = parse_value(content, "group_by").unwrap_or_default();
-        assert_eq!(
-            crate::app::GroupBy::from_key(&val),
-            crate::app::GroupBy::Tag("production".to_string())
-        );
+    fn load_group_by_reads_a_saved_tag_grouping_as_ungrouped() {
+        for saved in ["group_by=tag:production\n", "group_by=tag:\n"] {
+            with_temp_prefs(|paths| {
+                std::fs::write(paths.preferences(), saved).unwrap();
+                assert_eq!(load_group_by(Some(paths)), crate::app::GroupBy::None);
+            });
+        }
     }
 
     #[test]
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn load_group_by_new_key_overrides_old() {
-        let content = "group_by_provider=true\ngroup_by=tag:staging\n";
+        let content = "group_by_provider=true\ngroup_by=none\n";
         let new_val = parse_value(content, "group_by");
         let old_val = parse_value(content, "group_by_provider");
         let result = if let Some(v) = new_val {
@@ -605,7 +605,7 @@ mod tests {
         } else {
             crate::app::GroupBy::None
         };
-        assert_eq!(result, crate::app::GroupBy::Tag("staging".to_string()));
+        assert_eq!(result, crate::app::GroupBy::None);
     }
 
     #[test]
@@ -630,9 +630,9 @@ mod tests {
     #[test]
     fn save_group_by_format() {
         let key = "group_by";
-        let value = crate::app::GroupBy::Tag("production".to_string()).to_key();
+        let value = crate::app::GroupBy::Provider.to_key();
         let line = format!("{}={}", key, value);
-        assert_eq!(line, "group_by=tag:production");
+        assert_eq!(line, "group_by=provider");
     }
 
     #[test]
@@ -673,16 +673,6 @@ mod tests {
 
     fn with_temp_prefs<F: FnOnce(&crate::runtime::env::Paths)>(f: F) {
         super::tests_helpers::with_temp_prefs(f);
-    }
-
-    #[test]
-    fn save_and_load_group_by_roundtrip_tag() {
-        with_temp_prefs(|paths| {
-            let mode = crate::app::GroupBy::Tag("production".to_string());
-            save_group_by(Some(paths), &mode).unwrap();
-            let loaded = load_group_by(Some(paths));
-            assert_eq!(loaded, crate::app::GroupBy::Tag("production".to_string()));
-        });
     }
 
     #[test]
@@ -784,32 +774,18 @@ mod tests {
     }
 
     #[test]
-    fn save_group_by_tag_with_special_chars_roundtrip() {
-        with_temp_prefs(|paths| {
-            let mode = crate::app::GroupBy::Tag("us-east-1".to_string());
-            save_group_by(Some(paths), &mode).unwrap();
-            let loaded = load_group_by(Some(paths));
-            assert_eq!(loaded, crate::app::GroupBy::Tag("us-east-1".to_string()));
-        });
-    }
-
-    #[test]
     fn save_group_by_preserves_other_prefs() {
         with_temp_prefs(|paths| {
             let path = paths.preferences();
             std::fs::write(&path, "sort_mode=alpha\nview_mode=detailed\n").unwrap();
-            save_group_by(
-                Some(paths),
-                &crate::app::GroupBy::Tag("staging".to_string()),
-            )
-            .unwrap();
+            save_group_by(Some(paths), &crate::app::GroupBy::None).unwrap();
             let content = std::fs::read_to_string(&path).unwrap();
             assert!(content.contains("sort_mode=alpha"), "sort_mode preserved");
             assert!(
                 content.contains("view_mode=detailed"),
                 "view_mode preserved"
             );
-            assert!(content.contains("group_by=tag:staging"), "group_by written");
+            assert!(content.contains("group_by=none"), "group_by written");
         });
     }
 

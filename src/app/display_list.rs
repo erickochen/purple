@@ -355,7 +355,7 @@ impl App {
             );
         }
 
-        // Compute group host counts before group filtering
+        // Compute group host counts
         {
             self.hosts_state.group_host_counts.clear();
             let mut current_group: Option<&str> = None;
@@ -377,106 +377,6 @@ impl App {
                     }
                 }
             }
-        }
-
-        // Build group tab order. For tag mode, compute from host tags (matching
-        // render_group_bar's tab list). For provider mode, extract from GroupHeaders.
-        self.hosts_state.group_tab_order = match &self.hosts_state.group_by {
-            GroupBy::Tag(_) => {
-                let mut tag_counts: HashMap<String, usize> = HashMap::new();
-                for host in &self.hosts_state.list {
-                    for tag in host.tags.iter().chain(host.inherited_tags.iter()) {
-                        *tag_counts.entry(tag.clone()).or_insert(0) += 1;
-                    }
-                }
-                for pattern in &self.hosts_state.patterns {
-                    for tag in &pattern.tags {
-                        *tag_counts.entry(tag.clone()).or_insert(0) += 1;
-                    }
-                }
-                for block in &self.hosts_state.match_blocks {
-                    for tag in &block.tags {
-                        *tag_counts.entry(tag.clone()).or_insert(0) += 1;
-                    }
-                }
-                let mut sorted: Vec<(String, usize)> = tag_counts.into_iter().collect();
-                sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                let top: Vec<(String, usize)> = sorted.into_iter().take(10).collect();
-                self.hosts_state.group_host_counts =
-                    top.iter().map(|(t, c)| (t.clone(), *c)).collect();
-                top.into_iter().map(|(t, _)| t).collect()
-            }
-            _ => {
-                let mut order = Vec::new();
-                let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-                for item in &self.hosts_state.display_list {
-                    if let HostListItem::GroupHeader(text) = item
-                        && seen.insert(text.as_str())
-                    {
-                        order.push(text.clone());
-                    }
-                }
-                order
-            }
-        };
-
-        // Filter by group if active
-        if let Some(ref filter) = self.hosts_state.group_filter {
-            let is_tag_mode = matches!(self.hosts_state.group_by, GroupBy::Tag(_));
-            let mut filtered = Vec::with_capacity(self.hosts_state.display_list.len());
-
-            if is_tag_mode {
-                // In tag mode, filter by host tags directly (GroupHeaders don't
-                // cover all tags, only the active GroupBy tag).
-                for item in std::mem::take(&mut self.hosts_state.display_list) {
-                    match &item {
-                        HostListItem::GroupHeader(_) => {} // skip all headers
-                        HostListItem::Host { index } => {
-                            if let Some(host) = self.hosts_state.list.get(*index)
-                                && host
-                                    .tags
-                                    .iter()
-                                    .chain(host.provider_tags.iter())
-                                    .chain(host.inherited_tags.iter())
-                                    .any(|t| t == filter)
-                            {
-                                filtered.push(item);
-                            }
-                        }
-                        HostListItem::Pattern { index } => {
-                            if let Some(pattern) = self.hosts_state.patterns.get(*index)
-                                && pattern.tags.iter().any(|t| t == filter)
-                            {
-                                filtered.push(item);
-                            }
-                        }
-                        HostListItem::MatchBlock { index } => {
-                            if let Some(block) = self.hosts_state.match_blocks.get(*index)
-                                && block.tags.iter().any(|t| t == filter)
-                            {
-                                filtered.push(item);
-                            }
-                        }
-                    }
-                }
-            } else {
-                // In provider/none mode, filter by GroupHeader matching
-                let mut in_group = false;
-                for item in std::mem::take(&mut self.hosts_state.display_list) {
-                    match &item {
-                        HostListItem::GroupHeader(text) => {
-                            in_group = text == filter;
-                        }
-                        _ => {
-                            if in_group {
-                                filtered.push(item);
-                            }
-                        }
-                    }
-                }
-            }
-
-            self.hosts_state.display_list = filtered;
         }
 
         // Restore selection by alias or Match block, fall back to first host
@@ -510,7 +410,7 @@ impl App {
     }
 
     /// Group EVERY host by the current `GroupBy`, ignoring the active search
-    /// and group filters. For host-target pickers (e.g. running a snippet on a
+    /// filter. For host-target pickers (e.g. running a snippet on a
     /// group) that must show every host, grouped exactly the way the host list
     /// is. Reuses the same `group_indices` dispatch as the list, so grouping
     /// stays in one place. Hosts keep config order within each group.
@@ -530,9 +430,6 @@ impl App {
                 .collect(),
             GroupBy::Provider => {
                 Self::group_indices_by_provider(&self.hosts_state.list, sorted_indices)
-            }
-            GroupBy::Tag(tag) => {
-                Self::group_indices_by_tag(&self.hosts_state.list, sorted_indices, tag)
             }
         }
     }
@@ -575,47 +472,6 @@ impl App {
                 display_list.push(HostListItem::Host { index: idx });
             }
         }
-        display_list
-    }
-
-    /// Partition sorted indices by a user tag, inserting a group header.
-    /// Hosts without the tag appear first (no header), then hosts with the
-    /// tag appear under a single group header.
-    fn group_indices_by_tag(
-        hosts: &[HostEntry],
-        sorted_indices: &[usize],
-        tag: &str,
-    ) -> Vec<HostListItem> {
-        let mut without_tag: Vec<usize> = Vec::new();
-        let mut with_tag: Vec<usize> = Vec::new();
-
-        for &idx in sorted_indices {
-            let host = &hosts[idx];
-            if host
-                .tags
-                .iter()
-                .chain(host.inherited_tags.iter())
-                .any(|t| t == tag)
-            {
-                with_tag.push(idx);
-            } else {
-                without_tag.push(idx);
-            }
-        }
-
-        let mut display_list = Vec::new();
-
-        for idx in &without_tag {
-            display_list.push(HostListItem::Host { index: *idx });
-        }
-
-        if !with_tag.is_empty() {
-            display_list.push(HostListItem::GroupHeader(tag.to_string()));
-            for &idx in &with_tag {
-                display_list.push(HostListItem::Host { index: idx });
-            }
-        }
-
         display_list
     }
 }

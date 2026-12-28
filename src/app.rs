@@ -42,7 +42,6 @@ mod display_list;
 mod file_browser_state;
 mod form_state;
 mod forms;
-mod groups;
 mod host_state;
 mod hosts;
 pub(crate) use hosts::migrate_renames_persistent_state;

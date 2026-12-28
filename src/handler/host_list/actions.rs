@@ -275,75 +275,34 @@ pub(crate) fn vault_addr_missing(
     host_addrs.iter().all(|a| a.is_none())
 }
 
-/// `g` — cycle the host-list grouping: None -> Provider -> Tag -> None. Tag
-/// mode is skipped when no user tags exist. Persists each transition.
+/// `g` switches the host-list grouping between provider groups and no
+/// groups. Saves each change.
 pub(super) fn cycle_group_by(app: &mut App) {
     use crate::app::GroupBy;
-    match app.hosts_state.group_by() {
-        GroupBy::None => {
-            app.hosts_state.set_group_by(GroupBy::Provider);
-            app.apply_sort();
-            if let Err(e) =
-                crate::preferences::save_group_by(app.env().paths(), app.hosts_state.group_by())
-            {
-                app.notify_error(crate::messages::grouped_by_save_failed(
-                    &app.hosts_state.group_by().label(),
-                    &e,
-                ));
-            } else {
-                app.notify(crate::messages::grouped_by(
-                    &app.hosts_state.group_by().label(),
-                ));
-            }
+    let next = match app.hosts_state.group_by() {
+        GroupBy::None => GroupBy::Provider,
+        GroupBy::Provider => GroupBy::None,
+    };
+    app.hosts_state.set_group_by(next);
+    app.apply_sort();
+    log::debug!(
+        "[purple] host list grouping set to {}",
+        app.hosts_state.group_by().to_key()
+    );
+    let saved = crate::preferences::save_group_by(app.env().paths(), app.hosts_state.group_by());
+    if let Err(e) = &saved {
+        log::warn!("[config] failed to save host list grouping: {e}");
+    }
+    match (app.hosts_state.group_by(), saved) {
+        (GroupBy::None, Ok(())) => app.notify(crate::messages::UNGROUPED),
+        (GroupBy::None, Err(e)) => app.notify_error(crate::messages::ungrouped_save_failed(&e)),
+        (group, Ok(())) => {
+            let label = group.label();
+            app.notify(crate::messages::grouped_by(&label));
         }
-        GroupBy::Provider => {
-            let user_tags: Vec<String> = {
-                let mut seen = std::collections::HashSet::new();
-                let mut tags = Vec::new();
-                for host in app.hosts_state.list() {
-                    for tag in host.tags.iter().chain(host.inherited_tags.iter()) {
-                        if seen.insert(tag.clone()) {
-                            tags.push(tag.clone());
-                        }
-                    }
-                }
-                tags.sort_by_cached_key(|a| a.to_lowercase());
-                tags
-            };
-            if user_tags.is_empty() {
-                app.hosts_state.set_group_by(GroupBy::None);
-                app.apply_sort();
-                if let Err(e) =
-                    crate::preferences::save_group_by(app.env().paths(), app.hosts_state.group_by())
-                {
-                    app.notify_error(crate::messages::ungrouped_save_failed(&e));
-                } else {
-                    app.notify(crate::messages::UNGROUPED);
-                }
-            } else {
-                // Switch to tag mode directly. The nav bar shows all tags as
-                // tabs, no picker needed.
-                app.hosts_state.set_group_by(GroupBy::Tag(String::new()));
-                app.apply_sort();
-                if let Err(e) =
-                    crate::preferences::save_group_by(app.env().paths(), app.hosts_state.group_by())
-                {
-                    app.notify_error(crate::messages::grouped_by_tag_save_failed(&e));
-                } else {
-                    app.notify(crate::messages::GROUPED_BY_TAG);
-                }
-            }
-        }
-        GroupBy::Tag(_) => {
-            app.hosts_state.set_group_by(GroupBy::None);
-            app.apply_sort();
-            if let Err(e) =
-                crate::preferences::save_group_by(app.env().paths(), app.hosts_state.group_by())
-            {
-                app.notify_error(crate::messages::ungrouped_save_failed(&e));
-            } else {
-                app.notify(crate::messages::UNGROUPED);
-            }
+        (group, Err(e)) => {
+            let label = group.label();
+            app.notify_error(crate::messages::grouped_by_save_failed(&label, &e));
         }
     }
 }

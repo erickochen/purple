@@ -680,15 +680,10 @@ pub fn apply_saved_sort(app: &mut App) {
     let saved = crate::preferences::load_sort_mode(p);
     let group = crate::preferences::load_group_by(p);
     app.hosts_state.set_sort_mode(saved);
-    app.hosts_state.set_group_by_raw(group);
+    app.hosts_state.set_group_by(group);
     app.hosts_state
         .set_view_mode(crate::preferences::load_view_mode(p));
     app.containers_overview.hydrate_from_prefs(p);
-    if app.clear_stale_group_tag()
-        && let Err(e) = crate::preferences::save_group_by(p, app.hosts_state.group_by())
-    {
-        app.notify_error(crate::messages::group_pref_reset_failed(&e));
-    }
     if saved != app::SortMode::Original || !matches!(app.hosts_state.group_by(), app::GroupBy::None)
     {
         app.apply_sort();

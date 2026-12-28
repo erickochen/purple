@@ -162,7 +162,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     }
 
     // Fixed content widths: col1 fits its longest line
-    // (`group (off/provider/tag)` plus key chrome = 36), col2 fits its
+    // (`clear filter / selection` plus key chrome = 36), col2 fits its
     // longest header (`CONNECT AND RUN` indented 9 = 24). Equal Fill(1)
     // margins on either side centre the whole block horizontally inside
     // the overlay so left and right whitespace are visually balanced.
@@ -350,7 +350,7 @@ fn host_list_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         blank(),
         help_line("v", "detail panel"),
         help_line("s", "cycle sort"),
-        help_line("g", "group (off/provider/tag)"),
+        help_line("g", "group (off/provider)"),
         blank(),                     // row 15
         section_header("CLIPBOARD"), // row 16 ↔ col2 TOOLS
         blank(),

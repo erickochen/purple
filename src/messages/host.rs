@@ -58,12 +58,6 @@ pub fn ungrouped_save_failed(e: &impl std::fmt::Display) -> String {
     format!("Ungrouped. (save failed: {})", e)
 }
 
-pub const GROUPED_BY_TAG: &str = "Grouped by tag.";
-
-pub fn grouped_by_tag_save_failed(e: &impl std::fmt::Display) -> String {
-    format!("Grouped by tag. (save failed: {})", e)
-}
-
 pub fn host_restored(alias: &str) -> String {
     format!("{} is back from the dead.", alias)
 }
@@ -286,10 +280,6 @@ pub fn config_repaired(groups: usize, orphaned: usize) -> String {
 
 pub fn no_exact_match(alias: &str) -> String {
     format!("No exact match for '{}'. Here's what we found.", alias)
-}
-
-pub fn group_pref_reset_failed(e: &impl std::fmt::Display) -> String {
-    format!("Group preference reset. (save failed: {})", e)
 }
 
 // ── Host key reset ──────────────────────────────────────────────────

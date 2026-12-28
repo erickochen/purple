@@ -24,7 +24,6 @@ pub fn select_display_tags(
 ) -> Vec<DisplayTag> {
     let group_name = match group_by {
         GroupBy::Provider => host.provider.clone(),
-        GroupBy::Tag(t) => Some(t.clone()),
         GroupBy::None => None,
     };
 

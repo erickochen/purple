@@ -567,31 +567,12 @@ fn render_display_list(
             theme::brand_badge(),
         ));
     } else {
-        // Health summary after count (scoped to visible hosts when group filter active)
-        let health = if app.hosts_state.group_filter().is_some() {
-            let visible_aliases =
-                app.hosts_state
-                    .display_list()
-                    .iter()
-                    .filter_map(|item| match item {
-                        HostListItem::Host { index } => {
-                            app.hosts_state.list().get(*index).map(|h| h.alias.as_str())
-                        }
-                        _ => None,
-                    });
-            app::health_summary_spans_for(app.ping.status_map(), visible_aliases)
-        } else {
-            app::health_summary_spans(app.ping.status_map(), app.hosts_state.list())
-        };
+        // Health summary after count
+        let health = app::health_summary_spans(app.ping.status_map(), app.hosts_state.list());
         if !health.is_empty() {
             title_spans.push(Span::styled("── ", theme::muted()));
             title_spans.extend(health);
             title_spans.push(Span::raw(" "));
-        }
-        // Group filter label
-        if let Some(ref filter) = app.hosts_state.group_filter() {
-            title_spans.push(Span::styled("── ", theme::muted()));
-            title_spans.push(Span::styled(format!("{} ", filter), theme::muted()));
         }
     }
     let title = Line::from(title_spans);
@@ -1516,26 +1497,18 @@ fn build_tag_column(
 
 fn render_search_bar(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let query = app.search.query().unwrap_or("");
-    let total = if let Some(scope) = app.search.scope_indices() {
-        scope.len()
-    } else {
-        app.hosts_state.list().len()
-            + app.hosts_state.patterns().len()
-            + app.hosts_state.match_blocks().len()
-    };
+    let total = app.hosts_state.list().len()
+        + app.hosts_state.patterns().len()
+        + app.hosts_state.match_blocks().len();
     let match_info = if query.is_empty() {
         String::new()
     } else {
         let count = app.search_result_count();
         format!(" ({} of {})", count, total)
     };
-    let scope_span = match &app.hosts_state.group_filter() {
-        Some(group) => Span::styled(format!(" {} ", group.to_uppercase()), theme::muted()),
-        None => Span::raw(" "),
-    };
     let search_line = Line::from(vec![
         Span::styled(" / ", theme::brand_badge()),
-        scope_span,
+        Span::raw(" "),
         Span::raw(query),
         Span::styled("_", theme::accent()),
         Span::styled(match_info, theme::muted()),

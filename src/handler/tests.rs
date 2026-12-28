@@ -6891,26 +6891,18 @@ fn g_key_none_to_provider() {
 }
 
 #[test]
-fn g_key_provider_to_tag_mode_when_tags_exist() {
+fn g_key_provider_to_none_when_tags_exist() {
     let content = "\
 Host web1
   HostName 1.1.1.1
   # purple:tags production
 ";
     let mut app = make_app(content);
-    app.hosts_state
-        .set_group_by_raw(crate::app::GroupBy::Provider);
+    app.hosts_state.set_group_by(crate::app::GroupBy::Provider);
     let (tx, _rx) = mpsc::channel();
     let _ = handle_key_event(&mut app, key(KeyCode::Char('g')), &tx);
-    assert!(
-        matches!(app.hosts_state.group_by(), &crate::app::GroupBy::Tag(_)),
-        "expected Tag mode, got {:?}",
-        app.hosts_state.group_by()
-    );
-    assert!(
-        matches!(app.screen, Screen::HostList),
-        "should stay on HostList, not open picker"
-    );
+    assert_eq!(app.hosts_state.group_by(), &crate::app::GroupBy::None);
+    assert!(matches!(app.screen, Screen::HostList));
 }
 
 #[test]
@@ -6920,40 +6912,16 @@ Host web1
   HostName 1.1.1.1
 ";
     let mut app = make_app(content);
-    app.hosts_state
-        .set_group_by_raw(crate::app::GroupBy::Provider);
+    app.hosts_state.set_group_by(crate::app::GroupBy::Provider);
     let (tx, _rx) = mpsc::channel();
     let _ = handle_key_event(&mut app, key(KeyCode::Char('g')), &tx);
     assert_eq!(app.hosts_state.group_by(), &crate::app::GroupBy::None);
     assert!(matches!(app.screen, Screen::HostList));
-}
-
-#[test]
-fn g_key_tag_to_none() {
-    let content = "\
-Host web1
-  HostName 1.1.1.1
-  # purple:tags production
-";
-    let mut app = make_app(content);
-    app.hosts_state
-        .set_group_by_raw(crate::app::GroupBy::Tag("production".to_string()));
-    app.apply_sort();
-    let (tx, _rx) = mpsc::channel();
-    let _ = handle_key_event(&mut app, key(KeyCode::Char('g')), &tx);
-    assert_eq!(app.hosts_state.group_by(), &crate::app::GroupBy::None);
-    assert!(matches!(app.screen, Screen::HostList));
-    assert!(
-        app.hosts_state
-            .display_list()
-            .iter()
-            .all(|item| matches!(item, crate::app::HostListItem::Host { .. }))
-    );
 }
 
 #[test]
 fn g_key_full_cycle_with_tags() {
-    // None → Provider → Tag → None
+    // None → Provider → None
     let content = "\
 Host web1
   HostName 1.1.1.1
@@ -6964,34 +6932,10 @@ Host web1
 
     let (tx, _rx) = mpsc::channel();
 
-    // None → Provider
     let _ = handle_key_event(&mut app, key(KeyCode::Char('g')), &tx);
     assert_eq!(app.hosts_state.group_by(), &crate::app::GroupBy::Provider);
 
-    // Provider → Tag (direct, no picker)
     let _ = handle_key_event(&mut app, key(KeyCode::Char('g')), &tx);
-    assert!(
-        matches!(app.hosts_state.group_by(), &crate::app::GroupBy::Tag(_)),
-        "expected Tag mode, got {:?}",
-        app.hosts_state.group_by()
-    );
-    assert!(matches!(app.screen, Screen::HostList));
-
-    // Tag → None
-    let _ = handle_key_event(&mut app, key(KeyCode::Char('g')), &tx);
-    assert_eq!(app.hosts_state.group_by(), &crate::app::GroupBy::None);
-}
-
-#[test]
-fn g_key_tag_to_none_empty_hosts() {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = make_app("");
-    app.hosts_state
-        .set_group_by_raw(crate::app::GroupBy::Tag("production".to_string()));
-
-    let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
-    let _ = handle_key_event(&mut app, key, &tx);
-
     assert_eq!(app.hosts_state.group_by(), &crate::app::GroupBy::None);
     assert!(matches!(app.screen, Screen::HostList));
 }
@@ -7002,36 +6946,28 @@ fn g_key_tag_to_none_empty_hosts() {
 
 #[test]
 fn test_enter_on_group_header_does_not_connect() {
-    // Enter on a group header should not crash or connect — group headers are
-    // no longer collapsible. Navigation happens via Tab (group_filter).
+    // Enter on a group header does not connect.
     let mut app = make_app(
-        "Host web1\n  HostName 1.1.1.1\n  # purple:tags production\n\nHost web2\n  HostName 2.2.2.2\n  # purple:tags staging\n",
+        "Host web1\n  HostName 1.1.1.1\n  # purple:provider aws:i-1\n\nHost web2\n  HostName 2.2.2.2\n",
     );
-    app.hosts_state
-        .set_group_by_raw(crate::app::GroupBy::Tag("production".to_string()));
+    app.hosts_state.set_group_by(crate::app::GroupBy::Provider);
     app.hosts_state
         .set_sort_mode(crate::app::SortMode::AlphaAlias);
     app.apply_sort();
 
-    // Find the group header position
     let header_pos = app
         .hosts_state
         .display_list()
         .iter()
-        .position(
-            |item| matches!(item, crate::app::HostListItem::GroupHeader(t) if t == "production"),
-        )
-        .expect("should have a production group header");
+        .position(|item| matches!(item, crate::app::HostListItem::GroupHeader(_)))
+        .expect("should have a provider group header");
     app.ui.list_state_mut().select(Some(header_pos));
 
-    // Press Enter — should not panic and group_filter should remain None
     let (tx, _rx) = mpsc::channel();
     handle_key_event(&mut app, key(KeyCode::Enter), &tx).unwrap();
 
-    assert!(
-        app.hosts_state.group_filter().is_none(),
-        "group_filter should not be set by Enter on header"
-    );
+    assert!(matches!(app.screen, Screen::HostList));
+    assert!(app.running);
 }
 
 // =========================================================================
@@ -7302,40 +7238,8 @@ Host do-web2
 }
 
 #[test]
-fn esc_clears_group_filter() {
-    let content = "\
-Host aws-web1
-  HostName 1.1.1.1
-  # purple:provider aws:i-123
-
-Host do-web2
-  HostName 2.2.2.2
-  # purple:provider digitalocean:abc
-";
-    let mut app = make_app(content);
-    app.hosts_state
-        .set_group_by_raw(crate::app::GroupBy::Provider);
-    app.apply_sort();
-    let first_group = app.hosts_state.group_tab_order()[0].clone();
-    app.hosts_state.set_group_filter(Some(first_group));
-    app.apply_sort();
-    assert!(app.running);
-
-    let (tx, _rx) = mpsc::channel();
-    let _ = handle_key_event(&mut app, key(KeyCode::Esc), &tx);
-
-    assert!(
-        app.hosts_state.group_filter().is_none(),
-        "Esc with active group_filter should clear it"
-    );
-    assert!(app.running, "Esc with active filter should NOT quit");
-    assert!(matches!(app.screen, Screen::HostList));
-}
-
-#[test]
 fn esc_does_not_quit_first_press_shows_hint_toast() {
     let mut app = make_app("Host test\n  HostName test.com\n");
-    assert!(app.hosts_state.group_filter().is_none());
     assert!(app.hosts_state.multi_select().is_empty());
     assert!(app.running);
     assert!(!app.ui.esc_quit_hint_shown());
