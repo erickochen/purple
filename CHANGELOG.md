@@ -1,3 +1,13 @@
+## 4.5.0 - 2026-12-28
+
+- feat: Safer syncs, sturdier snippets and tighter AI limits.
+- feat: Pass snippet values with --param. A failed host gives exit 1.
+- feat: A partial Azure sync keeps every host and marks none stale.
+- feat: AI clients ask before grep or jq reads a secret file.
+- feat: The installer picks the right build on Alpine Linux.
+- change: g groups hosts by provider or not at all.
+- change: Ping, Jump, containers and provider forms act as they say.
+
 ## 4.4.1 - 2026-12-28
 
 - feat: Your provider tokens stay out of the log at every level.

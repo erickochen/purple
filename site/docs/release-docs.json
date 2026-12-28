@@ -1,4 +1,13 @@
 {
+    "4.5.0": {
+        "Safer syncs, sturdier snippets and tighter AI limits.": "none: this line sums up the lines below it",
+        "Pass snippet values with --param. A failed host gives exit 1.": "snippets",
+        "A partial Azure sync keeps every host and marks none stale.": "providers/azure",
+        "AI clients ask before grep or jq reads a secret file.": "ai/tools-and-limits",
+        "The installer picks the right build on Alpine Linux.": "start/install",
+        "g groups hosts by provider or not at all.": "hosts/host-list",
+        "Ping, Jump, containers and provider forms act as they say.": "troubleshooting"
+    },
     "4.4.1": {
         "Your provider tokens stay out of the log at every level.": "reference/logging",
         "purple.log and its backup are readable by you alone.": "reference/files-and-paths",
