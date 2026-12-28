@@ -63,7 +63,7 @@ This table lists your SSH config and the files that purple puts next to it, in `
 | File | What is in it | Can you delete it? |
 | --- | --- | --- |
 | `config` | Your hosts. Read [how purple edits your SSH config](/docs/hosts/ssh-config/) | No |
-| `config.bak.` and a number | A backup. purple makes one before each change. It keeps the five newest files whose name starts with `config.bak.`, also your own | Yes, but you lose the backup |
+| `config.bak.` and a number | A backup. purple makes one before each change. It keeps the five newest. A copy with another ending, such as `config.bak.mine`, stays | Yes, but you lose the backup |
 | `config.purple_lock` | Nothing. It stops two purple programs from writing at the same time | Yes, when purple is closed |
 
 If you use another SSH config, the backups and the lock are next to that file.

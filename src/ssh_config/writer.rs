@@ -188,6 +188,7 @@ impl SshConfigFile {
     }
 
     /// Remove old backups, keeping only the most recent `keep` files.
+    /// Only names in the form `create_backup` writes count as backups.
     fn prune_backups(&self, target_path: &std::path::Path, keep: usize) -> Result<()> {
         let parent = target_path.parent().context("No parent directory")?;
         let prefix = format!(
@@ -199,7 +200,7 @@ impl SshConfigFile {
         );
         let mut backups: Vec<_> = fs::read_dir(parent)?
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .filter(|e| is_backup_name(&e.file_name().to_string_lossy(), &prefix))
             .collect();
         // Sort by mtime so prune is robust against future timestamp-digit-width
         // changes. Filename sort would silently break if the millisecond
@@ -211,16 +212,24 @@ impl SshConfigFile {
         });
         if backups.len() > keep {
             for old in &backups[..backups.len() - keep] {
-                if let Err(e) = fs::remove_file(old.path()) {
-                    debug!(
+                match fs::remove_file(old.path()) {
+                    Ok(()) => debug!("[purple] Pruned old backup {}", old.path().display()),
+                    Err(e) => debug!(
                         "[config] Failed to prune old backup {}: {e}",
                         old.path().display()
-                    );
+                    ),
                 }
             }
         }
         Ok(())
     }
+}
+
+/// True when `name` is a backup this file writes: the prefix plus a
+/// millisecond timestamp in digits.
+fn is_backup_name(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// True when `line` begins a top-level block (`Host`/`Match` at column 0).
@@ -601,5 +610,45 @@ Host myserver
             on_disk,
             "Host a\r\n  HostName 1.1.1.1\r\n\r\nHost b\r\n  HostName 2.2.2.2\r\n"
         );
+    }
+    #[test]
+    fn prune_backups_keeps_files_without_a_timestamp_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("config");
+        std::fs::write(&target, "Host a\n").unwrap();
+        let foreign = ["config.bak.mine", "config.bak.", "config.bak.123.old"];
+        for name in foreign {
+            std::fs::write(dir.path().join(name), "mine").unwrap();
+        }
+        for stamp in 1..=4u32 {
+            std::fs::write(dir.path().join(format!("config.bak.{stamp}")), "old").unwrap();
+        }
+        let config = SshConfigFile {
+            elements: Vec::new(),
+            path: target.clone(),
+            crlf: false,
+            bom: false,
+        };
+        config.prune_backups(&target, 2).unwrap();
+
+        for name in foreign {
+            assert!(dir.path().join(name).exists(), "{name} must stay");
+        }
+        let left = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| is_backup_name(&e.file_name().to_string_lossy(), "config.bak."))
+            .count();
+        assert_eq!(left, 2, "two timestamped backups stay");
+    }
+
+    #[test]
+    fn is_backup_name_accepts_only_a_digit_suffix() {
+        assert!(is_backup_name("config.bak.1798304440564", "config.bak."));
+        assert!(!is_backup_name("config.bak.", "config.bak."));
+        assert!(!is_backup_name("config.bak.mine", "config.bak."));
+        assert!(!is_backup_name("config.bak.123.old", "config.bak."));
+        assert!(!is_backup_name("config.bak.-123", "config.bak."));
+        assert!(!is_backup_name("other.bak.123", "config.bak."));
     }
 }
