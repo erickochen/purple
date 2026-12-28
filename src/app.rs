@@ -737,13 +737,21 @@ impl App {
     fn resolve_recent_ref(&self, r: &RecentRef, mode: JumpMode) -> Option<JumpHit> {
         match r.kind {
             SourceKind::Action => {
-                let key_char = r.key.chars().next()?;
                 let actions = JumpAction::for_mode(mode);
-                actions
-                    .iter()
-                    .find(|a| a.key == key_char)
-                    .copied()
-                    .map(JumpHit::Action)
+                if let Some(action) = actions.iter().find(|a| a.recent_key() == r.key) {
+                    return Some(JumpHit::Action(*action));
+                }
+                // A key of one letter has no tab. It names an action only
+                // when a single action carries that letter.
+                let mut chars = r.key.chars();
+                let (Some(letter), None) = (chars.next(), chars.next()) else {
+                    return None;
+                };
+                let mut same_letter = actions.iter().filter(|a| a.key == letter);
+                match (same_letter.next(), same_letter.next()) {
+                    (Some(action), None) => Some(JumpHit::Action(*action)),
+                    _ => None,
+                }
             }
             SourceKind::Host => {
                 let host = self.hosts_state.list.iter().find(|h| h.alias == r.key)?;
@@ -812,94 +820,107 @@ impl App {
         let candidates = self.collect_jump_candidates(state.mode);
         if state.query.is_empty() {
             state.hits = candidates;
+            state.match_query.clear();
             state.selected = restore_selection(&state.visible_hits(), prior_identity.as_ref(), 0);
             self.jump = Some(state);
             return;
         }
 
-        // Field-prefix syntax: `user:eric` scopes to one field. Empty
-        // remainder after the prefix is treated as no query (empty
-        // scope-search). Mode is held in `query_scope` for the row
-        // renderer to surface a "via <field>" hint.
-        let (scope, effective_query) = parse_query_scope(&state.query);
+        // Field-prefix syntax: `user:eric` scopes to one field. A prefix
+        // with nothing behind it, such as `tag:`, gives an empty list.
+        // A query with a space after the colon, such as `tag: web`, is plain
+        // text first. Without any hit it is read as a scope.
+        let mut readings = vec![parse_query_scope(&state.query)];
+        if let Some((scope, value)) = parse_spaced_query_scope(&state.query) {
+            readings.push((Some(scope), value));
+        }
+        let mut match_query = readings[0].1;
 
         use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
         use nucleo_matcher::{Config, Matcher, Utf32Str};
         let matcher_state = state
             .matcher
             .get_or_insert_with(|| Matcher::new(Config::DEFAULT));
-        let pattern = Pattern::parse(effective_query, CaseMatching::Smart, Normalization::Smart);
         let mut buf: Vec<char> = Vec::new();
         let mut scored: Vec<(JumpHit, u32)> = Vec::with_capacity(candidates.len());
-        for hit in candidates {
-            let mut best: u32 = 0;
-            // Score over the right haystack set: scoped queries narrow to
-            // a single field; unscoped queries score over everything the
-            // hit advertises.
-            let scoped_haystacks = scoped_haystacks_for(&hit, scope);
-            let haystacks: Vec<&str> = if let Some(hs) = scoped_haystacks {
-                hs
-            } else {
-                hit.haystacks()
-            };
-            for haystack in haystacks {
-                buf.clear();
-                let chars = Utf32Str::new(haystack, &mut buf);
-                if let Some(score) = pattern.score(chars, matcher_state) {
-                    best = best.max(score);
-                }
-            }
-            // Boost: a single-char query that exactly matches an action's
-            // hotkey letter (case-insensitive) lands the action at the top.
-            // When two actions share the same hotkey (e.g. 'a' for `Hosts:
-            // Add host` and `Tunnels: Add tunnel`), the one whose target
-            // matches the current mode wins, so muscle memory survives.
-            // Multi-char queries get a smaller mode-match nudge so that
-            // typing `sort` from the Tunnels tab still prefers
-            // `Tunnels: Sort` over `Hosts: Sort` even though both labels
-            // contain the same substring.
-            if let JumpHit::Action(a) = &hit {
-                let mode_match = matches!(
-                    (state.mode, a.target),
-                    (JumpMode::Hosts, JumpActionTarget::Hosts)
-                        | (JumpMode::Tunnels, JumpActionTarget::Tunnels)
-                        | (JumpMode::Containers, JumpActionTarget::Containers)
-                        | (JumpMode::Keys, JumpActionTarget::Keys)
-                        | (JumpMode::Ai, JumpActionTarget::Ai)
-                );
-                let single = effective_query.chars().next();
-                let exact_hotkey = effective_query.chars().count() == 1
-                    && single
-                        .map(|c| c.eq_ignore_ascii_case(&a.key))
-                        .unwrap_or(false);
-                let bump = if exact_hotkey && mode_match {
-                    20_000
-                } else if exact_hotkey {
-                    10_000
-                } else if mode_match && best > 0 {
-                    // Only nudge when the action already matched on its own.
-                    // Without this guard the boost would float every
-                    // current-mode action above the score floor and surface
-                    // it for unrelated queries.
-                    1_000
-                } else {
-                    0
+        for (scope, effective_query) in readings {
+            let pattern =
+                Pattern::parse(effective_query, CaseMatching::Smart, Normalization::Smart);
+            for hit in &candidates {
+                let mut best: u32 = 0;
+                // A scoped query scores one field of a host and skips every
+                // other kind. An unscoped query scores all fields of the hit.
+                let haystacks: Vec<&str> = match scope {
+                    Some(scope) => match &hit {
+                        JumpHit::Host(host) => scoped_haystacks_for(host, scope),
+                        _ => continue,
+                    },
+                    None => hit.haystacks(),
                 };
-                if bump > 0 {
-                    best = best.saturating_add(bump);
+                for haystack in haystacks {
+                    buf.clear();
+                    let chars = Utf32Str::new(haystack, &mut buf);
+                    if let Some(score) = pattern.score(chars, matcher_state) {
+                        best = best.max(score);
+                    }
+                }
+                // Boost: a single-char query that exactly matches an action's
+                // hotkey letter (case-insensitive) lands the action at the top.
+                // When two actions share the same hotkey (e.g. 'a' for `Hosts:
+                // Add host` and `Tunnels: Add tunnel`), the one whose target
+                // matches the current mode wins, so muscle memory survives.
+                // Multi-char queries get a smaller mode-match nudge so that
+                // typing `sort` from the Tunnels tab still prefers
+                // `Tunnels: Sort` over `Hosts: Sort` even though both labels
+                // contain the same substring.
+                if let JumpHit::Action(a) = &hit {
+                    let mode_match = matches!(
+                        (state.mode, a.target),
+                        (JumpMode::Hosts, JumpActionTarget::Hosts)
+                            | (JumpMode::Tunnels, JumpActionTarget::Tunnels)
+                            | (JumpMode::Containers, JumpActionTarget::Containers)
+                            | (JumpMode::Keys, JumpActionTarget::Keys)
+                            | (JumpMode::Ai, JumpActionTarget::Ai)
+                    );
+                    let single = effective_query.chars().next();
+                    let exact_hotkey = effective_query.chars().count() == 1
+                        && single
+                            .map(|c| c.eq_ignore_ascii_case(&a.key))
+                            .unwrap_or(false);
+                    let bump = if exact_hotkey && mode_match {
+                        20_000
+                    } else if exact_hotkey {
+                        10_000
+                    } else if mode_match && best > 0 {
+                        // Only nudge when the action already matched on its own.
+                        // Without this guard the boost would float every
+                        // current-mode action above the score floor and surface
+                        // it for unrelated queries.
+                        1_000
+                    } else {
+                        0
+                    };
+                    if bump > 0 {
+                        best = best.saturating_add(bump);
+                    }
+                }
+                // Score floor: actions need to clear a higher bar than data
+                // rows. Stops query 'eric' from dragging in 'Containers: List
+                // containers' on stray e/r/i/c char overlap.
+                let floor = match &hit {
+                    JumpHit::Action(_) => jump::PALETTE_ACTION_FLOOR,
+                    _ => 1,
+                };
+                if best >= floor {
+                    scored.push((hit.clone(), best));
                 }
             }
-            // Score floor: actions need to clear a higher bar than data
-            // rows. Stops query 'eric' from dragging in 'Containers: List
-            // containers' on stray e/r/i/c char overlap.
-            let floor = match &hit {
-                JumpHit::Action(_) => jump::PALETTE_ACTION_FLOOR,
-                _ => 1,
-            };
-            if best >= floor {
-                scored.push((hit, best));
+            if !scored.is_empty() {
+                match_query = effective_query;
+                break;
             }
         }
+        state.match_query = match_query.to_string();
         // Stable sort: higher score first, ties broken by render-order kind so
         // hosts come before actions when scores tie.
         scored.sort_by(|a, b| {
@@ -1009,7 +1030,16 @@ impl App {
         }
         let paths = self.env.paths().cloned();
         let mut file = jump::load_recents(paths.as_ref());
-        jump::touch_recent(&mut file, hit.identity());
+        let identity = hit.identity();
+        // An action stored as a bare letter makes way for its full key.
+        if identity.kind == SourceKind::Action {
+            file.entries.retain(|e| {
+                e.target.kind != SourceKind::Action
+                    || e.target == identity
+                    || self.resolve_recent_ref(&e.target, JumpMode::Hosts).as_ref() != Some(hit)
+            });
+        }
+        jump::touch_recent(&mut file, identity);
         if let Err(e) = jump::save_recents(&file, paths.as_ref()) {
             log::warn!("[purple] failed to save recents: {e}");
         }
@@ -2066,23 +2096,37 @@ static ALL_JUMP_ACTIONS: &[JumpAction] = &[
 /// because results are sorted by score before truncation.
 pub const PALETTE_PER_SECTION_CAP: usize = 32;
 
+/// Split a query at the colon behind a scope word. The value keeps its
+/// leading space.
+fn split_query_scope(query: &str) -> Option<(QueryScope, &str)> {
+    let (prefix, rest) = query.split_once(':')?;
+    let scope = match prefix.trim() {
+        "user" => QueryScope::User,
+        "host" => QueryScope::Hostname,
+        "proxy" => QueryScope::ProxyJump,
+        "vault" => QueryScope::VaultSsh,
+        "tag" => QueryScope::Tag,
+        _ => return None,
+    };
+    Some((scope, rest))
+}
+
 /// Field-prefix parser: `user:eric` → (`Some(QueryScope::User)`, "eric").
-/// Returns `(None, query)` for queries without a recognised scope.
+/// Returns `(None, query)` for queries without a recognised scope and for a
+/// query with a space after the colon, such as `vault: sign`.
 pub fn parse_query_scope(query: &str) -> (Option<QueryScope>, &str) {
-    if let Some((prefix, rest)) = query.split_once(':') {
-        let scope = match prefix.trim() {
-            "user" => Some(QueryScope::User),
-            "host" => Some(QueryScope::Hostname),
-            "proxy" => Some(QueryScope::ProxyJump),
-            "vault" => Some(QueryScope::VaultSsh),
-            "tag" => Some(QueryScope::Tag),
-            _ => None,
-        };
-        if scope.is_some() {
-            return (scope, rest.trim_start());
-        }
+    match split_query_scope(query) {
+        Some((scope, rest)) if !rest.starts_with(char::is_whitespace) => (Some(scope), rest),
+        _ => (None, query),
     }
-    (None, query)
+}
+
+/// The scope and value of a query with a space after the colon, such as
+/// `tag: web`. `None` for every other query.
+pub fn parse_spaced_query_scope(query: &str) -> Option<(QueryScope, &str)> {
+    let (scope, rest) = split_query_scope(query)?;
+    rest.starts_with(char::is_whitespace)
+        .then(|| (scope, rest.trim_start()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2116,24 +2160,20 @@ fn preview(s: &str, max: usize) -> String {
     }
 }
 
-/// Restrict scoring to a single field when the user prefixes the query
-/// with `user:` / `host:` / `proxy:` / `vault:` / `tag:`. Returns `None`
-/// when no scope is set OR when the scope does not apply to the hit
-/// (e.g. `vault:` on a snippet). caller falls back to the full set.
-fn scoped_haystacks_for(hit: &JumpHit, scope: Option<QueryScope>) -> Option<Vec<&str>> {
-    let scope = scope?;
-    match (hit, scope) {
-        (JumpHit::Host(h), QueryScope::User) if !h.user.is_empty() => Some(vec![&h.user]),
-        (JumpHit::Host(h), QueryScope::Hostname) if !h.hostname.is_empty() => {
-            Some(vec![&h.hostname])
-        }
-        (JumpHit::Host(h), QueryScope::ProxyJump) if !h.proxy_jump.is_empty() => {
-            Some(vec![&h.proxy_jump])
-        }
-        (JumpHit::Host(h), QueryScope::VaultSsh) => h.vault_ssh.as_deref().map(|s| vec![s]),
-        (JumpHit::Host(h), QueryScope::Tag) => Some(h.tags.iter().map(|t| t.as_str()).collect()),
-        // Scoped queries do not match other kinds.
-        _ => None,
+/// The one host field a scoped query (`user:`, `host:`, `proxy:`, `vault:`
+/// or `tag:`) scores. Empty when the host does not have that field.
+fn scoped_haystacks_for(host: &HostHit, scope: QueryScope) -> Vec<&str> {
+    let field = match scope {
+        QueryScope::User => host.user.as_str(),
+        QueryScope::Hostname => host.hostname.as_str(),
+        QueryScope::ProxyJump => host.proxy_jump.as_str(),
+        QueryScope::VaultSsh => host.vault_ssh.as_deref().unwrap_or_default(),
+        QueryScope::Tag => return host.tags.iter().map(String::as_str).collect(),
+    };
+    if field.is_empty() {
+        Vec::new()
+    } else {
+        vec![field]
     }
 }
 

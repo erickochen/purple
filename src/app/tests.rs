@@ -8004,6 +8004,223 @@ fn resolve_recent_ref_action_round_trips() {
     assert!(matches!(resolved, Some(JumpHit::Action(a)) if a.key == 'F'));
 }
 
+fn jump_action_by_label(label: &str) -> JumpAction {
+    *JumpAction::all()
+        .iter()
+        .find(|a| a.label == label)
+        .expect("action in the table")
+}
+
+fn jump_hits_for_query(app: &mut App, query: &str) -> Vec<JumpHit> {
+    app.jump = Some(crate::app::JumpState::for_mode(JumpMode::Hosts));
+    if let Some(p) = app.jump.as_mut() {
+        for c in query.chars() {
+            p.push_query(c);
+        }
+    }
+    app.recompute_jump_hits();
+    app.jump.as_ref().unwrap().visible_hits()
+}
+
+#[test]
+fn resolve_recent_ref_action_keeps_the_tab_of_a_shared_letter() {
+    let app = make_jump_app("");
+    let picked = jump_action_by_label("Tunnels: Add tunnel");
+    let id = JumpHit::Action(picked).identity();
+    let resolved = app.resolve_recent_ref_for_test(&id, JumpMode::Hosts);
+    assert_eq!(resolved, Some(JumpHit::Action(picked)));
+}
+
+#[test]
+fn every_jump_action_resolves_back_to_itself() {
+    let app = make_jump_app("");
+    for action in JumpAction::all() {
+        let id = JumpHit::Action(*action).identity();
+        assert_eq!(
+            app.resolve_recent_ref_for_test(&id, JumpMode::Hosts),
+            Some(JumpHit::Action(*action)),
+            "{} must come back as itself",
+            action.label
+        );
+    }
+}
+
+#[test]
+fn resolve_recent_ref_action_drops_a_bare_letter_that_several_actions_share() {
+    let app = make_jump_app("");
+    let shared = crate::app::RecentRef::new(SourceKind::Action, "a".into());
+    assert!(
+        app.resolve_recent_ref_for_test(&shared, JumpMode::Hosts)
+            .is_none(),
+        "a bare letter that several actions share names no single action"
+    );
+}
+
+#[test]
+fn open_jump_loads_recents_that_store_an_action_as_a_bare_letter() {
+    let mut app = make_jump_app("");
+    let path = app.env().paths().expect("sandbox paths").recents();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let stored = r#"{"version":1,"entries":[
+        {"kind":"action","key":"a","last_used_unix":3},
+        {"kind":"action","key":"F","last_used_unix":2}
+    ]}"#;
+    std::fs::write(&path, stored).unwrap();
+    app.open_jump(JumpMode::Hosts);
+    let recents = app.jump.as_ref().unwrap().recents().to_vec();
+    assert_eq!(
+        recents,
+        vec![JumpHit::Action(jump_action_by_label(
+            "Files: Browse remote files"
+        ))]
+    );
+}
+
+#[test]
+fn recent_action_leaves_other_actions_with_its_letter_in_the_list() {
+    let mut state = crate::app::JumpState::for_mode(JumpMode::Hosts);
+    state.set_recents(vec![JumpHit::Action(jump_action_by_label(
+        "Tunnels: Add tunnel",
+    ))]);
+    let hosts_add = jump_action_by_label("Hosts: Add host");
+    // Recents hold one row and the action list has one fewer than the table.
+    assert_eq!(
+        state.empty_state_actions_total(),
+        JumpAction::all().len() - 1
+    );
+    assert!(
+        state.visible_hits().contains(&JumpHit::Action(hosts_add)),
+        "Hosts: Add host stays in the actions"
+    );
+}
+
+#[test]
+fn record_jump_hit_replaces_the_bare_letter_of_the_same_action() {
+    let mut app = make_jump_app("");
+    let paths = app.env().paths().expect("sandbox paths").clone();
+    let path = paths.recents();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let stored = r#"{"version":1,"entries":[
+        {"kind":"action","key":"F","last_used_unix":2},
+        {"kind":"action","key":"a","last_used_unix":1}
+    ]}"#;
+    std::fs::write(&path, stored).unwrap();
+    let browse = jump_action_by_label("Files: Browse remote files");
+    app.record_jump_hit(&JumpHit::Action(browse));
+    let keys: Vec<String> = crate::app::jump::load_recents(Some(&paths))
+        .entries
+        .into_iter()
+        .map(|e| e.target.key)
+        .collect();
+    assert_eq!(keys, vec![browse.recent_key(), "a".to_string()]);
+}
+
+#[test]
+fn query_scope_reads_the_value_right_after_the_colon() {
+    use crate::app::{QueryScope, parse_query_scope, parse_spaced_query_scope};
+    let scopes = [
+        ("user", QueryScope::User),
+        ("host", QueryScope::Hostname),
+        ("proxy", QueryScope::ProxyJump),
+        ("vault", QueryScope::VaultSsh),
+        ("tag", QueryScope::Tag),
+    ];
+    for (word, scope) in scopes {
+        let scoped = format!("{word}:ops");
+        assert_eq!(parse_query_scope(&scoped), (Some(scope), "ops"));
+        assert_eq!(parse_spaced_query_scope(&scoped), None);
+        let spaced = format!("{word}: ops");
+        assert_eq!(parse_query_scope(&spaced), (None, spaced.as_str()));
+        assert_eq!(parse_spaced_query_scope(&spaced), Some((scope, "ops")));
+    }
+    assert_eq!(parse_spaced_query_scope("other: ops"), None);
+}
+
+#[test]
+fn query_with_a_space_after_the_colon_finds_the_vault_action() {
+    let mut app = make_jump_app("Host box\n  HostName two.example\n");
+    let hits = jump_hits_for_query(&mut app, "vault: sign");
+    let sign = jump_action_by_label("Vault: Sign certificate");
+    assert!(
+        hits.contains(&JumpHit::Action(sign)),
+        "the action matches on its label: {hits:?}"
+    );
+    let hits = jump_hits_for_query(&mut app, "vault:sign");
+    assert!(hits.is_empty(), "no host has that role: {hits:?}");
+}
+
+const SPACED_SCOPE_CONFIG: &str = "\
+Host app
+  HostName 10.0.0.5
+  User deploy
+  ProxyJump bastion
+  # purple:tags web
+  # purple:vault-ssh ssh/sign/ops
+
+Host other
+  HostName 192.168.1.9
+";
+
+#[test]
+fn spaced_scope_without_plain_hits_lists_the_scoped_hosts() {
+    for query in [
+        "tag: web",
+        "user: deploy",
+        "host: 10.0",
+        "proxy: bastion",
+        "vault: ops",
+    ] {
+        let mut app = make_jump_app(SPACED_SCOPE_CONFIG);
+        let hits = jump_hits_for_query(&mut app, query);
+        assert_eq!(hits.len(), 1, "{query} lists one host: {hits:?}");
+        assert!(matches!(&hits[0], JumpHit::Host(h) if h.alias == "app"));
+        let state = app.jump.as_ref().unwrap();
+        assert!(!state.match_query().contains(':'), "{query}");
+    }
+}
+
+#[test]
+fn jump_match_query_is_the_text_behind_a_scope() {
+    let mut app = make_jump_app(SPACED_SCOPE_CONFIG);
+    jump_hits_for_query(&mut app, "user:deploy");
+    assert_eq!(app.jump.as_ref().unwrap().match_query(), "deploy");
+    jump_hits_for_query(&mut app, "vault: sign");
+    assert_eq!(app.jump.as_ref().unwrap().match_query(), "vault: sign");
+}
+
+#[test]
+fn scoped_tag_query_lists_only_hosts_with_that_tag() {
+    let mut app = make_jump_app(
+        "Host app\n  HostName app.example\n  # purple:tags web\n\
+         Host web-02\n  HostName w2.example\n  LocalForward 8080 localhost:80\n",
+    );
+    let hits = jump_hits_for_query(&mut app, "tag:web");
+    assert_eq!(hits.len(), 1, "only the tagged host matches: {hits:?}");
+    assert!(matches!(&hits[0], JumpHit::Host(h) if h.alias == "app"));
+}
+
+#[test]
+fn scoped_user_query_skips_hosts_without_a_user_and_other_kinds() {
+    let mut app = make_jump_app(
+        "Host add-1\n  HostName one.example\n\
+         Host box\n  HostName two.example\n  User add\n",
+    );
+    let hits = jump_hits_for_query(&mut app, "user:add");
+    assert_eq!(
+        hits.len(),
+        1,
+        "only the host with that user matches: {hits:?}"
+    );
+    assert!(matches!(&hits[0], JumpHit::Host(h) if h.alias == "box"));
+}
+
+#[test]
+fn scoped_query_of_one_letter_lists_no_action_with_that_shortcut() {
+    let mut app = make_jump_app("Host box\n  HostName two.example\n  User zed\n");
+    let hits = jump_hits_for_query(&mut app, "user:a");
+    assert!(hits.is_empty(), "no host has a user with an a: {hits:?}");
+}
+
 #[test]
 fn resolve_recent_ref_snippet_dangling_returns_none() {
     let app = make_jump_app("");

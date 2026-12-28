@@ -7,9 +7,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::design;
 use super::theme;
-use crate::app::{
-    App, JumpHit, MatchSource as JumpMatchSource, match_source_for_host, parse_query_scope,
-};
+use crate::app::{App, JumpHit, MatchSource as JumpMatchSource, match_source_for_host};
 
 /// Maximum visible result rows. The overlay grows with content up to
 /// this cap, then scrolls. Sized to comfortably fit the empty-state
@@ -167,7 +165,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         items.push(ListItem::new(header));
         row_to_hit.push(None);
         for hit in group {
-            let line = render_hit_row(hit, jump.query(), inner_width, false);
+            let line = render_hit_row(hit, jump.match_query(), inner_width, false);
             items.push(ListItem::new(line));
             row_to_hit.push(Some(hit_cursor));
             hit_cursor += 1;
@@ -262,13 +260,12 @@ fn render_hit_row(
     spans.push(Span::raw("   "));
 
     let (primary, secondary, tail) = hit_columns(hit, strip_category_prefix);
-    let (_, effective_query) = parse_query_scope(query);
-    extend_with_match_highlight(&mut spans, &primary, effective_query);
+    extend_with_match_highlight(&mut spans, &primary, query);
 
     // Match-source hint when host matched via a non-visible field (User,
     // ProxyJump, VaultSsh, IdentityFile).
     if let JumpHit::Host(h) = hit
-        && let Some(src) = match_source_for_host(h, effective_query)
+        && let Some(src) = match_source_for_host(h, query)
     {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(

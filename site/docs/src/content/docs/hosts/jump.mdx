@@ -58,7 +58,7 @@ For example, type `deploy` to find the hosts where you log in as `deploy`. Jump 
 
 ## Search in one setting
 
-Put one of these words in front of your search in Jump:
+Put one of these words in front of your search in Jump. Type the search right after the colon:
 
 | Type | Jump looks at |
 | --- | --- |
@@ -68,14 +68,7 @@ Put one of these words in front of your search in Jump:
 | `vault:engineer` | The Vault SSH role that you set on the host |
 | `tag:web` | The tags, except provider tags |
 
-The list can still have other results, because these also match the word after the colon:
-
-- a container, by its name, its ID or the name of its host
-- a snippet, by its name or its command
-- a tunnel, by the name of its host, its port or its destination
-- an action, by its name, its shortcut or a related word, such as `create` for **Hosts: Add host**
-
-Some hosts do not have the setting at all. For those hosts, Jump looks at the name, the address and the other settings instead. For example, `user:deploy` also finds the host `deploy-1` if that host has no user. `tag:` is the exception: it never finds a host without tags.
+With one of these words, Jump lists only hosts. A host without that setting is not in the list. For example, `user:deploy` does not find the host `deploy-1` if that host has no user. With a space after the colon, such as `tag: web`, Jump first searches for the whole text. It lists the hosts with that setting only when nothing else matches.
 
 ## Do an action without knowing its shortcut
 
@@ -101,8 +94,6 @@ purple goes to the right tab for you. An action for one host works on the host t
 ## Open something you used before
 
 Jump remembers every result that you open with <kbd>Enter</kbd>: hosts, tunnels, containers, snippets and actions. Press <kbd>:</kbd> and do not type anything. The results you opened last are at the top, under **Recent**. Press <kbd>↓</kbd> to select one and <kbd>Enter</kbd> to open it.
-
-An action can come back as another action with the same letter. For example, you use **Tunnels: Add tunnel**, with the letter `a`. **Recent** then shows **Hosts: Add host**, which has the same letter. Read the name before you press <kbd>Enter</kbd>.
 
 ## Choose between Jump and search
 

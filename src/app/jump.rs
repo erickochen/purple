@@ -119,7 +119,7 @@ impl JumpHit {
     /// Stable identity used for MRU dedup.
     pub fn identity(&self) -> RecentRef {
         match self {
-            Self::Action(a) => RecentRef::new(SourceKind::Action, a.key.to_string()),
+            Self::Action(a) => RecentRef::new(SourceKind::Action, a.recent_key()),
             Self::Host(h) => RecentRef::new(SourceKind::Host, h.alias.clone()),
             Self::Tunnel(t) => {
                 RecentRef::new(SourceKind::Tunnel, format!("{}:{}", t.alias, t.bind_port))
@@ -154,6 +154,25 @@ pub struct JumpAction {
     pub modifiers: crossterm::event::KeyModifiers,
 }
 
+impl JumpAction {
+    /// Key of this action in the recents file: the tab, the modifier and the
+    /// letter, such as `tunnels:a` or `hosts:ctrl+a`.
+    pub fn recent_key(&self) -> String {
+        let modifier = if self
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::CONTROL)
+        {
+            RECENT_KEY_CTRL
+        } else {
+            ""
+        };
+        format!("{}:{}{}", self.target.recent_name(), modifier, self.key)
+    }
+}
+
+/// Marks a Ctrl shortcut inside the recents key of an action.
+const RECENT_KEY_CTRL: &str = "ctrl+";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JumpActionTarget {
     Hosts,
@@ -161,6 +180,19 @@ pub enum JumpActionTarget {
     Containers,
     Keys,
     Ai,
+}
+
+impl JumpActionTarget {
+    /// Name of the tab inside the recents key of an action.
+    fn recent_name(self) -> &'static str {
+        match self {
+            Self::Hosts => "hosts",
+            Self::Tunnels => "tunnels",
+            Self::Containers => "containers",
+            Self::Keys => "keys",
+            Self::Ai => "ai",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -491,6 +523,8 @@ fn round_robin_actions_with_category_bias(
 #[derive(Debug, Default)]
 pub struct JumpState {
     pub(in crate::app) query: String,
+    /// The text the current hits matched on: the query without its scope.
+    pub(in crate::app) match_query: String,
     pub(in crate::app) selected: usize,
     pub(in crate::app) mode: JumpMode,
     /// Computed result list, recomputed on every query change. Empty until
@@ -518,6 +552,7 @@ impl Clone for JumpState {
     fn clone(&self) -> Self {
         Self {
             query: self.query.clone(),
+            match_query: self.match_query.clone(),
             selected: self.selected,
             mode: self.mode,
             hits: self.hits.clone(),
@@ -538,6 +573,10 @@ impl JumpState {
 
     pub fn query(&self) -> &str {
         &self.query
+    }
+
+    pub fn match_query(&self) -> &str {
+        &self.match_query
     }
 
     pub fn selected(&self) -> usize {
@@ -662,7 +701,7 @@ impl JumpState {
         JumpAction::for_mode(self.mode)
             .iter()
             .filter(|a| {
-                let id = RecentRef::new(SourceKind::Action, a.key.to_string());
+                let id = RecentRef::new(SourceKind::Action, a.recent_key());
                 !recent_keys.contains(&id)
             })
             .copied()
