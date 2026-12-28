@@ -350,8 +350,7 @@ fn summary_spans(records: &[RunRecord]) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     if let Some(last) = records.last() {
         let st = last.status();
-        let ago =
-            crate::key_activity::humanize_last_use(crate::key_activity::now_for_render(), last.ts);
+        let ago = crate::key_activity::humanize_last_use(crate::demo_flag::clock_secs(), last.ts);
         spans.push(Span::styled(
             format!("{} ", msg::RUN_LAST_PREFIX),
             theme::muted(),

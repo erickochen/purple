@@ -12,7 +12,7 @@
 │ yubikey_work      │ [-] gateway-vpn  185.199.108.5  (vault)                  │                   │
 │ customer-x        │ [ ] podman-edge  10.20.30.40                             │d                  │
 │ id_rsa_legacy     │ [-] prod-eu1  195.144.107.61  (vault)                    │                   │
-│ id_rsa.bak        │ [-] prod-eu2  195.144.107.62  (vault)                    │27 (2y ago)        │
+│ id_rsa.bak        │ [-] prod-eu2  195.144.107.62  (vault)                    │08 (2y ago)        │
 │                   │ [ ] customer-jump  198.51.100.10                         │256                │
 │                   │ [ ] customer-db-1  198.51.100.20                         │GVzdGRlbW9rZXlmb3… │
 │                   │ [ ] legacy-prod  203.0.113.45                            │d_ed25519          │
@@ -24,8 +24,8 @@
 ╰───────────────────╰──────────────────────────────────────────────────────────╯───────────────────╯
 ╭ LINKED HOSTS ─ 3 ─ Enter  confirm    Space  toggle    a  all    Esc  cancel   ───────────────────╮
 │ ● bastion-ams      140.82.121.3                                                          <1m ago │
-│ ● aws-api-prod     52.47.100.23                                                          10h ago │
-│ ● aws-api-staging  52.47.100.24                                                          11h ago │
+│ ● aws-api-prod     52.47.100.23                                                           7h ago │
+│ ● aws-api-staging  52.47.100.24                                                           8h ago │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  Enter  copy    p  push    V  sign cert    :  jump                                           ?  more
 ---STYLES---

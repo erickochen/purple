@@ -12,7 +12,7 @@
 │ ▌deploy                  2       Pull and roll a service                             ││  100│⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠑⠒⠒⠢⠤⠤⢄⣀⣀⠤⠤⠤⠒⠒⠒⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉  │
 │  backup-db               1       Snapshot a Postgres database                        ││     │                                                                │
 │  log-rotate              ·       Force a log rotation                                ││  0  │                                                                │
-│  container-prune         ·       Show disk usage then purge unused image…            ││ last ✓ 2h ago · 28 of 29 host runs ok · 1 partial                    │
+│  container-prune         ·       Show disk usage then purge unused image…            ││ last ✓ 8h ago · 28 of 29 host runs ok · 1 partial                    │
 │  certbot-renew           ·       Renew Let's Encrypt certificates and re…            │╰──────────────────────────────────────────────────────────────────────╯
 │  pm2-status              ·       Node processes under pm2                            │╭─ COMMAND ────────────────────────────────────────────────────────────╮
 │                                                                                      ││ cd /opt/{{app}} && git pull && docker compose pull && docker compose │

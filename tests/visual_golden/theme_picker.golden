@@ -11,21 +11,21 @@
 │   ● podman-e│    Purple Purple           █ █ █ █                                   │             │
 │   ● prod-eu1│    Catppuccin Mocha        █ █ █ █                                   │             │
 │   ● prod-eu2│    Dracula                 █ █ █ █                                   │             │
-│   ● customer│    Gruvbox Dark            █ █ █ █                                   │(production) │
-│   ● customer│    Nord                    █ █ █ █                                   │─────────────╯
-│   ✖ legacy-p│    Tokyo Night             █ █ █ █                                   │─────────────╮
-│   ● aws-api-│    One Dark                █ █ █ █                                   │             │
-│   ● aws-api-│    Catppuccin Latte        █ █ █ █                                   │             │
-│   ● aws-work│    Solarized Light         █ █ █ █                                   │             │
-│   ● aws-batc│    No Color                █ █ █ █                                   │▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-e╰──────────────────────────────────────────────────────────────────────╯████▇██▆█▇▄▂ │
+│   ● aws-api-│    Gruvbox Dark            █ █ █ █                                   │(production) │
+│   ● aws-api-│    Nord                    █ █ █ █                                   │─────────────╯
+│   ● aws-work│    Tokyo Night             █ █ █ █                                   │─────────────╮
+│   ● aws-batc│    One Dark                █ █ █ █                                   │             │
+│   ● aws-ml-e│    Catppuccin Latte        █ █ █ █                                   │             │
+│   ● do-work-│    Solarized Light         █ █ █ █                                   │             │
+│   ● do-work-│    No Color                █ █ █ █                                   │▂▄▃▃  ▄ ▁    │
+│   ● do-work-╰──────────────────────────────────────────────────────────────────────╯████▇██▆█▇▄▂ │
 │   ● do-work- Enter  select    Esc  back                                                      now │
-│   ● do-work-staging-ams ⇄            staging        17h  │╰──────────────────────────────────────╯
-│   ● do-work-worker-ams               worker         18h  │╭─ TAGS ───────────────────────────────╮
-│   ● do-work-ci-runner ↗              ci             19h  ││ production, vpn                      │
-│   ● do-personal-blog                 personal       20h  │╰──────────────────────────────────────╯
-│   ● do-personal-mail                 personal       21h  │╭─ TUNNELS ────────────────────────────╮
-│   ● pve-web-01                       web            22h  ││ D 1080                               │
+│   ● do-personal-blog                 personal       16h  │╰──────────────────────────────────────╯
+│   ● do-personal-mail                 personal       17h  │╭─ TAGS ───────────────────────────────╮
+│   ● pve-web-01                       web            18h  ││ production, vpn                      │
+│   ● pve-web-02                       web            19h  │╰──────────────────────────────────────╯
+│   ● pve-db-01 ⇄                      database       20h  │╭─ TUNNELS ────────────────────────────╮
+│   ● pve-db-02 ⇄                      database       21h  ││ D 1080                               │
 ╰──────────────────────────────────────────── getpurple.sh ╯│ L 8443 → internal.corp:443           │
  Enter  connect    /  search    #  tag    v  compact    :  jump                              ?  more
 ---STYLES---
@@ -1143,8 +1143,8 @@
 (0,15) fg=Reset bg=Reset mod=DIM
 (2,15) fg=Reset bg=Reset mod=BOLD
 (3,15) fg=Reset bg=Reset mod=BOLD
-(4,15) fg=Red bg=Reset mod=BOLD
-(5,15) fg=Red bg=Reset mod=BOLD
+(4,15) fg=Green bg=Reset mod=-
+(5,15) fg=Green bg=Reset mod=-
 (6,15) fg=Reset bg=Reset mod=BOLD
 (7,15) fg=Reset bg=Reset mod=BOLD
 (8,15) fg=Reset bg=Reset mod=BOLD
@@ -1556,11 +1556,6 @@
 (19,22) fg=Reset bg=Reset mod=BOLD
 (20,22) fg=Reset bg=Reset mod=BOLD
 (21,22) fg=Reset bg=Reset mod=BOLD
-(22,22) fg=Reset bg=Reset mod=BOLD
-(23,22) fg=Reset bg=Reset mod=BOLD
-(24,22) fg=Reset bg=Reset mod=BOLD
-(25,22) fg=Reset bg=Reset mod=DIM
-(26,22) fg=Reset bg=Reset mod=DIM
 (39,22) fg=Magenta bg=Reset mod=-
 (40,22) fg=Magenta bg=Reset mod=-
 (41,22) fg=Magenta bg=Reset mod=-
@@ -1568,6 +1563,7 @@
 (43,22) fg=Magenta bg=Reset mod=-
 (44,22) fg=Magenta bg=Reset mod=-
 (45,22) fg=Magenta bg=Reset mod=-
+(46,22) fg=Magenta bg=Reset mod=-
 (53,22) fg=Reset bg=Reset mod=DIM
 (54,22) fg=Reset bg=Reset mod=DIM
 (55,22) fg=Reset bg=Reset mod=DIM
@@ -1634,14 +1630,14 @@
 (19,23) fg=Reset bg=Reset mod=BOLD
 (20,23) fg=Reset bg=Reset mod=BOLD
 (21,23) fg=Reset bg=Reset mod=BOLD
-(22,23) fg=Reset bg=Reset mod=BOLD
-(23,23) fg=Reset bg=Reset mod=BOLD
 (39,23) fg=Magenta bg=Reset mod=-
 (40,23) fg=Magenta bg=Reset mod=-
 (41,23) fg=Magenta bg=Reset mod=-
 (42,23) fg=Magenta bg=Reset mod=-
 (43,23) fg=Magenta bg=Reset mod=-
 (44,23) fg=Magenta bg=Reset mod=-
+(45,23) fg=Magenta bg=Reset mod=-
+(46,23) fg=Magenta bg=Reset mod=-
 (53,23) fg=Reset bg=Reset mod=DIM
 (54,23) fg=Reset bg=Reset mod=DIM
 (55,23) fg=Reset bg=Reset mod=DIM
@@ -1702,17 +1698,9 @@
 (13,24) fg=Reset bg=Reset mod=BOLD
 (14,24) fg=Reset bg=Reset mod=BOLD
 (15,24) fg=Reset bg=Reset mod=BOLD
-(16,24) fg=Reset bg=Reset mod=BOLD
-(17,24) fg=Reset bg=Reset mod=BOLD
-(18,24) fg=Reset bg=Reset mod=BOLD
-(19,24) fg=Reset bg=Reset mod=BOLD
-(20,24) fg=Reset bg=Reset mod=BOLD
-(21,24) fg=Reset bg=Reset mod=BOLD
-(22,24) fg=Reset bg=Reset mod=BOLD
-(23,24) fg=Reset bg=Reset mod=DIM
-(24,24) fg=Reset bg=Reset mod=DIM
 (39,24) fg=Magenta bg=Reset mod=-
 (40,24) fg=Magenta bg=Reset mod=-
+(41,24) fg=Magenta bg=Reset mod=-
 (53,24) fg=Reset bg=Reset mod=DIM
 (54,24) fg=Reset bg=Reset mod=DIM
 (55,24) fg=Reset bg=Reset mod=DIM
@@ -1751,20 +1739,9 @@
 (13,25) fg=Reset bg=Reset mod=BOLD
 (14,25) fg=Reset bg=Reset mod=BOLD
 (15,25) fg=Reset bg=Reset mod=BOLD
-(16,25) fg=Reset bg=Reset mod=BOLD
-(17,25) fg=Reset bg=Reset mod=BOLD
-(18,25) fg=Reset bg=Reset mod=BOLD
-(19,25) fg=Reset bg=Reset mod=BOLD
-(20,25) fg=Reset bg=Reset mod=BOLD
-(21,25) fg=Reset bg=Reset mod=BOLD
 (39,25) fg=Magenta bg=Reset mod=-
 (40,25) fg=Magenta bg=Reset mod=-
 (41,25) fg=Magenta bg=Reset mod=-
-(42,25) fg=Magenta bg=Reset mod=-
-(43,25) fg=Magenta bg=Reset mod=-
-(44,25) fg=Magenta bg=Reset mod=-
-(45,25) fg=Magenta bg=Reset mod=-
-(46,25) fg=Magenta bg=Reset mod=-
 (53,25) fg=Reset bg=Reset mod=DIM
 (54,25) fg=Reset bg=Reset mod=DIM
 (55,25) fg=Reset bg=Reset mod=DIM
@@ -1824,13 +1801,8 @@
 (12,26) fg=Reset bg=Reset mod=BOLD
 (13,26) fg=Reset bg=Reset mod=BOLD
 (14,26) fg=Reset bg=Reset mod=BOLD
-(15,26) fg=Reset bg=Reset mod=BOLD
-(16,26) fg=Reset bg=Reset mod=BOLD
-(17,26) fg=Reset bg=Reset mod=BOLD
-(18,26) fg=Reset bg=Reset mod=BOLD
-(19,26) fg=Reset bg=Reset mod=BOLD
-(20,26) fg=Reset bg=Reset mod=BOLD
-(21,26) fg=Reset bg=Reset mod=BOLD
+(15,26) fg=Reset bg=Reset mod=DIM
+(16,26) fg=Reset bg=Reset mod=DIM
 (39,26) fg=Magenta bg=Reset mod=-
 (40,26) fg=Magenta bg=Reset mod=-
 (41,26) fg=Magenta bg=Reset mod=-
@@ -1898,10 +1870,16 @@
 (12,27) fg=Reset bg=Reset mod=BOLD
 (13,27) fg=Reset bg=Reset mod=BOLD
 (14,27) fg=Reset bg=Reset mod=BOLD
-(15,27) fg=Reset bg=Reset mod=BOLD
+(15,27) fg=Reset bg=Reset mod=DIM
+(16,27) fg=Reset bg=Reset mod=DIM
 (39,27) fg=Magenta bg=Reset mod=-
 (40,27) fg=Magenta bg=Reset mod=-
 (41,27) fg=Magenta bg=Reset mod=-
+(42,27) fg=Magenta bg=Reset mod=-
+(43,27) fg=Magenta bg=Reset mod=-
+(44,27) fg=Magenta bg=Reset mod=-
+(45,27) fg=Magenta bg=Reset mod=-
+(46,27) fg=Magenta bg=Reset mod=-
 (53,27) fg=Reset bg=Reset mod=DIM
 (54,27) fg=Reset bg=Reset mod=DIM
 (55,27) fg=Reset bg=Reset mod=DIM

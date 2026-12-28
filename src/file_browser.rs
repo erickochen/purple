@@ -417,11 +417,9 @@ fn is_leap_year(year: i64) -> bool {
 
 /// Format a Unix timestamp as a relative or short date string.
 /// Returns strings like "2m ago", "3h ago", "5d ago", "Jan 15", "Mar 2024".
+/// Counts from the demo clock in demo mode.
 pub fn format_relative_time(ts: i64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = crate::demo_flag::clock_secs() as i64;
     let diff = now - ts;
     if diff < 0 {
         // Future timestamp (clock skew), just show date
@@ -444,10 +442,7 @@ pub fn format_relative_time(ts: i64) -> String {
 
 /// Format a timestamp as "Mon DD" (same year) or "Mon YYYY" (different year).
 fn format_short_date(ts: i64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = crate::demo_flag::clock_secs() as i64;
     let now_year = epoch_to_year(now);
     let ts_year = epoch_to_year(ts);
 

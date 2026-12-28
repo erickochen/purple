@@ -13,7 +13,7 @@
 │                                                          ││ AI            Read only (production) │
 │                                                          │╰──────────────────────────────────────╯
 │                                                          │╭─ ACTIVITY ───────────────────────────╮
-│                                                          ││ Last SSH      10h ago                │
+│                                                          ││ Last SSH      7h ago                 │
 │                                                          ││ Connections   180                    │
 │                                                          ││                                      │
 │                                                          ││       █    ▃   ▁ ▁    ▁  ▁ ▃   ▃     │
@@ -1116,7 +1116,6 @@
 (79,15) fg=Reset bg=Reset mod=BOLD
 (80,15) fg=Reset bg=Reset mod=BOLD
 (81,15) fg=Reset bg=Reset mod=BOLD
-(82,15) fg=Reset bg=Reset mod=BOLD
 (99,15) fg=Reset bg=Reset mod=DIM
 (0,16) fg=Magenta bg=Reset mod=-
 (59,16) fg=Magenta bg=Reset mod=-

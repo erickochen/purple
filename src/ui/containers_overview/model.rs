@@ -43,19 +43,6 @@ pub(crate) fn is_running(state: &str) -> bool {
     design::is_container_running(state)
 }
 
-/// Wall-clock seconds since Unix epoch. Demo mode uses the synthetic
-/// clock so visual goldens stay deterministic.
-pub(crate) fn current_unix_secs() -> u64 {
-    if crate::demo_flag::is_demo() {
-        crate::demo_flag::now_secs()
-    } else {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    }
-}
-
 /// One row in the rendered list. `HostHeader` rows are visual
 /// dividers (`── alias (N running) ──`) inserted in `AlphaHost` mode
 /// only. `AlphaContainer` mode renders a flat container list with

@@ -1088,10 +1088,7 @@ impl App {
 
     /// What the title of the activity list counts, as of now.
     pub fn ai_recent_counts(&self) -> RecentCounts {
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        recent_counts(&self.ai.feed, now)
+        recent_counts(&self.ai.feed, crate::demo_flag::clock_secs())
     }
 
     /// Opens the detail of the call under the cursor of the page.

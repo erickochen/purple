@@ -32,9 +32,8 @@ const CHART_RANGES: &[(u64, &str, &str)] = &[
 /// is no data so the caller can render its own placeholder (used by the
 /// host detail panel, which hides the chart row in that case).
 ///
-/// `now` is parameterised so demo-mode renders and golden tests stay
-/// byte-stable; pass `key_activity::now_secs()` from screens that need
-/// to honour the frozen demo clock, or the wall clock otherwise.
+/// Screens pass `demo_flag::clock_secs()` as `now`, so the chart follows the
+/// demo clock in demo mode and the wall clock otherwise.
 pub fn render(timestamps: &[u64], chart_width: usize, now: u64) -> Vec<Line<'static>> {
     render_inner(timestamps, chart_width, now, false)
 }
@@ -216,7 +215,7 @@ mod tests {
     //! sign errors would otherwise slip past goldens.
     use super::*;
 
-    const NOW: u64 = crate::key_activity::DEMO_NOW_SECS; // 2026-05-16 12:00 UTC
+    const NOW: u64 = crate::demo_flag::PINNED_NOW_SECS;
     const DAY: u64 = 86_400;
 
     /// Flatten a Line into its content string (ignores styling).

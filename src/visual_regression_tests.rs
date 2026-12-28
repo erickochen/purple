@@ -9,8 +9,8 @@
 //!     ./scripts/update-golden.sh
 //!
 //! Implementation notes:
-//! - Tests live in the binary crate (not in `tests/`) because they need
-//!   access to private types (`App`, `ui::render`, `animation::AnimationState`).
+//! - Tests live in the library crate (not in `tests/`) because they use
+//!   crate-private items such as the demo clock and the test lock helpers.
 //! - All tests pin the color mode to ANSI 16 (`init_with_mode(1)`) so output
 //!   is deterministic across terminals (no truecolor RGB drift, no NO_COLOR
 //!   stripping).
@@ -188,7 +188,7 @@ fn assert_golden(name: &str, actual: &str) {
 
     let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
         panic!(
-            "failed to read golden {}: {e}. Run UPDATE_GOLDEN=1 cargo test --bin purple visual_regression to create it.",
+            "failed to read golden {}: {e}. Run ./scripts/update-golden.sh to create it.",
             path.display()
         )
     });
@@ -845,10 +845,10 @@ fn visual_container_logs() {
         container_id: "f9a0b1c2d3e4".to_string(),
         container_name: "api".to_string(),
         body: vec![
-            "2026-05-09 19:41:58  10.0.0.42  GET /api/v1/health 200 17ms".to_string(),
-            "2026-05-09 19:42:01  198.51.100.7  POST /webhooks/github 202 41ms".to_string(),
-            "2026-05-09 19:42:05  upstream timed out (110: Operation timed out)".to_string(),
-            "2026-05-09 19:42:11  10.0.0.42  GET /api/v1/health 200 16ms".to_string(),
+            "2026-12-28 11:59:44  10.0.0.42  GET /api/v1/health 200 17ms".to_string(),
+            "2026-12-28 11:59:47  198.51.100.7  POST /webhooks/github 202 41ms".to_string(),
+            "2026-12-28 11:59:51  upstream timed out (110: Operation timed out)".to_string(),
+            "2026-12-28 11:59:57  10.0.0.42  GET /api/v1/health 200 16ms".to_string(),
         ],
         fetched_at: crate::demo_flag::now_secs() - 3,
         error: None,
@@ -867,10 +867,10 @@ fn visual_container_logs_search_active() {
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Containers;
     let body = vec![
-        "2026-05-09 19:41:58  10.0.0.42  GET /api/v1/health 200 17ms".to_string(),
-        "2026-05-09 19:42:01  198.51.100.7  POST /webhooks/github 202 41ms".to_string(),
-        "2026-05-09 19:42:05  upstream timed out (110: Operation timed out)".to_string(),
-        "2026-05-09 19:42:11  10.0.0.42  GET /api/v1/health 200 16ms".to_string(),
+        "2026-12-28 11:59:44  10.0.0.42  GET /api/v1/health 200 17ms".to_string(),
+        "2026-12-28 11:59:47  198.51.100.7  POST /webhooks/github 202 41ms".to_string(),
+        "2026-12-28 11:59:51  upstream timed out (110: Operation timed out)".to_string(),
+        "2026-12-28 11:59:57  10.0.0.42  GET /api/v1/health 200 16ms".to_string(),
     ];
     // Hand-built post-Enter state: query confirmed, three hits across
     // /api/v1/health and the GET lines, cursor parked on the first.

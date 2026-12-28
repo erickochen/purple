@@ -11,21 +11,21 @@
 │   ● podman-ed├─ Interface ────────────────────────────────────────────────────────┤9             │
 │   ● prod-eu1 │ mgmt0                                                              │              │
 │   ● prod-eu2 ├─ SSH Port ─────────────────────────────────────────────────────────┤              │
-│   ● customer-│                                                                    │ (production) │
-│   ● customer-├─ Alias Prefix ─────────────────────────────────────────────────────┤──────────────╯
-│   ✖ legacy-pr│ nb                                                                 │──────────────╮
-│   ● aws-api-p├─ User ─────────────────────────────────────────────────────────────┤              │
-│   ● aws-api-s│ root                                                               │              │
-│   ● aws-worke├─ Identity File ────────────────────────────────────────────────────┤              │
-│   ● aws-batch│                                                                    │ ▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-eu├─ Verify TLS ───────────────────────────────────────────────────────┤▇████▇██▆█▇▄▂ │
-│   ● do-work-w│ yes                                                                │          now │
-│   ● do-work-s├─ Vault SSH Role ───────────────────────────────────────────────────┤──────────────╯
-│   ● do-work-w│                                                                    │──────────────╮
-│   ● do-work-c├─ Auto Sync ────────────────────────────────────────────────────────┤              │
-│   ● do-person│ no (sync manually)                                                 │──────────────╯
-│   ● do-person╰────────────────────────────────────────────────────────────────────╯──────────────╮
-│   ● pve-web-0 Enter  save    Tab  next    Esc  cancel                                            │
+│   ● aws-api-p│                                                                    │ (production) │
+│   ● aws-api-s├─ Alias Prefix ─────────────────────────────────────────────────────┤──────────────╯
+│   ● aws-worke│ nb                                                                 │──────────────╮
+│   ● aws-batch├─ User ─────────────────────────────────────────────────────────────┤              │
+│   ● aws-ml-eu│ root                                                               │              │
+│   ● do-work-w├─ Identity File ────────────────────────────────────────────────────┤              │
+│   ● do-work-s│                                                                    │ ▂▄▃▃  ▄ ▁    │
+│   ● do-work-w├─ Verify TLS ───────────────────────────────────────────────────────┤▇████▇██▆█▇▄▂ │
+│   ● do-work-c│ yes                                                                │          now │
+│   ● do-person├─ Vault SSH Role ───────────────────────────────────────────────────┤──────────────╯
+│   ● do-person│                                                                    │──────────────╮
+│   ● pve-web-0├─ Auto Sync ────────────────────────────────────────────────────────┤              │
+│   ● pve-web-0│ no (sync manually)                                                 │──────────────╯
+│   ● pve-db-01╰────────────────────────────────────────────────────────────────────╯──────────────╮
+│   ● pve-db-02 Enter  save    Tab  next    Esc  cancel                                            │
 ╰──────────────────────────────────────────── getpurple.sh ╯│ L 8443 → internal.corp:443           │
  Enter  connect    /  search    #  tag    v  compact    :  jump                              ?  more
 ---STYLES---
@@ -1248,8 +1248,8 @@
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=DIM
+(5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (7,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (8,15) fg=DarkGray bg=Reset mod=BOLD|DIM

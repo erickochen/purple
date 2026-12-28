@@ -74,7 +74,8 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
     }
 
     // Asset generation (internal, used by the release imagery pipeline). Uses
-    // demo data, so no SSH config is needed.
+    // demo data, so no SSH config is needed. The pinned clock makes every run
+    // write the same files.
     if let Some(Commands::GenAssets {
         out_dir,
         font_dir,
@@ -84,6 +85,7 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
         docs,
     }) = &cli.command
     {
+        crate::demo_flag::pin_clock();
         let font = if font_dir.is_empty() {
             None
         } else {
@@ -797,6 +799,53 @@ mod tests {
         assert!(!out_dir.join("og-card.svg").exists(), "no marketing set");
 
         crate::demo_flag::disable();
+    }
+
+    /// Holds the shared test lock and resets the demo state on drop, panics
+    /// included.
+    struct DemoGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl Drop for DemoGuard {
+        fn drop(&mut self) {
+            crate::demo_flag::disable();
+        }
+    }
+
+    #[test]
+    fn gen_assets_dispatch_pins_the_demo_clock() {
+        use clap::Parser;
+
+        let _guard = DemoGuard(
+            crate::demo_flag::GLOBAL_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        crate::demo_flag::unpin_clock();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let out_dir = tmp.path().join("svg");
+        let cli = Cli::try_parse_from([
+            "purple",
+            "gen-assets",
+            out_dir.to_str().expect("utf8"),
+            "--font-dir",
+            "",
+            "--docs",
+        ])
+        .expect("parse gen-assets");
+        let env = std::sync::Arc::new(crate::runtime::env::Env::for_test(tmp.path()));
+
+        run(cli, env).expect("gen-assets dispatch");
+
+        assert_eq!(
+            crate::demo_flag::now_secs(),
+            crate::demo_flag::PINNED_NOW_SECS
+        );
+        let drawn = std::fs::read_to_string(out_dir.join("keys.svg")).expect("read svg");
+        // The selected key is 780 days old on the pinned day.
+        assert!(
+            drawn.contains("2024-11-08"),
+            "the drawn data follows the pin"
+        );
     }
 
     #[test]

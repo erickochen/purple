@@ -10,12 +10,12 @@
 │   ○ db-pri│  ╭───────────────────────────────────────────────────────────────────╮  │        1h  │
 │   ○ monito│  │ █ Find anything                                                   │  │        2h  │
 │   ○ gatewa│  ╰───────────────────────────────────────────────────────────────────╯  │        3h  │
-│   ○ aws-ml│                                                                         │       14h  │
-│   ○ do-wor│   Actions   6 of 56                                                     │       16h  │
-│   ○ do-wor│   Tunnels: Add tunnel                                               a   │       17h  │
-│   ○ pve-db│   Tunnels: Edit tunnel                                              e   │        1d  │
-│   ○ pve-db│   Tunnels: Delete tunnel                                            d   │        1d  │
-│   ○ pve-re│   Hosts: Add host                                                   a   │        1d  │
+│   ○ aws-ml│                                                                         │       11h  │
+│   ○ do-wor│   Actions   6 of 56                                                     │       12h  │
+│   ○ do-wor│   Tunnels: Add tunnel                                               a   │       13h  │
+│   ○ pve-db│   Tunnels: Edit tunnel                                              e   │       20h  │
+│   ○ pve-db│   Tunnels: Delete tunnel                                            d   │       21h  │
+│   ○ pve-re│   Hosts: Add host                                                   a   │       22h  │
 │   ○ pve-mo│   Tunnels: Manage tunnels                                           T   │        1d  │
 │   ○ pve-mo│   Containers: List containers                                       C   │        1d  │
 │   ○ nb-app│                                                                         │        1d  │

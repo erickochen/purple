@@ -12,7 +12,7 @@
 │ yubikey_work        │                                                      │00                   │
 │ customer-x          │  Push id_ed25519.pub to 3 hosts?                     │ted                  │
 │ id_rsa_legacy       │                                                      │                     │
-│ id_rsa.bak          │  bastion-ams                                         │3-27 (2y ago)        │
+│ id_rsa.bak          │  bastion-ams                                         │1-08 (2y ago)        │
 │                     │  db-primary                                          │9 256                │
 │                     │  db-proton                                           │:dGVzdGRlbW9rZXlmb3… │
 │                     │                                                      │/id_ed25519          │
@@ -24,8 +24,8 @@
 ╰──────────────────────────╯ ╰─────────────────────╯ ╰─────────────────────────────────────────────╯
 ╭ LINKED HOSTS ─ 3 ────────────────────────────────────────────────────────────────────────────────╮
 │ ● bastion-ams      140.82.121.3                                                          <1m ago │
-│ ● aws-api-prod     52.47.100.23                                                          10h ago │
-│ ● aws-api-staging  52.47.100.24                                                          11h ago │
+│ ● aws-api-prod     52.47.100.23                                                           7h ago │
+│ ● aws-api-staging  52.47.100.24                                                           8h ago │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  Enter  copy    p  push    V  sign cert    :  jump                                           ?  more
 ---STYLES---

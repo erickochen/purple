@@ -6,22 +6,22 @@
 │ yubikey_work             │ │                     │ │ ╭─╮  Strength    95 / 100                   │
 │ customer-x               │ │                     │ │ │░│  Passphrase  encrypted                  │
 │ id_rsa_legacy            │ │              =*@@^  │ │ │█│  Agent       loaded                     │
-│ id_rsa.bak               │ │             oE=+B#  │ │ │█│  Modified    2024-03-27 (2y ago)        │
+│ id_rsa.bak               │ │             oE=+B#  │ │ │█│  Modified    2024-11-08 (2y ago)        │
 │                          │ │          . .  . ==  │ │ │█│  Type        ED25519 256                │
 │                          │ │         . .    ..X  │ │ │█│  Fingerprint SHA256:dGVzdGRlbW9rZXlmb3… │
 │                          │ │          S      B=  │ │ │█│  Path        ~/.ssh/id_ed25519          │
 │                          │ │                .o+  │ │ │█│  Comment     eric@MacBook               │
 │                          │ │                .+   │ │ │█│  Linked      3                          │
 │                          │ │                     │ │ │█│  Used        just now                   │
-│                          │ │                     │ │ │█│             ▂       █▂      ▅ ▅█        │
-│                          │ │                     │ │ │█│  ·▄▄▇·▄▇▇▄·▇█▇▄·▇▄▄·██▄▇·▄▇▇█·██▇▄·▇▇▇▇ │
+│                          │ │                     │ │ │█│                     ▆       ▃ ▃▆      █ │
+│                          │ │                     │ │ │█│  ·▃▃▆·▃▆▆▃·▆█▆▃·▆▃▃·██▃▆·▃▆▆█·██▆▃·▆▆▆█ │
 │                          │ │                     │ │ ╰─╯  30d              ~2w               now │
 │                          │ │                     │ │                                             │
 ╰──────────────────────────╯ ╰─────────────────────╯ ╰─────────────────────────────────────────────╯
 ╭ LINKED HOSTS ─ 3 ────────────────────────────────────────────────────────────────────────────────╮
 │ ● bastion-ams      140.82.121.3                                                          <1m ago │
-│ ● aws-api-prod     52.47.100.23                                                          10h ago │
-│ ● aws-api-staging  52.47.100.24                                                          11h ago │
+│ ● aws-api-prod     52.47.100.23                                                           7h ago │
+│ ● aws-api-staging  52.47.100.24                                                           8h ago │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

@@ -11,21 +11,21 @@
 │   ● podman-ed├─ Session Manager ──────────────────────────────────────────────────┤9             │
 │   ● prod-eu1 │ auto (route the nodes SSM reports online)                          │              │
 │   ● prod-eu2╭ AWS Profile ─────────────────────────────────────────────────────────╮             │
-│   ● customer│    alpha                                                             │(production) │
-│   ● customer│    org-prod  assumes a role                                          │─────────────╯
-│   ✖ legacy-p│    sso-dev  Identity Center, not read                                │─────────────╮
-│   ● aws-api-╰──────────────────────────────────────────────────────────────────────╯             │
-│   ● aws-api-s│                                                                    │              │
-│   ● aws-worke├─ Vault SSH Role ───────────────────────────────────────────────────┤              │
-│   ● aws-batch│ ssh-client-signer/sign/engineer                                    │ ▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-eu├─ Vault SSH Address ────────────────────────────────────────────────┤▇████▇██▆█▇▄▂ │
-│   ● do-work-w│                                                                    │          now │
-│   ● do-work-s├─ Auto Sync ────────────────────────────────────────────────────────┤──────────────╯
-│   ● do-work-w│ yes                                                                │──────────────╮
-│   ● do-work-c╰────────────────────────────────────────────────────────────────────╯              │
-│   ● do-person Enter  save    Space  pick    Tab  next    Esc  cancel               ──────────────╯
-│   ● do-personal-mail                 personal       21h  │╭─ TUNNELS ────────────────────────────╮
-│   ● pve-web-01                       web            22h  ││ D 1080                               │
+│   ● aws-api-│    alpha                                                             │(production) │
+│   ● aws-api-│    org-prod  assumes a role                                          │─────────────╯
+│   ● aws-work│    sso-dev  Identity Center, not read                                │─────────────╮
+│   ● aws-batc╰──────────────────────────────────────────────────────────────────────╯             │
+│   ● aws-ml-eu│                                                                    │              │
+│   ● do-work-w├─ Vault SSH Role ───────────────────────────────────────────────────┤              │
+│   ● do-work-s│ ssh-client-signer/sign/engineer                                    │ ▂▄▃▃  ▄ ▁    │
+│   ● do-work-w├─ Vault SSH Address ────────────────────────────────────────────────┤▇████▇██▆█▇▄▂ │
+│   ● do-work-c│                                                                    │          now │
+│   ● do-person├─ Auto Sync ────────────────────────────────────────────────────────┤──────────────╯
+│   ● do-person│ yes                                                                │──────────────╮
+│   ● pve-web-0╰────────────────────────────────────────────────────────────────────╯              │
+│   ● pve-web-0 Enter  save    Space  pick    Tab  next    Esc  cancel               ──────────────╯
+│   ● pve-db-01 ⇄                      database       20h  │╭─ TUNNELS ────────────────────────────╮
+│   ● pve-db-02 ⇄                      database       21h  ││ D 1080                               │
 ╰──────────────────────────────────────────── getpurple.sh ╯│ L 8443 → internal.corp:443           │
  Enter  connect    /  search    #  tag    v  compact    :  jump                              ?  more
 ---STYLES---
@@ -1291,8 +1291,8 @@
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=DIM
+(5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (7,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (8,15) fg=DarkGray bg=Reset mod=BOLD|DIM
@@ -2109,13 +2109,13 @@
 (12,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,26) fg=DarkGray bg=Reset mod=DIM
+(16,26) fg=DarkGray bg=Reset mod=DIM
+(17,26) fg=DarkGray bg=Reset mod=DIM
+(18,26) fg=DarkGray bg=Reset mod=DIM
+(19,26) fg=DarkGray bg=Reset mod=DIM
+(20,26) fg=DarkGray bg=Reset mod=DIM
+(21,26) fg=DarkGray bg=Reset mod=DIM
 (22,26) fg=DarkGray bg=Reset mod=DIM
 (23,26) fg=DarkGray bg=Reset mod=DIM
 (24,26) fg=DarkGray bg=Reset mod=DIM
@@ -2209,7 +2209,7 @@
 (12,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,27) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,27) fg=DarkGray bg=Reset mod=DIM
 (16,27) fg=DarkGray bg=Reset mod=DIM
 (17,27) fg=DarkGray bg=Reset mod=DIM
 (18,27) fg=DarkGray bg=Reset mod=DIM

@@ -1,8 +1,8 @@
 ╭ logs · api · on aws-api-staging · fetched 3s ago ────────────────────────────────────────────────╮
-│2026-05-09 19:41:58  10.0.0.42  GET /api/v1/health 200 17ms                                       │
-│2026-05-09 19:42:01  198.51.100.7  POST /webhooks/github 202 41ms                                 │
-│2026-05-09 19:42:05  upstream timed out (110: Operation timed out)                                │
-│2026-05-09 19:42:11  10.0.0.42  GET /api/v1/health 200 16ms                                       │
+│2026-12-28 11:59:44  10.0.0.42  GET /api/v1/health 200 17ms                                       │
+│2026-12-28 11:59:47  198.51.100.7  POST /webhooks/github 202 41ms                                 │
+│2026-12-28 11:59:51  upstream timed out (110: Operation timed out)                                │
+│2026-12-28 11:59:57  10.0.0.42  GET /api/v1/health 200 16ms                                       │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

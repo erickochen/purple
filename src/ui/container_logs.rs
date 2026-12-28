@@ -59,7 +59,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     ])
     .areas(area);
 
-    let title_line = build_title(&alias, &container_name, fetched_at, error.as_deref(), app);
+    let title_line = build_title(&alias, &container_name, fetched_at, error.as_deref());
 
     // Switch the body border to the search-active purple while `/` is
     // open — same affordance as the host list border switch, so the
@@ -129,16 +129,7 @@ fn build_title(
     container_name: &str,
     fetched_at: u64,
     error: Option<&str>,
-    app: &App,
 ) -> Line<'static> {
-    let now = if app.demo_mode {
-        crate::demo_flag::now_secs()
-    } else {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    };
     let mut spans = vec![
         Span::styled(" logs ", theme::bold()),
         Span::styled(format!("· {} ", container_name), theme::bold()),
@@ -155,7 +146,7 @@ fn build_title(
             theme::muted(),
         ));
     } else {
-        let age = now.saturating_sub(fetched_at);
+        let age = crate::demo_flag::clock_secs().saturating_sub(fetched_at);
         spans.push(Span::styled(
             format!("· {} ", crate::messages::container_logs_fetched(age)),
             theme::muted(),

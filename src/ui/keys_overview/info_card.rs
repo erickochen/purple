@@ -61,7 +61,7 @@ fn render_info_content(
 ) {
     const LABEL_W: usize = 12;
 
-    let now = key_activity::now_for_render();
+    let now = crate::demo_flag::clock_secs();
     let value_budget = (area.width as usize).saturating_sub(LABEL_W);
 
     // ── Security block ────────────────────────────────────────────

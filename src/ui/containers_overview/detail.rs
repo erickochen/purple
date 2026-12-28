@@ -314,7 +314,7 @@ pub(crate) fn build_detail_lines(
             // Replaces the old list-header `synced Xm` badge so the staleness
             // signal is tied to a specific container instead of the whole tab.
             if row.cache_timestamp > 0 {
-                let now = current_unix_secs();
+                let now = crate::demo_flag::clock_secs();
                 let age_secs = now.saturating_sub(row.cache_timestamp);
                 let age_text =
                     crate::messages::relative_age(std::time::Duration::from_secs(age_secs));

@@ -334,10 +334,8 @@ pub(crate) fn handle_container_logs_complete(
     container_name: String,
     result: Result<Vec<String>, String>,
 ) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    // The demo log ends at the demo clock, so its age counts from there too.
+    let now = crate::demo_flag::clock_secs();
     if matches!(app.screen, Screen::ContainerLogs)
         && let Some(view) = app.container_state.logs_view_mut()
         && view.alias == alias

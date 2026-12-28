@@ -10,12 +10,12 @@
 │   ○ db-primary             9090 → localhost:9090                           —                 1h  │
 │   ○ monitoring             3000 → localhost:3000                           —                 2h  │
 │   ○ gateway-vpn     ╭  Remove tunnel?  ────────────────────────────────────╮                 3h  │
-│   ○ aws-ml-eu       │                                                      │                14h  │
-│   ○ do-work-web-ams │  Remove the selected tunnel rule from this host?     │                16h  │
-│   ○ do-work-staging-│                                                      │                17h  │
-│   ○ pve-db-01       │  Rewrites ~/.ssh/config. The rule is gone after      │                 1d  │
-│   ○ pve-db-02       │  save.                                               │                 1d  │
-│   ○ pve-redis       │                                                      │                 1d  │
+│   ○ aws-ml-eu       │                                                      │                11h  │
+│   ○ do-work-web-ams │  Remove the selected tunnel rule from this host?     │                12h  │
+│   ○ do-work-staging-│                                                      │                13h  │
+│   ○ pve-db-01       │  Rewrites ~/.ssh/config. The rule is gone after      │                20h  │
+│   ○ pve-db-02       │  save.                                               │                21h  │
+│   ○ pve-redis       │                                                      │                22h  │
 │   ○ pve-monitor     ╰──────────────────────────────────────────────────────╯                 1d  │
 │   ○ pve-monitor      y  delete    n/Esc  keep                                                1d  │
 │   ○ nb-app-01              9443 → localhost:443                            —                 1d  │

@@ -11,21 +11,21 @@
 │   ● podman-ed│                                                                    │9             │
 │   ● prod-eu1 │                   welcome to purple 0.0.0-test                     │              │
 │   ● prod-eu2 │                                                                    │              │
-│   ● customer-│                                                                    │ (production) │
-│   ● customer-│  2.41.0  2026-04-15                                                │──────────────╯
-│   ✖ legacy-pr│                                                                    │──────────────╮
-│   ● aws-api-p│  + feat    new Linode provider                                     │              │
-│   ● aws-api-s│  ! fix     tunnel race condition                                   │              │
-│   ● aws-worke│                                                                    │              │
-│   ● aws-batch│  ────────────────────────                                          │ ▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-eu│                                                                    │▇████▇██▆█▇▄▂ │
-│   ● do-work-w│  2.40.0                                                            │          now │
-│   ● do-work-s│                                                                    │──────────────╯
-│   ● do-work-w│  + feat    Vault SSH role override                                 │──────────────╮
-│   ● do-work-c│                                                                    │              │
+│   ● aws-api-p│                                                                    │ (production) │
+│   ● aws-api-s│  2.41.0  2026-04-15                                                │──────────────╯
+│   ● aws-worke│                                                                    │──────────────╮
+│   ● aws-batch│  + feat    new Linode provider                                     │              │
+│   ● aws-ml-eu│  ! fix     tunnel race condition                                   │              │
+│   ● do-work-w│                                                                    │              │
+│   ● do-work-s│  ────────────────────────                                          │ ▂▄▃▃  ▄ ▁    │
+│   ● do-work-w│                                                                    │▇████▇██▆█▇▄▂ │
+│   ● do-work-c│  2.40.0                                                            │          now │
 │   ● do-person│                                                                    │──────────────╯
-│   ● do-person╰────────────────────────────────────────────────────────────────────╯──────────────╮
-│   ● pve-web-0 esc/q/n  close   j/k  scroll    g/G  top/bottom                                    │
+│   ● do-person│  + feat    Vault SSH role override                                 │──────────────╮
+│   ● pve-web-0│                                                                    │              │
+│   ● pve-web-0│                                                                    │──────────────╯
+│   ● pve-db-01╰────────────────────────────────────────────────────────────────────╯──────────────╮
+│   ● pve-db-02 esc/q/n  close   j/k  scroll    g/G  top/bottom                                    │
 ╰──────────────────────────────────────────── getpurple.sh ╯│ L 8443 → internal.corp:443           │
  Enter  connect    /  search    #  tag    v  compact    :  jump                              ?  more
 ---STYLES---
@@ -929,8 +929,8 @@
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=DIM
+(5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (7,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (8,15) fg=DarkGray bg=Reset mod=BOLD|DIM

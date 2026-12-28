@@ -1877,7 +1877,7 @@ fn host_detail_last_card_stretches_to_panel_bottom() {
 /// the "Stale" path in ATTENTION (>300s) is exercisable from tests.
 fn cache_with_age(alias: &str, age_secs: u64) -> HashMap<String, ContainerCacheEntry> {
     let mut map = HashMap::new();
-    let now = current_unix_secs();
+    let now = crate::demo_flag::now_secs();
     map.insert(
         alias.to_string(),
         ContainerCacheEntry {
@@ -2107,7 +2107,7 @@ fn host_detail_truncates_restart_loop_rows_at_attention_cap() {
     app.container_state.insert_cache_entry(
         "loopy-host".into(),
         ContainerCacheEntry {
-            timestamp: current_unix_secs(),
+            timestamp: crate::demo_flag::now_secs(),
             runtime: ContainerRuntime::Docker,
             engine_version: None,
             containers,

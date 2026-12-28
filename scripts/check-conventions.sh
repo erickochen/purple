@@ -25,8 +25,9 @@
 #      chains surface to the user as toasts or CLI eprintln output.
 #      Centralization keeps wording consistent and makes future i18n
 #      tractable.
-#   7. Tests that set the color mode, the theme or the demo flag hold the
-#      shared test lock, so they never overlap a parallel render test.
+#   7. Tests that set the color mode, the theme, the demo flag or the demo
+#      clock hold the shared test lock, so they never overlap a parallel
+#      render test.
 #   8. Only runtime::env::Paths joins `.purple`. Every other module asks
 #      it for a path, so a category can move without stragglers.
 
@@ -199,14 +200,15 @@ done
 # 7. Tests that flip process-global theme or demo state hold the shared
 # test lock.
 #
-# The color mode, the theme and the demo flag are process globals. A test
-# that sets one of them (directly or through `build_demo_app`, which
-# enables demo mode) races every parallel test that renders, unless it
-# holds `crate::demo_flag::GLOBAL_TEST_LOCK` while it runs. Private
-# per-module locks do not serialize against the rest of the suite. The
-# check is per file: a test file (or the `#[cfg(test)] mod` region of a
-# source file) that calls a mutator must name the shared lock somewhere.
-MUTATORS='init_with_mode\(|set_color_mode\(|set_theme\(|demo_flag::enable\(|build_demo_app\(|theme::init\('
+# The color mode, the theme, the demo flag and the demo clock are process
+# globals. A test that sets one of them (directly or through
+# `build_demo_app`, which enables demo mode) races every parallel test that
+# renders, unless it holds `crate::demo_flag::GLOBAL_TEST_LOCK` while it
+# runs. Private per-module locks do not serialize against the rest of the
+# suite. The check is per file: a test file (or the `#[cfg(test)] mod`
+# region of a source file) that calls a mutator must name the shared lock
+# somewhere.
+MUTATORS='init_with_mode\(|set_color_mode\(|set_theme\(|demo_flag::(enable|disable|pin_clock|set_clock|unpin_clock)\(|build_demo_app\(|theme::init\('
 while IFS= read -r f; do
     base=$(basename "$f")
     if [[ "$base" == *_tests.rs || "$base" == tests.rs ]]; then
@@ -230,7 +232,7 @@ while IFS= read -r f; do
     [ -z "$region" ] && continue
     if echo "$region" | grep -qE "$MUTATORS"; then
         if ! echo "$region" | grep -qE 'GLOBAL_TEST_LOCK|GLOBAL_TEST_IO_LOCK'; then
-            echo "ERROR: $f: test code sets the theme, color mode or demo flag without the shared test lock."
+            echo "ERROR: $f: test code sets the theme, color mode, demo flag or demo clock without the shared test lock."
             echo "       Hold crate::demo_flag::GLOBAL_TEST_LOCK for the whole test."
             FAIL=1
         fi

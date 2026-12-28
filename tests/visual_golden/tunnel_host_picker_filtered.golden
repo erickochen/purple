@@ -10,12 +10,12 @@
 │   ○ db-primary    ╭ Add Tunnel › Select Host (8 of 35) ──────────────────────╮               1h  │
 │   ○ monitoring    │ /  db_                                                   │               2h  │
 │   ○ gateway-vpn   │ ─────────────────────────────────────────────────────────│               3h  │
-│   ○ aws-ml-eu     │  db-primary  10.30.1.5                                   │              14h  │
-│   ○ do-work-web-am│  db-proton  db1.example.com                              │              16h  │
-│   ○ do-work-stagin│  customer-db-1  198.51.100.20                            │              17h  │
-│   ○ pve-db-01     │  tp-db-1  db-1                                           │               1d  │
-│   ○ pve-db-02     │  pve-db-01  192.168.1.30                                 │               1d  │
-│   ○ pve-redis     │  pve-db-02  192.168.1.31                                 │               1d  │
+│   ○ aws-ml-eu     │  db-primary  10.30.1.5                                   │              11h  │
+│   ○ do-work-web-am│  db-proton  db1.example.com                              │              12h  │
+│   ○ do-work-stagin│  customer-db-1  198.51.100.20                            │              13h  │
+│   ○ pve-db-01     │  tp-db-1  db-1                                           │              20h  │
+│   ○ pve-db-02     │  pve-db-01  192.168.1.30                                 │              21h  │
+│   ○ pve-redis     │  pve-db-02  192.168.1.31                                 │              22h  │
 │   ○ pve-monitor   │  do-personal-blog  167.99.42.10                          │               1d  │
 │   ○ pve-monitor   │  do-work-web-ams  104.248.38.91                          │               1d  │
 │   ○ nb-app-01     ╰──────────────────────────────────────────────────────────╯               1d  │

@@ -10,12 +10,12 @@
 │   ○ db-primary    │  db-primary  10.30.1.5                                   │               1h  │
 │   ○ monitoring    │  db-proton  db1.example.com                              │               2h  │
 │   ○ gateway-vpn   │  monitoring  10.30.2.10                                  │               3h  │
-│   ○ aws-ml-eu     │  gateway-vpn  185.199.108.5                              │              14h  │
-│   ○ do-work-web-am│  podman-edge  10.20.30.40                                │              16h  │
-│   ○ do-work-stagin│  prod-eu1  195.144.107.61                                │              17h  │
-│   ○ pve-db-01     │  prod-eu2  195.144.107.62                                │               1d  │
-│   ○ pve-db-02     │  customer-jump  198.51.100.10                            │               1d  │
-│   ○ pve-redis     │  customer-db-1  198.51.100.20                            │               1d  │
+│   ○ aws-ml-eu     │  gateway-vpn  185.199.108.5                              │              11h  │
+│   ○ do-work-web-am│  podman-edge  10.20.30.40                                │              12h  │
+│   ○ do-work-stagin│  prod-eu1  195.144.107.61                                │              13h  │
+│   ○ pve-db-01     │  prod-eu2  195.144.107.62                                │              20h  │
+│   ○ pve-db-02     │  customer-jump  198.51.100.10                            │              21h  │
+│   ○ pve-redis     │  customer-db-1  198.51.100.20                            │              22h  │
 │   ○ pve-monitor   │  legacy-prod  203.0.113.45                               │               1d  │
 │   ○ pve-monitor   │  aws-api-prod  52.47.100.23                              │               1d  │
 │   ○ nb-app-01     │  aws-api-staging  52.47.100.24                           │               1d  │

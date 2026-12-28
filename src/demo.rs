@@ -9,6 +9,7 @@ use crate::snippet::SnippetStore;
 use crate::ssh_config::model::SshConfigFile;
 use crate::ssh_keys::SshKeyInfo;
 
+/// The demo hosts. `{stale}` marks where the time of a stale host goes.
 const DEMO_SSH_CONFIG: &str = "\
 # Infrastructure
 
@@ -146,7 +147,7 @@ Host aws-cache-eu
   # purple:tags cache
   # purple:provider aws:i-0a1b2c3d4e5f60006
   # purple:meta region=eu-central-1,instance=r6i.large,os=Amazon Linux 2023,status=stopped
-  # purple:stale 1743800000
+  # purple:stale {stale}
 
 # DigitalOcean
 
@@ -257,7 +258,7 @@ Host pve-backup
   # purple:tags backup,internal
   # purple:provider proxmox:107
   # purple:meta node=pve2,type=lxc,specs=2c/8GiB,os=Debian 12,status=stopped
-  # purple:stale 1743800000
+  # purple:stale {stale}
 
 # Teleport
 
@@ -426,52 +427,64 @@ interface=mgmt0
 auto_sync=false
 ";
 
-/// Generate demo history with timestamps relative to now.
-/// Each entry: (alias, total_connections, spread_days).
-const DEMO_HISTORY_SPEC: &[(&str, u32, u64)] = &[
-    ("bastion-ams", 247, 300),
-    ("db-primary", 142, 250),
-    ("monitoring", 121, 280),
-    ("gateway-vpn", 31, 300),
-    ("podman-edge", 18, 60),
-    ("prod-eu1", 188, 280),
-    ("prod-eu2", 145, 260),
-    ("customer-jump", 52, 180),
-    ("customer-db-1", 24, 120),
-    ("legacy-prod", 4, 60),
-    ("aws-api-prod", 180, 300),
-    ("aws-api-staging", 90, 200),
-    ("aws-worker-eu", 65, 180),
-    ("aws-batch-us", 160, 300),
-    ("aws-ml-eu", 25, 80),
-    ("aws-cache-eu", 8, 40),
-    ("do-work-web-ams", 130, 250),
-    ("do-work-staging-ams", 76, 180),
-    ("do-work-worker-ams", 50, 150),
-    ("do-work-ci-runner", 95, 200),
-    ("do-personal-blog", 64, 220),
-    ("do-personal-mail", 38, 200),
-    ("pve-web-01", 110, 280),
-    ("pve-web-02", 85, 250),
-    ("pve-db-01", 70, 200),
-    ("pve-db-02", 35, 120),
-    ("pve-redis", 40, 100),
-    ("pve-mail", 18, 90),
-    ("pve-monitor", 60, 200),
-    ("pve-backup", 6, 120),
-    ("db-proton", 12, 90),
-    ("tp-db-1", 22, 120),
-    ("tp-legacy-1", 5, 60),
-    ("nb-core-sw01", 9, 150),
-    ("nb-app-01", 28, 140),
+/// Generate demo history with timestamps relative to the demo clock.
+/// Each entry: (alias, total_connections, spread_days, last_connection_age).
+/// The age is in seconds. A host without one takes the next hour of the
+/// ladder that starts at the clock.
+const DEMO_HISTORY_SPEC: &[(&str, u32, u64, Option<u64>)] = &[
+    ("bastion-ams", 247, 300, None),
+    ("db-primary", 142, 250, None),
+    ("monitoring", 121, 280, None),
+    ("gateway-vpn", 31, 300, None),
+    ("podman-edge", 18, 60, None),
+    ("prod-eu1", 188, 280, None),
+    ("prod-eu2", 145, 260, None),
+    // Last connected 2 days ago, the day of the newest weekly use that
+    // `demo_key_activity` gives the customer key.
+    ("customer-jump", 52, 180, Some(2 * DAY_SECS)),
+    ("customer-db-1", 24, 120, Some(2 * DAY_SECS + HOUR_SECS)),
+    ("legacy-prod", 4, 60, Some(14 * DAY_SECS)),
+    ("aws-api-prod", 180, 300, None),
+    ("aws-api-staging", 90, 200, None),
+    ("aws-worker-eu", 65, 180, None),
+    ("aws-batch-us", 160, 300, None),
+    ("aws-ml-eu", 25, 80, None),
+    // A stale host had its last connection before it left its provider.
+    (
+        "aws-cache-eu",
+        8,
+        40,
+        Some(DEMO_STALE_AGE_SECS + 3 * DAY_SECS),
+    ),
+    ("do-work-web-ams", 130, 250, None),
+    ("do-work-staging-ams", 76, 180, None),
+    ("do-work-worker-ams", 50, 150, None),
+    ("do-work-ci-runner", 95, 200, None),
+    ("do-personal-blog", 64, 220, None),
+    ("do-personal-mail", 38, 200, None),
+    ("pve-web-01", 110, 280, None),
+    ("pve-web-02", 85, 250, None),
+    ("pve-db-01", 70, 200, None),
+    ("pve-db-02", 35, 120, None),
+    ("pve-redis", 40, 100, None),
+    ("pve-mail", 18, 90, None),
+    ("pve-monitor", 60, 200, None),
+    (
+        "pve-backup",
+        6,
+        120,
+        Some(DEMO_STALE_AGE_SECS + 9 * DAY_SECS),
+    ),
+    ("db-proton", 12, 90, None),
+    ("tp-db-1", 22, 120, None),
+    ("tp-legacy-1", 5, 60, None),
+    ("nb-core-sw01", 9, 150, None),
+    ("nb-app-01", 28, 140, None),
 ];
 
 fn build_demo_history() -> ConnectionHistory {
     use std::collections::HashMap;
 
-    // Use the frozen demo clock so visual goldens are stable across slow CI
-    // runs that might otherwise straddle a minute boundary between build and
-    // render time.
     let now = crate::demo_flag::now_secs();
     let day: u64 = 86400;
     let hour: u64 = 3600;
@@ -480,9 +493,12 @@ fn build_demo_history() -> ConnectionHistory {
     // Generate timestamps with realistic variation: bursts of activity
     // mixed with quiet periods, creating interesting sparkline shapes.
     // Uses a simple LCG (linear congruential generator) for determinism.
-    // last_connected is set to now minus a small offset based on spec order,
-    // so hosts with higher count (earlier in spec) sort first in frecency.
-    for (spec_idx, &(alias, count, spread_days)) in DEMO_HISTORY_SPEC.iter().enumerate() {
+    // Hosts without a stated last connection get one hour each, in spec order,
+    // so sort-by-recent is deterministic.
+    let mut ladder = (0u64..).map(|rung| rung * hour);
+    for &(alias, count, spread_days, last_age) in DEMO_HISTORY_SPEC {
+        // The connections of a host with a stated age end there.
+        let end = now - last_age.unwrap_or_default();
         let mut timestamps = Vec::with_capacity(count as usize);
         // Seed from alias for per-host variation
         let mut rng: u64 = alias.bytes().fold(0u64, |acc, b| {
@@ -499,16 +515,15 @@ fn build_demo_history() -> ConnectionHistory {
             // Working hours with variation
             let work_hour = 7 + (rng >> 40) % 13; // 7..19
             let minute = (rng >> 48) % 60;
-            let ts = now.saturating_sub(days_ago * day) + work_hour * hour + minute * 60;
-            let ts = ts.min(now);
+            let ts = end.saturating_sub(days_ago * day) + work_hour * hour + minute * 60;
+            let ts = ts.min(end);
             timestamps.push(ts);
         }
         timestamps.sort_unstable();
         timestamps.reverse();
         timestamps.dedup();
-        // Override last_connected based on spec order so sort-by-recent is deterministic.
-        // First entry in DEMO_HISTORY_SPEC = most recently connected.
-        let last_connected = now - (spec_idx as u64) * hour;
+        let last_age = last_age.or_else(|| ladder.next()).unwrap_or_default();
+        let last_connected = now - last_age;
         if let Some(first) = timestamps.first_mut() {
             *first = last_connected;
         }
@@ -602,6 +617,14 @@ const DEMO_PODMAN_AGES: &[(&str, u64)] = &[
     ("loki", 4 * DAY_SECS),
 ];
 
+/// Time the web certificate has left when certbot checks it. Certbot renews
+/// at 30 days.
+const DEMO_CERT_LEFT_SECS: u64 = 66 * DAY_SECS;
+
+/// How long ago the hosts marked stale in the demo config left their
+/// provider.
+const DEMO_STALE_AGE_SECS: u64 = 406 * DAY_SECS;
+
 /// How long a stopped demo container ran before it stopped.
 fn demo_run_secs(name: &str) -> u64 {
     match name {
@@ -623,9 +646,7 @@ struct ContainerDates {
 }
 
 /// The dates that belong to the age of `c`, from its listing or from
-/// `DEMO_PODMAN_AGES`. They count back from `DEMO_NOW_SECS`, because the
-/// panel shows them as full dates and the frozen clock of `demo_flag` starts
-/// at the real time.
+/// `DEMO_PODMAN_AGES`. They count back from the demo clock.
 fn demo_container_dates(c: &containers::ContainerInfo, running: bool) -> ContainerDates {
     let podman_age = || {
         DEMO_PODMAN_AGES
@@ -636,7 +657,7 @@ fn demo_container_dates(c: &containers::ContainerInfo, running: bool) -> Contain
     let age = status_age_secs(&c.status)
         .or_else(podman_age)
         .unwrap_or_default();
-    let since = crate::key_activity::DEMO_NOW_SECS - age;
+    let since = crate::demo_flag::now_secs() - age;
     let (started, finished) = if running {
         (since, None)
     } else {
@@ -880,7 +901,7 @@ impl LogAt {
         match self {
             Self::Boot(after) => dates.started + after,
             Self::Tail(before) => {
-                dates.finished.unwrap_or(crate::key_activity::DEMO_NOW_SECS) - before
+                dates.finished.unwrap_or_else(crate::demo_flag::now_secs) - before
             }
         }
     }
@@ -993,7 +1014,10 @@ fn container_demo_logs(name: &str, dates: &ContainerDates) -> Vec<String> {
         "certbot" => vec![
             "Cert not yet due for renewal".to_string(),
             "The following certificates are not due for renewal yet:".to_string(),
-            "  /etc/letsencrypt/live/example.com/fullchain.pem expires on 2026-07-19".to_string(),
+            dated_log_line(
+                "  /etc/letsencrypt/live/example.com/fullchain.pem expires on {date}",
+                dates.started + DEMO_CERT_LEFT_SECS,
+            ),
             "No renewals were attempted.".to_string(),
             "Renewal check complete, exiting".to_string(),
         ],
@@ -1713,12 +1737,19 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
             Some(1_930),
         ),
     ];
+    // A call with the time that belongs to its age.
+    let call_at = |minutes_ago: u64| {
+        let at = now - minutes_ago * MINUTE;
+        FeedRow {
+            ts: crate::mcp::format_iso8601_utc(at),
+            at,
+            ..FeedRow::default()
+        }
+    };
     let mut rows: Vec<FeedRow> = calls
         .into_iter()
         .map(
             |(minutes_ago, host, command, client, decision, exit, ms)| FeedRow {
-                ts: "2026-11-09T14:33:02Z".to_string(),
-                at: now.saturating_sub(minutes_ago * MINUTE),
                 tool: "run_command".to_string(),
                 host: Some(host.to_string()),
                 command: Some(command.to_string()),
@@ -1727,19 +1758,17 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
                 decision: decision.to_string(),
                 exit,
                 ms,
-                ..FeedRow::default()
+                ..call_at(minutes_ago)
             },
         )
         .collect();
     // The lookup a client starts with: it reads the SSH config alone.
     const LOOKUP_MINUTES_AGO: u64 = 53;
     rows.push(FeedRow {
-        ts: "2026-11-09T14:33:02Z".to_string(),
-        at: now.saturating_sub(LOOKUP_MINUTES_AGO * MINUTE),
         tool: "list_hosts".to_string(),
         client: Some("Cursor".to_string()),
         decision: "ran".to_string(),
-        ..FeedRow::default()
+        ..call_at(LOOKUP_MINUTES_AGO)
     });
     // The approved call carries the limit that asked.
     if let Some(approved) = rows.iter_mut().find(|row| row.decision == "approved") {
@@ -1759,7 +1788,7 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
 /// Two calls that wait for an answer, for the approval screen. The plain demo
 /// has none, so a screen that needs them asks for them.
 pub fn seed_ai_requests(app: &mut App) {
-    // How long the calls wait, read against the fixed demo clock.
+    // How long the calls wait, read against the demo clock.
     const WAITED_SECS: u64 = 120;
     let requests = [
         ("aws-api-staging", "sudo systemctl restart nginx", "Cursor"),
@@ -1787,14 +1816,13 @@ pub fn seed_ai_requests(app: &mut App) {
 /// reads neither the local disk nor a server.
 pub fn seed_file_browser(app: &mut App) {
     use crate::file_browser::{BrowserPane, BrowserSort, FileBrowserSession, FileEntry};
-    use crate::key_activity::DEMO_NOW_SECS;
 
-    const HOUR: i64 = 3_600;
-    let entry = |name: &str, size: Option<u64>, hours_ago: i64| FileEntry {
+    let now = crate::demo_flag::now_secs();
+    let entry = |name: &str, size: Option<u64>, hours_ago: u64| FileEntry {
         name: name.to_string(),
         is_dir: size.is_none(),
         size,
-        modified: Some(DEMO_NOW_SECS as i64 - hours_ago * HOUR),
+        modified: Some((now - hours_ago * HOUR_SECS) as i64),
     };
     let alias = "bastion-ams".to_string();
     // The first row of a pane is "..", so row 2 is the second entry.
@@ -1865,24 +1893,24 @@ fn record_runs(
 }
 
 /// Seed the per-snippet run ledger so the Snippets detail TRACK RECORD verdict
-/// and trend chart render with realistic data in `--demo`. Timestamps are
-/// pinned relative to `DEMO_NOW_SECS` so visual goldens stay byte-stable.
-fn seed_demo_snippet_runs(log: &mut crate::snippet_runs::SnippetRunLog) {
-    use crate::key_activity::DEMO_NOW_SECS as NOW;
-    const DAY: u64 = 86_400;
+/// and trend chart render with realistic data in `--demo`. Timestamps count
+/// back from the demo clock. `deployed` is the time of the newest `deploy` run.
+fn seed_demo_snippet_runs(log: &mut crate::snippet_runs::SnippetRunLog, deployed: u64) {
+    const DAY: u64 = DAY_SECS;
+    let now = crate::demo_flag::now_secs();
     // deploy: a busy, mostly-reliable snippet (one partial failure).
     record_runs(
         log,
         "deploy",
         &[
-            (NOW - 9 * DAY, 3, 3),
-            (NOW - 7 * DAY, 3, 3),
-            (NOW - 6 * DAY, 4, 4),
-            (NOW - 5 * DAY, 4, 3),
-            (NOW - 3 * DAY, 4, 4),
-            (NOW - 2 * DAY, 5, 5),
-            (NOW - DAY, 3, 3),
-            (NOW - 7200, 3, 3),
+            (now - 9 * DAY, 3, 3),
+            (now - 7 * DAY, 3, 3),
+            (now - 6 * DAY, 4, 4),
+            (now - 5 * DAY, 4, 3),
+            (now - 3 * DAY, 4, 4),
+            (now - 2 * DAY, 5, 5),
+            (now - DAY, 3, 3),
+            (deployed, 3, 3),
         ],
     );
     // backup-db: occasional, with one full failure.
@@ -1890,60 +1918,60 @@ fn seed_demo_snippet_runs(log: &mut crate::snippet_runs::SnippetRunLog) {
         log,
         "backup-db",
         &[
-            (NOW - 4 * DAY, 1, 1),
-            (NOW - 2 * DAY, 1, 0),
-            (NOW - DAY, 1, 1),
+            (now - 4 * DAY, 1, 1),
+            (now - 2 * DAY, 1, 0),
+            (now - DAY, 1, 1),
         ],
     );
     record_runs(
         log,
         "uptime",
         &[
-            (NOW - 6 * DAY, 12, 12),
-            (NOW - 3 * DAY, 12, 12),
-            (NOW - DAY, 14, 14),
+            (now - 6 * DAY, 12, 12),
+            (now - 3 * DAY, 12, 12),
+            (now - DAY, 14, 14),
         ],
     );
     record_runs(
         log,
         "disk-usage",
         &[
-            (NOW - 8 * DAY, 20, 20),
-            (NOW - 4 * DAY, 20, 19),
-            (NOW - DAY, 22, 22),
+            (now - 8 * DAY, 20, 20),
+            (now - 4 * DAY, 20, 19),
+            (now - DAY, 22, 22),
         ],
     );
     record_runs(
         log,
         "docker-ps",
-        &[(NOW - 5 * DAY, 8, 8), (NOW - 2 * DAY, 8, 8)],
+        &[(now - 5 * DAY, 8, 8), (now - 2 * DAY, 8, 8)],
     );
     record_runs(
         log,
         "tail-logs",
-        &[(NOW - 7 * DAY, 2, 2), (NOW - DAY, 3, 3)],
+        &[(now - 7 * DAY, 2, 2), (now - DAY, 3, 3)],
     );
     record_runs(
         log,
         "restart-nginx",
-        &[(NOW - 9 * DAY, 4, 4), (NOW - 3 * DAY, 4, 3)],
+        &[(now - 9 * DAY, 4, 4), (now - 3 * DAY, 4, 3)],
     );
     record_runs(
         log,
         "log-rotate",
-        &[(NOW - 10 * DAY, 6, 6), (NOW - 2 * DAY, 6, 6)],
+        &[(now - 10 * DAY, 6, 6), (now - 2 * DAY, 6, 6)],
     );
     record_runs(
         log,
         "container-prune",
-        &[(NOW - 12 * DAY, 5, 5), (NOW - 4 * DAY, 5, 4)],
+        &[(now - 12 * DAY, 5, 5), (now - 4 * DAY, 5, 4)],
     );
     record_runs(
         log,
         "certbot-renew",
-        &[(NOW - 14 * DAY, 3, 3), (NOW - 7 * DAY, 3, 3)],
+        &[(now - 14 * DAY, 3, 3), (now - 7 * DAY, 3, 3)],
     );
-    record_runs(log, "pm2-status", &[(NOW - 2 * DAY, 1, 1)]);
+    record_runs(log, "pm2-status", &[(now - 2 * DAY, 1, 1)]);
 }
 
 pub fn build_demo_app() -> App {
@@ -1959,7 +1987,11 @@ pub fn build_demo_app_with_env(env: std::sync::Arc<crate::runtime::env::Env>) ->
 fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> App {
     crate::demo_flag::enable();
 
-    let config = SshConfigFile::from_content(DEMO_SSH_CONFIG, PathBuf::from("/demo/ssh/config"));
+    let stale_since = crate::demo_flag::now_secs() - DEMO_STALE_AGE_SECS;
+    let config = SshConfigFile::from_content(
+        &DEMO_SSH_CONFIG.replace("{stale}", &stale_since.to_string()),
+        PathBuf::from("/demo/ssh/config"),
+    );
     let mut app = match env {
         Some(env) => App::with_env(config, env),
         None => App::new(config),
@@ -1981,7 +2013,12 @@ fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> A
         "deploy",
         vec!["prod-eu1".into(), "prod-eu2".into(), "aws-api-prod".into()],
     );
-    seed_demo_snippet_runs(app.snippets.runs_mut());
+    // A run counts as a connection to each target, so none of them can have a
+    // last connection from before it.
+    let targets = app.snippets.store().targets_for("deploy").iter();
+    let oldest = targets.map(|host| app.history.last_connected(host)).min();
+    let deployed = oldest.unwrap_or_else(crate::demo_flag::now_secs) - HOUR_SECS;
+    seed_demo_snippet_runs(app.snippets.runs_mut(), deployed);
 
     // Container cache (timestamps relative to now)
     app.container_state
@@ -2204,7 +2241,8 @@ fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> A
     if !app.keys.list().is_empty() && app.keys.list_state().selected().is_none() {
         app.keys.list_state_mut().select(Some(0));
     }
-    app.keys.set_activity(demo_key_activity());
+    let activity = demo_key_activity(app.keys.list(), &app.history);
+    app.keys.set_activity(activity);
 
     // AI tab: four tags that cover every limit.
     let policy = app.ai.policy_mut();
@@ -2240,8 +2278,10 @@ fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> A
 /// needs to render: encrypted ed25519, hardware-bound FIDO2, encrypted
 /// ed25519 not in agent, plaintext weak RSA, and an orphan deprecated key.
 /// The Drunken Bishop blocks are stable strings so visual goldens lock
-/// the layout without depending on a real `ssh-keygen` install.
+/// the layout without depending on a real `ssh-keygen` install. The file
+/// dates count back from the demo clock.
 fn demo_keys() -> Vec<SshKeyInfo> {
+    let days_ago = |days: u64| Some(crate::demo_flag::now_secs() - days * DAY_SECS);
     vec![
         SshKeyInfo {
             name: "id_ed25519".into(),
@@ -2273,7 +2313,7 @@ fn demo_keys() -> Vec<SshKeyInfo> {
             encrypted: true,
             agent_loaded: true,
             is_certificate: false,
-            mtime_ts: Some(1711540800),
+            mtime_ts: days_ago(780),
         },
         SshKeyInfo {
             name: "yubikey_work".into(),
@@ -2301,7 +2341,7 @@ fn demo_keys() -> Vec<SshKeyInfo> {
             encrypted: false,
             agent_loaded: true,
             is_certificate: false,
-            mtime_ts: Some(1758196800),
+            mtime_ts: days_ago(240),
         },
         SshKeyInfo {
             name: "customer-x".into(),
@@ -2329,7 +2369,7 @@ fn demo_keys() -> Vec<SshKeyInfo> {
             encrypted: true,
             agent_loaded: false,
             is_certificate: false,
-            mtime_ts: Some(1732276800),
+            mtime_ts: days_ago(540),
         },
         SshKeyInfo {
             name: "id_rsa_legacy".into(),
@@ -2357,7 +2397,7 @@ fn demo_keys() -> Vec<SshKeyInfo> {
             encrypted: false,
             agent_loaded: true,
             is_certificate: false,
-            mtime_ts: Some(1621252800),
+            mtime_ts: days_ago(1_825),
         },
         SshKeyInfo {
             name: "id_rsa.bak".into(),
@@ -2385,24 +2425,28 @@ fn demo_keys() -> Vec<SshKeyInfo> {
             encrypted: false,
             agent_loaded: false,
             is_certificate: false,
-            mtime_ts: Some(1526644800),
+            mtime_ts: days_ago(2_920),
         },
     ]
 }
 
 /// Deterministic activity log for `--demo`. Seeds varied patterns:
-///   - id_ed25519: heavy daily use (1-4 events/day, last touch 14m ago)
-///   - yubikey_work: bursty, every 2-3 days
-///   - customer-x: once per week
-///   - id_rsa_legacy: cold, single touch 14 days ago
+///   - id_ed25519: heavy daily use
+///   - yubikey_work: bursts on prod-eu1 and prod-eu2 every 2-3 days, beside
+///     the daily use of bastion-ams
+///   - customer-x: once per week, last 2 days ago
+///   - id_rsa_legacy: cold, one touch 14 days ago
 ///   - id_rsa.bak: no activity (no linked hosts)
 ///
-/// `NOW` is pinned to `key_activity::DEMO_NOW_SECS` (2026-05-16 12:00 UTC)
-/// so visual goldens land byte-stable regardless of wall-clock.
-fn demo_key_activity() -> crate::key_activity::KeyActivityLog {
-    use crate::key_activity::{ConnectEvent, DEMO_NOW_SECS, KeyActivityLog};
-    const NOW: u64 = DEMO_NOW_SECS;
-    const DAY: u64 = 86_400;
+/// The newest use of every linked host is its last connection in the history,
+/// so the key and its hosts show the same moment.
+fn demo_key_activity(
+    keys: &[SshKeyInfo],
+    history: &ConnectionHistory,
+) -> crate::key_activity::KeyActivityLog {
+    use crate::key_activity::{ConnectEvent, KeyActivityLog};
+    const DAY: u64 = DAY_SECS;
+    let now = crate::demo_flag::now_secs();
 
     let mut events: Vec<ConnectEvent> = Vec::new();
     let push = |events: &mut Vec<ConnectEvent>, alias: &str, ts: u64| {
@@ -2412,8 +2456,16 @@ fn demo_key_activity() -> crate::key_activity::KeyActivityLog {
         });
     };
 
+    // The latest use of a day comes this long after its first one.
+    const DAY_SPAN_SECS: u64 = 2 * HOUR_SECS;
+
     // id_ed25519: heavy daily use with a peak around day 7.
     for d in 0u64..30 {
+        // Today starts early enough to end before the clock.
+        let first = match d {
+            0 => now - DAY_SPAN_SECS,
+            _ => now - d * DAY,
+        };
         let count = match d {
             0 => 3,
             1..=2 => 2,
@@ -2423,30 +2475,37 @@ fn demo_key_activity() -> crate::key_activity::KeyActivityLog {
             _ => 1,
         };
         for i in 0..count {
-            push(&mut events, "bastion-ams", NOW - d * DAY + i * 1800);
+            push(&mut events, "bastion-ams", first + i * 1800);
         }
         if d % 3 == 0 {
-            push(&mut events, "aws-api-prod", NOW - d * DAY + 3600);
+            push(&mut events, "aws-api-prod", first + 3600);
         }
         if d % 5 == 0 {
-            push(&mut events, "aws-api-staging", NOW - d * DAY + 7200);
+            push(&mut events, "aws-api-staging", first + DAY_SPAN_SECS);
         }
     }
-    push(&mut events, "bastion-ams", NOW - 14 * 60);
 
     // yubikey_work: bursty pattern, every 2-3 days.
     for &d in &[1u64, 3, 5, 8, 10, 12, 15, 18, 21, 25, 28] {
-        push(&mut events, "prod-eu1", NOW - d * DAY);
-        push(&mut events, "prod-eu2", NOW - d * DAY + 600);
+        push(&mut events, "prod-eu1", now - d * DAY);
+        push(&mut events, "prod-eu2", now - d * DAY + 600);
     }
 
     // customer-x: weekly cadence.
     for &d in &[2u64, 9, 16, 23] {
-        push(&mut events, "customer-jump", NOW - d * DAY);
+        push(&mut events, "customer-jump", now - d * DAY);
     }
 
     // id_rsa_legacy: one cold touch two weeks ago.
-    push(&mut events, "legacy-prod", NOW - 14 * DAY);
+    push(&mut events, "legacy-prod", now - 14 * DAY);
+
+    // The last connection of a host is its newest use, so nothing follows it.
+    events.retain(|e| e.ts < history.last_connected(&e.alias));
+    let linked: std::collections::BTreeSet<&String> =
+        keys.iter().flat_map(|key| &key.linked_hosts).collect();
+    for alias in linked {
+        push(&mut events, alias, history.last_connected(alias));
+    }
 
     KeyActivityLog { events }
 }
@@ -3646,7 +3705,7 @@ mod tests {
     #[test]
     fn demo_container_dates_agree_with_the_listing() {
         let (app, _guard) = demo_app();
-        let clock = crate::key_activity::DEMO_NOW_SECS;
+        let clock = crate::demo_flag::now_secs();
         let mut wrong = Vec::new();
         for (alias, entry) in app.container_state.cache() {
             for c in &entry.containers {
@@ -3689,9 +3748,383 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// The demo app with the demo clock at `clock`. Call it under a guard.
+    fn demo_app_at(clock: u64) -> App {
+        crate::demo_flag::set_clock(clock);
+        let mut app = build_demo_app();
+        seed_ai_requests(&mut app);
+        seed_file_browser(&mut app);
+        app.set_screen(crate::app::Screen::HostList);
+        app
+    }
+
+    /// Lines of the full log screen, as `l` asks for them.
+    const FULL_LOG_LINES: usize = 200;
+
+    /// Seconds between two lines of the full log screen.
+    const FULL_LOG_STEP_SECS: u64 = 3;
+
+    /// Every instant in the demo data, by name.
+    fn demo_instants(app: &App) -> std::collections::BTreeMap<String, u64> {
+        let utc = |ts: &str| crate::mcp_feed::parse_ts(ts).expect("a UTC time");
+        let mut all = std::collections::BTreeMap::new();
+        for (alias, entry) in app.container_state.cache() {
+            all.insert(format!("{alias} listing"), entry.timestamp);
+            for c in &entry.containers {
+                let name = format!("{alias}/{}", c.names);
+                let inspected = &app.containers_overview.inspect_cache().entries[&c.id];
+                all.insert(format!("{name} inspected"), inspected.timestamp);
+                let inspect = inspected.result.as_ref().expect("inspect data");
+                all.insert(format!("{name} created"), utc(&inspect.created_at));
+                all.insert(format!("{name} started"), utc(&inspect.started_at));
+                if !inspect.finished_at.is_empty() {
+                    all.insert(format!("{name} finished"), utc(&inspect.finished_at));
+                }
+                let logged = &app.containers_overview.logs_cache().entries[&c.id];
+                all.insert(format!("{name} logged"), logged.timestamp);
+                for (i, line) in logged.result.as_ref().expect("logs").iter().enumerate() {
+                    if let Some(secs) = log_line_secs(line) {
+                        all.insert(format!("{name} log {i}"), secs);
+                    }
+                    if let Some((_, day)) = line.split_once(" expires on ") {
+                        all.insert(format!("{name} expiry"), utc(&format!("{day}T00:00:00Z")));
+                    }
+                }
+                let full = crate::containers::demo_log_lines(&c.names, FULL_LOG_LINES);
+                for (i, line) in full.iter().enumerate() {
+                    let secs = log_line_secs(line).expect("a time");
+                    all.insert(format!("{name} full log {i}"), secs);
+                }
+            }
+        }
+        for (i, row) in app.ai.feed().rows.iter().enumerate() {
+            all.insert(format!("ai call {i} time"), utc(&row.ts));
+            all.insert(format!("ai call {i} age"), row.at);
+        }
+        for (i, request) in app.ai.requests().iter().enumerate() {
+            all.insert(format!("ai request {i}"), request.created);
+        }
+        for key in app.keys.list() {
+            all.insert(
+                format!("key {}", key.name),
+                key.mtime_ts.expect("a key date"),
+            );
+        }
+        for (i, event) in app.keys.activity().events.iter().enumerate() {
+            all.insert(format!("key use {i}"), event.ts);
+        }
+        for (name, runs) in &app.snippets.runs().runs {
+            for (i, run) in runs.iter().enumerate() {
+                all.insert(format!("snippet {name} run {i}"), run.ts);
+            }
+        }
+        for (alias, entry) in app.history.entries() {
+            all.insert(format!("{alias} connected"), entry.last_connected);
+            for (i, ts) in entry.timestamps.iter().enumerate() {
+                all.insert(format!("{alias} connection {i}"), *ts);
+            }
+        }
+        for (provider, record) in app.providers.sync_history() {
+            all.insert(format!("{provider} sync"), record.timestamp);
+        }
+        for host in app.hosts_state.list() {
+            if let Some(stale) = host.stale {
+                all.insert(format!("{} stale", host.alias), stale);
+            }
+        }
+        let session = app.file_browser_session.as_ref().expect("file browser");
+        for entry in session.local_entries.iter().chain(&session.remote_entries) {
+            let modified = entry.modified.expect("a file date");
+            all.insert(
+                format!("file {} {:?}", entry.name, entry.size),
+                modified.try_into().expect("after 1970"),
+            );
+        }
+        all
+    }
+
+    /// Moves the clock to the same month and day of the next year. A date past
+    /// February can still shift by one day: the certbot expiry crosses
+    /// 29 February 2028.
+    const LATER_SECS: u64 = 365 * DAY_SECS;
+
+    #[test]
+    fn every_demo_date_moves_with_the_demo_clock() {
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        let pinned = demo_instants(&demo_app_at(pin));
+        // The first step puts the clock in January, with dates on both sides
+        // of the new year.
+        for step in [PAST_NEW_YEAR_SECS, LATER_SECS] {
+            let later = demo_instants(&demo_app_at(pin + step));
+            assert!(pinned.keys().eq(later.keys()), "the same dates exist");
+            let stuck: Vec<String> = pinned
+                .iter()
+                .filter(|(name, secs)| later[*name] != **secs + step)
+                .map(|(name, secs)| format!("{name}: {secs} and {}", later[name]))
+                .collect();
+            assert!(
+                stuck.is_empty(),
+                "{} of {} dates do not follow the clock:\n{}",
+                stuck.len(),
+                pinned.len(),
+                stuck.join("\n")
+            );
+        }
+    }
+
+    /// Takes the clock from the end of December into the next year.
+    const PAST_NEW_YEAR_SECS: u64 = 10 * DAY_SECS;
+
+    #[test]
+    fn no_demo_date_lies_after_the_demo_clock() {
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        for clock in [pin, pin + PAST_NEW_YEAR_SECS] {
+            let late: Vec<String> = demo_instants(&demo_app_at(clock))
+                .into_iter()
+                // A certificate ends after today by design.
+                .filter(|(name, secs)| !name.ends_with(" expiry") && *secs > clock)
+                .map(|(name, secs)| format!("{name}: {} s after the clock", secs - clock))
+                .collect();
+            assert!(late.is_empty(), "at {clock}:\n{}", late.join("\n"));
+        }
+    }
+
+    #[test]
+    fn a_rarely_used_key_reads_like_its_pattern() {
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        for clock in [pin, pin + LATER_SECS] {
+            let app = demo_app_at(clock);
+            for (name, days, label) in
+                [("id_rsa_legacy", 14, "2w ago"), ("customer-x", 2, "2d ago")]
+            {
+                let key = app.keys.list().iter().find(|k| k.name == name);
+                let hosts = &key.expect("a demo key").linked_hosts;
+                let newest = app.keys.activity().last_use_for_aliases(hosts);
+                let newest = newest.expect("a use");
+                assert_eq!(clock - newest, days * DAY_SECS, "{name}");
+                let shown = crate::key_activity::humanize_last_use(clock, newest);
+                assert_eq!(shown, label, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stale_host_was_last_connected_before_it_went_stale() {
+        let (app, _guard) = demo_app();
+        for host in app.hosts_state.list() {
+            if let Some(stale) = host.stale {
+                let last = app.history.last_connected(&host.alias);
+                assert!(last < stale, "{}", host.alias);
+            }
+        }
+    }
+
+    #[test]
+    fn connections_of_a_host_never_follow_its_last_one() {
+        let (app, _guard) = demo_app();
+        for &(alias, ..) in DEMO_HISTORY_SPEC {
+            let entry = app.history.entry(alias).expect("a history");
+            let newest = entry.timestamps.iter().max();
+            assert_eq!(newest, Some(&entry.last_connected), "{alias}");
+        }
+    }
+
+    #[test]
+    fn a_snippet_run_is_not_newer_than_the_last_connection_of_its_targets() {
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        for clock in [pin, pin + PAST_NEW_YEAR_SECS, pin + LATER_SECS] {
+            let app = demo_app_at(clock);
+            let mut checked = 0;
+            for snippet in &app.snippets.store().snippets {
+                let targets = app.snippets.store().targets_for(&snippet.name).iter();
+                let oldest = targets.map(|host| app.history.last_connected(host)).min();
+                let newest = app.snippets.runs().last_run(&snippet.name);
+                if let (Some(oldest), Some(run)) = (oldest, newest) {
+                    checked += 1;
+                    assert!(
+                        run.ts <= oldest,
+                        "{}: ran {} s ago, a target was last connected {} s ago",
+                        snippet.name,
+                        clock - run.ts,
+                        clock - oldest
+                    );
+                }
+            }
+            assert!(checked > 0, "a demo snippet has targets and runs");
+        }
+    }
+
+    #[test]
+    fn the_host_list_steps_back_one_hour_per_row() {
+        let (app, _guard) = demo_app();
+        let clock = crate::demo_flag::now_secs();
+        let mut ages: Vec<u64> = DEMO_HISTORY_SPEC
+            .iter()
+            .filter(|(_, _, _, last)| last.is_none())
+            .map(|(alias, ..)| clock - app.history.last_connected(alias))
+            .collect();
+        ages.sort_unstable();
+        let steps: Vec<u64> = (0..ages.len() as u64).map(|row| row * HOUR_SECS).collect();
+        assert_eq!(ages, steps);
+    }
+
+    #[test]
+    fn the_newest_use_of_a_key_is_the_last_connection_of_its_hosts() {
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        for clock in [pin, pin + LATER_SECS] {
+            let app = demo_app_at(clock);
+            let mut wrong = Vec::new();
+            for key in app.keys.list() {
+                let newest = app.keys.activity().last_use_for_aliases(&key.linked_hosts);
+                let hosts = key.linked_hosts.iter();
+                let connected = hosts.map(|h| app.history.last_connected(h)).max();
+                if newest != connected {
+                    let age = |at: Option<u64>| at.map(|at| clock as i64 - at as i64);
+                    wrong.push(format!(
+                        "{}: used {:?} s ago, connected {:?} s ago",
+                        key.name,
+                        age(newest),
+                        age(connected)
+                    ));
+                }
+            }
+            assert!(wrong.is_empty(), "at {clock}:\n{}", wrong.join("\n"));
+        }
+    }
+
+    #[test]
+    fn each_ai_call_shows_the_time_that_belongs_to_its_age() {
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        for clock in [pin, pin + LATER_SECS] {
+            let app = demo_app_at(clock);
+            let rows = &app.ai.feed().rows;
+            assert!(!rows.is_empty());
+            for row in rows {
+                let at = crate::mcp_feed::parse_ts(&row.ts).expect("a UTC time");
+                assert!(at < clock, "{row:?}");
+                assert_eq!(
+                    ConnectionHistory::format_time_ago(row.at),
+                    format!("{}m", (clock - at) / 60),
+                    "{row:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_full_log_ends_at_the_demo_clock() {
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        for clock in [pin, pin + LATER_SECS] {
+            let mut app = demo_app_at(clock);
+            let (alias, id, name) = ("aws-api-staging", "f9a0b1c2d3e4", "api");
+            app.container_state.set_logs_view(crate::app::LogsView {
+                alias: alias.to_string(),
+                container_id: id.to_string(),
+                container_name: name.to_string(),
+                body: Vec::new(),
+                fetched_at: 0,
+                error: None,
+                scroll: 0,
+                last_render_height: 0,
+                search: None,
+            });
+            app.set_screen(crate::app::Screen::ContainerLogs);
+            crate::handler::event_loop::containers::handle_container_logs_complete(
+                &mut app,
+                alias.to_string(),
+                id.to_string(),
+                name.to_string(),
+                Ok(crate::containers::demo_log_lines(name, FULL_LOG_LINES)),
+            );
+            let view = app.container_state.logs_view().expect("the log screen");
+            assert_eq!(view.fetched_at, clock, "the age in the title counts from 0");
+            for (back, line) in view.body.iter().rev().enumerate() {
+                let secs = log_line_secs(line).expect("a time");
+                assert_eq!(secs, clock - back as u64 * FULL_LOG_STEP_SECS, "{line}");
+            }
+        }
+    }
+
+    /// A terminal that has room for the detail panel on every page.
+    const WIDE_COLS: u16 = 180;
+    const WIDE_ROWS: u16 = 60;
+
+    /// Comes before the date in the certbot log.
+    const CERT_EXPIRY: &str = " expires on ";
+
+    /// The text on screen with every year of this century masked. The month
+    /// and day of the certbot expiry are masked too, because they can shift.
+    fn screen_without_years(app: &mut App) -> String {
+        let buf = crate::ui::render_to_buffer(app, WIDE_COLS, WIDE_ROWS);
+        let mut text: Vec<char> = Vec::new();
+        for y in 0..buf.area.height {
+            text.extend((0..buf.area.width).flat_map(|x| buf[(x, y)].symbol().chars()));
+            text.push('\n');
+        }
+        for i in 0..text.len().saturating_sub(3) {
+            if text[i..i + 2] == ['2', '0'] && text[i + 2..i + 4].iter().all(char::is_ascii_digit) {
+                text[i + 2..i + 4].fill('#');
+            }
+        }
+        let mut text: String = text.into_iter().collect();
+        if let Some(at) = text.find(CERT_EXPIRY) {
+            let month = at + CERT_EXPIRY.len() + "20##".len();
+            text.replace_range(month..month + "-03-02".len(), "-##-##");
+        }
+        text
+    }
+
+    #[test]
+    fn the_demo_differs_only_in_its_dates_a_year_later() {
+        use crate::app::TopPage;
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        let screens = |clock: u64| {
+            let mut app = demo_app_at(clock);
+            let mut screens = Vec::new();
+            for page in [
+                TopPage::Hosts,
+                TopPage::Containers,
+                TopPage::Snippets,
+                TopPage::Keys,
+                TopPage::Ai,
+            ] {
+                app.top_page = page;
+                screens.push(screen_without_years(&mut app));
+            }
+            app.top_page = TopPage::Containers;
+            let certbot = crate::ui::containers_overview::visible_items(&app)
+                .iter()
+                .position(|item| item.as_container().is_some_and(|c| c.name == "certbot"));
+            app.ui.containers_overview_state_mut().select(certbot);
+            let screen = screen_without_years(&mut app);
+            assert!(screen.contains(CERT_EXPIRY), "the certbot log is in view");
+            screens.push(screen);
+            app.top_page = TopPage::Hosts;
+            app.hosts_state.set_sort_mode(SortMode::Frecency);
+            app.apply_sort();
+            screens.push(screen_without_years(&mut app));
+            seed_file_browser(&mut app);
+            screens.push(screen_without_years(&mut app));
+            screens
+        };
+        for (now, later) in screens(pin).iter().zip(screens(pin + LATER_SECS)) {
+            assert!(*now == later, "{now}\n{later}");
+        }
+    }
+
     /// The time a log line carries, in any format of the demo logs. A syslog
-    /// line has no year, so it gets the year of the demo clock.
+    /// line has no year, so it gets the last one that is not after the demo
+    /// clock.
     fn log_line_secs(line: &str) -> Option<u64> {
+        let clock = crate::demo_flag::now_secs();
         const MONTHS: [&str; 12] = [
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
@@ -3715,27 +4148,39 @@ mod tests {
         let month = |name: &str| MONTHS.iter().position(|m| *m == name).map(|i| i + 1);
         let last = *words.last()?;
         let before = words[words.len().checked_sub(2)?];
+        let secs = |year: &str, month: usize, day: &str| {
+            crate::mcp_feed::parse_ts(&format!("{year}-{month:02}-{day:0>2}T{time}Z"))
+        };
         let (year, month, day) = match month(before) {
             Some(m) if last.len() == 4 => (last, m, words[words.len().checked_sub(3)?]),
-            Some(m) => ("2026", m, last),
+            Some(m) => {
+                let today = crate::mcp::format_iso8601_utc(clock);
+                let year: u64 = today.split('-').next()?.parse().ok()?;
+                return secs(&year.to_string(), m, last)
+                    .filter(|at| *at <= clock)
+                    .or_else(|| secs(&(year - 1).to_string(), m, last));
+            }
             None => (
                 words[words.len().checked_sub(3)?],
                 before.parse().ok()?,
                 last,
             ),
         };
-        crate::mcp_feed::parse_ts(&format!("{year}-{month:02}-{day:0>2}T{time}Z"))
+        secs(year, month, day)
     }
 
     #[test]
     fn log_line_times_are_read_in_every_format() {
-        let expected = crate::mcp_feed::parse_ts("2026-05-04T08:01:12Z");
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let expected = crate::mcp_feed::parse_ts("2026-12-04T08:01:12Z");
         for line in [
-            r#"172.18.0.5 - - [04/May/2026:08:01:12 +0000] "GET / HTTP/1.1" 200 2"#,
-            "[2026-05-04 08:01:12] INFO ready",
-            "1:M 04 May 2026 08:01:12.123 * Ready",
-            "ts=2026-05-04T08:01:12Z level=info",
-            "May  4 08:01:12 dnsmasq[1]: started",
+            r#"172.18.0.5 - - [04/Dec/2026:08:01:12 +0000] "GET / HTTP/1.1" 200 2"#,
+            "[2026-12-04 08:01:12] INFO ready",
+            "1:M 04 Dec 2026 08:01:12.123 * Ready",
+            "ts=2026-12-04T08:01:12Z level=info",
+            "Dec  4 08:01:12 dnsmasq[1]: started",
         ] {
             assert_eq!(log_line_secs(line), expected, "{line}");
         }
@@ -3797,7 +4242,7 @@ mod tests {
                 assert_eq!(times.len(), logs.len(), "{alias}/{} dates all", c.names);
                 let start = crate::mcp_feed::parse_ts(&inspect.started_at).expect("start");
                 let end = crate::mcp_feed::parse_ts(&inspect.finished_at)
-                    .unwrap_or(crate::key_activity::DEMO_NOW_SECS);
+                    .unwrap_or(crate::demo_flag::now_secs());
                 if !times.is_sorted() {
                     wrong.push(format!("{alias}/{}: lines out of order", c.names));
                 }
@@ -3820,7 +4265,10 @@ mod tests {
 
     #[test]
     fn the_last_log_line_of_a_stopped_container_sits_at_its_stop() {
-        let started = crate::key_activity::DEMO_NOW_SECS - 9 * DAY_SECS;
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let started = crate::demo_flag::now_secs() - 9 * DAY_SECS;
         let finished = started + 2 * DAY_SECS;
         let dates = ContainerDates {
             created: started,

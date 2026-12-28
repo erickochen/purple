@@ -13,7 +13,7 @@
 │   ●│              ╭ Transfer ────────────────────────────────────────────────╮              │    │
 │   ●│              │                                                          │              │on) │
 │   ●│              │  /demo/very-long-archive-name-that-exercises-the-right-  │              │────╯
-│   ✖│              │                                                          │              │────╮
+│   ●│              │                                                          │              │────╮
 │   ●│              ╰──────────────────────────────────────────────────────────╯              │    │
 │   ●│                                                                                        │    │
 │   ●│                                                                                        │    │
@@ -728,7 +728,7 @@
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=DIM
 (5,15) fg=Reset bg=Reset mod=DIM
 (20,15) fg=Reset bg=Reset mod=DIM
 (79,15) fg=Reset bg=Reset mod=DIM

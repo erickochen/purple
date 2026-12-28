@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn make_json(id: &str, names: &str, image: &str, state: &str, status: &str, ports: &str) -> String {
     serde_json::json!({
@@ -1059,9 +1060,9 @@ fn now_secs() -> u64 {
 }
 
 /// Pin `format_relative_time` to its real-time branch. The function reads the
-/// process-global demo flag: in demo mode it uses a frozen reference clock, so
-/// a concurrent demo-mode test (visual suite, asset generation) flipping the
-/// flag mid-assertion would skew a boundary value by a few seconds. Serialize
+/// process-global demo flag: in demo mode it counts from the pinned demo clock,
+/// so a concurrent demo-mode test (visual suite, asset generation) flipping the
+/// flag mid-assertion would change the result. Serialize
 /// against those suites via `GLOBAL_TEST_LOCK` and disable demo so the function
 /// uses live time, matching this module's `now_secs()`.
 fn realtime_guard() -> std::sync::MutexGuard<'static, ()> {
@@ -2180,15 +2181,20 @@ fn format_uptime_short_buckets() {
 }
 
 // -- demo_log_lines (demo short-circuit) ---------------------------------
+//
+// The lines follow the demo clock, which other tests move under the shared
+// lock, so each test here holds it.
 
 #[test]
 fn demo_log_lines_returns_requested_tail_count() {
+    let _g = realtime_guard();
     let lines = demo_log_lines("api", 200);
     assert_eq!(lines.len(), 200);
 }
 
 #[test]
 fn demo_log_lines_are_deterministic_for_same_container() {
+    let _g = realtime_guard();
     let a = demo_log_lines("api", 50);
     let b = demo_log_lines("api", 50);
     assert_eq!(a, b, "same container name yields identical output");
@@ -2196,6 +2202,7 @@ fn demo_log_lines_are_deterministic_for_same_container() {
 
 #[test]
 fn demo_log_lines_vary_between_containers() {
+    let _g = realtime_guard();
     let a = demo_log_lines("api", 30);
     let b = demo_log_lines("worker", 30);
     assert_ne!(a, b, "different containers must produce different streams");
@@ -2203,6 +2210,7 @@ fn demo_log_lines_vary_between_containers() {
 
 #[test]
 fn demo_log_lines_include_search_targets() {
+    let _g = realtime_guard();
     let lines = demo_log_lines("api", 200);
     let joined = lines.join("\n");
     // The user must be able to find these via `/` to demo search.
@@ -2216,6 +2224,7 @@ fn demo_log_lines_include_search_targets() {
 
 #[test]
 fn demo_log_lines_start_with_iso_timestamp() {
+    let _g = realtime_guard();
     let lines = demo_log_lines("api", 5);
     // Format: YYYY-MM-DD HH:MM:SS
     let first = &lines[0];

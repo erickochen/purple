@@ -5,7 +5,7 @@
 │     NAME                IMAGE                                                                UPTIME  ││ Ping          ● 92ms                                                                         │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────────── ││ Sync age      16m ago                                                                        │
 │ ▌── aws-api-staging ───────────────────────────────────────────────────────────────────────────────  ││ Runtime       Docker 25.0.3                                                                  │
-│   ● api                 myteam/api:v4.1.0-rc2                                                    2d  ││ Last SSH      11h ago                                                                        │
+│   ● api                 myteam/api:v4.1.0-rc2                                                    2d  ││ Last SSH      8h ago                                                                         │
 │   ● datadog-agent       datadog/agent:7                                                          2d  │╰──────────────────────────────────────────────────────────────────────────────────────────────╯
 │   ● nginx               nginx:1.25-alpine                                                        2d  │╭─ FLEET ──────────────────────────────────────────────────────────────────────────────────────╮
 │   ● redis               redis:7-alpine                                                           2d  ││ State         ● 4 running  ○ 0 exited                                                        │
@@ -1192,7 +1192,6 @@
 (123,7) fg=Reset bg=Reset mod=BOLD
 (124,7) fg=Reset bg=Reset mod=BOLD
 (125,7) fg=Reset bg=Reset mod=BOLD
-(126,7) fg=Reset bg=Reset mod=BOLD
 (199,7) fg=Reset bg=Reset mod=DIM
 (0,8) fg=Reset bg=Reset mod=DIM
 (4,8) fg=Green bg=Reset mod=-

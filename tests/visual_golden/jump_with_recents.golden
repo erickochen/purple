@@ -11,21 +11,21 @@
 │   ● podman│                                                                         │            │
 │   ● prod-e│   Recent   2                                                            │            │
 │   ● prod-e│   bastion-ams                                     bastion.ams.example   │            │
-│   ● custom│   Help: What's new                                                  n   │production) │
-│   ● custom│                                                                         │────────────╯
-│   ✖ legacy│   Actions   6 of 55                                                     │────────────╮
-│   ● aws-ap│   Hosts: Add host                                                   a   │            │
-│   ● aws-ap│   Tunnels: Manage tunnels                                           T   │            │
-│   ● aws-wo│   Containers: List containers                                       C   │            │
-│   ● aws-ba│   Files: Browse remote files                                        F   │▄▃▃  ▄ ▁    │
-│   ● aws-ml│   Vault: Sign certificate                                           V   │███▇██▆█▇▄▂ │
+│   ● aws-ap│   Help: What's new                                                  n   │production) │
+│   ● aws-ap│                                                                         │────────────╯
+│   ● aws-wo│   Actions   6 of 55                                                     │────────────╮
+│   ● aws-ba│   Hosts: Add host                                                   a   │            │
+│   ● aws-ml│   Tunnels: Manage tunnels                                           T   │            │
+│   ● do-wor│   Containers: List containers                                       C   │            │
+│   ● do-wor│   Files: Browse remote files                                        F   │▄▃▃  ▄ ▁    │
+│   ● do-wor│   Vault: Sign certificate                                           V   │███▇██▆█▇▄▂ │
 │   ● do-wor│   Keys: Manage SSH keys                                             K   │        now │
-│   ● do-wor│                                                                         │────────────╯
-│   ● do-wor╰─────────────────────────────────────────────────────────────────────────╯────────────╮
-│   ● do-wor Enter  select    ↑↓  select    Tab  next    Esc  close                                │
-│   ● do-personal-blog                 personal       20h  │╰──────────────────────────────────────╯
-│   ● do-personal-mail                 personal       21h  │╭─ TUNNELS ────────────────────────────╮
-│   ● pve-web-01                       web            22h  ││ D 1080                               │
+│   ● do-per│                                                                         │────────────╯
+│   ● do-per╰─────────────────────────────────────────────────────────────────────────╯────────────╮
+│   ● pve-we Enter  select    ↑↓  select    Tab  next    Esc  close                                │
+│   ● pve-web-02                       web            19h  │╰──────────────────────────────────────╯
+│   ● pve-db-01 ⇄                      database       20h  │╭─ TUNNELS ────────────────────────────╮
+│   ● pve-db-02 ⇄                      database       21h  ││ D 1080                               │
 ╰──────────────────────────────────────────── getpurple.sh ╯│ L 8443 → internal.corp:443           │
  Enter  connect    /  search    #  tag    v  compact    :  jump                              ?  more
 ---STYLES---
@@ -1084,8 +1084,8 @@
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=DIM
+(5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (7,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (8,15) fg=DarkGray bg=Reset mod=BOLD|DIM
@@ -1641,12 +1641,12 @@
 (13,25) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,25) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,25) fg=DarkGray bg=Reset mod=BOLD|DIM
+(16,25) fg=DarkGray bg=Reset mod=DIM
+(17,25) fg=DarkGray bg=Reset mod=DIM
+(18,25) fg=DarkGray bg=Reset mod=DIM
+(19,25) fg=DarkGray bg=Reset mod=DIM
+(20,25) fg=DarkGray bg=Reset mod=DIM
+(21,25) fg=DarkGray bg=Reset mod=DIM
 (22,25) fg=DarkGray bg=Reset mod=DIM
 (23,25) fg=DarkGray bg=Reset mod=DIM
 (24,25) fg=DarkGray bg=Reset mod=DIM
@@ -1740,13 +1740,13 @@
 (12,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,26) fg=DarkGray bg=Reset mod=DIM
+(16,26) fg=DarkGray bg=Reset mod=DIM
+(17,26) fg=DarkGray bg=Reset mod=DIM
+(18,26) fg=DarkGray bg=Reset mod=DIM
+(19,26) fg=DarkGray bg=Reset mod=DIM
+(20,26) fg=DarkGray bg=Reset mod=DIM
+(21,26) fg=DarkGray bg=Reset mod=DIM
 (22,26) fg=DarkGray bg=Reset mod=DIM
 (23,26) fg=DarkGray bg=Reset mod=DIM
 (24,26) fg=DarkGray bg=Reset mod=DIM
@@ -1840,7 +1840,7 @@
 (12,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,27) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,27) fg=DarkGray bg=Reset mod=DIM
 (16,27) fg=DarkGray bg=Reset mod=DIM
 (17,27) fg=DarkGray bg=Reset mod=DIM
 (18,27) fg=DarkGray bg=Reset mod=DIM

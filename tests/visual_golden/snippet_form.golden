@@ -11,21 +11,21 @@
 │   ● podman-ed│ check-disk                                                         │9             │
 │   ● prod-eu1 ├─ Command* ─────────────────────────────────────────────────────────┤              │
 │   ● prod-eu2 │                                                                    │              │
-│   ● customer-├─ Description ──────────────────────────────────────────────────────┤ (production) │
-│   ● customer-│                                                                    │──────────────╯
-│   ✖ legacy-pr├─ Interactive shell ────────────────────────────────────────────────┤──────────────╮
-│   ● aws-api-p│ no (plain ssh)                                                     │              │
-│   ● aws-api-s├─ Default hosts ────────────────────────────────────────────────────┤              │
-│   ● aws-worke│                                                                    │              │
-│   ● aws-batch╰────────────────────────────────────────────────────────────────────╯ ▂▄▃▃  ▄ ▁    │
-│   ● aws-ml-eu Enter  save    Tab  next    Esc  cancel                              ▇████▇██▆█▇▄▂ │
-│   ● do-work-w│                                                                    │          now │
-│   ● do-work-s╰────────────────────────────────────────────────────────────────────╯──────────────╯
-│   ● do-work-w Enter  run    !  terminal    a  add    e  edit    d  del    /  search──────────────╮
-│   ● do-work-ci-runner ↗              ci             19h  ││ production, vpn                      │
-│   ● do-personal-blog                 personal       20h  │╰──────────────────────────────────────╯
-│   ● do-personal-mail                 personal       21h  │╭─ TUNNELS ────────────────────────────╮
-│   ● pve-web-01                       web            22h  ││ D 1080                               │
+│   ● aws-api-p├─ Description ──────────────────────────────────────────────────────┤ (production) │
+│   ● aws-api-s│                                                                    │──────────────╯
+│   ● aws-worke├─ Interactive shell ────────────────────────────────────────────────┤──────────────╮
+│   ● aws-batch│ no (plain ssh)                                                     │              │
+│   ● aws-ml-eu├─ Default hosts ────────────────────────────────────────────────────┤              │
+│   ● do-work-w│                                                                    │              │
+│   ● do-work-s╰────────────────────────────────────────────────────────────────────╯ ▂▄▃▃  ▄ ▁    │
+│   ● do-work-w Enter  save    Tab  next    Esc  cancel                              ▇████▇██▆█▇▄▂ │
+│   ● do-work-c│                                                                    │          now │
+│   ● do-person╰────────────────────────────────────────────────────────────────────╯──────────────╯
+│   ● do-person Enter  run    !  terminal    a  add    e  edit    d  del    /  search──────────────╮
+│   ● pve-web-01                       web            18h  ││ production, vpn                      │
+│   ● pve-web-02                       web            19h  │╰──────────────────────────────────────╯
+│   ● pve-db-01 ⇄                      database       20h  │╭─ TUNNELS ────────────────────────────╮
+│   ● pve-db-02 ⇄                      database       21h  ││ D 1080                               │
 ╰──────────────────────────────────────────── getpurple.sh ╯│ L 8443 → internal.corp:443           │
  Enter  connect    /  search    #  tag    v  compact    :  jump                              ?  more
 ---STYLES---
@@ -1339,8 +1339,8 @@
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=DIM
+(5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (7,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (8,15) fg=DarkGray bg=Reset mod=BOLD|DIM
@@ -2017,13 +2017,13 @@
 (13,24) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,24) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,24) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,24) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,24) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,24) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,24) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,24) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,24) fg=DarkGray bg=Reset mod=BOLD|DIM
-(22,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(16,24) fg=DarkGray bg=Reset mod=DIM
+(17,24) fg=DarkGray bg=Reset mod=DIM
+(18,24) fg=DarkGray bg=Reset mod=DIM
+(19,24) fg=DarkGray bg=Reset mod=DIM
+(20,24) fg=DarkGray bg=Reset mod=DIM
+(21,24) fg=DarkGray bg=Reset mod=DIM
+(22,24) fg=DarkGray bg=Reset mod=DIM
 (23,24) fg=DarkGray bg=Reset mod=DIM
 (24,24) fg=DarkGray bg=Reset mod=DIM
 (25,24) fg=DarkGray bg=Reset mod=DIM
@@ -2117,12 +2117,12 @@
 (13,25) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,25) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,25) fg=DarkGray bg=Reset mod=BOLD|DIM
+(16,25) fg=DarkGray bg=Reset mod=DIM
+(17,25) fg=DarkGray bg=Reset mod=DIM
+(18,25) fg=DarkGray bg=Reset mod=DIM
+(19,25) fg=DarkGray bg=Reset mod=DIM
+(20,25) fg=DarkGray bg=Reset mod=DIM
+(21,25) fg=DarkGray bg=Reset mod=DIM
 (22,25) fg=DarkGray bg=Reset mod=DIM
 (23,25) fg=DarkGray bg=Reset mod=DIM
 (24,25) fg=DarkGray bg=Reset mod=DIM
@@ -2216,13 +2216,13 @@
 (12,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,26) fg=DarkGray bg=Reset mod=DIM
+(16,26) fg=DarkGray bg=Reset mod=DIM
+(17,26) fg=DarkGray bg=Reset mod=DIM
+(18,26) fg=DarkGray bg=Reset mod=DIM
+(19,26) fg=DarkGray bg=Reset mod=DIM
+(20,26) fg=DarkGray bg=Reset mod=DIM
+(21,26) fg=DarkGray bg=Reset mod=DIM
 (22,26) fg=DarkGray bg=Reset mod=DIM
 (23,26) fg=DarkGray bg=Reset mod=DIM
 (24,26) fg=DarkGray bg=Reset mod=DIM
@@ -2316,7 +2316,7 @@
 (12,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,27) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,27) fg=DarkGray bg=Reset mod=DIM
 (16,27) fg=DarkGray bg=Reset mod=DIM
 (17,27) fg=DarkGray bg=Reset mod=DIM
 (18,27) fg=DarkGray bg=Reset mod=DIM

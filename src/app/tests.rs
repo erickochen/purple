@@ -8452,7 +8452,7 @@ fn record_key_use_persists_via_app_boundary() {
     assert_eq!(reloaded.events[0].alias, "prod-eu1");
     // Verify the timestamp came from the wall clock, not a stale or
     // hardcoded source. A future regression that accidentally fed
-    // DEMO_NOW_SECS (or zero) into record would land outside this range.
+    // the demo clock (or zero) into record would land outside this range.
     let ts = reloaded.events[0].ts;
     assert!(
         ts >= before && ts <= after,

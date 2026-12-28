@@ -27,37 +27,17 @@ const RETENTION_DAYS: u64 = 90;
 
 const SECS_PER_DAY: u64 = 86_400;
 
-/// Fixed reference timestamp used by demo data seeding and by
-/// render-time helpers that need a deterministic "now". Picked at the
-/// cutover date so visual goldens render deterministically; the date
-/// itself only matters in concert with the timestamps demo.rs seeds.
-pub const DEMO_NOW_SECS: u64 = 1_778_932_800; // 2026-05-16 12:00:00 UTC
-
 fn activity_path(paths: Option<&Paths>) -> Option<PathBuf> {
     paths.map(Paths::key_activity)
 }
 
-/// Current wall-clock epoch seconds. Demo-aware rendering uses
-/// `now_for_render()` instead, which substitutes `DEMO_NOW_SECS` so
-/// sparkline rendering stays byte-stable across golden runs.
+/// Current wall-clock epoch seconds, for events that are recorded. Code that
+/// draws them reads `demo_flag::clock_secs()`.
 pub fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-/// Demo-aware "now" for render-time callers. Returns the frozen
-/// `DEMO_NOW_SECS` when the process is in demo mode (so visual goldens
-/// land byte-stable), otherwise the wall clock. Record-time callers
-/// must use `now_secs()` directly and pass the result through; mixing
-/// the two would let a render-time freeze leak into persisted events.
-pub fn now_for_render() -> u64 {
-    if crate::demo_flag::is_demo() {
-        DEMO_NOW_SECS
-    } else {
-        now_secs()
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -362,22 +342,22 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         // 2024-03-12 is 19794 days after 1970-01-01.
         assert_eq!(civil_from_days(19794), (2024, 3, 12));
-        // 2026-05-16 is 20589 days after 1970-01-01.
-        assert_eq!(civil_from_days(20589), (2026, 5, 16));
+        // 2026-12-28 is 20815 days after 1970-01-01.
+        assert_eq!(civil_from_days(20815), (2026, 12, 28));
     }
 
     #[test]
     fn format_yyyy_mm_dd_known() {
-        // 1778932800 = 2026-05-16 12:00 UTC.
-        assert_eq!(format_yyyy_mm_dd(1_778_932_800), "2026-05-16");
+        // 1798459200 = 2026-12-28 12:00 UTC.
+        assert_eq!(format_yyyy_mm_dd(1_798_459_200), "2026-12-28");
         // 1710244800 = 2024-03-12 12:00 UTC.
         assert_eq!(format_yyyy_mm_dd(1_710_244_800), "2024-03-12");
     }
 
     #[test]
     fn format_created_combines_date_and_age() {
-        let now = 1_778_932_800;
-        let created = 1_710_244_800; // ~2y 2mo ago
+        let now = 1_798_459_200;
+        let created = 1_710_244_800; // ~2y 9mo ago
         let out = format_created(now, created);
         assert!(out.starts_with("2024-03-12 ("));
         assert!(out.ends_with(" ago)"));
@@ -475,27 +455,6 @@ mod tests {
             !path.exists(),
             "demo mode must not write the activity log to disk"
         );
-    }
-
-    #[test]
-    fn now_for_render_returns_demo_constant_in_demo_mode() {
-        let (_g, _paths, _lock) = setup();
-        crate::demo_flag::enable();
-        let n = now_for_render();
-        crate::demo_flag::disable();
-        assert_eq!(n, DEMO_NOW_SECS);
-    }
-
-    #[test]
-    fn now_for_render_returns_wall_clock_outside_demo() {
-        let (_g, _paths, _lock) = setup();
-        // Sanity: outside demo mode the function must NOT freeze at
-        // DEMO_NOW_SECS. Compare against now_secs() which the helper
-        // delegates to in the wall-clock branch.
-        let before = now_secs();
-        let n = now_for_render();
-        let after = now_secs();
-        assert!(n >= before && n <= after);
     }
 
     #[test]

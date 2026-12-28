@@ -4,26 +4,26 @@
 ╭ 39 ── ●27 ✖3 ○3 ─────────────────────────────────────────╮│                                      │
 │     NAME                             TAGS          LAST▾ ││                     █   █     █      │
 │──────────────────────────────────────────────────────────││ ··················█·█·█·█·█··██·█··█ │
-│   ● customer-jump                    customer        7h  ││ 6mo             ~3mo             now │
-│   ● customer-db-1 ↗                  customer        8h  │╰──────────────────────────────────────╯
-│   ✖ legacy-prod                      production      9h  │╭─ ROUTE ──────────────────────────────╮
-│   ● aws-api-prod ↗                   production     10h  ││   ○ you                              │
-│   ● aws-api-staging                  staging        11h  ││   ┊                                  │
-│   ● aws-worker-eu                    production     12h  ││   ● bastion-ams  140.82.121.3        │
-│   ● aws-batch-us                     production     13h  ││   ┊                                  │
-│   ● aws-ml-eu ⇄                      ml             14h  ││   ◉ db-proton  db1.example.com       │
-│   ● do-work-web-ams ⇄                production     16h  │╰──────────────────────────────────────╯
-│   ● do-work-staging-ams ⇄            staging        17h  │╭─ TAGS ───────────────────────────────╮
-│   ● do-work-worker-ams               worker         18h  ││ production, database                 │
-│   ● do-work-ci-runner ↗              ci             19h  │╰──────────────────────────────────────╯
-│   ● do-personal-blog                 personal       20h  │╭─ SNIPPETS ───────────────────────────╮
-│   ● do-personal-mail                 personal       21h  ││ 11 available (r to run)              │
-│   ● pve-web-01                       web            22h  │╰──────────────────────────────────────╯
-│   ● pve-web-02                       web            23h  │╭─ MATCH BLOCK ────────────────────────╮
-│   ● pve-db-01 ⇄                      database        1d  ││ host *.example.com               yes │
-│   ● pve-db-02 ⇄                      database        1d  ││ localuser dba       not checked here │
-│   ● pve-redis ⇄                      cache           1d  ││ User          dba                    │
-│   ● pve-mail                         mail            1d  ││ IdentityFile  ~/.ssh/id_dba          │
+│   ● podman-edge                      edge            4h  ││ 6mo             ~3mo             now │
+│   ● prod-eu1                         production      5h  │╰──────────────────────────────────────╯
+│   ● prod-eu2                         production      6h  │╭─ ROUTE ──────────────────────────────╮
+│   ● aws-api-prod ↗                   production      7h  ││   ○ you                              │
+│   ● aws-api-staging                  staging         8h  ││   ┊                                  │
+│   ● aws-worker-eu                    production      9h  ││   ● bastion-ams  140.82.121.3        │
+│   ● aws-batch-us                     production     10h  ││   ┊                                  │
+│   ● aws-ml-eu ⇄                      ml             11h  ││   ◉ db-proton  db1.example.com       │
+│   ● do-work-web-ams ⇄                production     12h  │╰──────────────────────────────────────╯
+│   ● do-work-staging-ams ⇄            staging        13h  │╭─ TAGS ───────────────────────────────╮
+│   ● do-work-worker-ams               worker         14h  ││ production, database                 │
+│   ● do-work-ci-runner ↗              ci             15h  │╰──────────────────────────────────────╯
+│   ● do-personal-blog                 personal       16h  │╭─ SNIPPETS ───────────────────────────╮
+│   ● do-personal-mail                 personal       17h  ││ 11 available (r to run)              │
+│   ● pve-web-01                       web            18h  │╰──────────────────────────────────────╯
+│   ● pve-web-02                       web            19h  │╭─ MATCH BLOCK ────────────────────────╮
+│   ● pve-db-01 ⇄                      database       20h  ││ host *.example.com               yes │
+│   ● pve-db-02 ⇄                      database       21h  ││ localuser dba       not checked here │
+│   ● pve-redis ⇄                      cache          22h  ││ User          dba                    │
+│   ● pve-mail                         mail           23h  ││ IdentityFile  ~/.ssh/id_dba          │
 │   ● pve-monitor ⇄                    monitoring      1d  ││ Applies only when every criterion    │
 │▌  ○ db-proton ↗                      production      1d  ││ matches.                             │
 ╰──────────────────────────────────────────── getpurple.sh ╯╰──────────────────────────────────────╯
@@ -537,16 +537,10 @@
 (14,6) fg=Reset bg=Reset mod=BOLD
 (15,6) fg=Reset bg=Reset mod=BOLD
 (16,6) fg=Reset bg=Reset mod=BOLD
-(17,6) fg=Reset bg=Reset mod=BOLD
-(18,6) fg=Reset bg=Reset mod=BOLD
 (39,6) fg=Magenta bg=Reset mod=-
 (40,6) fg=Magenta bg=Reset mod=-
 (41,6) fg=Magenta bg=Reset mod=-
 (42,6) fg=Magenta bg=Reset mod=-
-(43,6) fg=Magenta bg=Reset mod=-
-(44,6) fg=Magenta bg=Reset mod=-
-(45,6) fg=Magenta bg=Reset mod=-
-(46,6) fg=Magenta bg=Reset mod=-
 (53,6) fg=Reset bg=Reset mod=DIM
 (54,6) fg=Reset bg=Reset mod=DIM
 (55,6) fg=Reset bg=Reset mod=DIM
@@ -578,13 +572,6 @@
 (11,7) fg=Reset bg=Reset mod=BOLD
 (12,7) fg=Reset bg=Reset mod=BOLD
 (13,7) fg=Reset bg=Reset mod=BOLD
-(14,7) fg=Reset bg=Reset mod=BOLD
-(15,7) fg=Reset bg=Reset mod=BOLD
-(16,7) fg=Reset bg=Reset mod=BOLD
-(17,7) fg=Reset bg=Reset mod=BOLD
-(18,7) fg=Reset bg=Reset mod=BOLD
-(19,7) fg=Reset bg=Reset mod=DIM
-(20,7) fg=Reset bg=Reset mod=DIM
 (39,7) fg=Magenta bg=Reset mod=-
 (40,7) fg=Magenta bg=Reset mod=-
 (41,7) fg=Magenta bg=Reset mod=-
@@ -593,6 +580,8 @@
 (44,7) fg=Magenta bg=Reset mod=-
 (45,7) fg=Magenta bg=Reset mod=-
 (46,7) fg=Magenta bg=Reset mod=-
+(47,7) fg=Magenta bg=Reset mod=-
+(48,7) fg=Magenta bg=Reset mod=-
 (53,7) fg=Reset bg=Reset mod=DIM
 (54,7) fg=Reset bg=Reset mod=DIM
 (55,7) fg=Reset bg=Reset mod=DIM
@@ -641,8 +630,8 @@
 (0,8) fg=Reset bg=Reset mod=DIM
 (2,8) fg=Reset bg=Reset mod=BOLD
 (3,8) fg=Reset bg=Reset mod=BOLD
-(4,8) fg=Red bg=Reset mod=BOLD
-(5,8) fg=Red bg=Reset mod=BOLD
+(4,8) fg=Green bg=Reset mod=-
+(5,8) fg=Green bg=Reset mod=-
 (6,8) fg=Reset bg=Reset mod=BOLD
 (7,8) fg=Reset bg=Reset mod=BOLD
 (8,8) fg=Reset bg=Reset mod=BOLD
@@ -651,9 +640,6 @@
 (11,8) fg=Reset bg=Reset mod=BOLD
 (12,8) fg=Reset bg=Reset mod=BOLD
 (13,8) fg=Reset bg=Reset mod=BOLD
-(14,8) fg=Reset bg=Reset mod=BOLD
-(15,8) fg=Reset bg=Reset mod=BOLD
-(16,8) fg=Reset bg=Reset mod=BOLD
 (39,8) fg=Magenta bg=Reset mod=-
 (40,8) fg=Magenta bg=Reset mod=-
 (41,8) fg=Magenta bg=Reset mod=-

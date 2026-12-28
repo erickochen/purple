@@ -46,7 +46,7 @@ pub(crate) fn build_host_detail_lines(
     let running = entry.map_or(running, |_| counts.running);
     let host = app.hosts_state.list().iter().find(|h| h.alias == alias);
     let collapsed = app.containers_overview.collapsed_hosts().contains(alias);
-    let now = current_unix_secs();
+    let now = crate::demo_flag::clock_secs();
 
     // STATUS card -----------------------------------------------------
     design::section_open(&mut lines, "STATUS", box_width);

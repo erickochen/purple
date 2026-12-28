@@ -314,7 +314,7 @@ fn render_hero_stacked(
         Span::raw("  "),
         Span::styled(format!("{}", key.strength_score), theme::bold()),
     ]));
-    let now = key_activity::now_for_render();
+    let now = crate::demo_flag::clock_secs();
     let last_use = activity
         .last_use_for_aliases(&key.linked_hosts)
         .map(|ts| key_activity::humanize_last_use(now, ts))

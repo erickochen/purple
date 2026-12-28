@@ -12,7 +12,7 @@
 │ yubikey_work             │ │                     │ │ ╭─╮  Strength    95 / 100                   │
 │ customer-x               │ │              =*@@^  │ │ │█│  Passphrase  encrypted                  │
 │ id_rsa_legacy            │ │             oE=+B#  │ │ │█│  Agent       loaded                     │
-│ id_rsa.bak               │ │          . .  . ==  │ │ │█│  Modified    2024-03-27 (2y ago)        │
+│ id_rsa.bak               │ │          . .  . ==  │ │ │█│  Modified    2024-11-08 (2y ago)        │
 │                          │ │         . .    ..X  │ │ │█│  Type        ED25519 256                │
 │                          │ │          S      B=  │ │ │█│  Fingerprint SHA256:dGVzdGRlbW9rZXlmb3… │
 │                          │ │                .o+  │ │ │█│  Path        ~/.ssh/id_ed25519          │
@@ -24,8 +24,8 @@
 ╰──────────────────────────╯ ╰─────────────────────╯ ╰─────────────────────────────────────────────╯
 ╭ LINKED HOSTS ─ 3 ────────────────────────────────────────────────────────────────────────────────╮
 │ ● bastion-ams      140.82.121.3                                                          <1m ago │
-│ ● aws-api-prod     52.47.100.23                                                          10h ago │
-│ ● aws-api-staging  52.47.100.24                                                          11h ago │
+│ ● aws-api-prod     52.47.100.23                                                           7h ago │
+│ ● aws-api-staging  52.47.100.24                                                           8h ago │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  Enter  copy    p  push    V  sign cert    :  jump                                           ?  more
 ---STYLES---

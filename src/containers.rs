@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::{error, info};
 
@@ -1130,8 +1129,8 @@ pub fn spawn_container_logs_fetch<F>(
 /// Generate a deterministic stream of fake log lines for demo mode.
 /// Mixes INFO / WARN / ERROR / DEBUG with realistic-looking content
 /// (HTTP requests, DB pings, retries, timeouts) so the user can
-/// usefully press `/` and find matches under `--demo`. Anchored to
-/// `demo_flag::now_secs()` so timestamps stay stable across renders.
+/// usefully press `/` and find matches under `--demo`. The newest line sits
+/// at the demo clock.
 pub(crate) fn demo_log_lines(container_name: &str, tail: usize) -> Vec<String> {
     use std::time::{Duration, UNIX_EPOCH};
     // Cheap hash to fan out per-container variation without bringing
@@ -1162,10 +1161,7 @@ pub(crate) fn demo_log_lines(container_name: &str, tail: usize) -> Vec<String> {
         "DEBUG [{}] websocket ping rtt=12ms",
     ];
 
-    // Always use `demo_flag::now_secs()` even outside demo mode: the
-    // helper's OnceLock caches the first wallclock value, so repeated
-    // calls within a process return the same instant. Branching on
-    // `is_demo()` would let tests cross a second boundary and flake.
+    // Only the demo asks for these lines, so they always follow its clock.
     let now = crate::demo_flag::now_secs();
 
     // Map each line to a timestamp working backwards from now. One log
@@ -1385,18 +1381,9 @@ pub fn format_uptime_short(seconds: u64) -> String {
 }
 
 /// Format a Unix timestamp as a human-readable relative time string.
-/// Honours `demo_flag::now_secs()` when demo mode is active so visual
-/// regression goldens stay byte-stable across long-running test
-/// processes (same pattern as `history::format_time_ago`).
+/// Counts from the demo clock in demo mode.
 pub fn format_relative_time(timestamp: u64) -> String {
-    let now = if crate::demo_flag::is_demo() {
-        crate::demo_flag::now_secs()
-    } else {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    };
+    let now = crate::demo_flag::clock_secs();
     let diff = now.saturating_sub(timestamp);
     if diff < 60 {
         "just now".to_string()

@@ -963,8 +963,19 @@ fn test_parse_ls_date_invalid_year() {
 // format_relative_time
 // =========================================================================
 
+/// Holds the shared test lock with demo mode off, so `format_relative_time`
+/// reads the wall clock like the test does.
+fn wall_clock_guard() -> std::sync::MutexGuard<'static, ()> {
+    let lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::demo_flag::disable();
+    lock
+}
+
 #[test]
 fn test_format_relative_time_ranges() {
+    let _lock = wall_clock_guard();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -1343,6 +1354,7 @@ fn test_sort_entries_date_multiple_dirs() {
 
 #[test]
 fn test_format_relative_time_exactly_60s() {
+    let _lock = wall_clock_guard();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

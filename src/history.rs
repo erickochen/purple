@@ -118,10 +118,7 @@ impl ConnectionHistory {
 
     /// Record a connection to a host.
     pub fn record(&mut self, alias: &str) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = crate::demo_flag::clock_secs();
         let entry = self
             .entries
             .entry(alias.to_string())
@@ -168,11 +165,7 @@ impl ConnectionHistory {
             moved.timestamps.extend(existing.timestamps);
             moved.timestamps.sort_unstable();
             moved.timestamps.dedup();
-            let cutoff = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs()
-                .saturating_sub(RETENTION_SECS);
+            let cutoff = crate::demo_flag::clock_secs().saturating_sub(RETENTION_SECS);
             moved.timestamps.retain(|&t| t >= cutoff);
             if moved.timestamps.len() > MAX_TIMESTAMPS {
                 let excess = moved.timestamps.len() - MAX_TIMESTAMPS;
@@ -197,10 +190,7 @@ impl ConnectionHistory {
             Some(e) => e,
             None => return 0.0,
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = crate::demo_flag::clock_secs();
         let age_hours = (now.saturating_sub(entry.last_connected)) as f64 / 3600.0;
         let recency = 1.0 / (1.0 + age_hours / 24.0);
         entry.count as f64 * recency
@@ -211,17 +201,7 @@ impl ConnectionHistory {
         if timestamp == 0 {
             return String::new();
         }
-        // In demo mode read from a frozen reference clock so visual goldens
-        // do not flake when render time straddles a minute boundary after
-        // demo-data build time.
-        let now = if crate::demo_flag::is_demo() {
-            crate::demo_flag::now_secs()
-        } else {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs()
-        };
+        let now = crate::demo_flag::clock_secs();
         let diff = now.saturating_sub(timestamp);
         if diff < 60 {
             "<1m".to_string()
@@ -474,8 +454,19 @@ mod tests {
         assert!(timestamps.is_empty());
     }
 
+    /// Holds the shared test lock with demo mode off. In demo mode the history
+    /// counts from the demo clock and saves nothing.
+    fn demo_off() -> std::sync::MutexGuard<'static, ()> {
+        let lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::demo_flag::disable();
+        lock
+    }
+
     #[test]
     fn test_format_time_ago_recent() {
+        let _lock = demo_off();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -497,6 +488,7 @@ mod tests {
 
     #[test]
     fn rename_moves_entry_under_new_key() {
+        let _lock = demo_off();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.tsv");
         let mut history = ConnectionHistory {
