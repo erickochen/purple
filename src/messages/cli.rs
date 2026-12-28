@@ -67,6 +67,11 @@ pub fn demo_bundle_unsteady_page(page: &str, key: Option<&str>, line: usize, tex
     )
 }
 
+/// The demo data takes more bytes than the site build accepts.
+pub fn demo_bundle_too_large(bytes: usize, max: usize) -> String {
+    format!("Demo data is {bytes} bytes, over the limit of {max}.")
+}
+
 /// A rendered demo frame is not the fixed demo size.
 pub fn demo_bundle_wrong_size(cols: u16, rows: u16) -> String {
     format!("Demo frame is {cols} by {rows} cells, not the fixed demo size.")

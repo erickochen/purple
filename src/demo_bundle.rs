@@ -5,14 +5,15 @@
 //! along keys, and every move over a known key is checked against the frame
 //! it has to give. States are numbered breadth first from the start of the
 //! page, so their order does not depend on the route of the walk. Fresh apps
-//! then press every key again and go through each list. A frame that is not
-//! the recorded one stops the build.
+//! then press every key again and go through each list, where they open Jump,
+//! the help and the overlays too. A frame that is not the recorded one stops
+//! the build.
 //!
 //! Every frame is stored as indexes into a table of distinct rows. A row is a
 //! list of indexes into a table of distinct SVG elements.
 
 use std::collections::{HashMap, VecDeque};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -72,6 +73,11 @@ const OVERLAY_KEYS: [(KeyCode, &str); 3] = [
     (KeyCode::Char('C'), "C"),
 ];
 
+/// The keys that open Jump and the help on every page, with the name an error
+/// shows.
+const JUMP_KEY: (KeyCode, &str) = (KeyCode::Char(':'), ":");
+const HELP_KEY: (KeyCode, &str) = (KeyCode::Char('?'), "?");
+
 /// Margin around the cell grid, the same as the still screenshots use.
 const PANEL_PAD: u32 = 14;
 
@@ -82,6 +88,9 @@ const BUNDLE_VERSION: u32 = 2;
 /// keeps finding, which would make the bundle too large to ship.
 pub(crate) const MAX_STATES_PER_PAGE: usize = 1500;
 
+/// Most bytes the bundle may take. The site build refuses a larger file.
+const MAX_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
+
 /// Most threads at work at any moment. It limits the load on the machine and
 /// the memory, because each thread keeps a live app.
 const MAX_WORKERS: usize = 4;
@@ -91,9 +100,10 @@ const MAX_WORKERS: usize = 4;
 /// the work in it.
 const STATES_PER_PART: usize = 200;
 
-/// Laps through each page, each by a fresh app. A lap covers the whole list in
-/// one view, and half of the laps go to each view. Two entries of a hash map
-/// come out in the same order in at most 66 percent of the apps, so a tie that
+/// Laps through each page, each by a fresh app. A lap opens Jump and the help
+/// and then covers the whole list in one view, with the overlays of each state
+/// on its way. Half of the laps go to each view. Two entries of a hash map come
+/// out in the same order in at most 66 percent of the apps, so a tie that
 /// shows in one view slips through once in 30,000 builds at worst.
 const LAPS_PER_PAGE: usize = 48;
 
@@ -327,6 +337,27 @@ type Frame = Vec<usize>;
 /// The SVG fragment of each row of a frame.
 type Fragments = Vec<Arc<str>>;
 
+/// One hash for each row of a frame. Two apps drew the same frame when these
+/// are the same, so the cells of a recorded frame are not kept.
+type Marks = Vec<u64>;
+
+fn marks_of(buf: &Buffer) -> Marks {
+    buf.content
+        .chunks(usize::from(buf.area.width))
+        .map(|cells| {
+            let mut hasher = DefaultHasher::new();
+            cells.hash(&mut hasher);
+            hasher.finish()
+        })
+        .collect()
+}
+
+/// The first line of `buf` whose mark is not the one in `marks`.
+fn first_unmarked(buf: &Buffer, marks: &Marks) -> Option<usize> {
+    let drawn = marks_of(buf);
+    drawn.iter().zip(marks).position(|(now, then)| now != then)
+}
+
 /// Numbers each distinct row of cells and draws it once. A copy keeps the
 /// numbers given so far.
 #[derive(Clone)]
@@ -382,6 +413,25 @@ impl<'a> RowPainter<'a> {
     }
 }
 
+/// A frame that a key opens over a state.
+#[derive(Clone, Debug, PartialEq)]
+struct Opened {
+    /// The drawn rows, for the bundle.
+    rows: Fragments,
+    /// What a fresh app has to draw after the same key.
+    marks: Marks,
+}
+
+impl Opened {
+    fn of(buf: &Buffer, painter: &mut RowPainter) -> Self {
+        let frame = painter.frame(buf);
+        Self {
+            rows: painter.fragments(&frame),
+            marks: marks_of(buf),
+        }
+    }
+}
+
 /// One state of a page: its frame and where each walk key leads. `met` is its
 /// place in the order in which the walk came across the states.
 struct Walked {
@@ -419,6 +469,20 @@ fn route(states: &[Walked], from: usize, wanted: &impl Fn(usize) -> bool) -> Opt
     None
 }
 
+/// The error for a frame that is not the recorded one. `key` names the last
+/// key pressed and `row` is the first line of `buf` that differs.
+fn unsteady(source: Source, key: Option<&str>, buf: &Buffer, row: usize) -> io::Error {
+    let width = usize::from(buf.area.width);
+    let cells = &buf.content[row * width..(row + 1) * width];
+    let text: String = cells.iter().map(Cell::symbol).collect();
+    io::Error::other(messages::cli::demo_bundle_unsteady_page(
+        source.name(),
+        key,
+        row + 1,
+        text.trim_matches(BORDER),
+    ))
+}
+
 /// A live app that moves between the known states of one page.
 struct Tour<'a> {
     source: Source<'a>,
@@ -437,34 +501,54 @@ impl<'a> Tour<'a> {
     }
 
     /// Fail when `buf` is not the known frame of the state the tour is in.
-    /// `key` is the walk key that led here.
+    /// `key` names the key that led here.
     fn check(
         &self,
         states: &[Walked],
         painter: &RowPainter,
         buf: &Buffer,
-        key: Option<usize>,
+        key: Option<&str>,
     ) -> io::Result<()> {
-        let Some(row) = painter.first_difference(buf, &states[self.at].frame) else {
-            return Ok(());
-        };
-        let width = usize::from(buf.area.width);
-        let cells = &buf.content[row * width..(row + 1) * width];
-        let text: String = cells.iter().map(Cell::symbol).collect();
-        let key = key.map(|key| WALK_KEYS[key].to_string());
-        Err(io::Error::other(messages::cli::demo_bundle_unsteady_page(
-            self.source.name(),
-            key.as_deref(),
-            row + 1,
-            text.trim_matches(BORDER),
-        )))
+        match painter.first_difference(buf, &states[self.at].frame) {
+            Some(row) => Err(unsteady(self.source, key, buf, row)),
+            None => Ok(()),
+        }
     }
 
     /// Press the walk key with index `key`, whose effect is known.
     fn step(&mut self, states: &[Walked], painter: &RowPainter, key: usize) -> io::Result<()> {
         let buf = press(&mut self.app, WALK_KEYS[key])?;
         self.at = states[self.at].next[key];
-        self.check(states, painter, &buf, Some(key))
+        let name = WALK_KEYS[key].to_string();
+        self.check(states, painter, &buf, Some(&name))
+    }
+
+    /// Fail when a key did not open the recorded frame over the state the
+    /// tour is in. `shown` is what the key opened in this app and `None` when
+    /// it changed nothing. The app shows the state again by now.
+    fn check_opened(
+        &mut self,
+        states: &[Walked],
+        painter: &RowPainter,
+        name: &str,
+        shown: Option<&Buffer>,
+        recorded: Option<&Opened>,
+    ) -> io::Result<()> {
+        let base = &states[self.at].frame;
+        let back;
+        let (buf, row) = match (shown, recorded) {
+            (None, None) => return Ok(()),
+            (Some(buf), Some(opened)) => (buf, first_unmarked(buf, &opened.marks)),
+            (Some(buf), None) => (buf, painter.first_difference(buf, base)),
+            (None, Some(opened)) => {
+                back = render(&mut self.app)?;
+                (&back, first_unmarked(&back, &opened.marks))
+            }
+        };
+        match row {
+            Some(row) => Err(unsteady(self.source, Some(name), buf, row)),
+            None => Ok(()),
+        }
     }
 
     /// Move to the nearest state that `wanted` accepts and tell whether there
@@ -608,8 +692,9 @@ fn walk_page(
 enum Check {
     /// Press every walk key in each of these states.
     Keys(Vec<usize>),
-    /// Go down the whole list once, after `v` when `toggled` is set. Two apps
-    /// often have the same order by chance, so a page gets many of these.
+    /// Open Jump and the help, then go down the whole list once, after `v`
+    /// when `toggled` is set. Each state on the way opens its overlays. Two
+    /// apps often have the same order by chance, so a page gets many of these.
     Lap { toggled: bool },
 }
 
@@ -622,14 +707,10 @@ fn checks_of(walked: &[Walked], laps: usize) -> Vec<Check> {
     checks
 }
 
-/// Fail when a fresh app draws another frame than the walk recorded.
-fn check_page(
-    source: Source,
-    walked: &[Walked],
-    painter: &RowPainter,
-    check: &Check,
-) -> io::Result<()> {
-    let mut tour = Tour::start(source, walked, painter)?;
+/// Fail when a fresh app draws another frame than the one recorded for `page`.
+fn check_page(page: &WalkedPage, check: &Check) -> io::Result<()> {
+    let (walked, painter) = (&page.states[..], &page.painter);
+    let mut tour = Tour::start(page.source, walked, painter)?;
     match check {
         Check::Keys(part) => {
             // How many keys of CHECK_TOUR each state still needs.
@@ -644,15 +725,38 @@ fn check_page(
             }
         }
         Check::Lap { toggled } => {
+            for ((code, name), recorded) in [(JUMP_KEY, &page.jump), (HELP_KEY, &page.help)] {
+                let shown = press(&mut tour.app, code)?;
+                let back = press(&mut tour.app, KeyCode::Esc)?;
+                tour.check_opened(walked, painter, name, Some(&shown), Some(recorded))?;
+                // A frame that `Esc` does not close counts against its key.
+                tour.check(walked, painter, &back, Some(name))?;
+            }
             if *toggled {
                 tour.step(walked, painter, VIEW_KEY)?;
             }
             let mut visited = vec![false; walked.len()];
             while !visited[tour.at] {
                 visited[tour.at] = true;
+                check_overlays(page, &mut tour)?;
                 tour.step(walked, painter, DOWN_KEY)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// Fail when the overlay keys do not open the recorded frames over the state
+/// `tour` is in. A page without overlays passes.
+fn check_overlays(page: &WalkedPage, tour: &mut Tour) -> io::Result<()> {
+    let Some(recorded) = page.overlays.get(tour.at) else {
+        return Ok(());
+    };
+    let (walked, painter) = (&page.states[..], &page.painter);
+    let base = &walked[tour.at].frame;
+    let shown = overlays_at(tour, base, painter, &OVERLAY_KEYS)?;
+    for ((shown, recorded), (_, name)) in shown.iter().zip(recorded).zip(OVERLAY_KEYS) {
+        tour.check_opened(walked, painter, name, shown.as_ref(), recorded.as_ref())?;
     }
     Ok(())
 }
@@ -683,14 +787,14 @@ fn hold_warning(app: &mut App) -> bool {
 fn overlays_at(
     tour: &mut Tour,
     base: &Frame,
-    painter: &mut RowPainter,
+    painter: &RowPainter,
     keys: &[(KeyCode, &str)],
 ) -> io::Result<Vec<Option<Buffer>>> {
     let app = &mut tour.app;
     let mut out = Vec::with_capacity(keys.len());
     for &(code, name) in keys {
         let mut over = press(app, code)?;
-        if painter.frame(&over) == *base {
+        if painter.first_difference(&over, base).is_none() {
             out.push(None);
             continue;
         }
@@ -702,7 +806,7 @@ fn overlays_at(
         // the state behind the overlay.
         app.status_center
             .drop_toasts_where(|toast| toast.class == MessageClass::Warning);
-        if painter.frame(&render(app)?) != *base {
+        if painter.first_difference(&render(app)?, base).is_some() {
             return Err(io::Error::other(messages::cli::demo_bundle_overlay_stays(
                 tour.source.name(),
                 name,
@@ -716,7 +820,7 @@ fn overlays_at(
 
 /// The frames the overlay keys open over one state, in the order of
 /// [`OVERLAY_KEYS`].
-type Overlays = [Option<Fragments>; OVERLAY_KEYS.len()];
+type Overlays = [Option<Opened>; OVERLAY_KEYS.len()];
 
 /// The overlays of the states in `part`, each with the index of its state. The
 /// painter has to be the one of the walk or a copy of it.
@@ -737,10 +841,7 @@ fn overlays_of(
         let frames = overlays_at(&mut tour, base, painter, &OVERLAY_KEYS)?;
         let mut overlays = Overlays::default();
         for (slot, buf) in overlays.iter_mut().zip(&frames) {
-            *slot = buf.as_ref().map(|buf| {
-                let frame = painter.frame(buf);
-                painter.fragments(&frame)
-            });
+            *slot = buf.as_ref().map(|buf| Opened::of(buf, painter));
         }
         open[tour.at] = false;
         out.push((tour.at, overlays));
@@ -833,14 +934,46 @@ struct WalkedPage<'a> {
     source: Source<'a>,
     painter: RowPainter<'a>,
     states: Vec<Walked>,
+    /// The frames that `:` and `?` open at the start of the page.
+    jump: Opened,
+    help: Opened,
+    /// The overlays of each state. A page without overlays has none.
+    overlays: Vec<Overlays>,
 }
 
-impl WalkedPage<'_> {
-    /// The frame `key` opens at the start of the page.
-    fn opened_from_start(&mut self, key: KeyCode) -> io::Result<Fragments> {
-        let mut tour = Tour::start(self.source, &self.states, &self.painter)?;
-        let frame = self.painter.frame(&press(&mut tour.app, key)?);
-        Ok(self.painter.fragments(&frame))
+impl<'a> WalkedPage<'a> {
+    /// Walk the page of `source` and open Jump and the help at its start.
+    fn walk(source: Source<'a>, max_states: usize, opts: &'a SvgOpts) -> io::Result<Self> {
+        let mut painter = RowPainter::new(opts);
+        let states = walk_page(source, max_states, &mut painter)?;
+        let mut opened_by = |(code, _): (KeyCode, &str)| -> io::Result<Opened> {
+            let mut tour = Tour::start(source, &states, &painter)?;
+            let buf = press(&mut tour.app, code)?;
+            Ok(Opened::of(&buf, &mut painter))
+        };
+        let jump = opened_by(JUMP_KEY)?;
+        let help = opened_by(HELP_KEY)?;
+        Ok(Self {
+            source,
+            painter,
+            states,
+            jump,
+            help,
+            overlays: Vec::new(),
+        })
+    }
+
+    /// Draw the overlays of every state with at most `workers` threads.
+    fn draw_overlays(&mut self, workers: usize) -> io::Result<()> {
+        let parts = parts_of(&self.states);
+        let drawn = in_parallel(&parts, workers, |part| {
+            let mut painter = self.painter.clone();
+            overlays_of(self.source, &self.states, part, &mut painter)
+        })?;
+        let mut overlays: Vec<(usize, Overlays)> = drawn.into_iter().flatten().collect();
+        overlays.sort_unstable_by_key(|(state, _)| *state);
+        self.overlays = overlays.into_iter().map(|(_, drawn)| drawn).collect();
+        Ok(())
     }
 }
 
@@ -852,7 +985,7 @@ fn build_state(
     painter: &RowPainter,
     table: &mut RowTable,
 ) -> State {
-    let [i, t, c] = overlays.map(|frame| frame.map(|rows| table.frame(&rows)));
+    let [i, t, c] = overlays.map(|opened| opened.map(|opened| table.frame(&opened.rows)));
     let [j, k, v] = state.next;
     State {
         rows: table.frame(&painter.fragments(&state.frame)),
@@ -866,14 +999,11 @@ fn build_state(
     }
 }
 
-/// The bundle entry of `page` with its frames stored in `table`. `overlays`
-/// has an entry for each state, or none at all on a page without overlays.
-fn build_page(
-    mut page: WalkedPage,
-    overlays: Vec<Overlays>,
-    table: &mut RowTable,
-) -> io::Result<Page> {
-    let overlays = overlays
+/// The bundle entry of `page` with its frames stored in `table`: the states
+/// first, then Jump and the help.
+fn build_page(page: WalkedPage, table: &mut RowTable) -> Page {
+    let overlays = page
+        .overlays
         .into_iter()
         .chain(std::iter::repeat_with(Overlays::default));
     let states = page
@@ -882,12 +1012,12 @@ fn build_page(
         .zip(overlays)
         .map(|(state, overlays)| build_state(state, overlays, &page.painter, table))
         .collect();
-    Ok(Page {
+    Page {
         name: page.source.name(),
         states,
-        jump: table.frame(&page.opened_from_start(KeyCode::Char(':'))?),
-        help: table.frame(&page.opened_from_start(KeyCode::Char('?'))?),
-    })
+        jump: table.frame(&page.jump.rows),
+        help: table.frame(&page.help.rows),
+    }
 }
 
 /// The brand look, whatever terminal this runs in: truecolor and Purple.
@@ -900,6 +1030,7 @@ fn use_brand_look() {
 struct Plan<'a> {
     build_app: BuildApp<'a>,
     max_states: usize,
+    max_bytes: usize,
     laps: usize,
     workers: usize,
 }
@@ -910,15 +1041,16 @@ pub fn build(pages: &[usize]) -> io::Result<(String, BundleStats)> {
     let plan = Plan {
         build_app: &demo_app,
         max_states: MAX_STATES_PER_PAGE,
+        max_bytes: MAX_BUNDLE_BYTES,
         laps: LAPS_PER_PAGE,
         workers: worker_count(),
     };
     build_with(pages, &plan)
 }
 
-/// Workers walk the pages, check them and draw the overlays, one step after
-/// the other. One thread then stores the frames in the order of `pages`, so
-/// the JSON is the same for every number of workers.
+/// Workers walk the pages, draw the overlays and check all of it, one step
+/// after the other. One thread then stores the frames in the order of
+/// `pages`, so the JSON is the same for every number of workers.
 fn build_with(pages: &[usize], plan: &Plan) -> io::Result<(String, BundleStats)> {
     use_brand_look();
     let opts = SvgOpts::default();
@@ -926,17 +1058,16 @@ fn build_with(pages: &[usize], plan: &Plan) -> io::Result<(String, BundleStats)>
     let mut out_pages = Vec::with_capacity(pages.len());
     let mut state_count = 0;
 
-    let walked = in_parallel(pages, plan.workers, |&page| {
+    let mut walked = in_parallel(pages, plan.workers, |&page| {
         let build_app = plan.build_app;
         let source = Source { page, build_app };
-        let mut painter = RowPainter::new(&opts);
-        let states = walk_page(source, plan.max_states, &mut painter)?;
-        Ok(WalkedPage {
-            source,
-            painter,
-            states,
-        })
+        WalkedPage::walk(source, plan.max_states, &opts)
     })?;
+    for page in &mut walked {
+        if page.source.page == HOSTS_PAGE {
+            page.draw_overlays(plan.workers)?;
+        }
+    }
 
     let checks: Vec<(&WalkedPage, Check)> = walked
         .iter()
@@ -946,24 +1077,12 @@ fn build_with(pages: &[usize], plan: &Plan) -> io::Result<(String, BundleStats)>
         })
         .collect();
     in_parallel(&checks, plan.workers, |(page, check)| {
-        check_page(page.source, &page.states, &page.painter, check)
+        check_page(page, check)
     })?;
 
     for page in walked {
-        let parts = if page.source.page == HOSTS_PAGE {
-            parts_of(&page.states)
-        } else {
-            Vec::new()
-        };
-        let drawn = in_parallel(&parts, plan.workers, |part| {
-            let mut painter = page.painter.clone();
-            overlays_of(page.source, &page.states, part, &mut painter)
-        })?;
-        let mut overlays = drawn.concat();
-        overlays.sort_unstable_by_key(|(state, _)| *state);
-        let overlays = overlays.into_iter().map(|(_, overlays)| overlays).collect();
         state_count += page.states.len();
-        out_pages.push(build_page(page, overlays, &mut table)?);
+        out_pages.push(build_page(page, &mut table));
     }
 
     let bundle = Bundle {
@@ -978,6 +1097,12 @@ fn build_with(pages: &[usize], plan: &Plan) -> io::Result<(String, BundleStats)>
         pages: out_pages,
     };
     let json = serde_json::to_string(&bundle).map_err(|e| io::Error::other(e.to_string()))?;
+    if json.len() > plan.max_bytes {
+        return Err(io::Error::other(messages::cli::demo_bundle_too_large(
+            json.len(),
+            plan.max_bytes,
+        )));
+    }
     let stats = BundleStats {
         states: state_count,
         rows: bundle.rows_table.len(),
@@ -1018,12 +1143,6 @@ mod tests {
     /// The Snippets page: a short list with a view toggle.
     const SNIPPETS_PAGE: usize = 3;
 
-    fn lock() -> std::sync::MutexGuard<'static, ()> {
-        crate::demo_flag::GLOBAL_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-
     /// Holds the lock and leaves demo mode when it goes, a panic included.
     struct DemoGuard {
         _lock: std::sync::MutexGuard<'static, ()>,
@@ -1036,7 +1155,10 @@ mod tests {
     }
 
     fn demo_guard() -> DemoGuard {
-        DemoGuard { _lock: lock() }
+        let lock = crate::demo_flag::GLOBAL_TEST_LOCK.lock();
+        DemoGuard {
+            _lock: lock.unwrap_or_else(|e| e.into_inner()),
+        }
     }
 
     fn source(page: usize) -> Source<'static> {
@@ -1087,34 +1209,44 @@ mod tests {
         }
     }
 
+    /// A plan with the limits of a real build.
+    fn plan_for(build_app: BuildApp, laps: usize, workers: usize) -> Plan {
+        Plan {
+            build_app,
+            max_states: MAX_STATES_PER_PAGE,
+            max_bytes: MAX_BUNDLE_BYTES,
+            laps,
+            workers,
+        }
+    }
+
     /// A bundle of the short lists with one lap per page, enough where the
     /// test is not about differences between apps.
     fn build_short(pages: &[usize], workers: usize) -> (String, BundleStats) {
-        let plan = Plan {
-            build_app: &short_app,
-            max_states: MAX_STATES_PER_PAGE,
-            laps: 1,
-            workers,
-        };
-        build_with(pages, &plan).expect("build")
+        build_with(pages, &plan_for(&short_app, 1, workers)).expect("build")
     }
 
     /// The bundle of the Keys page, built once for all tests that read it.
     /// The caller holds the lock.
     fn keys_bundle() -> &'static (String, BundleStats) {
         static BUNDLE: std::sync::OnceLock<(String, BundleStats)> = std::sync::OnceLock::new();
-        let plan = Plan {
-            build_app: &demo_app,
-            max_states: MAX_STATES_PER_PAGE,
-            laps: 1,
-            workers: SEVERAL_WORKERS,
-        };
+        let plan = plan_for(&demo_app, 1, SEVERAL_WORKERS);
         BUNDLE.get_or_init(|| build_with(&[KEYS_PAGE], &plan).expect("build"))
     }
 
     fn walk(page: usize, max_states: usize) -> io::Result<Vec<Walked>> {
         let opts = SvgOpts::default();
         walk_page(source(page), max_states, &mut RowPainter::new(&opts))
+    }
+
+    /// A short page after its walk, with its overlays where it has them.
+    fn short_page(page: usize, opts: &SvgOpts) -> WalkedPage<'_> {
+        let source = short_source(page);
+        let mut walked = WalkedPage::walk(source, MAX_STATES_PER_PAGE, opts).expect("walk");
+        if page == HOSTS_PAGE {
+            walked.draw_overlays(1).expect("overlays");
+        }
+        walked
     }
 
     fn boxed(buf: &mut Buffer, x: u16, y: u16, w: u16, h: u16, title: &str) {
@@ -1202,7 +1334,7 @@ mod tests {
 
     #[test]
     fn page_names_follow_the_tab_order() {
-        let _lock = lock();
+        let _demo = demo_guard();
         for (index, name) in PAGE_NAMES.iter().enumerate() {
             let (app, _) = app_on_page(index).expect("page");
             assert_eq!(
@@ -1211,12 +1343,11 @@ mod tests {
                 "Tab pressed {index} times"
             );
         }
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn walking_the_keys_page_finds_each_row_once() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let walked = walk(KEYS_PAGE, MAX_STATES_PER_PAGE).expect("walk");
         assert_eq!(walked.len(), DEMO_KEY_COUNT, "one state per key row");
         for (index, w) in walked.iter().enumerate() {
@@ -1228,35 +1359,32 @@ mod tests {
         let down = walked[0].next[0];
         assert_ne!(down, 0, "j leaves the start state");
         assert_eq!(walked[down].next[1], 0, "k undoes j");
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn walking_stops_with_an_error_at_the_state_limit() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let err = walk(KEYS_PAGE, 2).err().expect("limit hit");
         assert_eq!(
             err.to_string(),
             messages::cli::demo_bundle_too_many_states("keys", 2)
         );
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn the_view_key_leads_somewhere_on_a_page_that_has_it() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let opts = SvgOpts::default();
         let mut painter = RowPainter::new(&opts);
         let mut walk =
             Walk::start(source(SNIPPETS_PAGE), MAX_STATES_PER_PAGE, &mut painter).expect("start");
         walk.follow(V, &mut painter).expect("v");
         assert_ne!(walk.found[0].next[2], 0, "v changes the Snippets page");
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn bundle_has_the_agreed_shape() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let (json, stats) = keys_bundle();
         let value: serde_json::Value = serde_json::from_str(json).expect("valid json");
 
@@ -1307,11 +1435,8 @@ mod tests {
             page["jump"].as_array().expect("jump").len(),
             usize::from(DEMO_ROWS)
         );
-        crate::demo_flag::disable();
     }
 
-    /// The hosts page, the only one with overlays.
-    const HOSTS: usize = 0;
     /// A key no screen binds, so it changes nothing.
     const UNBOUND_KEY: KeyCode = KeyCode::F(24);
 
@@ -1339,14 +1464,14 @@ mod tests {
             buf = press(&mut tour.app, WALK_KEYS[key])?;
         }
         let base = painter.frame(&buf);
-        let frames = overlays_at(&mut tour, &base, &mut painter, keys)?;
+        let frames = overlays_at(&mut tour, &base, &painter, keys)?;
         Ok((buf, frames))
     }
 
     #[test]
     fn the_first_host_opens_three_different_overlays() {
-        let _lock = lock();
-        let (start, frames) = overlays_after(HOSTS, &[], &OVERLAY_KEYS).expect("overlays");
+        let _demo = demo_guard();
+        let (start, frames) = overlays_after(HOSTS_PAGE, &[], &OVERLAY_KEYS).expect("overlays");
         let frames: Vec<_> = frames
             .iter()
             .map(|f| f.as_ref().expect("an overlay opens"))
@@ -1355,7 +1480,6 @@ mod tests {
         assert_ne!(frames[1], frames[2]);
         assert_ne!(frames[0], frames[2]);
         assert!(frames.iter().all(|f| **f != start));
-        crate::demo_flag::disable();
     }
 
     /// The row of the bottom border of a toast, where its drain bar is drawn.
@@ -1369,8 +1493,8 @@ mod tests {
 
     #[test]
     fn a_stale_host_keeps_its_warning_without_a_drain_bar() {
-        let _lock = lock();
-        let (mut app, _) = app_on_page(HOSTS).expect("page");
+        let _demo = demo_guard();
+        let (mut app, _) = app_on_page(HOSTS_PAGE).expect("page");
         let mut path = Vec::new();
         while app.selected_host().is_none_or(|h| h.stale.is_none()) {
             assert!(
@@ -1380,7 +1504,7 @@ mod tests {
             press(&mut app, WALK_KEYS[0]).expect("j");
             path.push(0);
         }
-        let (_, frames) = overlays_after(HOSTS, &path, &OVERLAY_KEYS).expect("overlays");
+        let (_, frames) = overlays_after(HOSTS_PAGE, &path, &OVERLAY_KEYS).expect("overlays");
         assert!(frames.iter().all(Option::is_some));
         let warning = messages::stale_host("");
         // The T and C frames, the two keys that raise the warning.
@@ -1392,17 +1516,16 @@ mod tests {
             assert!(border.contains('╰'), "{border}");
             assert!(!border.contains(DRAIN_BAR), "{border}");
         }
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn each_overlay_frame_is_stored_under_its_own_field() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let opts = SvgOpts::default();
         let mut table = RowTable::default();
         let mut painter = RowPainter::new(&opts);
-        let walk = Walk::start(source(HOSTS), 1, &mut painter).expect("start");
-        let (_, overlays) = overlays_of(source(HOSTS), &walk.found, &[START], &mut painter)
+        let walk = Walk::start(source(HOSTS_PAGE), 1, &mut painter).expect("start");
+        let (_, overlays) = overlays_of(source(HOSTS_PAGE), &walk.found, &[START], &mut painter)
             .expect("overlays")
             .remove(0);
         let state = build_state(&walk.found[START], overlays, &painter, &mut table);
@@ -1411,38 +1534,35 @@ mod tests {
             let rows = buffer_row_fragments(buf, &opts);
             table.frame(&rows.into_iter().map(Arc::from).collect())
         };
-        let (start, frames) = overlays_after(HOSTS, &[], &OVERLAY_KEYS).expect("overlays");
+        let (start, frames) = overlays_after(HOSTS_PAGE, &[], &OVERLAY_KEYS).expect("overlays");
         let expected: Vec<_> = frames.iter().map(|f| f.as_ref().map(&mut stored)).collect();
         assert!(expected.iter().all(Option::is_some));
         assert_eq!(vec![state.i, state.t, state.c], expected);
         assert_eq!(state.rows, stored(&start));
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn a_key_that_changes_nothing_gives_no_overlay() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let (_, frames) =
             overlays_after(KEYS_PAGE, &[], &[(UNBOUND_KEY, "F24")]).expect("overlays");
         assert!(frames[0].is_none());
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn a_key_that_esc_does_not_undo_fails_the_build() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let moved = [(KeyCode::Char('j'), "j")];
         let err = overlays_after(KEYS_PAGE, &[], &moved).expect_err("error");
         assert_eq!(
             err.to_string(),
             messages::cli::demo_bundle_overlay_stays("keys", "j", 0)
         );
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn the_json_names_each_overlay_field_and_writes_null_without_a_frame() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let (json, _) = keys_bundle();
         let value: serde_json::Value = serde_json::from_str(json).expect("json");
         for state in value["pages"][0]["states"].as_array().expect("states") {
@@ -1450,12 +1570,11 @@ mod tests {
                 assert_eq!(state.get(key), Some(&serde_json::Value::Null), "{key}");
             }
         }
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn rows_join_back_to_the_drawn_fragments() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let (json, _) = keys_bundle();
         use_brand_look();
         let value: serde_json::Value = serde_json::from_str(json).expect("json");
@@ -1482,7 +1601,6 @@ mod tests {
         for (row, fragment) in rows.iter().zip(&drawn) {
             assert_eq!(&joined(row), fragment);
         }
-        crate::demo_flag::disable();
     }
 
     /// The Containers page, with more rows than fit the frame.
@@ -1509,7 +1627,7 @@ mod tests {
 
     /// The first visible row of the list on `page`.
     fn scroll_offset(app: &App, page: usize) -> usize {
-        if page == HOSTS {
+        if page == HOSTS_PAGE {
             app.ui.list_state().offset()
         } else {
             app.ui.containers_overview_state().offset()
@@ -1520,7 +1638,7 @@ mod tests {
     fn a_state_met_on_tour_has_the_frame_of_a_full_replay() {
         let _demo = demo_guard();
         let opts = SvgOpts::default();
-        let pages = [HOSTS, CONTAINERS_PAGE];
+        let pages = [HOSTS_PAGE, CONTAINERS_PAGE];
         in_parallel(&pages, pages.len(), |&page| {
             let mut painter = RowPainter::new(&opts);
             let mut walk =
@@ -1655,23 +1773,22 @@ mod tests {
     fn a_key_with_another_effect_than_recorded_fails_the_check() {
         let _demo = demo_guard();
         let opts = SvgOpts::default();
-        let mut painter = RowPainter::new(&opts);
-        let page = short_source(KEYS_PAGE);
-        let mut walked = walk_page(page, MAX_STATES_PER_PAGE, &mut painter).expect("walk");
-        let whole = Check::Keys((0..walked.len()).collect());
-        check_page(page, &walked, &painter, &whole).expect("a steady page");
+        let mut page = short_page(KEYS_PAGE, &opts);
+        let whole = Check::Keys((0..page.states.len()).collect());
+        check_page(&page, &whole).expect("a steady page");
 
         // One key at a time is recorded as leading to another state than it
         // does: `j` and `k` stay on the first row, `v` goes to the second.
-        let second = walked[START].next[J];
+        let second = page.states[START].next[J];
         let first_state = Check::Keys(vec![START]);
         for (key, name, wrong) in [(J, "j", START), (K, "k", START), (V, "v", second)] {
-            let right = std::mem::replace(&mut walked[START].next[key], wrong);
-            let err = check_page(page, &walked, &painter, &first_state).expect_err(name);
-            let (mut app, _) = page.open().expect("page");
+            let right = std::mem::replace(&mut page.states[START].next[key], wrong);
+            let err = check_page(&page, &first_state).expect_err(name);
+            let (mut app, _) = page.source.open().expect("page");
             let shown = press(&mut app, WALK_KEYS[key]).expect(name);
-            let row = painter
-                .first_difference(&shown, &walked[wrong].frame)
+            let row = page
+                .painter
+                .first_difference(&shown, &page.states[wrong].frame)
                 .expect("another frame");
             assert_eq!(
                 err.to_string(),
@@ -1682,7 +1799,7 @@ mod tests {
                     row_text(&shown, row as u16).trim_matches(BORDER)
                 )
             );
-            walked[START].next[key] = right;
+            page.states[START].next[key] = right;
         }
     }
 
@@ -1690,65 +1807,227 @@ mod tests {
     fn a_lap_goes_through_the_list_in_its_own_view() {
         let _demo = demo_guard();
         let opts = SvgOpts::default();
-        let mut painter = RowPainter::new(&opts);
-        let page = short_source(SNIPPETS_PAGE);
-        let mut walked = walk_page(page, MAX_STATES_PER_PAGE, &mut painter).expect("walk");
-        let other_view = walked[START].next[V];
+        let mut page = short_page(SNIPPETS_PAGE, &opts);
+        let other_view = page.states[START].next[V];
         assert_ne!(other_view, START, "v changes the view");
 
         // A wrong record in one view fails the laps of that view alone.
         for (first_row, failing) in [(START, false), (other_view, true)] {
-            let right = std::mem::replace(&mut walked[first_row].next[J], first_row);
+            let right = std::mem::replace(&mut page.states[first_row].next[J], first_row);
             for toggled in [false, true] {
-                let lap = check_page(page, &walked, &painter, &Check::Lap { toggled });
+                let lap = check_page(&page, &Check::Lap { toggled });
                 assert_eq!(
                     lap.is_err(),
                     toggled == failing,
                     "toggled {toggled}, wrong in state {first_row}"
                 );
             }
-            walked[first_row].next[J] = right;
+            page.states[first_row].next[J] = right;
         }
     }
 
-    /// What the changed app shows as the comment of its last SSH key.
-    const CHANGED: &str = "changed-comment";
+    /// A mark no row has by chance, to stand for a frame another app drew.
+    const OTHER_MARK: u64 = 0;
 
-    /// Builds the Keys page with apps that number `is_changed` accepts showing
-    /// another comment on the last key. The numbers follow the build order.
+    #[test]
+    fn a_lap_opens_jump_and_the_help() {
+        let _demo = demo_guard();
+        let opts = SvgOpts::default();
+        let mut page = short_page(KEYS_PAGE, &opts);
+        let lap = Check::Lap { toggled: false };
+        check_page(&page, &lap).expect("a steady page");
+        assert_ne!(page.jump, page.help);
+
+        // The recorded frame gets another first line than the app draws.
+        for ((code, name), jump) in [(JUMP_KEY, true), (HELP_KEY, false)] {
+            let (mut app, _) = page.source.open().expect("page");
+            let shown = press(&mut app, code).expect(name);
+            let opened = if jump { &mut page.jump } else { &mut page.help };
+            let right = std::mem::replace(&mut opened.marks[0], OTHER_MARK);
+            let err = check_page(&page, &lap).expect_err(name);
+            assert_eq!(
+                err.to_string(),
+                messages::cli::demo_bundle_unsteady_page(
+                    "keys",
+                    Some(name),
+                    1,
+                    row_text(&shown, 0).trim_matches(BORDER)
+                )
+            );
+            let opened = if jump { &mut page.jump } else { &mut page.help };
+            opened.marks[0] = right;
+        }
+    }
+
+    #[test]
+    fn a_lap_opens_the_overlays_of_each_state_in_its_view() {
+        let _demo = demo_guard();
+        let opts = SvgOpts::default();
+        let mut page = short_page(HOSTS_PAGE, &opts);
+        assert_eq!(page.overlays.len(), page.states.len());
+        let other_view = page.states[START].next[V];
+        assert_ne!(other_view, START, "v changes the view");
+        for toggled in [false, true] {
+            check_page(&page, &Check::Lap { toggled }).expect("a steady page");
+        }
+
+        // A wrong overlay in one view fails the laps of that view alone, with
+        // the key that opens it. An overlay that is missing fails them too.
+        // Each case names a state, a place in OVERLAY_KEYS and its key.
+        for (state, failing, slot, name, missing) in [
+            (START, false, 0, "i", false),
+            (START, false, 1, "T", true),
+            (other_view, true, 2, "C", false),
+        ] {
+            let right = page.overlays[state][slot].take().expect("an overlay");
+            if !missing {
+                let mut wrong = right.clone();
+                wrong.marks[0] = OTHER_MARK;
+                page.overlays[state][slot] = Some(wrong);
+            }
+            for toggled in [false, true] {
+                let lap = check_page(&page, &Check::Lap { toggled });
+                assert_eq!(lap.is_err(), toggled == failing, "{name} in {state}");
+                if let Err(err) = lap {
+                    let text = err.to_string();
+                    assert!(text.contains(&format!("after key '{name}'")), "{text}");
+                }
+            }
+            page.overlays[state][slot] = Some(right);
+        }
+    }
+
+    #[test]
+    fn a_key_that_opens_nothing_fails_against_a_recorded_frame() {
+        let _demo = demo_guard();
+        let opts = SvgOpts::default();
+        let page = short_page(KEYS_PAGE, &opts);
+        let (states, painter) = (&page.states[..], &page.painter);
+        let mut tour = Tour::start(page.source, states, painter).expect("tour");
+        let (name, jump) = ("F24", Some(&page.jump));
+        let unchanged = tour.check_opened(states, painter, name, None, None);
+        unchanged.expect("nothing opened and nothing recorded");
+        let err = tour.check_opened(states, painter, name, None, jump);
+        let text = err.expect_err("a frame was recorded").to_string();
+        assert!(text.contains("after key 'F24'"), "{text}");
+    }
+
+    /// What a changed app shows in place of a text of the demo.
+    const CHANGED: &str = "changed-text";
+
+    /// Builds `page` from short apps, where `change` is applied to each app
+    /// whose number `is_changed` accepts. The numbers follow the build order.
+    /// Gives the result with the number of apps built.
     fn build_with_changed_apps(
+        page: usize,
+        change: impl Fn(&mut App) + Sync,
         is_changed: impl Fn(usize) -> bool + Sync,
-    ) -> io::Result<(String, BundleStats)> {
+    ) -> (io::Result<(String, BundleStats)>, usize) {
         let built = AtomicUsize::new(0);
         let build_app = || {
             let mut app = short_app();
             if is_changed(built.fetch_add(1, Ordering::Relaxed)) {
-                let last = app.keys.list_mut().last_mut().expect("a key");
-                last.comment = CHANGED.to_string();
+                change(&mut app);
             }
             app
         };
-        let plan = Plan {
-            build_app: &build_app,
-            max_states: MAX_STATES_PER_PAGE,
-            laps: FEW_LAPS,
-            workers: 1,
-        };
-        build_with(&[KEYS_PAGE], &plan)
+        let result = build_with(&[page], &plan_for(&build_app, FEW_LAPS, 1));
+        (result, built.load(Ordering::Relaxed))
+    }
+
+    /// Another comment on the last SSH key, which shows once it is selected.
+    fn change_last_key(app: &mut App) {
+        let last = app.keys.list_mut().last_mut().expect("a key");
+        last.comment = CHANGED.to_string();
+    }
+
+    /// Another image on each container of the first host. Only the list that
+    /// `C` opens shows the image of a container.
+    fn change_container_images(app: &mut App) {
+        let alias = app.selected_host().expect("a host").alias.clone();
+        let mut entry = app.container_state.cache_entry(&alias).cloned();
+        for container in &mut entry.as_mut().expect("containers").containers {
+            container.image = CHANGED.to_string();
+        }
+        app.container_state
+            .insert_cache_entry(alias, entry.expect("containers"));
     }
 
     #[test]
     fn a_page_that_differs_between_apps_fails_the_build() {
         let _demo = demo_guard();
-        // One app walks the page, one presses all keys, the rest do the laps.
-        let last_lap = FEW_LAPS + 1;
-        for (name, changed) in [("key check", 1), ("last lap", last_lap)] {
-            let err = build_with_changed_apps(|app| app == changed).expect_err(name);
-            let text = err.to_string();
+        let (steady, apps) = build_with_changed_apps(KEYS_PAGE, change_last_key, |_| false);
+        steady.expect("a steady page");
+        // The last apps do the laps and the one before them presses all keys.
+        let key_check = apps - FEW_LAPS - 1;
+        for (name, changed) in [("key check", key_check), ("last lap", apps - 1)] {
+            let (built, _) =
+                build_with_changed_apps(KEYS_PAGE, change_last_key, |app| app == changed);
+            let text = built.expect_err(name).to_string();
             assert!(text.starts_with("Demo page 'keys'"), "{name}: {text}");
             // The start frame is the same, so only a key can show the change.
             assert!(text.contains("after key '"), "{name}: {text}");
             assert!(text.contains(CHANGED), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn an_overlay_that_differs_between_apps_fails_the_build() {
+        let _demo = demo_guard();
+        let change = change_container_images;
+        let (steady, apps) = build_with_changed_apps(HOSTS_PAGE, change, |_| false);
+        steady.expect("a steady page");
+        let (built, _) = build_with_changed_apps(HOSTS_PAGE, change, |app| app == apps - 1);
+        let text = built.expect_err("the last lap").to_string();
+        assert!(text.starts_with("Demo page 'hosts'"), "{text}");
+        assert!(text.contains("after key 'C'"), "{text}");
+    }
+
+    #[test]
+    fn a_bundle_over_the_size_limit_fails_the_build() {
+        let _demo = demo_guard();
+        let (_, stats) = build_short(&[KEYS_PAGE], 1);
+        let build = |max_bytes: usize| {
+            let plan = Plan {
+                max_bytes,
+                ..plan_for(&short_app, 1, 1)
+            };
+            build_with(&[KEYS_PAGE], &plan)
+        };
+        build(stats.bytes).expect("a bundle of exactly the limit");
+        let err = build(stats.bytes - 1).expect_err("one byte over");
+        assert_eq!(
+            err.to_string(),
+            messages::cli::demo_bundle_too_large(stats.bytes, stats.bytes - 1)
+        );
+    }
+
+    /// The value of the constant `name` in the script of the site build. It
+    /// is a number or a product of numbers.
+    fn site_build_constant(name: &str) -> usize {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/site/build.mjs");
+        let script = std::fs::read_to_string(path).expect("the site build script");
+        let start = format!("const {name} = ");
+        let value = script
+            .lines()
+            .find_map(|line| line.strip_prefix(&start)?.strip_suffix(';'))
+            .unwrap_or_else(|| panic!("no constant {name} in the site build"));
+        let factors = value.split('*').map(|n| n.trim().parse::<usize>());
+        factors.map(|n| n.expect("a number")).product()
+    }
+
+    #[test]
+    fn the_site_build_accepts_what_a_build_writes() {
+        let opts = SvgOpts::default();
+        let frame = |cells: u16, size: u32| u32::from(cells) * size + 2 * PANEL_PAD;
+        for (name, here) in [
+            ("DEMO_BUNDLE_VERSION", BUNDLE_VERSION as usize),
+            ("MAX_DEMO_BUNDLE_BYTES", MAX_BUNDLE_BYTES),
+            ("DEMO_PAGE_COUNT", PAGE_NAMES.len()),
+            ("FRAME_WIDTH", frame(DEMO_COLS, opts.cell_w) as usize),
+            ("FRAME_HEIGHT", frame(DEMO_ROWS, opts.cell_h) as usize),
+        ] {
+            assert_eq!(site_build_constant(name), here, "{name}");
         }
     }
 
@@ -1782,7 +2061,7 @@ mod tests {
         let _demo = demo_guard();
         let opts = SvgOpts::default();
         let mut painter = RowPainter::new(&opts);
-        let hosts = source(HOSTS);
+        let hosts = source(HOSTS_PAGE);
         let mut walk = Walk::start(hosts, MAX_STATES_PER_PAGE, &mut painter).expect("start");
         for _ in 0..FEW_STEPS {
             walk.follow(J, &mut painter).expect("j");
@@ -1800,14 +2079,15 @@ mod tests {
         assert_eq!(whole, drawn.concat(), "the halves make up the whole");
 
         for (state, overlays) in &whole {
-            let (_, fresh) =
-                overlays_after(HOSTS, &vec![J; *state], &OVERLAY_KEYS).expect("fresh overlays");
+            let (_, fresh) = overlays_after(HOSTS_PAGE, &vec![J; *state], &OVERLAY_KEYS)
+                .expect("fresh overlays");
             for (overlay, buf) in overlays.iter().zip(&fresh) {
                 let drawn: Option<Fragments> = buf.as_ref().map(|buf| {
                     let rows = buffer_row_fragments(buf, &opts);
                     rows.into_iter().map(Arc::from).collect()
                 });
-                assert_eq!(*overlay, drawn, "state {state}");
+                let stored = overlay.as_ref().map(|opened| &opened.rows);
+                assert_eq!(stored, drawn.as_ref(), "state {state}");
             }
         }
     }
@@ -1828,7 +2108,7 @@ mod tests {
     fn each_state_of_the_bundle_has_the_overlays_of_its_own_host() {
         let _demo = demo_guard();
         let opts = SvgOpts::default();
-        let (json, stats) = build_short(&[HOSTS], SEVERAL_WORKERS);
+        let (json, stats) = build_short(&[HOSTS_PAGE], SEVERAL_WORKERS);
         let value: serde_json::Value = serde_json::from_str(&json).expect("json");
         let list = |value: &serde_json::Value| -> Vec<usize> {
             let ids = value.as_array().expect("a list").iter();
@@ -1852,7 +2132,7 @@ mod tests {
                 let name = ["j", "k", "v"][key];
                 states[state][name].as_u64().expect("target") as usize
             });
-            let (_, fresh) = overlays_in(short_source(HOSTS), path, &OVERLAY_KEYS)?;
+            let (_, fresh) = overlays_in(short_source(HOSTS_PAGE), path, &OVERLAY_KEYS)?;
             for (field, buf) in ["i", "t", "c"].into_iter().zip(&fresh) {
                 let buf = buf.as_ref().expect("an overlay opens");
                 assert_eq!(
@@ -1911,7 +2191,7 @@ mod tests {
 
     #[test]
     fn generate_writes_the_file_it_reports_with_the_bytes_of_another_build() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let tmp = tempfile::tempdir().expect("tempdir");
         let out = tmp.path().join("demo").join("demo.json");
         let stats = generate(&out, &[KEYS_PAGE]).expect("generate");
@@ -1919,17 +2199,15 @@ mod tests {
         assert_eq!(body.len(), stats.bytes);
         assert!(body.starts_with("{\"version\":"), "json object");
         assert_eq!(*keys_bundle(), (body, stats), "two builds are the same");
-        crate::demo_flag::disable();
     }
 
     #[test]
     fn generate_reports_a_path_it_cannot_write() {
-        let _lock = lock();
+        let _demo = demo_guard();
         let tmp = tempfile::tempdir().expect("tempdir");
         let blocker = tmp.path().join("blocker");
         std::fs::write(&blocker, "").expect("blocker");
         let result = generate(&blocker.join("demo.json"), &[]);
         assert!(result.is_err(), "a file cannot be a parent directory");
-        crate::demo_flag::disable();
     }
 }
