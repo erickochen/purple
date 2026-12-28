@@ -12,5 +12,10 @@
     "astro": "7.5.3",
     "starlight-links-validator": "0.27.2",
     "starlight-llms-txt": "0.12.0"
+  },
+  "overrides": {
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
+    "domutils": "^4.1.0"
   }
 }
