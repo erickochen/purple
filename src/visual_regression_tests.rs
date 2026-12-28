@@ -955,12 +955,12 @@ fn visual_confirm_stack_restart() {
                     uptime: Some("2d".to_string()),
                 },
                 crate::app::StackMember {
-                    container_id: "a1b2c3d4e5f6".to_string(),
+                    container_id: "b1c2d3e4f5a6".to_string(),
                     container_name: "datadog-agent".to_string(),
                     uptime: Some("2d".to_string()),
                 },
                 crate::app::StackMember {
-                    container_id: "11223344aabb".to_string(),
+                    container_id: "a0b1c2d3e4f5".to_string(),
                     container_name: "nginx".to_string(),
                     uptime: Some("2d".to_string()),
                 },
@@ -988,12 +988,12 @@ fn visual_confirm_host_restart_all() {
                     uptime: Some("2d".to_string()),
                 },
                 crate::app::StackMember {
-                    container_id: "a1b2c3d4e5f6".to_string(),
+                    container_id: "b1c2d3e4f5a6".to_string(),
                     container_name: "datadog-agent".to_string(),
                     uptime: Some("2d".to_string()),
                 },
                 crate::app::StackMember {
-                    container_id: "11223344aabb".to_string(),
+                    container_id: "a0b1c2d3e4f5".to_string(),
                     container_name: "nginx".to_string(),
                     uptime: Some("2d".to_string()),
                 },
@@ -1021,7 +1021,7 @@ fn visual_confirm_host_stop_all() {
                     uptime: Some("2d".to_string()),
                 },
                 crate::app::StackMember {
-                    container_id: "a1b2c3d4e5f6".to_string(),
+                    container_id: "b1c2d3e4f5a6".to_string(),
                     container_name: "datadog-agent".to_string(),
                     uptime: Some("2d".to_string()),
                 },

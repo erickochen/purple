@@ -1,14 +1,24 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, Paragraph};
 
+use super::containers_overview::container_mark;
 use super::design;
 use super::theme;
 use crate::app::App;
 use crate::containers::truncate_str;
 
-pub fn render(frame: &mut Frame, app: &mut App) {
+pub fn render(frame: &mut Frame, app: &mut App, spinner_tick: u64) {
+    // The STATE column has no mark, so the word itself has the color of the
+    // mark on the Containers tab.
+    let state_styles: Vec<Style> = app
+        .container_session
+        .iter()
+        .flat_map(|s| &s.containers)
+        .map(|c| container_mark(app, &c.id, &c.state, &c.status, spinner_tick).1)
+        .collect();
     let state = match app.container_session.as_mut() {
         Some(s) => s,
         None => return,
@@ -152,14 +162,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         let items: Vec<ListItem> = state
             .containers
             .iter()
-            .map(|c| {
+            .zip(state_styles)
+            .map(|(c, state_style)| {
                 let name_str = truncate_str(&c.names, name_w);
                 let image_str = truncate_str(&c.image, image_w);
-                // Shared {state -> style} mapping so this overlay agrees
-                // with the per-host detail panel and the containers
-                // overview about what dead, paused and exited look like.
-                let (_, state_style) =
-                    design::container_state_style(&c.state, None, &c.status, None, 0);
                 let line = Line::from(vec![
                     Span::styled(format!(" {:<name_w$}", name_str), theme::bold()),
                     Span::raw(gap_str),
@@ -280,7 +286,7 @@ mod tests {
     fn render_app(app: &mut App) {
         let backend = TestBackend::new(80, 24);
         let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|frame| super::render(frame, app)).unwrap();
+        terminal.draw(|frame| super::render(frame, app, 0)).unwrap();
     }
 
     #[test]

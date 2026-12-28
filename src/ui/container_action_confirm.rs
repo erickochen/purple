@@ -7,9 +7,10 @@
 use ratatui::Frame;
 use ratatui::text::{Line, Span};
 
+use super::containers_overview;
 use super::design;
 use super::theme;
-use crate::app::{App, Screen};
+use crate::app::{App, BulkConfirmContext, Screen, StackMember};
 
 /// Render the restart confirm dialog. Pulls `name`, `alias`,
 /// `project`, and `uptime` from `Screen::ConfirmContainerRestart`.
@@ -42,7 +43,7 @@ pub fn render_restart(frame: &mut Frame, app: &mut App) {
 /// Render the stack-restart confirm dialog. Lists every running
 /// member that will be cycled. Sized larger than the per-container
 /// confirms so the member list fits without scrolling.
-pub fn render_stack(frame: &mut Frame, app: &mut App) {
+pub fn render_stack(frame: &mut Frame, app: &mut App, spinner_tick: u64) {
     if !matches!(app.screen, Screen::ConfirmStackRestart) {
         return;
     }
@@ -66,16 +67,17 @@ pub fn render_stack(frame: &mut Frame, app: &mut App) {
         app_ref,
         " Restart stack? ",
         identity,
-        &payload.members,
+        payload,
         crate::messages::CONTAINER_STACK_RESTART_BODY,
         ("restart", "keep"),
+        spinner_tick,
     );
 }
 
 /// Render the bulk-restart-host confirm dialog. Lists every running
 /// container on the host that will be cycled. Same layout as
 /// `render_stack` so users on the divider see a familiar sheet.
-pub fn render_host_restart_all(frame: &mut Frame, app: &mut App) {
+pub fn render_host_restart_all(frame: &mut Frame, app: &mut App, spinner_tick: u64) {
     if !matches!(app.screen, Screen::ConfirmHostRestartAll) {
         return;
     }
@@ -97,14 +99,15 @@ pub fn render_host_restart_all(frame: &mut Frame, app: &mut App) {
         app_ref,
         " Restart all containers on host? ",
         identity,
-        &payload.members,
+        payload,
         crate::messages::CONTAINER_HOST_RESTART_ALL_BODY,
         ("restart", "keep"),
+        spinner_tick,
     );
 }
 
 /// Render the bulk-stop-host confirm dialog.
-pub fn render_host_stop_all(frame: &mut Frame, app: &mut App) {
+pub fn render_host_stop_all(frame: &mut Frame, app: &mut App, spinner_tick: u64) {
     if !matches!(app.screen, Screen::ConfirmHostStopAll) {
         return;
     }
@@ -126,10 +129,27 @@ pub fn render_host_stop_all(frame: &mut Frame, app: &mut App) {
         app_ref,
         " Stop all containers on host? ",
         identity,
-        &payload.members,
+        payload,
         crate::messages::CONTAINER_HOST_STOP_ALL_BODY,
         ("stop", "keep"),
+        spinner_tick,
     );
+}
+
+/// Mark of one member, from the current listing of its host. A member that
+/// left the listing counts as running, the state every member starts with.
+fn member_mark(
+    app: &App,
+    alias: &str,
+    member: &StackMember,
+    spinner_tick: u64,
+) -> containers_overview::ContainerMark {
+    let (state, status) = app
+        .container_state
+        .cache_entry(alias)
+        .and_then(|e| e.containers.iter().find(|c| c.id == member.container_id))
+        .map_or(("running", ""), |c| (c.state.as_str(), c.status.as_str()));
+    containers_overview::container_mark(app, &member.container_id, state, status, spinner_tick)
 }
 
 /// Shared layout for every bulk-action confirm dialog (stack-restart,
@@ -139,21 +159,25 @@ pub fn render_host_stop_all(frame: &mut Frame, app: &mut App) {
 /// verbs. Body lines wrap so longer wording does not get clipped at
 /// the dialog edge; the height budget reserves two extra rows for the
 /// body so a one- or two-line wrap stays inside the box.
+#[allow(clippy::too_many_arguments)]
 fn render_bulk_dialog(
     frame: &mut Frame,
     app: &App,
     title: &str,
     identity: Line<'static>,
-    members: &[crate::app::StackMember],
+    payload: &BulkConfirmContext,
     body: &str,
     verbs: (&str, &str),
+    spinner_tick: u64,
 ) {
+    let BulkConfirmContext { alias, members, .. } = payload;
     let mut content: Vec<Line<'static>> = vec![identity, Line::from("")];
     for m in members {
         let uptime = m.uptime.clone().unwrap_or_else(|| "-".to_string());
+        let (glyph, glyph_style) = member_mark(app, alias, m, spinner_tick);
         content.push(Line::from(vec![
             Span::raw("   "),
-            Span::raw(design::ICON_ONLINE),
+            Span::styled(glyph, glyph_style),
             Span::raw(" "),
             Span::styled(m.container_name.clone(), theme::bold()),
             Span::raw("   "),

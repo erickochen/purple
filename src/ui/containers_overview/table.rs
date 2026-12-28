@@ -21,6 +21,9 @@ pub(crate) const IMAGE_MIN: usize = 12;
 /// safety margin.
 pub(crate) const UPTIME_W: usize = 8;
 
+/// Glyph and style that show the state of one container.
+pub(crate) type ContainerMark = (&'static str, ratatui::style::Style);
+
 pub(crate) struct Columns {
     pub(crate) host: usize,
     pub(crate) name: usize,
@@ -204,17 +207,8 @@ pub(crate) fn render_header(
 pub(crate) fn render_row<'a>(
     row: &'a ContainerRow,
     cols: &Columns,
-    health: Option<&str>,
-    inspect_exit_code: Option<i32>,
-    spinner_tick: u64,
+    (state_glyph, state_style): ContainerMark,
 ) -> ListItem<'a> {
-    let (state_glyph, state_style) = state_glyph(
-        &row.state,
-        health,
-        &row.status,
-        inspect_exit_code,
-        spinner_tick,
-    );
     let mut spans: Vec<Span<'static>> = vec![
         Span::raw(" ".repeat(MARKER_W)),
         Span::styled(format!("{} ", state_glyph), state_style),
@@ -251,27 +245,37 @@ pub(crate) fn render_row<'a>(
     ListItem::new(Line::from(spans))
 }
 
-/// State glyph + style for a container row. Encodes both lifecycle state
-/// and health into the leading dot so the row needs no STATUS or HEALTH
-/// column. Running + healthy/no-healthcheck pulses green; running +
-/// unhealthy goes red, running + starting goes yellow. Exited with a
-/// non-zero code uses the error glyph in warning tier; `dead` uses the
-/// error glyph in error tier; paused/restarting use the half-circle in
-/// warning tier; everything else falls back to the muted hollow circle.
-///
-/// `inspect_exit_code` is the optional ExitCode from a prior
-/// `container inspect` cache. Podman emits an empty `Status` so the
-/// docker-format `"Exited (N)"` parse fails; this fallback lets the
-/// glyph turn warning as soon as inspect data lands rather than waiting
-/// for the user to open the detail panel. Podman 3.x uses `"stopped"`
-/// where podman 5.x and docker use `"exited"`; both are treated the
-/// same here.
-pub(crate) fn state_glyph(
+/// Glyph and style of one container, the same on every screen. Health and
+/// the exit code come from the inspect cache.
+pub(crate) fn container_mark(
+    app: &App,
+    id: &str,
     state: &str,
-    health: Option<&str>,
     status: &str,
-    inspect_exit_code: Option<i32>,
     spinner_tick: u64,
-) -> (&'static str, ratatui::style::Style) {
-    design::container_state_style(state, health, status, inspect_exit_code, spinner_tick)
+) -> ContainerMark {
+    let inspect = app
+        .containers_overview
+        .inspect_cache()
+        .entries
+        .get(id)
+        .and_then(|e| e.result.as_ref().ok());
+    container_mark_from(inspect, state, status, spinner_tick)
+}
+
+/// `container_mark` for a caller that already holds the inspect result.
+/// Podman sends an empty status, so its exit code is only in that result.
+pub(crate) fn container_mark_from(
+    inspect: Option<&crate::containers::ContainerInspect>,
+    state: &str,
+    status: &str,
+    spinner_tick: u64,
+) -> ContainerMark {
+    design::container_state_style(
+        state,
+        inspect.and_then(|i| i.health.as_deref()),
+        status,
+        inspect.map(|i| i.exit_code),
+        spinner_tick,
+    )
 }

@@ -224,22 +224,8 @@ pub fn render(frame: &mut Frame, app: &mut App, spinner_tick: u64, detail_progre
         .iter()
         .map(|item| match item {
             ContainerListItem::Container(row) => {
-                // Pull the cached health value out of the inspect cache
-                // for this row. `None` when no inspect has landed yet
-                // (HEALTH cell will show `-`); the auto-fetch trigger
-                // populates it within a frame or two of selection.
-                let inspect = app
-                    .containers_overview
-                    .inspect_cache()
-                    .entries
-                    .get(&row.id)
-                    .and_then(|e| e.result.as_ref().ok());
-                let health = inspect.and_then(|i| i.health.as_deref());
-                // Pass the inspected ExitCode through so the state glyph
-                // can warn on non-zero exits even when `Status` is empty
-                // (podman emits no status string).
-                let inspect_exit_code = inspect.map(|i| i.exit_code);
-                render_row(row, &cols, health, inspect_exit_code, spinner_tick)
+                let mark = container_mark(app, &row.id, &row.state, &row.status, spinner_tick);
+                render_row(row, &cols, mark)
             }
             ContainerListItem::HostHeader { alias, .. } => render_host_header_row(alias, content_w),
         })

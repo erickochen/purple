@@ -1097,6 +1097,46 @@ fn overflowing_rows(app: &crate::app::App, width: u16) -> Vec<String> {
 }
 
 #[test]
+fn container_card_counts_a_running_state_in_any_case() {
+    const CARD_WIDTH: usize = 46;
+    let config = parse_config("Host web\n  HostName 1\n");
+    let host = config.host_entries().remove(0);
+    let mut app = crate::app::App::new(config);
+    let container = crate::containers::ContainerInfo {
+        id: "0123456789ab".to_string(),
+        names: "probe".to_string(),
+        image: "img".to_string(),
+        state: "Running".to_string(),
+        status: "Up 1m".to_string(),
+        ports: String::new(),
+    };
+    app.container_state
+        .set_cache(std::collections::HashMap::from([(
+            host.alias.clone(),
+            crate::containers::ContainerCacheEntry {
+                timestamp: 0,
+                runtime: crate::containers::ContainerRuntime::Docker,
+                engine_version: None,
+                containers: vec![container],
+            },
+        )]));
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    render_containers(
+        &mut lines,
+        &app,
+        &host,
+        CARD_WIDTH,
+        CARD_WIDTH - CARD_CHROME - LABEL_WIDTH,
+        0,
+    );
+    let rows: Vec<String> = lines.iter().map(line_plain).collect();
+    assert!(
+        rows.iter().any(|r| r.contains("1 running / 1 total")),
+        "{rows:#?}"
+    );
+}
+
+#[test]
 fn every_detail_panel_row_stays_inside_its_card_for_every_demo_row() {
     // The two panel widths the host list uses.
     const PANEL_WIDTHS: [u16; 2] = [40, 46];

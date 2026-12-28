@@ -176,6 +176,7 @@ pub(crate) fn build_detail_lines(
         .saturating_sub(4)
         .saturating_sub(design::SECTION_LABEL_W as usize);
     let running = is_running(&row.state);
+    let inspect_ok = inspect.and_then(|r| r.as_ref().ok());
 
     // Header card: container name in title border, "on alias" + state line.
     design::section_open(&mut lines, &row.name, box_width);
@@ -185,11 +186,9 @@ pub(crate) fn build_detail_lines(
         box_width,
     );
 
-    let (glyph, glyph_style) = if running {
-        (design::ICON_ONLINE, theme::online_dot_pulsing(spinner_tick))
-    } else {
-        (design::ICON_STOPPED, theme::muted())
-    };
+    // The status text has the color of the mark beside it.
+    let (glyph, state_style) =
+        container_mark_from(inspect_ok, &row.state, &row.status, spinner_tick);
     let state_text = if running {
         row.status.clone()
     } else if row.status.is_empty() {
@@ -197,22 +196,15 @@ pub(crate) fn build_detail_lines(
     } else {
         row.status.clone()
     };
-    let state_style = if running {
-        theme::online_dot_pulsing(spinner_tick)
-    } else {
-        theme::muted()
-    };
     design::section_line(
         &mut lines,
         vec![
-            Span::styled(format!("{} ", glyph), glyph_style),
+            Span::styled(format!("{} ", glyph), state_style),
             Span::styled(state_text, state_style),
         ],
         box_width,
     );
     design::section_close(&mut lines, box_width);
-
-    let inspect_ok = inspect.and_then(|r| r.as_ref().ok());
 
     // ATTENTION card: only when something demands it. Bubbles up above the
     // happy-path lifecycle card so an exited / OOM row catches the eye

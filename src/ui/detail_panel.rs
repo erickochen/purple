@@ -341,7 +341,14 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, spinner_tick: u64) {
     render_vault_cert(&mut lines, app, host, box_width, max_value_width);
     render_tunnels(&mut lines, app, host, box_width);
     render_snippets(&mut lines, app, box_width);
-    render_containers(&mut lines, app, host, box_width, max_value_width);
+    render_containers(
+        &mut lines,
+        app,
+        host,
+        box_width,
+        max_value_width,
+        spinner_tick,
+    );
     render_pattern_matches(&mut lines, app, host, box_width);
     render_match_blocks(&mut lines, app, host, box_width);
     render_source(&mut lines, host, box_width, max_value_width);
@@ -990,13 +997,14 @@ fn render_containers(
     host: &crate::ssh_config::model::HostEntry,
     box_width: usize,
     max_value_width: usize,
+    spinner_tick: u64,
 ) {
     if let Some(cache_entry) = app.container_state.cache_entry(&host.alias) {
         section_open(lines, "CONTAINERS", box_width);
         let running = cache_entry
             .containers
             .iter()
-            .filter(|c| c.state == "running")
+            .filter(|c| design::is_container_running(&c.state))
             .count();
         let total = cache_entry.containers.len();
         section_field(
@@ -1021,12 +1029,13 @@ fn render_containers(
             box_width,
         );
         for container in &cache_entry.containers {
-            // Single source of truth for the {state -> (icon, style)}
-            // mapping. Keeps this surface in lockstep with the containers
-            // overview and per-host overlay so a paused or dead container
-            // looks the same regardless of which screen the user is on.
-            let (icon, icon_style) =
-                design::container_state_style(&container.state, None, "", None, 0);
+            let (icon, icon_style) = super::containers_overview::container_mark(
+                app,
+                &container.id,
+                &container.state,
+                &container.status,
+                spinner_tick,
+            );
             let name = crate::containers::truncate_str(
                 &container.names,
                 max_value_width.saturating_sub(2),

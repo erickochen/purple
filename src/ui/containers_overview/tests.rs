@@ -308,37 +308,37 @@ fn compute_columns_drops_uptime_at_extreme_width() {
 
 #[test]
 fn state_glyph_running_with_unhealthy_health_uses_error_tier() {
-    let (glyph, _) = state_glyph("running", Some("unhealthy"), "Up 1m", None, 0);
+    let (glyph, _) = design::container_state_style("running", Some("unhealthy"), "Up 1m", None, 0);
     assert_eq!(glyph, design::ICON_ONLINE);
 }
 
 #[test]
 fn state_glyph_dead_state_uses_error_glyph() {
-    let (glyph, _) = state_glyph("dead", None, "Dead", None, 0);
+    let (glyph, _) = design::container_state_style("dead", None, "Dead", None, 0);
     assert_eq!(glyph, design::ICON_ERROR);
 }
 
 #[test]
 fn state_glyph_exited_with_nonzero_code_uses_error_glyph() {
-    let (glyph, _) = state_glyph("exited", None, "Exited (137) 2h ago", None, 0);
+    let (glyph, _) = design::container_state_style("exited", None, "Exited (137) 2h ago", None, 0);
     assert_eq!(glyph, design::ICON_ERROR);
 }
 
 #[test]
 fn state_glyph_exited_with_zero_code_uses_hollow_circle() {
-    let (glyph, _) = state_glyph("exited", None, "Exited (0) 1m ago", None, 0);
+    let (glyph, _) = design::container_state_style("exited", None, "Exited (0) 1m ago", None, 0);
     assert_eq!(glyph, design::ICON_STOPPED);
 }
 
 #[test]
 fn state_glyph_paused_uses_half_circle() {
-    let (glyph, _) = state_glyph("paused", None, "Paused", None, 0);
+    let (glyph, _) = design::container_state_style("paused", None, "Paused", None, 0);
     assert_eq!(glyph, design::ICON_PAUSED);
 }
 
 #[test]
 fn state_glyph_running_no_health_pulses_default_dot() {
-    let (glyph, _) = state_glyph("running", None, "Up 5d", None, 0);
+    let (glyph, _) = design::container_state_style("running", None, "Up 5d", None, 0);
     assert_eq!(glyph, design::ICON_ONLINE);
 }
 
@@ -346,9 +346,9 @@ fn state_glyph_running_no_health_pulses_default_dot() {
 fn state_glyph_podman_stopped_treated_as_exited() {
     // Podman 3.x uses State="stopped" where docker uses "exited".
     // Both must take the exit-code branch.
-    let (glyph, _) = state_glyph("stopped", None, "", Some(137), 0);
+    let (glyph, _) = design::container_state_style("stopped", None, "", Some(137), 0);
     assert_eq!(glyph, design::ICON_ERROR);
-    let (glyph, _) = state_glyph("stopped", None, "", Some(0), 0);
+    let (glyph, _) = design::container_state_style("stopped", None, "", Some(0), 0);
     assert_eq!(glyph, design::ICON_STOPPED);
 }
 
@@ -356,11 +356,11 @@ fn state_glyph_podman_stopped_treated_as_exited() {
 fn state_glyph_podman_exited_empty_status_uses_inspect_exit_code() {
     // Podman emits empty Status; parse_exit_code_from_status returns
     // None. The cached inspect ExitCode is the fallback signal.
-    let (glyph, _) = state_glyph("exited", None, "", Some(137), 0);
+    let (glyph, _) = design::container_state_style("exited", None, "", Some(137), 0);
     assert_eq!(glyph, design::ICON_ERROR);
-    let (glyph, _) = state_glyph("exited", None, "", Some(0), 0);
+    let (glyph, _) = design::container_state_style("exited", None, "", Some(0), 0);
     assert_eq!(glyph, design::ICON_STOPPED);
-    let (glyph, _) = state_glyph("exited", None, "", None, 0);
+    let (glyph, _) = design::container_state_style("exited", None, "", None, 0);
     assert_eq!(glyph, design::ICON_STOPPED);
 }
 
@@ -1452,7 +1452,11 @@ fn a_wide_host_name_keeps_the_container_columns_in_place() {
             ..col_row("svc", "img:1")
         };
         let text = crate::ui::render_to_text(60, 1, |frame| {
-            let item = render_row(&row, &cols, None, None, 0);
+            let item = render_row(
+                &row,
+                &cols,
+                container_mark_from(None, &row.state, &row.status, 0),
+            );
             frame.render_widget(List::new([item]), frame.area());
         });
         crate::ui::columns_of(&text, 60, "svc")

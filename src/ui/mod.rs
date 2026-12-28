@@ -8,6 +8,8 @@ pub(crate) mod container_action_confirm;
 pub(crate) mod container_exec_prompt;
 pub(crate) mod container_host_picker;
 pub(crate) mod container_logs;
+#[cfg(test)]
+mod container_mark_tests;
 pub(crate) mod containers;
 pub(crate) mod containers_overview;
 pub mod design;
@@ -144,6 +146,7 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
         None
     };
     let detail_progress = anim.detail_anim_progress();
+    let spinner_tick = anim.spinner_tick;
     match app.top_page {
         TopPage::Hosts => host_list::render(frame, app, anim.spinner_tick, detail_progress),
         TopPage::Tunnels => tunnels_overview::render(frame, app, anim),
@@ -283,23 +286,19 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
             render_overlay(frame, app, anim, container_exec_prompt::render);
         }
         Screen::ConfirmStackRestart => {
-            render_overlay(frame, app, anim, container_action_confirm::render_stack);
+            render_overlay(frame, app, anim, |frame, app| {
+                container_action_confirm::render_stack(frame, app, spinner_tick)
+            });
         }
         Screen::ConfirmHostRestartAll => {
-            render_overlay(
-                frame,
-                app,
-                anim,
-                container_action_confirm::render_host_restart_all,
-            );
+            render_overlay(frame, app, anim, |frame, app| {
+                container_action_confirm::render_host_restart_all(frame, app, spinner_tick)
+            });
         }
         Screen::ConfirmHostStopAll => {
-            render_overlay(
-                frame,
-                app,
-                anim,
-                container_action_confirm::render_host_stop_all,
-            );
+            render_overlay(frame, app, anim, |frame, app| {
+                container_action_confirm::render_host_stop_all(frame, app, spinner_tick)
+            });
         }
         Screen::SnippetPicker => {
             render_overlay(frame, app, anim, snippet_picker::render);
@@ -361,7 +360,9 @@ pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::Ani
             });
         }
         Screen::Containers { .. } => {
-            render_overlay(frame, app, anim, containers::render);
+            render_overlay(frame, app, anim, |frame, app| {
+                containers::render(frame, app, spinner_tick)
+            });
         }
         Screen::ConfirmVaultSign => {
             let aliases: Vec<String> = app
