@@ -996,15 +996,24 @@ impl App {
         }
         // Containers: cached only. Triggering an SSH fetch on jump bar open
         // would be unbounded latency.
-        for (alias, entry) in &self.container_state.cache {
-            for info in &entry.containers {
-                out.push(JumpHit::Container(ContainerHit {
-                    alias: alias.clone(),
-                    container_name: info.names.clone(),
-                    container_id: info.id.clone(),
-                    state: info.state.clone(),
-                }));
-            }
+        // Ordered by host and then name, as on the Containers tab.
+        let mut containers: Vec<_> = self
+            .container_state
+            .cache
+            .iter()
+            .flat_map(|(alias, entry)| entry.containers.iter().map(move |info| (alias, info)))
+            .collect();
+        containers.sort_by_cached_key(|(alias, info)| {
+            let name = crate::ui::containers_overview::clean_name(&info.names);
+            crate::ui::containers_overview::alpha_host_key(alias, &name)
+        });
+        for (alias, info) in containers {
+            out.push(JumpHit::Container(ContainerHit {
+                alias: alias.clone(),
+                container_name: info.names.clone(),
+                container_id: info.id.clone(),
+                state: info.state.clone(),
+            }));
         }
         // Snippets
         for snippet in &self.snippets.store.snippets {

@@ -266,15 +266,23 @@ pub(crate) fn intersperse_host_headers(
     items
 }
 
+/// Sort key for the host-grouped order, shared with Jump. `name` is the cleaned
+/// container name. The exact alias keeps hosts that differ only in case apart.
+pub(crate) fn alpha_host_key(alias: &str, name: &str) -> (String, String, String) {
+    (
+        alias.to_ascii_lowercase(),
+        alias.to_string(),
+        name.to_ascii_lowercase(),
+    )
+}
+
 pub(crate) fn sort_rows(rows: &mut [ContainerRow], mode: ContainersSortMode) {
     // sort_by_cached_key amortises the lowercase allocations to N
     // instead of O(N log N): the closure runs once per element, the
     // returned key is reused across comparisons.
     match mode {
         ContainersSortMode::AlphaHost => {
-            rows.sort_by_cached_key(|r| {
-                (r.alias.to_ascii_lowercase(), r.name.to_ascii_lowercase())
-            });
+            rows.sort_by_cached_key(|r| alpha_host_key(&r.alias, &r.name));
         }
         ContainersSortMode::AlphaContainer => {
             rows.sort_by_cached_key(|r| {

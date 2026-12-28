@@ -6295,6 +6295,65 @@ fn collect_jump_candidates_emits_hosts_tunnels_and_actions() {
 }
 
 #[test]
+fn collect_jump_candidates_orders_containers_like_the_containers_tab() {
+    let mut app = make_jump_app("");
+    // Ten aliases, so a walk in HashMap order cannot pass by luck.
+    let aliases = [
+        "web", "bravo", "juliett", "Delta", "india", "alfa", "Web", "charlie", "golf", "echo",
+    ];
+    for alias in aliases {
+        // `/db` sorts after `Cache` only when the leading slash is ignored.
+        let containers = ["worker", "/db", "Cache"]
+            .iter()
+            .map(|name| crate::containers::ContainerInfo {
+                id: format!("{alias}-{name}"),
+                names: name.to_string(),
+                image: String::new(),
+                state: "running".to_string(),
+                status: String::new(),
+                ports: String::new(),
+            })
+            .collect();
+        app.container_state.insert_cache_entry(
+            alias.to_string(),
+            crate::containers::ContainerCacheEntry {
+                timestamp: 0,
+                runtime: crate::containers::ContainerRuntime::Docker,
+                engine_version: None,
+                containers,
+            },
+        );
+    }
+
+    let found: Vec<(String, String)> = app
+        .collect_jump_candidates(JumpMode::Hosts)
+        .into_iter()
+        .filter_map(|hit| match hit {
+            JumpHit::Container(c) => Some((c.alias, c.container_name)),
+            _ => None,
+        })
+        .collect();
+
+    let expected: Vec<(String, String)> = [
+        "alfa", "bravo", "charlie", "Delta", "echo", "golf", "india", "juliett", "Web", "web",
+    ]
+    .iter()
+    .flat_map(|alias| ["Cache", "/db", "worker"].map(|name| (alias.to_string(), name.to_string())))
+    .collect();
+    assert_eq!(found, expected);
+
+    let tab: Vec<(String, String)> = crate::ui::containers_overview::visible_rows(&app)
+        .into_iter()
+        .map(|row| (row.alias, row.name))
+        .collect();
+    let jump: Vec<(String, String)> = found
+        .into_iter()
+        .map(|(alias, name)| (alias, crate::ui::containers_overview::clean_name(&name)))
+        .collect();
+    assert_eq!(jump, tab);
+}
+
+#[test]
 fn hotkey_boost_outranks_fuzzy_host_match() {
     // Add a host whose alias matches the boost letter `K`, then type `K`.
     // The +10000 hotkey boost must make the action the pre-selected hit

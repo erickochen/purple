@@ -91,6 +91,46 @@ fn alpha_host_sort_orders_by_host_then_name() {
 }
 
 #[test]
+fn alpha_host_sort_keeps_aliases_that_differ_in_case_apart() {
+    let _lock = demo_lock();
+    let cache = cache_with(&[
+        (
+            "web",
+            &[
+                ("1", "nginx", "img", "running"),
+                ("2", "alpha", "img", "running"),
+            ],
+        ),
+        (
+            "Web",
+            &[
+                ("3", "zeta", "img", "running"),
+                ("4", "nginx", "img", "running"),
+            ],
+        ),
+    ]);
+    let app = app_with_cache(cache);
+    let found: Vec<String> = visible_items(&app)
+        .into_iter()
+        .map(|item| match item {
+            ContainerListItem::HostHeader { alias, .. } => alias,
+            ContainerListItem::Container(row) => format!("{}/{}", row.alias, row.name),
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Web",
+            "Web/nginx",
+            "Web/zeta",
+            "web",
+            "web/alpha",
+            "web/nginx"
+        ]
+    );
+}
+
+#[test]
 fn alpha_container_sort_orders_by_name_then_host() {
     let _lock = demo_lock();
     let cache = cache_with(&[
