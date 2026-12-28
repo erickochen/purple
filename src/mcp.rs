@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -267,6 +267,7 @@ impl AuditLog {
         }
         Self::refuse_symlink(path)?;
         Self::set_aside_when_large(path, max_bytes);
+        crate::fs_util::make_private_if_present(&audit_backup_path(path));
         Ok(Self {
             path: path.to_path_buf(),
             file: Mutex::new(Self::open_file(path)?),
@@ -289,16 +290,9 @@ impl AuditLog {
     }
 
     fn open_file(path: &Path) -> std::io::Result<File> {
-        let file = OpenOptions::new().create(true).append(true).open(path)?;
-        // Restrict to owner read/write. The log can carry host aliases and
-        // tool arguments and must not be world-readable. Best-effort: if
-        // chmod fails (rare on supported platforms) we still proceed.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-        }
-        Ok(file)
+        // The log can carry host aliases and tool arguments, so it is for
+        // the user alone.
+        crate::fs_util::open_private_log(path)
     }
 
     /// Sets the log aside when it is over `max_bytes`. A failure is logged
@@ -307,13 +301,6 @@ impl AuditLog {
         match crate::fs_util::set_aside_when_over(path, max_bytes) {
             Ok(Some(bytes)) => {
                 let backup = audit_backup_path(path);
-                // The file that is kept stays as private as the log itself.
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ =
-                        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
-                }
                 debug!(
                     "[purple] MCP audit log set aside: {bytes} bytes moved to {}",
                     backup.display()

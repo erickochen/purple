@@ -7,8 +7,6 @@ sidebar:
   order: 5
 ---
 
-import { Aside } from "@astrojs/starlight/components";
-
 The log is a text file in which purple writes problems. If you ask for more detail, it also has the steps that purple takes.
 
 This table lists the commands for the log:
@@ -29,6 +27,7 @@ This table lists the facts about the file:
 | Path | `~/.purple/purple.log`. You can [move it](/docs/reference/files-and-paths/#variables-that-move-the-files) |
 | Largest size | When purple starts and the file is over 5 MB, purple begins a new file |
 | Old log | `~/.purple/purple.log.1`. purple keeps one old file. `purple logs --clear` does not delete it |
+| Who can read it | Only your own user. purple sets this each time it starts, for the old log too. A log that is a link keeps its permissions |
 | Time zone | UTC |
 | Who writes to it | The app, the commands in your terminal and purple when an AI client starts it |
 
@@ -47,7 +46,7 @@ A level says how much purple writes to the log. This table lists the levels, fro
 | `warn` | Things that went wrong but did not stop purple. purple uses this level by default |
 | `info` | The main steps, such as a connection that starts |
 | `debug` | Every step. Use this level to find a problem |
-| `trace` | The raw data that purple exchanges with providers and GitHub |
+| `trace` | Nothing more than `debug` |
 
 This table lists how you set the level. The first row wins.
 
@@ -56,10 +55,6 @@ This table lists how you set the level. The first row wins.
 | The variable `PURPLE_LOG` with the name of a level, such as `PURPLE_LOG=info purple` | That level |
 | The option `--verbose` | `debug` |
 | Nothing | `warn` |
-
-<Aside type="danger">
-With the level `trace`, the log holds the tokens of your providers. Do not share such a log. When you are done, run `purple logs --clear` and delete `~/.purple/purple.log.1` if it is there.
-</Aside>
 
 ## How to read a line
 
@@ -126,11 +121,12 @@ This table lists what each part means:
 
 ## What purple keeps out of the log
 
-purple does not write these things to the log. The level `trace` is the exception, because it holds the raw web requests.
+purple does not write these things to the log, at any level.
 
 | Kept out | What the log has instead |
 | --- | --- |
 | Tokens of providers | The name of the provider |
+| The raw data that purple exchanges with providers and GitHub | On `debug`, the server and the status of each web request |
 | The password of a host and the PIN of a security key | The name of the host. For a password also the password source |
 | The normal output of snippets and of commands on a host | On `debug`, how a snippet in the app ended |
 | The text that you copy | Nothing |

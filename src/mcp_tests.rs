@@ -4763,6 +4763,20 @@ fn the_log_that_is_set_aside_is_private_whatever_its_mode_was() {
     assert_eq!(backup.permissions().mode() & 0o777, 0o600);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_older_audit_log_becomes_private_when_the_server_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-audit.log");
+    let backup = audit_backup_path(&path);
+    std::fs::write(&backup, "old").unwrap();
+    std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _log = AuditLog::open_capped(&path, TEST_AUDIT_CAP).unwrap();
+    let mode = std::fs::metadata(&backup).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
 #[test]
 fn a_small_log_takes_no_turn_and_leaves_no_lock_file() {
     let dir = tempfile::tempdir().unwrap();

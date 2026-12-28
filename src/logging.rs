@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use log::LevelFilter;
+use log::{Level, LevelFilter, Log, Metadata, Record};
 use simplelog::{
     ColorChoice, CombinedLogger, ConfigBuilder, SharedLogger, TermLogger, TerminalMode, WriteLogger,
 };
@@ -23,6 +23,50 @@ pub fn log_path(paths: Option<&crate::runtime::env::Paths>) -> Option<PathBuf> {
 /// `purple.log.1` and the backup before it is dropped.
 fn rotate_if_needed(path: &Path) {
     let _ = crate::fs_util::set_aside_when_over(path, MAX_LOG_SIZE);
+}
+
+/// The most detail a record of another crate can have. Their trace records
+/// hold the raw bytes of an HTTP request, with the token of a provider.
+const OTHER_CRATES_MAX_LEVEL: Level = Level::Debug;
+
+/// The crate names of purple: the library and the binary.
+const OWN_CRATES: [&str; 2] = ["purple_ssh", "purple"];
+
+/// True when `target` is a module of purple itself.
+fn is_own_target(target: &str) -> bool {
+    OWN_CRATES.iter().any(|name| {
+        target
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+    })
+}
+
+/// True when a record with this metadata may reach the log.
+fn within_cap(metadata: &Metadata) -> bool {
+    metadata.level() <= OTHER_CRATES_MAX_LEVEL || is_own_target(metadata.target())
+}
+
+/// Passes records on to `inner`, except the ones over the cap for other
+/// crates. `enabled` follows the same rule, so a crate that asks for the
+/// trace level before it prints a URL in full gets a no.
+struct CappedLogger<L: Log> {
+    inner: L,
+}
+
+impl<L: Log> Log for CappedLogger<L> {
+    fn enabled(&self, metadata: &Metadata) -> bool {
+        within_cap(metadata) && self.inner.enabled(metadata)
+    }
+
+    fn log(&self, record: &Record) {
+        if within_cap(record.metadata()) {
+            self.inner.log(record);
+        }
+    }
+
+    fn flush(&self) {
+        self.inner.flush();
+    }
 }
 
 /// Determine log level. `env_override` takes precedence over `verbose` flag.
@@ -59,6 +103,8 @@ pub fn init(verbose: bool, cli_stderr: bool, env: &crate::runtime::env::Env) {
     }
 
     rotate_if_needed(&path);
+    // An old log from before the log was private gets the same mode.
+    crate::fs_util::make_private_if_present(&crate::fs_util::backup_path(&path));
 
     let level = resolve_level(verbose, env.var("PURPLE_LOG"));
     let config = ConfigBuilder::new()
@@ -69,7 +115,7 @@ pub fn init(verbose: bool, cli_stderr: bool, env: &crate::runtime::env::Env) {
 
     let mut loggers: Vec<Box<dyn SharedLogger>> = Vec::with_capacity(2);
 
-    if let Ok(file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(file) = crate::fs_util::open_private_log(&path) {
         loggers.push(WriteLogger::new(level, config.clone(), file));
     }
 
@@ -82,10 +128,14 @@ pub fn init(verbose: bool, cli_stderr: bool, env: &crate::runtime::env::Env) {
         ));
     }
 
-    if !loggers.is_empty()
-        && let Err(e) = CombinedLogger::init(loggers)
-    {
-        eprintln!("{}", crate::messages::logging::init_failed(&e));
+    if loggers.is_empty() {
+        return;
+    }
+    let inner = CombinedLogger::new(loggers);
+    let max_level = inner.level();
+    match log::set_boxed_logger(Box::new(CappedLogger { inner })) {
+        Ok(()) => log::set_max_level(max_level),
+        Err(e) => eprintln!("{}", crate::messages::logging::init_failed(&e)),
     }
 }
 
@@ -154,7 +204,7 @@ pub struct BannerInfo<'a> {
 /// the banner is diagnostic context for the log file, not user-facing output.
 pub fn write_banner(info: &BannerInfo<'_>, paths: Option<&crate::runtime::env::Paths>) {
     let Some(path) = log_path(paths) else { return };
-    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) else {
+    let Ok(mut file) = crate::fs_util::open_private_log(&path) else {
         return;
     };
 
@@ -507,7 +557,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn rotate_if_needed_keeps_the_mode_of_the_log() {
+    fn rotate_if_needed_makes_the_old_log_private() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("purple.log");
@@ -515,6 +565,97 @@ mod tests {
         std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
         rotate_if_needed(&log);
         let backup = std::fs::metadata(dir.path().join("purple.log.1")).unwrap();
-        assert_eq!(backup.permissions().mode() & 0o777, 0o644);
+        assert_eq!(backup.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_banner_makes_a_private_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::runtime::env::Paths::new(dir.path());
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        write_banner(&banner_for_test(), Some(&paths));
+        let log = std::fs::metadata(paths.log_file()).unwrap();
+        assert_eq!(log.permissions().mode() & 0o777, 0o600);
+    }
+
+    fn banner_for_test() -> BannerInfo<'static> {
+        BannerInfo {
+            version: "0.0.0-test",
+            config_path: "/tmp/config",
+            providers: &[],
+            askpass_sources: &[],
+            vault_ssh_info: None,
+            ssh_version: "OpenSSH_9.0",
+            term: "xterm-256color",
+            colorterm: "truecolor",
+            level: "warn",
+            theme: "Purple",
+            hosts: 0,
+            patterns: 0,
+            snippets: 0,
+            proxy_env: "none",
+        }
+    }
+
+    fn metadata(level: Level, target: &'static str) -> Metadata<'static> {
+        Metadata::builder().level(level).target(target).build()
+    }
+
+    #[test]
+    fn own_targets_are_the_two_crates_and_their_modules() {
+        assert!(is_own_target("purple_ssh"));
+        assert!(is_own_target("purple_ssh::providers::sync"));
+        assert!(is_own_target("purple"));
+        assert!(is_own_target("purple::main"));
+        assert!(!is_own_target("purple_sshx::util"));
+        assert!(!is_own_target("ureq_proto::util"));
+        assert!(!is_own_target(""));
+    }
+
+    #[test]
+    fn cap_stops_trace_records_of_other_crates_only() {
+        assert!(!within_cap(&metadata(Level::Trace, "ureq_proto::util")));
+        assert!(!within_cap(&metadata(Level::Trace, "ureq::util")));
+        assert!(within_cap(&metadata(Level::Debug, "ureq::run")));
+        assert!(within_cap(&metadata(Level::Warn, "rustls::conn")));
+        assert!(within_cap(&metadata(Level::Trace, "purple_ssh::providers")));
+    }
+
+    /// Counts what reaches it and accepts every level.
+    struct Counting(std::sync::atomic::AtomicUsize);
+
+    impl Log for Counting {
+        fn enabled(&self, _: &Metadata) -> bool {
+            true
+        }
+        fn log(&self, _: &Record) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn capped_logger_drops_what_is_over_the_cap() {
+        let capped = CappedLogger {
+            inner: Counting(std::sync::atomic::AtomicUsize::new(0)),
+        };
+        let record = |level, target| {
+            capped.log(
+                &Record::builder()
+                    .level(level)
+                    .target(target)
+                    .args(format_args!("line"))
+                    .build(),
+            );
+        };
+        record(Level::Trace, "ureq_proto::util");
+        record(Level::Debug, "ureq::run");
+        record(Level::Trace, "purple_ssh::providers");
+        let passed = capped.inner.0.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(passed, 2);
+        assert!(!capped.enabled(&metadata(Level::Trace, "ureq::util")));
+        assert!(capped.enabled(&metadata(Level::Trace, "purple_ssh::cli")));
     }
 }

@@ -106,8 +106,44 @@ pub fn backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Opens a log to append to, for the user alone (0600 on unix). A log that
+/// is already there gets that mode too, unless it is a link.
+pub fn open_private_log(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(PRIVATE_FILE_MODE);
+    }
+    let file = options.open(path)?;
+    make_private_if_present(path);
+    Ok(file)
+}
+
+/// The mode of a file that only its owner may read and write.
+#[cfg(unix)]
+const PRIVATE_FILE_MODE: u32 = 0o600;
+
+/// Makes the plain file at `path` private to the user. A link keeps the
+/// mode of its target, which the user chose. Best effort: a file that
+/// cannot change mode is used as it is.
+pub fn make_private_if_present(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let plain = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file());
+        if plain {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_FILE_MODE));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 /// Moves a log over `max_bytes` to its backup name and says how many bytes
-/// it held. `None` when it is small enough, missing or no plain file.
+/// it held. `None` when it is small enough, missing or no plain file. The
+/// backup is for the user alone, like the log.
 ///
 /// Two processes that start together take turns, so only one of them moves
 /// the file.
@@ -127,6 +163,7 @@ pub fn set_aside_when_over(path: &Path, max_bytes: u64) -> io::Result<Option<u64
     let Some(meta) = over(path) else {
         return Ok(None);
     };
+    make_private_if_present(path);
     fs::rename(path, backup_path(path))?;
     Ok(Some(meta.len()))
 }
@@ -427,5 +464,81 @@ mod tests {
             "temp file leaked after successful write: {:?}",
             leftovers.iter().map(|e| e.path()).collect::<Vec<_>>()
         );
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_private_log_makes_a_new_log_private() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join("app.log");
+        open_private_log(&log).expect("open");
+        assert_eq!(mode_of(&log), 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_private_log_makes_an_existing_log_private() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join("app.log");
+        std::fs::write(&log, "old line\n").expect("write");
+        set_mode(&log, 0o644);
+        open_private_log(&log).expect("open");
+        assert_eq!(mode_of(&log), 0o600);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "old line\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_private_log_leaves_the_target_of_a_link_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("elsewhere.log");
+        let log = dir.path().join("app.log");
+        std::fs::write(&target, "").expect("write");
+        set_mode(&target, 0o644);
+        std::os::unix::fs::symlink(&target, &log).expect("link");
+        open_private_log(&log).expect("open");
+        assert_eq!(mode_of(&target), 0o644);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn make_private_if_present_works_on_a_file_it_cannot_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join("app.log.1");
+        std::fs::write(&log, "").expect("write");
+        set_mode(&log, 0o244);
+        make_private_if_present(&log);
+        assert_eq!(mode_of(&log), 0o600);
+    }
+
+    #[test]
+    fn make_private_if_present_accepts_a_missing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        make_private_if_present(&dir.path().join("none.log"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_aside_when_over_leaves_the_target_of_a_link_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("elsewhere.log");
+        let log = dir.path().join("app.log");
+        std::fs::write(&target, "four").expect("write");
+        set_mode(&target, 0o644);
+        std::os::unix::fs::symlink(&target, &log).expect("link");
+        assert_eq!(set_aside_when_over(&log, 1).expect("set aside"), Some(4));
+        assert_eq!(mode_of(&target), 0o644);
     }
 }
