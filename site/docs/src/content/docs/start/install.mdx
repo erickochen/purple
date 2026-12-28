@@ -13,7 +13,7 @@ purple is one program without extra files. Pick one install method and use the s
 
 ## Before you start
 
-- **System:** macOS or Linux, on a 64-bit Intel, AMD or ARM processor.
+- **System:** macOS or Linux, on a 64-bit Intel, AMD or ARM processor. On Linux, purple runs with the system library glibc or musl.
 - **Windows:** install purple inside WSL, the Linux system for Windows. Follow the Linux steps there.
 - **SSH:** purple uses the `ssh` program on your computer. Run `ssh -V` to check that you have it.
 - **Rust:** you only need Rust to install from crates.io or to build from source. You need version 1.88 or newer. Get it from [rustup.rs](https://rustup.rs).
@@ -37,7 +37,7 @@ On macOS, use Homebrew or the install script. On Linux, use the install script. 
     curl -fsSL getpurple.sh | sh
     ```
 
-    The script downloads the latest release. It checks that the file is complete and unchanged. It puts `purple` in `/usr/local/bin`. If you cannot write there, it uses `~/.local/bin`.
+    The script downloads the latest release for your system. It checks that the file is complete and unchanged. It puts `purple` in `/usr/local/bin`. If you cannot write there, it uses `~/.local/bin`.
 
     Your shell finds programs through a list of folders, the `PATH`. If the folder is not in your `PATH`, the script prints the line to add.
   </TabItem>
@@ -92,19 +92,26 @@ If your shell cannot find `purple`, open a new terminal and try again. If that d
 
 ## Install on Alpine Linux
 
-The install script does not work on Alpine Linux, because Alpine uses the musl system library. Every release also has a build for musl.
+Alpine Linux uses the musl system library, where most Linux systems use glibc. The install script sees this and downloads the build for musl.
 
 <Steps>
 
-1. Open the [latest release on GitHub](https://github.com/erickochen/purple/releases/latest).
-2. Download the `.tar.gz` file with `unknown-linux-musl` in its name. Pick `x86_64` for Intel and AMD or `aarch64` for ARM.
-3. Unpack the file.
-4. Move the `purple` program to a folder in your `PATH`, such as `/usr/local/bin`.
+1. Install `curl`, which the script needs:
+
+   ```bash
+   apk add curl
+   ```
+
+2. Run the install script. It names the build it picked, in a line that ends with `unknown-linux-musl`.
+
+   ```bash
+   curl -fsSL getpurple.sh | sh
+   ```
 
 </Steps>
 
 <Aside type="caution">
-Do not run `purple update` on Alpine Linux. It replaces your program with a build that does not start there. To update, follow these steps again with the new release.
+Do not run `purple update` on Alpine Linux. It replaces your program with a build that does not start there. To update, run the install script again. The script tells you the same when it ends.
 </Aside>
 
 ## Install an older release
@@ -250,7 +257,7 @@ purple shows how to update an install from Homebrew, crates.io, Nix or the AUR. 
 
 For every other install, purple shows `run purple update`. Ignore that text in these cases:
 
-- **Alpine Linux:** follow the steps under [Install on Alpine Linux](#install-on-alpine-linux) again.
+- **Alpine Linux:** run the install script again, as under [Install on Alpine Linux](#install-on-alpine-linux).
 - **Built from source:** run `git pull` in the folder with the source code. Then run `cargo build --release` again.
 
 <Aside type="note">

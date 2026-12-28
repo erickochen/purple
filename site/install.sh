@@ -5,15 +5,27 @@ set -eu
 
 REPO="erickochen/purple"
 BINARY="purple"
+# Where purple goes. Without write access there, it goes to ~/.local/bin.
+INSTALL_DIR="/usr/local/bin"
+# Folder with the program loader of a musl system, such as ld-musl-x86_64.so.1.
+MUSL_LOADER_DIR="/lib"
 
 main() {
     printf "\n  \033[1mpurple.\033[0m installer\n\n"
 
     # Detect OS (before dependency checks so unsupported OS gets a clear message)
     os="$(uname -s)"
+    libc=""
     case "$os" in
         Darwin) os_suffix="apple-darwin" ;;
-        Linux)  os_suffix="unknown-linux-gnu" ;;
+        Linux)
+            if is_musl; then
+                libc="musl"
+                os_suffix="unknown-linux-musl"
+            else
+                os_suffix="unknown-linux-gnu"
+            fi
+            ;;
         *)
             printf "  \033[1m!\033[0m Unsupported OS: %s\n" "$os"
             printf "  Install via cargo instead:\n\n"
@@ -99,7 +111,7 @@ main() {
     tar -xzf "${tmp}/${tarball}" -C "$tmp"
 
     # Install
-    install_dir="/usr/local/bin"
+    install_dir="$INSTALL_DIR"
     if [ ! -w "$install_dir" ]; then
         install_dir="${HOME}/.local/bin"
         mkdir -p "$install_dir"
@@ -115,7 +127,13 @@ main() {
     printf "\n  \033[1;35mpurple v%s\033[0m installed to %s/%s\n\n" \
         "$version" "$install_dir" "$BINARY"
 
-    printf "  To update later, run: purple update\n\n"
+    # purple update installs the glibc build, which does not start on musl.
+    if [ "$libc" = "musl" ]; then
+        printf "  To update later, run this installer again:\n\n"
+        printf "    curl -fsSL getpurple.sh | sh\n\n"
+    else
+        printf "  To update later, run: purple update\n\n"
+    fi
 
     # Check PATH
     case ":${PATH}:" in
@@ -132,6 +150,19 @@ need_cmd() {
         printf "  \033[1m!\033[0m Required command not found: %s\n" "$1"
         exit 1
     fi
+}
+
+# True when the C library of this system is musl, as on Alpine Linux.
+# ldd names the library it belongs to. Without ldd, the musl loader decides.
+is_musl() {
+    if command -v ldd > /dev/null 2>&1; then
+        ldd --version 2>&1 | grep -qi musl
+        return
+    fi
+    for loader in "$MUSL_LOADER_DIR"/ld-musl-*.so.1; do
+        [ -e "$loader" ] && return 0
+    done
+    return 1
 }
 
 is_version() {
