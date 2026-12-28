@@ -639,3 +639,187 @@ fn a_reason_names_three_parts_and_counts_the_rest() {
     let few = verdict_for("inspect", &json!({"command": "a1/ls && a2/ls && a3/ls"})).unwrap();
     assert!(few.text.contains("'a3/ls'") && !few.text.contains("more"));
 }
+
+#[test]
+fn a_read_of_a_secret_file_is_rated_as_a_change_for_every_command() {
+    for command in [
+        "cat /srv/app/.env",
+        "grep . /srv/app/.env",
+        "diff /srv/app/.env /dev/null",
+        "jq . /srv/app/tls.key",
+        "cut -d= -f2 /srv/app/.env",
+        "cat < /srv/app/.env",
+        "wc -l < /etc/shadow",
+        "cut -d= -f2 -- /srv/app/.env",
+        "grep token '/srv/app/.env'",
+        "cat /srv/app/.env | grep DB",
+        "ls /srv | grep -f /srv/app/.env",
+        "uptime && grep . /srv/app/.env",
+        "uptime; head -n 1 /home/u/.ssh/config",
+    ] {
+        for tool in ["inspect", "run_command"] {
+            let verdict = verdict_for(tool, &json!({"command": command})).unwrap();
+            assert!(verdict.severity > Severity::ReadOnly, "{tool}: {command}");
+            assert_eq!(verdict.category, Some(Category::Secrets), "{command}");
+        }
+    }
+}
+
+#[test]
+fn a_read_of_an_ordinary_file_is_rated_as_a_read_for_every_command() {
+    for command in [
+        "cat /etc/hostname",
+        "grep . /etc/hostname",
+        "grep -i error /var/log/syslog",
+        "cat < /etc/hostname",
+        "diff /etc/hosts /etc/hostname",
+        "cut -d: -f1 /etc/passwd",
+        "ls -la /home/u/.ssh/",
+        "stat /srv/app/.env",
+    ] {
+        let verdict = verdict_for("inspect", &json!({"command": command})).unwrap();
+        assert_eq!(verdict.severity, Severity::ReadOnly, "{command}");
+    }
+}
+
+#[test]
+fn a_host_a_unit_or_a_pattern_with_a_secret_word_is_rated_as_a_read() {
+    for command in [
+        "ping -c 1 sso.keycloak.internal",
+        "dig app.env.example.com",
+        "host db.pem.example.com",
+        "systemctl status app.environment",
+        "docker logs web.env",
+        "journalctl -u vault.keymaster -n 20",
+        "jq .key x.json",
+        "grep id_rsa /var/log/auth.log",
+        "grep PASSWORD /var/log/syslog",
+    ] {
+        for tool in ["inspect", "run_command"] {
+            let verdict = verdict_for(tool, &json!({"command": command})).unwrap();
+            assert_eq!(verdict.severity, Severity::ReadOnly, "{tool}: {command}");
+        }
+    }
+    for command in [
+        "grep x /srv/app/.env",
+        "grep -if /srv/app/.env /var/log/syslog",
+        "cat /etc//shadow",
+        "cat /etc/./shadow",
+    ] {
+        let verdict = verdict_for("inspect", &json!({"command": command})).unwrap();
+        assert!(verdict.severity > Severity::ReadOnly, "{command}");
+    }
+}
+
+#[test]
+fn no_shape_of_a_pattern_command_frees_a_secret_file() {
+    const FILE: &str = "/srv/app/.env";
+    let mut commands: Vec<String> = [
+        // An empty pattern.
+        "grep '' /srv/app/.env",
+        "grep '' /etc/shadow",
+        "grep -h '' /root/.ssh/id_ed25519",
+        "grep -r '' /srv/app/.env",
+        "egrep '' /srv/app/.env",
+        "fgrep '' /srv/app/.env",
+        "jq -R '' /srv/app/.env",
+        "jq -Rr \"\" /root/.ssh/id_rsa",
+        "grep -v '' /srv/app/.env",
+        "grep \"\" /srv/app/.env",
+        "grep -- '' /srv/app/.env",
+        // A pattern in an option behind the file.
+        "grep /etc/shadow -e root",
+        "grep /srv/app/.env -e .",
+        "grep /srv/app/.env -f /dev/null",
+        "grep /srv/app/.env --regexp=.",
+        "egrep /srv/app/.env -e .",
+        "fgrep /srv/app/.env -e .",
+        "jq -R /srv/app/.env -f /dev/null",
+        "jq -Rr /root/.ssh/id_rsa --from-file /dev/null",
+        // A program that names the file.
+        "sed -n '1r /srv/app/.env' /etc/hostname",
+        "awk 'BEGIN{while((getline l < \"/srv/app/.env\")>0) print l}'",
+        "sed /srv/app/.env -e p",
+        "awk /srv/app/.env -f /dev/null",
+    ]
+    .map(String::from)
+    .to_vec();
+    for shape in [
+        "grep -r . FILE",
+        "grep -e x FILE",
+        "grep --file=FILE x",
+        "grep -f FILE /dev/null",
+        "grep x -- FILE",
+        "grep -h x FILE",
+        "grep x /var/log/syslog FILE",
+        "sed -n p FILE",
+        "sed -f FILE",
+        "awk 1 FILE",
+        "awk -f FILE",
+        "jq . FILE",
+        "jq '.' FILE",
+        "jq -r . FILE",
+        "jq -c . FILE",
+        "jq --rawfile a FILE -n '$a'",
+        "jq --slurpfile a FILE -n '$a'",
+        "jq -f FILE",
+        "jq -n 'input' FILE",
+    ] {
+        commands.push(shape.replace("FILE", FILE));
+    }
+    for command in &commands {
+        let secret = analyze_command(command)
+            .findings
+            .iter()
+            .any(|finding| finding.category == Category::Secrets);
+        assert!(secret, "no secret finding: {command}");
+        let verdict = verdict_for("inspect", &json!({"command": command})).unwrap();
+        assert!(verdict.severity > Severity::ReadOnly, "{command}");
+    }
+}
+
+#[test]
+fn a_plain_pattern_with_a_secret_word_stays_a_read() {
+    for command in [
+        "ping -c 1 sso.keycloak.internal",
+        "dig app.env.example.com",
+        "host db.pem.example.com",
+        "systemctl status app.environment",
+        "docker logs web.env",
+        "journalctl -u vault.keymaster -n 20",
+        "jq .key x.json",
+        "grep id_rsa /var/log/auth.log",
+    ] {
+        let verdict = verdict_for("inspect", &json!({"command": command})).unwrap();
+        assert_eq!(verdict.severity, Severity::ReadOnly, "{command}");
+    }
+    // A pattern with no file behind it cannot be told from a file.
+    let command = "journalctl -n 50 | grep id_rsa";
+    let verdict = verdict_for("inspect", &json!({"command": command})).unwrap();
+    assert!(verdict.severity > Severity::ReadOnly, "{command}");
+}
+
+#[test]
+fn a_wildcard_in_the_pattern_slot_does_not_free_a_secret_file() {
+    for command in [
+        "grep -v /srv/app/.env* /dev/null",
+        "grep -v /srv/app/.env? /dev/null",
+        "grep -c /srv/app/.env* x y",
+        "jq -r /srv/app/.env* /dev/null",
+    ] {
+        let verdict = verdict_for("inspect", &json!({"command": command})).unwrap();
+        assert!(verdict.severity > Severity::ReadOnly, "{command}");
+        assert_eq!(verdict.category, Some(Category::Secrets), "{command}");
+    }
+    // A quoted star reaches the command as written.
+    for command in [
+        "grep id_rsa /var/log/auth.log",
+        "jq .key x.json",
+        "grep 'a*b' /var/log/syslog",
+        "grep '.env*' /var/log/syslog",
+        "grep \".key?\" /var/log/syslog",
+    ] {
+        let verdict = verdict_for("inspect", &json!({"command": command})).unwrap();
+        assert_eq!(verdict.severity, Severity::ReadOnly, "{command}");
+    }
+}

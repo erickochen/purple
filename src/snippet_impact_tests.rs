@@ -663,3 +663,249 @@ fn the_changing_forms_of_system_tools_keep_a_finding() {
     assert_eq!(verdict("docker-compose up -d"), Severity::WritesState);
     assert!(has_cat("docker-compose rm -f", Category::Destructive));
 }
+
+#[test]
+fn every_read_command_that_names_a_secret_file_is_flagged() {
+    for command in [
+        "grep . /srv/app/.env",
+        "grep -r PASSWORD /srv/app/.env",
+        "egrep -i key /home/u/.ssh/id_ed25519",
+        "diff /srv/app/.env /dev/null",
+        "jq . /srv/app/secrets.key",
+        "cut -d= -f2 /srv/app/.env",
+        "wc -l /etc/shadow",
+        "sort /srv/app/.env",
+        "awk '{print}' /srv/app/.env",
+        "sed -n p /srv/app/.env",
+        "od -c /etc/ssl/private/server.key",
+        "base64 /home/u/.ssh/id_rsa",
+        "nl /root/.netrc",
+        "tac /home/u/.aws/credentials",
+        "paste /home/u/.npmrc",
+        "md5sum /etc/ssl/server.pem",
+        "zcat /srv/backup/prod.env.gz",
+        "cmp /srv/a.pfx /srv/b.pfx",
+        "strings /srv/store.p12",
+        // Options before the path, a `--` separator and quotes.
+        "grep -n -i -e token /srv/app/.env",
+        "grep -- token /srv/app/.env",
+        "cut -d= -f2 -- /srv/app/.env",
+        "grep token '/srv/app/.env'",
+        "grep token \"/srv/app/.env\"",
+        "grep token /srv/app/.ENV",
+        // A file named in the value of an option.
+        "grep --file=/srv/app/.env x /var/log/syslog",
+        "grep -f/srv/app/.env /var/log/syslog",
+        // A secret word in a directory part of the path.
+        "grep Host /home/u/.ssh/config",
+        "wc -l /srv/app/.env.d/readme",
+        // Behind a wrapper.
+        "nice grep . /srv/app/.env",
+        "sudo grep . /srv/app/.env",
+    ] {
+        assert!(has_cat(command, Category::Secrets), "{command}");
+        assert!(verdict(command) > Severity::ReadOnly, "{command}");
+    }
+}
+
+#[test]
+fn an_input_redirect_from_a_secret_file_is_flagged() {
+    for command in [
+        "cat < /srv/app/.env",
+        "cat </srv/app/.env",
+        "cat 0< /srv/app/.env",
+        "wc -l < /etc/shadow",
+        "grep token < '/srv/app/.env'",
+        "tr a-z A-Z < \"/home/u/.ssh/id_rsa\"",
+        "echo \"$(< /srv/app/.env)\"",
+        "sort < /srv/app/.env | head -n 1",
+    ] {
+        assert!(has_cat(command, Category::Secrets), "{command}");
+        assert!(verdict(command) > Severity::ReadOnly, "{command}");
+    }
+}
+
+#[test]
+fn a_secret_file_in_any_part_of_a_line_is_flagged() {
+    for command in [
+        "cat /srv/app/.env | grep DB",
+        "ls /srv | grep -f /srv/app/.env",
+        "uptime && grep . /srv/app/.env",
+        "uptime; cut -c1-40 /srv/app/.env",
+        "ls /nope || jq . /srv/app/tls.key",
+        "cd /home/u/.ssh && cat config",
+        "cd /home/u/.ssh/ && ls",
+        "echo $(grep . /srv/app/.env)",
+    ] {
+        assert!(has_cat(command, Category::Secrets), "{command}");
+    }
+}
+
+#[test]
+fn a_read_of_an_ordinary_file_stays_a_read() {
+    for command in [
+        "cat /etc/hostname",
+        "grep -i error /var/log/syslog",
+        "grep . /etc/hostname",
+        "cat < /etc/hostname",
+        "wc -l < /var/log/syslog",
+        "diff /etc/hosts /etc/hostname",
+        "jq . /srv/app/package.json",
+        "cut -d: -f1 /etc/passwd",
+        "sort /var/log/private-api.log",
+        "tail -n 50 /var/log/syslog | grep -c sshd",
+        "cat /etc/environment",
+        "grep -c processor /proc/cpuinfo",
+        // These name a path and do not open it.
+        "ls -la /home/u/.ssh/",
+        "stat /srv/app/.env",
+        "echo .env",
+        "test -f /srv/app/.env",
+        "basename /srv/app/.env",
+        "ls /nope 2>/dev/null",
+    ] {
+        assert_eq!(verdict(command), Severity::ReadOnly, "{command}");
+    }
+}
+
+#[test]
+fn a_changing_command_on_a_secret_file_keeps_its_own_finding() {
+    assert_eq!(cats("rm /srv/app/.env"), vec![Category::Destructive]);
+    assert_eq!(cats("chmod 600 /srv/app/.env"), vec![Category::Destructive]);
+    assert!(has_cat("sudo cat /etc/shadow", Category::Privilege));
+    assert!(has_cat("sudo cat /etc/shadow", Category::Secrets));
+}
+
+#[test]
+fn a_certificate_check_reads_a_pem_file_without_a_finding() {
+    for command in [
+        "openssl x509 -in /etc/ssl/certs/site.pem -noout -enddate",
+        "openssl x509 -noout -fingerprint -sha256 < site.pem",
+        "openssl verify -CAfile ca.pem site.pem",
+    ] {
+        assert_eq!(verdict(command), Severity::ReadOnly, "{command}");
+    }
+    // Any other use of the tool on a key file is a read of a secret.
+    for command in [
+        "openssl rsa -in /etc/ssl/private/site.key -text",
+        "openssl pkey -in site.pem -text",
+        "openssl enc -base64 -in /srv/app/.env",
+        "openssl rsa -text < /etc/ssl/private/site.key",
+    ] {
+        assert!(has_cat(command, Category::Secrets), "{command}");
+    }
+}
+
+#[test]
+fn a_name_that_is_no_file_gets_no_secret_finding() {
+    for command in [
+        "ping -c 1 sso.keycloak.internal",
+        "dig app.env.example.com",
+        "host db.pem.example.com",
+        "systemctl status app.environment",
+        "docker logs web.env",
+        "journalctl -u vault.keymaster -n 20",
+        "jq .key x.json",
+        "jq -r .env.name x.json",
+        "grep id_rsa /var/log/auth.log",
+        "grep -i -n authorized_keys /var/log/auth.log",
+        "grep PASSWORD /var/log/syslog",
+        "grep -c nginx /var/log/syslog",
+        "journalctl -n 50 | grep key",
+    ] {
+        assert_eq!(verdict(command), Severity::ReadOnly, "{command}");
+    }
+}
+
+#[test]
+fn a_file_behind_a_pattern_or_in_an_option_is_still_checked() {
+    for command in [
+        "grep x /srv/app/.env",
+        "grep . /srv/app/.env",
+        "grep -i x /srv/app/.env",
+        "grep x /var/log/syslog /srv/app/.env",
+        "grep -f /srv/app/.env /var/log/syslog",
+        "grep -f/srv/app/.env x",
+        "grep -if /srv/app/.env /var/log/syslog",
+        "grep --file=/srv/app/.env x",
+        "grep --file /srv/app/.env x",
+        "grep -e x /srv/app/.env",
+        "grep -- x /srv/app/.env",
+        "grep --exclude-from /srv/app/.env x /var/log/syslog",
+        "jq . /srv/app/.env",
+        "jq -r . /srv/app/.env",
+        "jq -f /srv/app/.env x.json",
+        "jq --from-file /srv/app/.env x.json",
+        "jq --rawfile a /srv/app/.env .a",
+        "jq -L /srv/app/.env . x.json",
+        "awk '{print}' /srv/app/.env",
+        "awk -f /srv/app/.env /var/log/syslog",
+        "awk -F= '{print $2}' /srv/app/.env",
+        "sed -n p /srv/app/.env",
+        "sed -f /srv/app/.env /var/log/syslog",
+        "sed -e p /srv/app/.env",
+        "diff a /srv/app/.env",
+        "cut -d= -f2 /srv/app/.env",
+        "wc -l /srv/app/.env",
+        "du -a /srv/app/.env",
+        "file /srv/app/.env",
+        "sha256sum /srv/app/.env",
+        "find /srv/app/.env -type f",
+        "less /srv/app/.env",
+        "tail -n 5 /srv/app/.env",
+        "env cat /srv/app/.env",
+        "/bin/cat /srv/app/.env",
+        "cat /srv/app/\".env\"",
+        "uptime | cat - /srv/app/.env",
+        "cat <(cat /srv/app/.env)",
+        "cat</srv/app/.env",
+        "cat 0< /srv/app/.env",
+        "echo \"$(< /srv/app/.env)\"",
+    ] {
+        assert!(has_cat(command, Category::Secrets), "{command}");
+    }
+}
+
+#[test]
+fn a_path_with_a_doubled_slash_or_a_dot_part_is_still_a_secret_path() {
+    for command in [
+        "cat /etc//shadow",
+        "cat /etc/./shadow",
+        "cat /etc/.//./shadow",
+        "cat /home/u/.aws//credentials",
+        "cat /home/u/.aws/./credentials",
+        "cat /home/u//.ssh//config",
+        "wc -l < /etc//shadow",
+    ] {
+        assert!(has_cat(command, Category::Secrets), "{command}");
+    }
+    assert_eq!(verdict("cat /etc//hostname"), Severity::ReadOnly);
+    assert_eq!(verdict("cat /var/./log/syslog"), Severity::ReadOnly);
+}
+
+#[test]
+fn a_pattern_is_skipped_only_when_the_whole_command_is_plain() {
+    // One operand, an empty quoted word or an option that can carry the
+    // pattern: every argument is checked.
+    for command in [
+        "journalctl -n 50 | grep id_rsa",
+        "ps aux | grep ssh.key",
+        "grep '' /srv/app/.env",
+        "grep \"\" /srv/app/.env",
+        "grep -v '' /srv/app/.env",
+        "grep -- '' /srv/app/.env",
+        "grep /srv/app/.env -e .",
+        "grep /srv/app/.env -i",
+        "jq -R '' /srv/app/.env",
+        "jq /srv/app/.env",
+        "awk '/.env/ {print}' /var/log/syslog",
+        "sed -n /id_rsa/p /var/log/auth.log",
+    ] {
+        assert!(has_cat(command, Category::Secrets), "{command}");
+    }
+    // An empty quoted word in another command of the line changes nothing.
+    assert_eq!(
+        verdict("echo '' ; grep id_rsa /var/log/auth.log"),
+        Severity::ReadOnly
+    );
+}

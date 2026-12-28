@@ -121,7 +121,7 @@ purple has a list of commands that only read. It looks at every part of a comman
 | `systemctl status nginx` | Reading | `systemctl` is on the list for showing a status |
 | `systemctl restart nginx` | A change | It restarts a service |
 | `sudo cat /etc/hosts` | A change | It runs as root, the user who may do everything |
-| `cat /srv/app/.env` | A change | `cat` shows a file with a name that looks secret. Other commands, such as `grep`, count as reading |
+| `cat /srv/app/.env` | A change | It reads a file with a name that looks secret. The same goes for `grep`, `diff` and `cat < /srv/app/.env` |
 | `find /etc -name hosts` | A change | `find` can also delete files, so it is not on the list |
 | `echo $HOME` | A change | `$HOME` is a variable, a name that the host replaces with a value. purple does not know that value, so it cannot check the command |
 
@@ -129,15 +129,16 @@ How dangerous a change is makes no difference. With `Never ask`, `rm -rf /srv/ap
 
 ## Know which files an AI client can read
 
-No limit protects passwords or SSH keys in files. An AI client can read every file that your SSH user can read, even with `Read only`.
-
-purple does stop a few common commands when the name of the file looks secret. Examples of such names are `.env`, `.pem`, `id_ed25519` and `/etc/shadow`. Other commands can still read the same file:
+purple checks every file name in a command that reads. A name that looks secret makes the command a change. Examples of such names are `.env`, `.pem`, `id_ed25519` and `/etc/shadow`. A folder such as `~/.ssh` counts too.
 
 | Command | `Read only` | `Ask always` | `Never ask` |
 | --- | --- | --- | --- |
-| `cat`, `head`, `tail`, `strings` or `hexdump` with a secret name, such as `cat /srv/app/.env` | purple refuses it | purple asks you first | It runs at once |
-| Another command that reads the same file, such as `grep . /srv/app/.env` | It runs at once | It runs at once | It runs at once |
+| A command that reads a file with a secret name, such as `cat /srv/app/.env`, `grep . /srv/app/.env` or `wc -l < /srv/app/.env` | purple refuses it | purple asks you first | It runs at once |
+| A command that only names the file, such as `ls -l /srv/app/.env` or `stat /srv/app/.env` | It runs at once | It runs at once | It runs at once |
+| A check of a certificate with `openssl`, such as `openssl x509 -in site.pem -noout -enddate` | It runs at once | It runs at once | It runs at once |
 | A command that reads a file with any other name, such as `cat /srv/app/config.yml` | It runs at once | It runs at once | It runs at once |
+
+The check looks at the name alone. A password in a file with another name is not protected, even with `Read only`. purple does not check a name with a wildcard either, such as `cat /srv/app/.e*`. A search through a whole folder, such as `grep -r PASSWORD /srv/app`, also runs at once.
 
 To protect a file, use an SSH user that may not read it. You can also [hide the host](/docs/ai/connect-a-client/#show-an-ai-client-only-some-of-your-hosts).
 

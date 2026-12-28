@@ -248,7 +248,67 @@ const READ_ONLY_HEADS: &[&str] = &[
     "xzcat",
     "apt-cache",
     "dpkg-query",
+    "cat",
+    "head",
+    "tail",
+    "less",
+    "more",
+    "bat",
+    "xxd",
+    "hexdump",
+    "strings",
 ];
+
+/// Commands whose arguments are no file they open: a path they only name,
+/// a host, a unit, a container or a process. Every other command that reads
+/// is checked for a secret path in its arguments.
+const NO_FILE_HEADS: &[&str] = &[
+    "ls",
+    "ll",
+    "echo",
+    "printf",
+    "pwd",
+    "stat",
+    "test",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "which",
+    "type",
+    "whereis",
+    "true",
+    "false",
+    "ping",
+    "ping6",
+    "traceroute",
+    "tracepath",
+    "dig",
+    "nslookup",
+    "host",
+    "hostname",
+    "getent",
+    "systemctl",
+    "service",
+    "journalctl",
+    "docker",
+    "podman",
+    "docker-compose",
+    "ps",
+    "pgrep",
+    "pstree",
+];
+
+/// Commands whose first operand is a pattern that cannot name a file to
+/// read, with the short options that take no value. Any other option can
+/// carry the pattern, which makes the first operand a file.
+const PATTERN_FIRST_HEADS: &[(&str, &str)] = &[
+    ("grep", GREP_PLAIN_FLAGS),
+    ("egrep", GREP_PLAIN_FLAGS),
+    ("fgrep", GREP_PLAIN_FLAGS),
+    ("jq", "rRcnsCMSaje"),
+];
+const GREP_PLAIN_FLAGS: &str = "inrRvclLHhowxsEFGPqzIUabTZ";
 
 /// `dpkg` modes that only query the package database.
 const DPKG_QUERY_MODES: &[&str] = &[
@@ -373,7 +433,9 @@ enum RedirKind {
     Truncate,
     /// `>>` append.
     Append,
-    /// `<`, `2>`, `&>`, `2>&1`, here-docs: input or fd plumbing (benign).
+    /// `< file`: the command reads the file.
+    Input,
+    /// `2>&1`, `<&3`, here-docs and here-strings: fd plumbing (benign).
     Other,
 }
 
@@ -394,6 +456,9 @@ struct Segment {
     /// True when a shell can still turn a word into something else: a
     /// variable, a wildcard or a backslash that is not inside quotes.
     expands: bool,
+    /// True when the text holds `''` or `""`. The shell passes that as an
+    /// empty argument, which `words` leaves out.
+    empty_quoted: bool,
 }
 
 /// Capture a balanced `( ... )` group. `start` is the index of the opening `(`.
@@ -454,7 +519,7 @@ fn redirect_kind(chars: &[char], i: usize) -> (RedirKind, usize) {
     } else {
         match next {
             Some('<') | Some('&') => (RedirKind::Other, 2),
-            _ => (RedirKind::Other, 1),
+            _ => (RedirKind::Input, 1),
         }
     }
 }
@@ -562,6 +627,7 @@ fn segment(command: &str) -> Vec<Segment> {
                 }
             }
             '\'' => {
+                cur.empty_quoted |= chars.get(i + 1) == Some(&'\'');
                 i += 1;
                 while i < n && chars[i] != '\'' {
                     word.push(chars[i]);
@@ -570,6 +636,7 @@ fn segment(command: &str) -> Vec<Segment> {
                 i += 1;
             }
             '"' => {
+                cur.empty_quoted |= chars.get(i + 1) == Some(&'"');
                 i += 1;
                 while i < n && chars[i] != '"' {
                     if chars[i] == '\\' && i + 1 < n {
@@ -828,9 +895,51 @@ fn looks_unbounded(p: &str) -> bool {
     p.contains('*') || p.contains('?') || p.starts_with('$') || p.contains("/$")
 }
 
+/// True when `p` names a secret file or a folder of them. The closing
+/// slash makes a folder such as `~/.ssh` match its own pattern.
 fn is_secret_path(p: &str) -> bool {
-    let lower = p.to_lowercase();
+    let lower = format!("{}/", plain_path(&p.to_lowercase()));
     SECRET_PATTERNS.iter().any(|s| lower.contains(s))
+}
+
+/// `p` without doubled slashes and `.` parts, so `/etc//shadow` and
+/// `/etc/./shadow` read as `/etc/shadow`. A `..` part stays as written.
+fn plain_path(p: &str) -> String {
+    let mut out = String::with_capacity(p.len());
+    for (index, part) in p.split('/').enumerate() {
+        let skipped = index > 0 && (part.is_empty() || part == ".");
+        if index > 0 && !skipped {
+            out.push('/');
+        }
+        if !skipped {
+            out.push_str(part);
+        }
+    }
+    if p.len() > 1 && p.ends_with('/') {
+        out.push('/');
+    }
+    out
+}
+
+/// How many operands show that the first one is a pattern: the pattern
+/// plus one file. A lone operand can be a file whose pattern was dropped.
+const OPERANDS_WITH_A_PATTERN: usize = 2;
+
+/// The index of the argument that is a pattern and no file. `None` unless
+/// every option of the command is a plain flag and a file follows the
+/// pattern, so no other argument can be the pattern.
+fn pattern_operand(head: &str, args: &[String]) -> Option<usize> {
+    let (_, plain_flags) = PATTERN_FIRST_HEADS.iter().find(|(name, _)| *name == head)?;
+    let is_option = |arg: &str| arg.len() > 1 && arg.starts_with('-');
+    let plain = |arg: &str| arg.chars().skip(1).all(|l| plain_flags.contains(l));
+    if args.iter().any(|arg| is_option(arg) && !plain(arg)) {
+        return None;
+    }
+    let operands = args.iter().filter(|arg| !is_option(arg)).count();
+    if operands < OPERANDS_WITH_A_PATTERN {
+        return None;
+    }
+    args.iter().position(|arg| !is_option(arg))
 }
 
 /// A raw block device or any non-stdio `/dev` node: writing to it is destructive.
@@ -950,17 +1059,55 @@ fn classify_inner(inner: &str, depth: usize) -> Vec<Finding> {
 
 /// Per-segment classification: redirects, then the command head + flags.
 fn classify_segment(seg: &Segment, findings: &mut Vec<Finding>, depth: usize) {
+    let resolved = resolve_head(seg);
+    let certificate = resolved
+        .as_ref()
+        .is_some_and(|(head, args, _)| shows_a_certificate(head, args));
     for r in &seg.redirects {
-        classify_redirect(r, findings);
+        if !(certificate && r.kind == RedirKind::Input) {
+            classify_redirect(r, findings);
+        }
     }
-    if let Some((head, args, privileged)) = resolve_head(seg) {
+    if let Some((head, args, privileged)) = resolved {
         let mut own = Vec::new();
         classify_head(basename(&head), &args, privileged, &mut own, depth);
         if is_written_out(seg, &head) && crate::mcp_reads::is_read_form(&head, &args) {
             own.retain(|finding| finding.category != Category::Unknown);
         }
+        // A wildcard can turn one word into a pattern plus a file.
+        let words_shift = seg.empty_quoted || seg.expands;
+        if !certificate && let Some(secret) = secret_read(basename(&head), &args, &own, words_shift)
+        {
+            own.push(secret);
+        }
         findings.extend(own);
     }
+}
+
+/// The finding for a reading command with a secret path in an argument.
+/// A command with a finding of its own, other than for privilege, is not
+/// a read and gets none. A pattern is no path. With `words_shift`, an empty
+/// word or an expansion leaves open which argument is the pattern.
+fn secret_read(head: &str, args: &[String], own: &[Finding], words_shift: bool) -> Option<Finding> {
+    let reads = own.iter().all(|f| f.category == Category::Privilege);
+    if !reads || NO_FILE_HEADS.contains(&head) {
+        return None;
+    }
+    let pattern = pattern_operand(head, args).filter(|_| !words_shift);
+    let names_secret = args
+        .iter()
+        .enumerate()
+        .any(|(index, arg)| Some(index) != pattern && is_secret_path(arg));
+    names_secret.then(|| Finding::new(Severity::WritesState, Category::Secrets, head))
+}
+
+/// The tool whose reading forms print the public fields of a certificate.
+const CERTIFICATE_TOOL: &str = "openssl";
+
+/// True for a form that shows a certificate and never the key beside it,
+/// so a `.pem` file is no secret to it.
+fn shows_a_certificate(head: &str, args: &[String]) -> bool {
+    head == CERTIFICATE_TOOL && crate::mcp_reads::is_read_form(head, args)
 }
 
 /// True when the command runs exactly as its words show it: no wrapper in
@@ -972,7 +1119,8 @@ fn is_written_out(seg: &Segment, head: &str) -> bool {
 }
 
 /// A redirect's impact: truncating a real file is a write; truncating a device
-/// or writing (even appending) to a system control file is far worse.
+/// or writing (even appending) to a system control file is far worse. Reading
+/// from a secret file counts as reading that secret.
 fn classify_redirect(r: &Redirect, findings: &mut Vec<Finding>) {
     let t = &r.target;
     if t.is_empty() || is_devnull(t) {
@@ -1007,6 +1155,15 @@ fn classify_redirect(r: &Redirect, findings: &mut Vec<Finding>) {
                 findings.push(Finding::new(
                     Severity::Elevated,
                     Category::Redirect,
+                    t.clone(),
+                ));
+            }
+        }
+        RedirKind::Input => {
+            if is_secret_path(t) {
+                findings.push(Finding::new(
+                    Severity::WritesState,
+                    Category::Secrets,
                     t.clone(),
                 ));
             }
@@ -1653,11 +1810,6 @@ fn classify_head(
                 // A script file or a program read from stdin: effect not
                 // verified.
                 findings.push(Finding::new(Severity::WritesState, Category::Unknown, head));
-            }
-        }
-        "cat" | "head" | "tail" | "less" | "more" | "bat" | "xxd" | "hexdump" | "strings" => {
-            if positionals(args).iter().any(|p| is_secret_path(p)) {
-                findings.push(Finding::new(Severity::WritesState, Category::Secrets, head));
             }
         }
         _ => {
