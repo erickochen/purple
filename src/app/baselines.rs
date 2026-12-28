@@ -83,6 +83,20 @@ impl App {
             snapshot_include_dir_mtimes(&self.env, &self.hosts_state.ssh_config);
     }
 
+    /// Read the provider config from disk again when the file differs from
+    /// the last read, so an edit starts from what another program saved.
+    /// Demo mode keeps its built-in config.
+    pub fn refresh_provider_config(&mut self) {
+        if self.demo_mode || !self.providers.config_changed_on_disk(self.env.paths()) {
+            return;
+        }
+        self.providers.load_config(self.env.paths());
+        log::debug!(
+            "[purple] provider config read again from disk: {} config(s)",
+            self.providers.config().configured_providers().len()
+        );
+    }
+
     /// Capture ~/.purple/providers mtime when opening a provider form.
     pub fn capture_provider_form_mtime(&mut self) {
         let path = self
@@ -314,6 +328,7 @@ impl App {
         // A region in this form came from disk or from typing, not from a
         // profile picked in an earlier form.
         self.ui.profile_region_prefill.clear();
+        self.refresh_provider_config();
         let provider_impl = crate::providers::get_provider(id.provider.as_str());
         let short_label = provider_impl
             .as_ref()

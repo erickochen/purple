@@ -107,6 +107,8 @@ impl SyncRecord {
 /// Pure state container.
 pub struct ProviderState {
     pub(in crate::app) config: ProviderConfig,
+    /// File time of the provider config at the last read from disk.
+    pub(in crate::app) config_mtime: Option<std::time::SystemTime>,
     pub(in crate::app) form: ProviderFormFields,
     pub(in crate::app) syncing: HashMap<String, Arc<AtomicBool>>,
     /// Names of providers that completed during this sync batch.
@@ -465,6 +467,7 @@ impl Default for ProviderState {
     fn default() -> Self {
         Self {
             config: ProviderConfig::default(),
+            config_mtime: None,
             form: ProviderFormFields::new(),
             syncing: HashMap::new(),
             sync_done: Vec::new(),
@@ -487,11 +490,32 @@ impl Default for ProviderState {
 impl ProviderState {
     /// Construct with persisted state loaded from disk.
     pub fn load(paths: Option<&crate::runtime::env::Paths>) -> Self {
-        Self {
-            config: crate::providers::config::ProviderConfig::load(paths),
+        let mut state = Self {
             sync_history: SyncRecord::load_all(paths),
             ..Self::default()
-        }
+        };
+        state.load_config(paths);
+        state
+    }
+
+    /// Current file time of the provider config, `None` when there is no file.
+    fn config_file_mtime(
+        paths: Option<&crate::runtime::env::Paths>,
+    ) -> Option<std::time::SystemTime> {
+        let path = paths.map(crate::runtime::env::Paths::providers_config)?;
+        crate::app::reload_state::get_mtime(&path)
+    }
+
+    /// Read the provider config from disk and keep the file time it had. The
+    /// time is taken first, so a write during the read shows up as a change.
+    pub fn load_config(&mut self, paths: Option<&crate::runtime::env::Paths>) {
+        self.config_mtime = Self::config_file_mtime(paths);
+        self.config = ProviderConfig::load(paths);
+    }
+
+    /// True when the provider config on disk differs from the last read.
+    pub fn config_changed_on_disk(&self, paths: Option<&crate::runtime::env::Paths>) -> bool {
+        Self::config_file_mtime(paths) != self.config_mtime
     }
 
     /// One row in the provider list, in display order.

@@ -113,6 +113,8 @@ pub(super) fn handle_provider_list_key(
     if app.providers.pending_delete().is_some() && key.code != KeyCode::Char('?') {
         match super::route_confirm_key(key) {
             super::ConfirmAction::Yes => {
+                // The delete applies to the file as it is now on disk.
+                app.refresh_provider_config();
                 let pending_id = app.providers.take_pending_delete_id();
                 let Some(name) = app.providers.take_pending_delete() else {
                     return;
@@ -594,6 +596,7 @@ fn label_migration_key(ctx: &mut LabelMigrationCtx, key: KeyEvent, provider: &st
 /// - 1 existing bare config: prompt for a label for the existing one (Y step 1).
 /// - 1+ existing labeled configs: open form for a new labeled config directly.
 fn open_add_config_flow(app: &mut App, provider_name: &str) {
+    app.refresh_provider_config();
     let existing = app.providers.config().sections_for_provider(provider_name);
     match existing.len() {
         0 => {
@@ -1814,5 +1817,155 @@ mod labeled_add_tests {
                 .len(),
             1
         );
+    }
+}
+
+/// The provider file changes on disk while purple runs. Opening a form and
+/// confirming a delete both start from the file, so the other change stays.
+#[cfg(test)]
+mod external_change_tests {
+    use super::*;
+    use crate::providers::config::ProviderConfigId;
+    use crate::ssh_config::model::SshConfigFile;
+    use crossterm::event::KeyModifiers;
+    use std::path::{Path, PathBuf};
+
+    /// Seconds the file time moves ahead per write, so every write is seen
+    /// on file systems with coarse time stamps.
+    const MTIME_STEP_SECS: u64 = 5;
+
+    const ON_DISK_AT_START: &str = "[digitalocean]\ntoken=old-token\nalias_prefix=do\nuser=root\n\n\
+         [vultr]\ntoken=vultr-token\nalias_prefix=vultr\nuser=root\n";
+
+    const CHANGED_BY_OTHER_PROGRAM: &str = "[digitalocean]\ntoken=new-token\nalias_prefix=do\nuser=root\n\n\
+         [vultr]\ntoken=vultr-token\nalias_prefix=vultr\nuser=root\n\n\
+         [linode]\ntoken=linode-token\nalias_prefix=linode\nuser=root\n";
+
+    fn write_providers(path: &Path, content: &str, step: u64) {
+        std::fs::write(path, content).expect("write providers");
+        let when =
+            std::time::SystemTime::now() + std::time::Duration::from_secs(MTIME_STEP_SECS * step);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open providers")
+            .set_modified(when)
+            .expect("set file time");
+    }
+
+    /// An app whose provider config was read from a file in a temp home.
+    fn make_app() -> (App, PathBuf, tempfile::TempDir) {
+        let home = tempfile::tempdir().expect("tempdir");
+        let env = Arc::new(crate::runtime::env::Env::for_test(home.path()));
+        let providers_path = env
+            .paths()
+            .map(crate::runtime::env::Paths::providers_config)
+            .expect("paths");
+        std::fs::create_dir_all(providers_path.parent().expect("parent")).expect("config dir");
+        write_providers(&providers_path, ON_DISK_AT_START, 0);
+        let config = SshConfigFile {
+            elements: SshConfigFile::parse_content(""),
+            path: home.path().join("test_config"),
+            crlf: false,
+            bom: false,
+        };
+        let mut app = App::with_env(config, env);
+        app.screen = Screen::Providers;
+        (app, providers_path, home)
+    }
+
+    fn k(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn open_form_reads_the_file_changed_by_another_program() {
+        let (mut app, providers_path, _home) = make_app();
+        write_providers(&providers_path, CHANGED_BY_OTHER_PROGRAM, 1);
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert_eq!(app.providers.form().token, "new-token");
+        assert!(
+            app.providers
+                .config()
+                .section_by_id(&ProviderConfigId::bare("linode"))
+                .is_some()
+        );
+        assert!(!app.provider_config_changed_since_form_open());
+    }
+
+    #[test]
+    fn open_form_keeps_memory_when_the_file_is_unchanged() {
+        let (mut app, _providers_path, _home) = make_app();
+        app.providers
+            .config_mut()
+            .remove_section_by_id(&ProviderConfigId::bare("vultr"));
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert_eq!(app.providers.form().token, "old-token");
+        assert!(
+            app.providers
+                .config()
+                .section_by_id(&ProviderConfigId::bare("vultr"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn open_form_in_demo_mode_never_reads_the_file() {
+        let (mut app, providers_path, _home) = make_app();
+        app.demo_mode = true;
+        write_providers(&providers_path, CHANGED_BY_OTHER_PROGRAM, 1);
+
+        app.open_provider_form(ProviderConfigId::bare("digitalocean"));
+
+        assert_eq!(app.providers.form().token, "old-token");
+    }
+
+    #[test]
+    fn add_config_flow_counts_the_configs_on_disk() {
+        let (mut app, providers_path, _home) = make_app();
+        write_providers(&providers_path, CHANGED_BY_OTHER_PROGRAM, 1);
+
+        open_add_config_flow(&mut app, "linode");
+
+        assert!(matches!(
+            app.screen,
+            Screen::ProviderLabelMigration { ref provider } if provider == "linode"
+        ));
+    }
+
+    #[test]
+    fn delete_keeps_the_change_of_another_program() {
+        let (mut app, providers_path, _home) = make_app();
+        write_providers(&providers_path, CHANGED_BY_OTHER_PROGRAM, 1);
+        app.providers
+            .request_delete(ProviderConfigId::bare("vultr"));
+        let (tx, _rx) = mpsc::channel();
+
+        handle_provider_list_key(&mut app, k(KeyCode::Char('y')), &tx);
+
+        let on_disk = std::fs::read_to_string(&providers_path).expect("read providers");
+        assert!(!on_disk.contains("[vultr]"), "got {on_disk}");
+        assert!(on_disk.contains("[linode]"), "got {on_disk}");
+        assert!(on_disk.contains("token=new-token"), "got {on_disk}");
+    }
+
+    #[test]
+    fn delete_of_a_config_gone_from_disk_writes_nothing() {
+        let (mut app, providers_path, _home) = make_app();
+        let without_vultr = "[digitalocean]\ntoken=new-token\nalias_prefix=do\nuser=root\n";
+        write_providers(&providers_path, without_vultr, 1);
+        app.providers
+            .request_delete(ProviderConfigId::bare("vultr"));
+        let (tx, _rx) = mpsc::channel();
+
+        handle_provider_list_key(&mut app, k(KeyCode::Char('y')), &tx);
+
+        let on_disk = std::fs::read_to_string(&providers_path).expect("read providers");
+        assert_eq!(on_disk, without_vultr);
+        assert!(app.providers.config().section("vultr").is_none());
     }
 }

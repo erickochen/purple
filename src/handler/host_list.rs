@@ -404,8 +404,8 @@ pub(super) fn handle_main_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Se
         }
         KeyCode::Char('S') => {
             if !app.demo_mode {
-                let cfg = crate::providers::config::ProviderConfig::load(app.env.paths());
-                *app.providers.config_mut() = cfg;
+                let env = std::sync::Arc::clone(&app.env);
+                app.providers.load_config(env.paths());
             }
             *app.ui.provider_list_state_mut() = ratatui::widgets::ListState::default();
             app.ui.provider_list_state_mut().select(Some(0));
