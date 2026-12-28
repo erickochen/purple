@@ -9602,3 +9602,121 @@ fn a_new_pattern_drops_a_password_source_and_role_its_form_cannot_show() {
     assert!(!text.contains("purple:askpass"), "{text}");
     assert!(!text.contains("purple:vault"), "{text}");
 }
+
+const STALE_HOST: &str = "Host do-web\n  HostName 1.2.3.4\n  # purple:provider digitalocean:1\n  # purple:stale 1711900000\n";
+
+#[test]
+fn edit_host_from_form_writes_the_file_without_the_stale_marker() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::demo_flag::disable();
+    let mut app = make_app(STALE_HOST);
+    let host = app.hosts_state.list[0].clone();
+    assert!(host.stale.is_some());
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.user = "admin".to_string();
+
+    let result = app.edit_host_from_form("do-web");
+    assert!(result.is_ok(), "edit failed: {result:?}");
+    let on_disk = std::fs::read_to_string(&app.hosts_state.ssh_config.path).unwrap();
+    assert!(!on_disk.contains("purple:stale"), "{on_disk}");
+    assert!(
+        on_disk.contains("# purple:provider digitalocean:1"),
+        "{on_disk}"
+    );
+    assert_eq!(app.hosts_state.list[0].stale, None);
+}
+
+#[test]
+fn edit_host_from_form_clears_the_stale_marker_under_a_new_alias() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::demo_flag::disable();
+    let mut app = make_app(STALE_HOST);
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.alias = "web".to_string();
+
+    let result = app.edit_host_from_form("do-web");
+    assert!(result.is_ok(), "edit failed: {result:?}");
+    let on_disk = std::fs::read_to_string(&app.hosts_state.ssh_config.path).unwrap();
+    assert!(on_disk.starts_with("Host web\n"), "{on_disk}");
+    assert!(!on_disk.contains("purple:stale"), "{on_disk}");
+}
+
+#[test]
+fn edit_host_from_form_keeps_the_stale_marker_when_the_save_fails() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::demo_flag::disable();
+    let mut app = make_app(STALE_HOST);
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.user = "admin".to_string();
+    // Point the config below a regular file so the write fails.
+    let not_a_dir = app
+        .hosts_state
+        .ssh_config
+        .path
+        .parent()
+        .unwrap()
+        .join("not_a_dir");
+    std::fs::write(&not_a_dir, "").expect("write blocker file");
+    app.hosts_state.ssh_config.path = not_a_dir.join("config");
+
+    let result = app.edit_host_from_form("do-web");
+    assert!(result.is_err(), "expected save failure");
+    assert_eq!(app.hosts_state.ssh_config.serialize(), STALE_HOST);
+}
+
+#[test]
+fn edit_host_from_form_restores_the_block_as_it_was_when_the_save_fails() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::demo_flag::disable();
+    // The stale marker sits above another purple comment and a user comment.
+    let content = "Host do-web\n  HostName 1.2.3.4\n  # purple:stale 1711900000\n  # purple:provider_tags web\n  # purple:provider digitalocean:1\n  # mine\n  User root\n";
+    let mut app = make_app(content);
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.alias = "web".to_string();
+    app.forms.host.user = "admin".to_string();
+    let not_a_dir = app
+        .hosts_state
+        .ssh_config
+        .path
+        .parent()
+        .unwrap()
+        .join("not_a_dir");
+    std::fs::write(&not_a_dir, "").expect("write blocker file");
+    app.hosts_state.ssh_config.path = not_a_dir.join("config");
+
+    let result = app.edit_host_from_form("do-web");
+    assert!(result.is_err(), "expected save failure");
+    assert_eq!(app.hosts_state.ssh_config.serialize(), content);
+}
+
+const WITH_TRAILING_DEFAULTS: &str =
+    "Host web\n  HostName 10.0.0.1\n\n# Defaults\nHost *\n  User d\n";
+
+#[test]
+fn edit_host_from_form_leaves_the_config_alone_when_the_cert_path_fails() {
+    let mut app = make_app(WITH_TRAILING_DEFAULTS);
+    let host = app.hosts_state.list[0].clone();
+    app.forms.host = HostForm::from_entry(&host, Default::default());
+    app.forms.host.alias = "a..b".to_string();
+    app.forms.host.vault_ssh = "ssh/sign/engineer".to_string();
+
+    assert!(
+        app.edit_host_from_form("web").is_err(),
+        "expected cert path failure"
+    );
+    assert_eq!(
+        app.hosts_state.ssh_config.serialize(),
+        WITH_TRAILING_DEFAULTS
+    );
+}

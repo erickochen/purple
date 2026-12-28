@@ -170,6 +170,8 @@ impl App {
                 .raw_host_entry(old_alias)
                 .unwrap_or_default()
         };
+        // A failed save puts every line back exactly as it was.
+        let elements_before = self.hosts_state.ssh_config.elements.clone();
         self.hosts_state.ssh_config.update_host(old_alias, &entry);
         // Patterns and concrete hosts both flow through here; tags/askpass
         // setters refuse pattern blocks (per the symmetric multi-alias guard),
@@ -264,8 +266,19 @@ impl App {
                 &entry.alias,
                 &old_entry.certificate_file,
             ) {
-                let cert_path = crate::vault_ssh::cert_path_for(self.env().paths(), &entry.alias)
-                    .map_err(|e| crate::messages::cert_path_resolve_failed(&e))?;
+                let cert_path = match crate::vault_ssh::cert_path_for(
+                    self.env().paths(),
+                    &entry.alias,
+                ) {
+                    Ok(path) => path,
+                    Err(e) => {
+                        self.hosts_state.ssh_config.elements = elements_before;
+                        log::warn!(
+                            "[config] host edit not saved: alias={alias} old_alias={old_alias}: {e}"
+                        );
+                        return Err(crate::messages::cert_path_resolve_failed(&e));
+                    }
+                };
                 // Synchronous mutation: the host block was just updated, so
                 // the alias MUST exist. Assert the invariant.
                 let paths = self.env().paths().cloned();
@@ -316,43 +329,18 @@ impl App {
                 );
             }
         }
-        if let Err(e) = self.hosts_state.ssh_config.write() {
-            self.hosts_state
-                .ssh_config
-                .update_host(&entry.alias, &old_entry);
-            let _ = if self.forms.host.is_pattern {
-                self.hosts_state
-                    .ssh_config
-                    .set_pattern_tags(&old_entry.alias, &old_entry.tags)
-            } else {
-                self.hosts_state
-                    .ssh_config
-                    .set_host_tags(&old_entry.alias, &old_entry.tags)
-            };
-            let _ = self
-                .hosts_state
-                .ssh_config
-                .set_host_askpass(&old_entry.alias, old_entry.askpass.as_deref().unwrap_or(""));
-            if !self.forms.host.is_pattern {
-                let _ = self.hosts_state.ssh_config.set_host_vault_ssh(
-                    &old_entry.alias,
-                    old_entry.vault_ssh.as_deref().unwrap_or(""),
-                );
-                let _ = self.hosts_state.ssh_config.set_host_vault_addr(
-                    &old_entry.alias,
-                    old_entry.vault_addr.as_deref().unwrap_or(""),
-                );
-            }
-            // Rollback restores the old host's actual CertificateFile value
-            // (empty, purple's path or a user-set path), whatever gave the
-            // host its role.
-            let paths = self.env().paths().cloned();
-            let _ = crate::vault_ssh::set_purple_certificate_file(
-                paths.as_ref(),
-                &mut self.hosts_state.ssh_config,
-                &old_entry.alias,
-                &old_entry.certificate_file,
+        // Saving a stale host keeps it, so its marker leaves with this write.
+        let cleared_stale = old_entry.stale.is_some()
+            && !self.forms.host.is_pattern
+            && self.hosts_state.ssh_config.clear_host_stale(&entry.alias);
+        if cleared_stale {
+            log::debug!(
+                "[purple] host edit cleared stale marker: alias={}",
+                entry.alias
             );
+        }
+        if let Err(e) = self.hosts_state.ssh_config.write() {
+            self.hosts_state.ssh_config.elements = elements_before;
             log::warn!(
                 "[config] failed to save host edit: alias={alias} old_alias={old_alias}: {e}"
             );

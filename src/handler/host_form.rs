@@ -371,19 +371,6 @@ pub(super) fn submit_form(app: &mut App) {
     }
 
     let target_alias = app.forms.host_mut().alias.trim().to_string();
-    // Editing a stale host means the user asserts it is still wanted.
-    // `edit_host_from_form` already invoked `rename_aliases` which moves
-    // every alias-keyed cache and persistent state in one step, so
-    // submit_form no longer needs a separate migration call here.
-    if let Screen::EditHost { ref alias } = app.screen {
-        let _ = app.hosts_state.ssh_config_mut().clear_host_stale(alias);
-        if *alias != target_alias {
-            let _ = app
-                .hosts_state
-                .ssh_config_mut()
-                .clear_host_stale(&target_alias);
-        }
-    }
     app.close_host_form_after_save(&target_alias);
     // The main loop checks the saved host when it has no current result,
     // such as a new host or one whose address changed.
