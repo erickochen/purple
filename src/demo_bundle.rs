@@ -10,13 +10,10 @@ use std::path::Path;
 use std::sync::{Arc, mpsc};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::animation::AnimationState;
 use crate::app::App;
 use crate::demo;
 use crate::messages;
@@ -165,16 +162,9 @@ fn check_frame_size(buf: &Buffer) -> io::Result<()> {
     )))
 }
 
-/// Render the app at the demo size. A fresh animation state per frame keeps
-/// transitions out of the picture.
+/// Render the app at the demo size.
 fn render(app: &mut App) -> io::Result<Buffer> {
-    let backend = TestBackend::new(DEMO_COLS, DEMO_ROWS);
-    let mut terminal = Terminal::new(backend).map_err(|e| io::Error::other(e.to_string()))?;
-    let mut anim = AnimationState::default();
-    terminal
-        .draw(|f| ui::render(f, app, &mut anim))
-        .map_err(|e| io::Error::other(e.to_string()))?;
-    let buf = terminal.backend().buffer().clone();
+    let buf = ui::render_to_buffer(app, DEMO_COLS, DEMO_ROWS);
     check_frame_size(&buf)?;
     Ok(buf)
 }

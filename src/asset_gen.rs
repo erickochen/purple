@@ -9,12 +9,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
-
 use ratatui::buffer::Buffer;
 
-use crate::animation::AnimationState;
 use crate::app::{App, HostListItem, JumpMode, Screen, TopPage, ViewMode};
 use crate::demo;
 use crate::mcp_install::ClientId;
@@ -296,13 +292,7 @@ fn render_scenes(
         let mut app = demo::build_demo_app();
         (scene.setup)(&mut app);
 
-        let backend = TestBackend::new(scene.width, scene.height);
-        let mut terminal = Terminal::new(backend).map_err(|e| io::Error::other(e.to_string()))?;
-        let mut anim = AnimationState::default();
-        terminal
-            .draw(|f| ui::render(f, &mut app, &mut anim))
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        let buf = terminal.backend().buffer().clone();
+        let buf = ui::render_to_buffer(&mut app, scene.width, scene.height);
 
         let svg = buffer_to_svg(&buf, &svg_opts(font_face_css.clone()));
         let path = out_dir.join(format!("{}.svg", scene.name));
@@ -323,25 +313,19 @@ const HERO_W: u16 = 120;
 const HERO_H: u16 = 34;
 
 /// Render the current app state to a buffer at the hero size.
-fn hero_buffer(app: &mut App) -> io::Result<Buffer> {
-    let backend = TestBackend::new(HERO_W, HERO_H);
-    let mut terminal = Terminal::new(backend).map_err(|e| io::Error::other(e.to_string()))?;
-    let mut anim = AnimationState::default();
-    terminal
-        .draw(|f| ui::render(f, app, &mut anim))
-        .map_err(|e| io::Error::other(e.to_string()))?;
-    Ok(terminal.backend().buffer().clone())
+fn hero_buffer(app: &mut App) -> Buffer {
+    ui::render_to_buffer(app, HERO_W, HERO_H)
 }
 
 /// The hero storyboard: hosts with a search typing itself, then the four
 /// other top pages, each with its detail panel open.
-fn hero_frames() -> io::Result<Vec<AnimFrame>> {
+fn hero_frames() -> Vec<AnimFrame> {
     let mut frames = Vec::with_capacity(9);
 
     let mut app = demo::build_demo_app();
     setup_hosts(&mut app);
     frames.push(AnimFrame {
-        buf: hero_buffer(&mut app)?,
+        buf: hero_buffer(&mut app),
         dur_ms: 1600,
         keyframe: true,
     });
@@ -353,7 +337,7 @@ fn hero_frames() -> io::Result<Vec<AnimFrame>> {
     for (query, dur_ms) in [("p", 200), ("pr", 200), ("pro", 200), ("prod", 2600)] {
         app.start_search_with(query);
         frames.push(AnimFrame {
-            buf: hero_buffer(&mut app)?,
+            buf: hero_buffer(&mut app),
             dur_ms,
             keyframe: true,
         });
@@ -364,12 +348,12 @@ fn hero_frames() -> io::Result<Vec<AnimFrame>> {
         let mut app = demo::build_demo_app();
         setup(&mut app);
         frames.push(AnimFrame {
-            buf: hero_buffer(&mut app)?,
+            buf: hero_buffer(&mut app),
             dur_ms: 3600,
             keyframe: true,
         });
     }
-    Ok(frames)
+    frames
 }
 
 /// Render the looping hero animation (all five tabs, detail panels open, a
@@ -391,7 +375,7 @@ pub fn generate_hero(out_path: &Path, font_dir: Option<&Path>) -> io::Result<()>
         pad: 14,
         ..SvgOpts::default()
     };
-    let frames = hero_frames()?;
+    let frames = hero_frames();
     let svg = frames_to_animated_svg(&frames, 0, &opts);
     crate::fs_util::atomic_write(out_path, svg.as_bytes())?;
     log::debug!(
@@ -489,7 +473,7 @@ mod tests {
         let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let frames = hero_frames().expect("hero_frames");
+        let frames = hero_frames();
         assert!(
             frames.iter().all(|f| f.keyframe),
             "all hero frames must be keyframes so no delta erase rects are emitted"
@@ -822,7 +806,8 @@ mod tests {
         let mut app = demo::build_demo_app_with_env(env);
         assert!(app.env().paths().is_none(), "no path to read or write");
         assert!(app.demo_mode, "demo mode is on");
-        hero_buffer(&mut app).expect("renders without a home directory");
+        // Renders without a home directory.
+        hero_buffer(&mut app);
 
         crate::demo_flag::disable();
     }
@@ -852,11 +837,11 @@ mod tests {
             "the certificate host is selected"
         );
 
-        let pinged_before = hero_buffer(&mut pinged).expect("render");
-        let signed_before = hero_buffer(&mut signed).expect("render");
+        let pinged_before = hero_buffer(&mut pinged);
+        let signed_before = hero_buffer(&mut signed);
         std::thread::sleep(CLOCK_PROBE);
-        let pinged_after = hero_buffer(&mut pinged).expect("render");
-        let signed_after = hero_buffer(&mut signed).expect("render");
+        let pinged_after = hero_buffer(&mut pinged);
+        let signed_after = hero_buffer(&mut signed);
 
         assert!(
             pinged_before == pinged_after,

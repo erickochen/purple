@@ -107,6 +107,17 @@ pub(crate) fn columns_of(text: &str, width: u16, needle: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Draw the app into an off-screen buffer of the given size. A fresh
+/// animation state keeps transitions out of the picture.
+pub fn render_to_buffer(app: &mut App, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    let backend = ratatui::backend::TestBackend::new(width, height);
+    // The test backend has no error to report, so both patterns always match.
+    let Ok(mut terminal) = ratatui::Terminal::new(backend);
+    let mut anim = crate::animation::AnimationState::default();
+    let Ok(_) = terminal.draw(|f| render(f, app, &mut anim));
+    terminal.backend().buffer().clone()
+}
+
 /// Top-level render dispatcher.
 pub fn render(frame: &mut Frame, app: &mut App, anim: &mut crate::animation::AnimationState) {
     anim.tick_overlay_anim();
@@ -1046,6 +1057,19 @@ mod tests {
             bom: false,
         };
         App::new(config)
+    }
+
+    #[test]
+    fn render_to_buffer_draws_the_app_at_the_asked_size() {
+        const WIDTH: u16 = 90;
+        const HEIGHT: u16 = 24;
+        let mut app = make_app();
+        let buf = render_to_buffer(&mut app, WIDTH, HEIGHT);
+        assert_eq!((buf.area.width, buf.area.height), (WIDTH, HEIGHT));
+        assert!(
+            buf.content.iter().any(|cell| cell.symbol() != " "),
+            "the app is drawn into the buffer"
+        );
     }
 
     #[test]
