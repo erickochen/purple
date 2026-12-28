@@ -1402,19 +1402,420 @@ fn fetch_paginated_does_not_follow_cross_host_next_link() {
     let azure = Azure {
         subscriptions: vec!["12345678-1234-1234-1234-123456789012".to_string()],
     };
-    let hosts = azure
-        .fetch_with_endpoint(
-            &server.url(),
-            "plain-token",
-            &AtomicBool::new(false),
-            &crate::runtime::env::Env::empty(),
-            &|_| {},
-        )
-        .expect("fetch must succeed");
+    // The pages behind the link are unread, so the list counts as short.
+    let hosts = partial_hosts(azure.fetch_with_endpoint(
+        &server.url(),
+        "plain-token",
+        &AtomicBool::new(false),
+        &crate::runtime::env::Env::empty(),
+        &|_| {},
+    ));
     // `.expect(1)` on the VM mock asserts the hostile nextLink was not followed.
     vms.assert();
     nics.assert();
     pips.assert();
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0].ip, "10.0.0.4");
+}
+
+/// One VM on `nic1` plus a `nextLink`, as the first page of the VM list.
+fn vm_page_with_next_link(next_link: &str) -> String {
+    format!(
+        r#"{{"value": [{{
+            "name": "web-1",
+            "properties": {{"vmId": "abc-123", "networkProfile": {{"networkInterfaces": [
+                {{"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic1"}}
+            ]}}}}
+        }}], "nextLink": "{next_link}"}}"#
+    )
+}
+
+/// Serves the NIC and public IP lists that belong to `vm_page_with_next_link`.
+fn mock_nic_and_pip_lists(server: &mut mockito::Server) -> (mockito::Mock, mockito::Mock) {
+    let nics = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/networkInterfaces".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"value": [{
+                "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic1",
+                "properties": {"ipConfigurations": [{"properties": {"privateIPAddress": "10.0.0.4"}}]}
+            }]}"#,
+        )
+        .create();
+    let pips = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/publicIPAddresses".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"value": []}"#)
+        .create();
+    (nics, pips)
+}
+
+fn fetch_one_subscription(server: &mockito::Server) -> Result<Vec<ProviderHost>, ProviderError> {
+    let azure = Azure {
+        subscriptions: vec!["12345678-1234-1234-1234-123456789012".to_string()],
+    };
+    azure.fetch_with_endpoint(
+        &server.url(),
+        "plain-token",
+        &AtomicBool::new(false),
+        &crate::runtime::env::Env::empty(),
+        &|_| {},
+    )
+}
+
+/// The hosts of a partial result. Panics on any other outcome.
+fn partial_hosts(result: Result<Vec<ProviderHost>, ProviderError>) -> Vec<ProviderHost> {
+    match result {
+        Err(ProviderError::PartialResult {
+            hosts,
+            failures,
+            total,
+        }) => {
+            assert_eq!(failures, 1);
+            assert_eq!(total, 1);
+            hosts
+        }
+        other => panic!("a short list must be a partial result, got {other:?}"),
+    }
+}
+
+#[test]
+fn later_page_http_error_is_a_partial_result() {
+    let mut server = mockito::Server::new();
+    let page2 = format!("{}/subscriptions/x/page2", server.url());
+    let _vms = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/virtualMachines".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(vm_page_with_next_link(&page2))
+        .create();
+    let failed = server
+        .mock("GET", "/subscriptions/x/page2")
+        .with_status(500)
+        .create();
+    let _lists = mock_nic_and_pip_lists(&mut server);
+
+    let hosts = partial_hosts(fetch_one_subscription(&server));
+    failed.assert();
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].server_id, "abc-123");
+}
+
+#[test]
+fn later_page_unreadable_body_is_a_partial_result() {
+    let mut server = mockito::Server::new();
+    let page2 = format!("{}/subscriptions/x/page2", server.url());
+    let _vms = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/virtualMachines".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(vm_page_with_next_link(&page2))
+        .create();
+    let _broken = server
+        .mock("GET", "/subscriptions/x/page2")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body("not json")
+        .create();
+    let _lists = mock_nic_and_pip_lists(&mut server);
+
+    let hosts = partial_hosts(fetch_one_subscription(&server));
+    assert_eq!(hosts.len(), 1);
+}
+
+#[test]
+fn page_cap_is_a_partial_result() {
+    // Every page points at itself, so the list never ends by itself.
+    let mut server = mockito::Server::new();
+    let again = format!(
+        "{}/subscriptions/x/providers/Microsoft.Compute/virtualMachines",
+        server.url()
+    );
+    let vms = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/virtualMachines".into()),
+        )
+        .expect(MAX_PAGES as usize)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(vm_page_with_next_link(&again))
+        .create();
+    let _lists = mock_nic_and_pip_lists(&mut server);
+
+    let hosts = partial_hosts(fetch_one_subscription(&server));
+    vms.assert();
+    assert!(!hosts.is_empty());
+}
+
+#[test]
+fn short_public_ip_list_keeps_the_address_of_a_host() {
+    // web-1 names a public IP on the page that failed. Its address is
+    // unknown, so the sync must not hand back its private one.
+    let mut server = mockito::Server::new();
+    let page2 = format!("{}/subscriptions/x/pips2", server.url());
+    let _vms = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/virtualMachines".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"value": [
+                {"name": "web-1", "properties": {"vmId": "abc-123", "networkProfile": {"networkInterfaces": [
+                    {"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic1"}
+                ]}}},
+                {"name": "web-2", "properties": {"vmId": "def-456", "networkProfile": {"networkInterfaces": [
+                    {"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic2"}
+                ]}}}
+            ]}"#,
+        )
+        .create();
+    let _nics = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/networkInterfaces".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"value": [
+                {"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic1",
+                 "properties": {"ipConfigurations": [{"properties": {
+                    "privateIPAddress": "10.0.0.4",
+                    "publicIPAddress": {"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/pip1"}
+                 }}]}},
+                {"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic2",
+                 "properties": {"ipConfigurations": [{"properties": {
+                    "privateIPAddress": "10.0.0.5",
+                    "publicIPAddress": {"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/pip2"}
+                 }}]}}
+            ]}"#,
+        )
+        .create();
+    let _pips = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/publicIPAddresses".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(format!(
+            r#"{{"value": [{{
+                "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/pip2",
+                "properties": {{"ipAddress": "52.168.1.2"}}
+            }}], "nextLink": "{page2}"}}"#
+        ))
+        .create();
+    let _failed = server
+        .mock("GET", "/subscriptions/x/pips2")
+        .with_status(500)
+        .create();
+
+    let hosts = partial_hosts(fetch_one_subscription(&server));
+    assert_eq!(hosts.len(), 1, "web-1 must be left out, got {hosts:?}");
+    assert_eq!(hosts[0].name, "web-2");
+    assert_eq!(hosts[0].ip, "52.168.1.2");
+}
+
+/// Runs one subscription whose public IP list holds `first_page` and then
+/// fails on its second page. The VM `web-1` sits on `nic1`.
+fn fetch_with_short_public_ip_list(
+    nic1_public_ip: &str,
+    first_page: &str,
+) -> Result<Vec<ProviderHost>, ProviderError> {
+    let mut server = mockito::Server::new();
+    let page2 = format!("{}/subscriptions/x/pips2", server.url());
+    let _vms = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/virtualMachines".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(vm_page_with_next_link(""))
+        .create();
+    let _nics = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/networkInterfaces".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(format!(
+            r#"{{"value": [{{
+                "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic1",
+                "properties": {{"ipConfigurations": [{{"properties": {{
+                    "privateIPAddress": "10.0.0.4"{nic1_public_ip}
+                }}}}]}}
+            }}]}}"#
+        ))
+        .create();
+    let _pips = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/publicIPAddresses".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(format!(
+            r#"{{"value": [{first_page}], "nextLink": "{page2}"}}"#
+        ))
+        .create();
+    let _failed = server
+        .mock("GET", "/subscriptions/x/pips2")
+        .with_status(500)
+        .create();
+    fetch_one_subscription(&server)
+}
+
+const PIP1_REF: &str = r#", "publicIPAddress": {"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/pip1"}"#;
+const PIP1_WITHOUT_ADDRESS: &str = r#"{"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/pip1", "properties": {}}"#;
+const OTHER_PIP: &str = r#"{"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/other", "properties": {"ipAddress": "52.168.1.9"}}"#;
+
+#[test]
+fn short_public_ip_list_keeps_a_host_without_public_ip() {
+    let hosts = partial_hosts(fetch_with_short_public_ip_list("", OTHER_PIP));
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].ip, "10.0.0.4");
+}
+
+#[test]
+fn short_public_ip_list_keeps_a_host_whose_public_ip_has_no_address() {
+    // pip1 was read and holds no address, so the private one is right.
+    let hosts = partial_hosts(fetch_with_short_public_ip_list(
+        PIP1_REF,
+        PIP1_WITHOUT_ADDRESS,
+    ));
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].ip, "10.0.0.4");
+}
+
+#[test]
+fn short_subscription_without_hosts_names_the_count() {
+    // The only VM names a public IP on the unread page, so no host is left.
+    let result = fetch_with_short_public_ip_list(PIP1_REF, OTHER_PIP);
+    match result {
+        Err(ProviderError::Http(msg)) => assert_eq!(msg, "1 of 1 subscription(s) failed."),
+        other => panic!("expected an Http error, got {other:?}"),
+    }
+}
+
+#[test]
+fn one_short_subscription_of_two_counts_once() {
+    let mut server = mockito::Server::new();
+    let page2 = format!("{}/subscriptions/x/page2", server.url());
+    let short = "11111111-1111-1111-1111-111111111111";
+    let whole = "22222222-2222-2222-2222-222222222222";
+    let _short_vms = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(format!("/subscriptions/{short}/.*/virtualMachines")),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(vm_page_with_next_link(&page2))
+        .create();
+    let _failed = server
+        .mock("GET", "/subscriptions/x/page2")
+        .with_status(500)
+        .create();
+    let _whole_vms = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(format!("/subscriptions/{whole}/.*/virtualMachines")),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"value": [{"name": "db-1", "properties": {"vmId": "db-1-id", "networkProfile": {"networkInterfaces": [
+                {"id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic1"}
+            ]}}}]}"#,
+        )
+        .create();
+    let _lists = mock_nic_and_pip_lists(&mut server);
+
+    let azure = Azure {
+        subscriptions: vec![short.to_string(), whole.to_string()],
+    };
+    let result = azure.fetch_with_endpoint(
+        &server.url(),
+        "plain-token",
+        &AtomicBool::new(false),
+        &crate::runtime::env::Env::empty(),
+        &|_| {},
+    );
+    match result {
+        Err(ProviderError::PartialResult {
+            hosts,
+            failures,
+            total,
+        }) => {
+            assert_eq!((failures, total), (1, 2));
+            let mut names: Vec<_> = hosts.iter().map(|h| h.name.as_str()).collect();
+            names.sort_unstable();
+            assert_eq!(names, ["db-1", "web-1"]);
+        }
+        other => panic!("expected a partial result, got {other:?}"),
+    }
+}
+
+#[test]
+fn short_nic_list_is_a_partial_result() {
+    let mut server = mockito::Server::new();
+    let page2 = format!("{}/subscriptions/x/nics2", server.url());
+    let _vms = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/virtualMachines".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(vm_page_with_next_link(""))
+        .create();
+    let _nics = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/networkInterfaces".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(format!(
+            r#"{{"value": [{{
+                "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic1",
+                "properties": {{"ipConfigurations": [{{"properties": {{"privateIPAddress": "10.0.0.4"}}}}]}}
+            }}], "nextLink": "{page2}"}}"#
+        ))
+        .create();
+    let _failed = server
+        .mock("GET", "/subscriptions/x/nics2")
+        .with_status(500)
+        .create();
+    let _pips = server
+        .mock(
+            "GET",
+            mockito::Matcher::Regex(r"/subscriptions/.*/publicIPAddresses".into()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"value": []}"#)
+        .create();
+
+    let hosts = partial_hosts(fetch_one_subscription(&server));
+    assert_eq!(hosts.len(), 1);
 }

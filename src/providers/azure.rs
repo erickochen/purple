@@ -254,33 +254,7 @@ fn select_ip(
     nic_map: &HashMap<String, &Nic>,
     public_ip_map: &HashMap<String, String>,
 ) -> Option<String> {
-    let net_profile = vm.properties.network_profile.as_ref()?;
-    if net_profile.network_interfaces.is_empty() {
-        return None;
-    }
-
-    // Find primary NIC, fallback to first
-    let nic_ref = net_profile
-        .network_interfaces
-        .iter()
-        .find(|n| {
-            n.properties
-                .as_ref()
-                .and_then(|p| p.primary)
-                .unwrap_or(false)
-        })
-        .or_else(|| net_profile.network_interfaces.first())?;
-
-    let nic_id_lower = nic_ref.id.to_ascii_lowercase();
-    let nic = nic_map.get(&nic_id_lower)?;
-
-    // Find primary IP config, fallback to first
-    let ip_config = nic
-        .properties
-        .ip_configurations
-        .iter()
-        .find(|c| c.properties.primary.unwrap_or(false))
-        .or_else(|| nic.properties.ip_configurations.first())?;
+    let ip_config = primary_ip_config(vm, nic_map)?;
 
     // Try public IP first
     if let Some(ref pub_ref) = ip_config.properties.public_ip_address {
@@ -300,6 +274,50 @@ fn select_ip(
     }
 
     None
+}
+
+/// True when the VM names a public IP that the public IP list does not hold.
+fn public_ip_is_unknown(
+    vm: &VirtualMachine,
+    nic_map: &HashMap<String, &Nic>,
+    listed_public_ips: &std::collections::HashSet<String>,
+) -> bool {
+    primary_ip_config(vm, nic_map)
+        .and_then(|c| c.properties.public_ip_address.as_ref())
+        .is_some_and(|r| !listed_public_ips.contains(&r.id.to_ascii_lowercase()))
+}
+
+/// The primary IP configuration of the primary NIC of a VM.
+fn primary_ip_config<'a>(
+    vm: &VirtualMachine,
+    nic_map: &HashMap<String, &'a Nic>,
+) -> Option<&'a IpConfiguration> {
+    let net_profile = vm.properties.network_profile.as_ref()?;
+    if net_profile.network_interfaces.is_empty() {
+        return None;
+    }
+
+    // Find primary NIC, fallback to first
+    let nic_ref = net_profile
+        .network_interfaces
+        .iter()
+        .find(|n| {
+            n.properties
+                .as_ref()
+                .and_then(|p| p.primary)
+                .unwrap_or(false)
+        })
+        .or_else(|| net_profile.network_interfaces.first())?;
+
+    let nic_id_lower = nic_ref.id.to_ascii_lowercase();
+    let nic: &'a Nic = nic_map.get(&nic_id_lower).copied()?;
+
+    // Find primary IP config, fallback to first
+    nic.properties
+        .ip_configurations
+        .iter()
+        .find(|c| c.properties.primary.unwrap_or(false))
+        .or_else(|| nic.properties.ip_configurations.first())
 }
 
 /// Extract power state from instanceView statuses.
@@ -361,7 +379,19 @@ fn build_tags(vm: &VirtualMachine) -> Vec<String> {
     tags
 }
 
-/// Fetch a paginated Azure API list endpoint. Returns the deserialized items.
+/// Pages read from one list before the loop gives up. Guards against a
+/// `nextLink` that never ends.
+const MAX_PAGES: u32 = 500;
+
+/// The items of one Azure list. `complete` is false when the list stopped
+/// before its last page.
+struct Listing<T> {
+    items: Vec<T>,
+    complete: bool,
+}
+
+/// Fetch a paginated Azure API list endpoint. A list that stops after its
+/// first page keeps the items it has and reports `complete: false`.
 fn fetch_paginated<T: serde::de::DeserializeOwned>(
     agent: &ureq::Agent,
     initial_url: &str,
@@ -370,24 +400,28 @@ fn fetch_paginated<T: serde::de::DeserializeOwned>(
     cancel: &AtomicBool,
     resource_name: &str,
     progress: &dyn Fn(&str),
-) -> Result<Vec<T>, ProviderError> {
+) -> Result<Listing<T>, ProviderError> {
     // We need to deserialize a response that has `value: Vec<T>` and `nextLink: Option<String>`.
     // Since we can't use generics with serde easily, we'll use serde_json::Value.
     let mut all_items = Vec::new();
     let mut next_url: Option<String> = Some(initial_url.to_string());
+    let mut complete = true;
 
     for page in 0u32.. {
         if cancel.load(Ordering::Relaxed) {
             return Err(ProviderError::Cancelled);
-        }
-        if page > 500 {
-            break;
         }
 
         let url = match next_url.take() {
             Some(u) => u,
             None => break,
         };
+
+        if page >= MAX_PAGES {
+            log::warn!("[external] Azure {resource_name} list has more than {MAX_PAGES} pages");
+            complete = false;
+            break;
+        }
 
         progress(&format!(
             "Fetching {} ({} so far)...",
@@ -407,8 +441,10 @@ fn fetch_paginated<T: serde::de::DeserializeOwned>(
                 if matches!(err, ProviderError::AuthFailed | ProviderError::RateLimited) {
                     return Err(err);
                 }
-                // On later pages, return what we have so far instead of losing it
+                // On later pages, keep what we have and report a short list
                 if !all_items.is_empty() {
+                    log::warn!("[external] Azure {resource_name} page {page} failed: {err}");
+                    complete = false;
                     break;
                 }
                 return Err(err);
@@ -419,6 +455,8 @@ fn fetch_paginated<T: serde::de::DeserializeOwned>(
             Ok(v) => v,
             Err(e) => {
                 if !all_items.is_empty() {
+                    log::warn!("[external] Azure {resource_name} page {page} unreadable: {e}");
+                    complete = false;
                     break;
                 }
                 return Err(ProviderError::Parse(format!(
@@ -443,18 +481,26 @@ fn fetch_paginated<T: serde::de::DeserializeOwned>(
         // The byte after `api_base` must be '/' so a look-alike host like
         // `https://management.azure.com.evil/` cannot smuggle the Bearer token
         // off to an attacker (`api_base` carries no trailing slash).
-        next_url = body
+        let next_link = body
             .get("nextLink")
             .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty());
+        next_url = next_link
             .filter(|s| {
                 s.strip_prefix(api_base)
                     .is_some_and(|rest| rest.starts_with('/'))
             })
             .map(|s| s.to_string());
+        if next_link.is_some() && next_url.is_none() {
+            log::warn!("[external] Azure {resource_name} nextLink skipped: other host");
+            complete = false;
+        }
     }
 
-    Ok(all_items)
+    Ok(Listing {
+        items: all_items,
+        complete,
+    })
 }
 
 impl Azure {
@@ -510,7 +556,12 @@ impl Azure {
             progress(&format!("Subscription {}/{} ({})...", i + 1, total, sub));
 
             match self.fetch_subscription(&agent, &access_token, sub, api_base, cancel, progress) {
-                Ok(hosts) => all_hosts.extend(hosts),
+                Ok((hosts, complete)) => {
+                    all_hosts.extend(hosts);
+                    if !complete {
+                        failures += 1;
+                    }
+                }
                 Err(ProviderError::Cancelled) => return Err(ProviderError::Cancelled),
                 Err(ProviderError::AuthFailed) => return Err(ProviderError::AuthFailed),
                 Err(ProviderError::RateLimited) => return Err(ProviderError::RateLimited),
@@ -529,8 +580,8 @@ impl Azure {
         }
         if failures > 0 && all_hosts.is_empty() {
             return Err(ProviderError::Http(format!(
-                "All {} subscription(s) failed.",
-                total
+                "{} of {} subscription(s) failed.",
+                failures, total
             )));
         }
 
@@ -538,6 +589,8 @@ impl Azure {
         Ok(all_hosts)
     }
 
+    /// The hosts of one subscription. The flag is false when one of its three
+    /// lists stopped early, so hosts may be missing.
     fn fetch_subscription(
         &self,
         agent: &ureq::Agent,
@@ -546,13 +599,13 @@ impl Azure {
         api_base: &str,
         cancel: &AtomicBool,
         progress: &dyn Fn(&str),
-    ) -> Result<Vec<ProviderHost>, ProviderError> {
+    ) -> Result<(Vec<ProviderHost>, bool), ProviderError> {
         // 1. Fetch all VMs (with instanceView expanded for power state)
         let vm_url = format!(
             "{}/subscriptions/{}/providers/Microsoft.Compute/virtualMachines?api-version=2024-07-01&$expand=instanceView",
             api_base, subscription_id
         );
-        let vms: Vec<VirtualMachine> = fetch_paginated(
+        let vms: Listing<VirtualMachine> = fetch_paginated(
             agent,
             &vm_url,
             access_token,
@@ -571,7 +624,7 @@ impl Azure {
             "{}/subscriptions/{}/providers/Microsoft.Network/networkInterfaces?api-version=2024-05-01",
             api_base, subscription_id
         );
-        let nics: Vec<Nic> = fetch_paginated(
+        let nics: Listing<Nic> = fetch_paginated(
             agent,
             &nic_url,
             access_token,
@@ -590,7 +643,7 @@ impl Azure {
             "{}/subscriptions/{}/providers/Microsoft.Network/publicIPAddresses?api-version=2024-05-01",
             api_base, subscription_id
         );
-        let public_ips: Vec<PublicIp> = fetch_paginated(
+        let public_ips: Listing<PublicIp> = fetch_paginated(
             agent,
             &pip_url,
             access_token,
@@ -600,13 +653,17 @@ impl Azure {
             progress,
         )?;
 
+        let complete = vms.complete && nics.complete && public_ips.complete;
+
         // Build lookup maps (case-insensitive Azure resource IDs)
         let nic_map: HashMap<String, &Nic> = nics
+            .items
             .iter()
             .map(|n| (n.id.to_ascii_lowercase(), n))
             .collect();
 
         let public_ip_map: HashMap<String, String> = public_ips
+            .items
             .iter()
             .filter_map(|p| {
                 p.properties
@@ -616,11 +673,22 @@ impl Azure {
             })
             .collect();
 
+        let listed_public_ips: std::collections::HashSet<String> = public_ips
+            .items
+            .iter()
+            .map(|p| p.id.to_ascii_lowercase())
+            .collect();
+
         // 4. Join: VM -> NIC -> public IP
         let mut hosts = Vec::new();
-        for vm in &vms {
+        for vm in &vms.items {
             // Skip VMs with empty vm_id (would collide in sync engine)
             if vm.properties.vm_id.is_empty() {
+                continue;
+            }
+            // With a short public IP list the address of this VM is unknown.
+            // Leave the host as it is instead of writing its private address.
+            if !public_ips.complete && public_ip_is_unknown(vm, &nic_map, &listed_public_ips) {
                 continue;
             }
             if let Some(ip) = select_ip(vm, &nic_map, &public_ip_map) {
@@ -635,7 +703,7 @@ impl Azure {
             }
         }
 
-        Ok(hosts)
+        Ok((hosts, complete))
     }
 }
 

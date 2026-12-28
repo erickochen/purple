@@ -81,7 +81,7 @@ You see the tags in the panel on the right of the Hosts tab. To find all hosts w
 - **Access tokens:** the command `az account get-access-token` prints one that you can paste in the **Token** field. Azure makes it for a short time only. Use a service principal if you sync more than once.
 - **Private address:** a VM without a public address gets its private one. You can only connect from the same network, for example through a VPN.
 - **Several subscriptions:** the service principal needs the role **Reader** on each of them. If it may not read one, the whole sync fails and purple adds nothing. If one subscription has another problem, purple still adds the VMs of the others. The list with providers then shows a `⚠`.
-- **Many VMs:** Azure sends a long list in parts. If a later part fails, purple shows no `⚠`. It then marks hosts that were in the missing part as [stale](/docs/providers/#delete-hosts-whose-server-is-gone). Sync again before you delete stale hosts.
+- **Many VMs:** Azure sends a long list in parts. If a later part fails, purple keeps the VMs it got and the list with providers shows a `⚠`. It then marks no host as [stale](/docs/providers/#delete-hosts-whose-server-is-gone). Sync again to get the rest.
 
 ## If something goes wrong
 
