@@ -1691,6 +1691,113 @@ fn host_detail_actions_disable_when_nothing_running() {
     assert!(text.contains("nothing running"));
 }
 
+/// The number in front of `word` on the FLEET state row, 0 when the row has
+/// no such segment.
+fn fleet_dot_count(text: &str, word: &str) -> usize {
+    let row = text
+        .lines()
+        .find(|l| l.contains("State"))
+        .expect("FLEET state row");
+    let tokens: Vec<&str> = row.split_whitespace().collect();
+    tokens
+        .windows(2)
+        .find(|pair| pair[1] == word)
+        .map_or(0, |pair| pair[0].parse().expect("count before word"))
+}
+
+/// The number on the first card row labeled `label`, 0 when there is none.
+fn card_field_count(text: &str, label: &str) -> usize {
+    text.lines()
+        .find_map(|l| l.split_once(label))
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .map_or(0, |n| n.parse().expect("count after label"))
+}
+
+#[test]
+fn host_detail_counts_restarting_and_paused_apart_from_exited() {
+    let _lock = demo_lock();
+    let cache = cache_with(&[(
+        "host-x",
+        &[
+            ("1", "a", "img", "running"),
+            ("2", "b", "img", "restarting"),
+            ("3", "c", "img", "paused"),
+        ],
+    )]);
+    let app = app_with_cache(cache);
+    let text = host_detail_text(&app, "host-x", 3, 1);
+    assert_eq!(fleet_dot_count(&text, "running"), 1, "{text}");
+    assert_eq!(fleet_dot_count(&text, "exited"), 0, "{text}");
+    assert_eq!(fleet_dot_count(&text, "paused"), 1, "{text}");
+    assert_eq!(card_field_count(&text, "Restarting"), 1, "{text}");
+    assert_eq!(card_field_count(&text, "Total"), 3, "{text}");
+}
+
+#[test]
+fn host_detail_does_not_call_a_restarting_container_exited() {
+    let _lock = demo_lock();
+    let cache = cache_with(&[("host-x", &[("1", "a", "img", "restarting")])]);
+    let app = app_with_cache(cache);
+    let text = host_detail_text(&app, "host-x", 1, 0);
+    assert_eq!(fleet_dot_count(&text, "running"), 0, "{text}");
+    assert_eq!(fleet_dot_count(&text, "exited"), 0, "{text}");
+    assert_eq!(fleet_dot_count(&text, "paused"), 0, "{text}");
+    assert_eq!(card_field_count(&text, "Restarting"), 1, "{text}");
+    assert_eq!(card_field_count(&text, "Total"), 1, "{text}");
+}
+
+#[test]
+fn host_detail_counts_every_hollow_circle_state_as_exited() {
+    let _lock = demo_lock();
+    let cache = cache_with(&[(
+        "host-x",
+        &[
+            ("1", "a", "img", "exited"),
+            ("2", "b", "img", "stopped"),
+            ("3", "c", "img", "created"),
+            ("4", "d", "img", "removing"),
+            ("5", "e", "img", "dead"),
+        ],
+    )]);
+    let app = app_with_cache(cache);
+    let text = host_detail_text(&app, "host-x", 5, 0);
+    assert_eq!(fleet_dot_count(&text, "exited"), 4, "{text}");
+    assert_eq!(fleet_dot_count(&text, "dead"), 1, "{text}");
+    assert_eq!(card_field_count(&text, "Total"), 5, "{text}");
+}
+
+#[test]
+fn host_detail_counts_running_in_any_letter_case() {
+    let _lock = demo_lock();
+    let cache = cache_with(&[("host-x", &[("1", "a", "img", "Running")])]);
+    let app = app_with_cache(cache);
+    let text = host_detail_text(&app, "host-x", 1, 1);
+    assert_eq!(fleet_dot_count(&text, "running"), 1, "{text}");
+    assert_eq!(fleet_dot_count(&text, "exited"), 0, "{text}");
+}
+
+#[test]
+fn host_detail_counts_the_whole_host_under_a_search_filter() {
+    let _lock = demo_lock();
+    let cache = cache_with(&[(
+        "host-x",
+        &[
+            ("1", "web", "img", "running"),
+            ("2", "db", "img", "running"),
+            ("3", "job", "img", "exited"),
+            ("4", "cron", "img", "paused"),
+        ],
+    )]);
+    let app = app_with_cache(cache);
+    // The divider row carries the totals of the matching rows only.
+    let text = host_detail_text(&app, "host-x", 1, 1);
+    assert_eq!(fleet_dot_count(&text, "running"), 2, "{text}");
+    assert_eq!(fleet_dot_count(&text, "exited"), 1, "{text}");
+    assert_eq!(fleet_dot_count(&text, "paused"), 1, "{text}");
+    assert_eq!(card_field_count(&text, "Total"), 4, "{text}");
+    assert!(text.contains("2 containers"), "{text}");
+}
+
 #[test]
 fn host_detail_actions_verbs_align_with_card_value_column() {
     let _lock = demo_lock();

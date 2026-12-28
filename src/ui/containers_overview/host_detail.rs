@@ -37,6 +37,13 @@ pub(crate) fn build_host_detail_lines(
     let mut lines: Vec<Line<'static>> = Vec::new();
 
     let entry = app.container_state.cache_entry(alias);
+    // The divider row totals only the rows that match a search, while the
+    // cards and their actions cover the whole host.
+    let counts = entry
+        .map(|e| count_states(&e.containers))
+        .unwrap_or_default();
+    let total = entry.map_or(total, |e| e.containers.len());
+    let running = entry.map_or(running, |_| counts.running);
     let host = app.hosts_state.list().iter().find(|h| h.alias == alias);
     let collapsed = app.containers_overview.collapsed_hosts().contains(alias);
     let now = current_unix_secs();
@@ -92,13 +99,11 @@ pub(crate) fn build_host_detail_lines(
 
     // FLEET card ------------------------------------------------------
     design::section_open(&mut lines, "FLEET", box_width);
-    let exited = total.saturating_sub(running);
-    let counts = entry
-        .map(|e| count_states(&e.containers))
-        .unwrap_or_default();
     let dead = counts.dead;
     let paused = counts.paused;
     let restarting = counts.restarting;
+    // Every other state shows the stopped or exit glyph on its row.
+    let exited = total.saturating_sub(running + dead + paused + restarting);
     push_state_dots(&mut lines, running, exited, dead, paused, box_width);
     design::section_field(
         &mut lines,
@@ -501,7 +506,7 @@ pub(crate) fn count_states(containers: &[crate::containers::ContainerInfo]) -> S
     let mut c = StateCounts::default();
     for ci in containers {
         match ci.state.as_str() {
-            "running" => c.running += 1,
+            state if design::is_container_running(state) => c.running += 1,
             "exited" => c.exited += 1,
             "dead" => c.dead += 1,
             "paused" => c.paused += 1,
