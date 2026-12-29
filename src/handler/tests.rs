@@ -15250,6 +15250,62 @@ fn palette_tunnel_hit_auto_toggles_picked_tunnel() {
 }
 
 #[test]
+fn enter_on_a_running_demo_tunnel_warns_and_changes_nothing() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    const HOST: &str = "bastion-ams";
+    let mut app = crate::demo::build_demo_app();
+    crate::demo_flag::disable();
+    let running = app.tunnels.demo_live_snapshots().len();
+    app.refresh_tunnel_list(HOST);
+    app.ui.tunnels_overview_state_mut().select(Some(0));
+    let (tx, _rx) = mpsc::channel();
+    for (page, screen) in [
+        (
+            crate::app::TopPage::Hosts,
+            Screen::TunnelList { alias: HOST.into() },
+        ),
+        (crate::app::TopPage::Tunnels, Screen::HostList),
+    ] {
+        app.top_page = page;
+        app.screen = screen;
+        app.status_center.set_toast_message(None);
+        handle_key_event(&mut app, key(KeyCode::Enter), &tx).unwrap();
+        let toast = app.status_center.toast().expect("a toast");
+        assert_eq!(toast.text, crate::messages::DEMO_TUNNELS_DISABLED);
+        assert!(app.tunnels.active().is_empty(), "no process runs");
+        assert_eq!(app.tunnels.demo_live_snapshots().len(), running);
+        assert!(app.tunnels.active_contains(HOST));
+    }
+}
+
+#[test]
+fn a_renamed_demo_host_keeps_its_running_tunnel() {
+    let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    const OLD: &str = "pve-db-02";
+    const NEW: &str = "pve-db-new";
+    let mut app = crate::demo::build_demo_app();
+    let uptime = app.tunnels.demo_live_snapshots()[OLD].uptime_secs;
+    app.screen = Screen::EditHost { alias: OLD.into() };
+    *app.forms.host_mut() = crate::app::HostForm::new();
+    app.forms.host_mut().alias = NEW.to_string();
+    app.forms.host_mut().hostname = "192.168.1.31".to_string();
+    let (tx, _rx) = mpsc::channel();
+    let result = handle_key_event(&mut app, key(KeyCode::Enter), &tx);
+    crate::demo_flag::disable();
+    result.unwrap();
+
+    assert!(app.hosts_state.list().iter().any(|h| h.alias == NEW));
+    assert!(app.tunnels.active_contains(NEW), "the tunnel still runs");
+    assert!(!app.tunnels.active_contains(OLD));
+    let moved = &app.tunnels.demo_live_snapshots()[NEW];
+    assert_eq!(moved.uptime_secs, uptime);
+}
+
+#[test]
 fn palette_container_hit_auto_queues_shell_exec() {
     // Mirror of the tunnel-hit auto-Enter test: picking a container from
     // the palette must land on the row AND fire Enter so the gesture

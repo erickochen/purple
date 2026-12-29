@@ -70,6 +70,11 @@ fn toggle_tunnel(app: &mut App) {
     // Start/stop runs through the shared tunnel-action core (see
     // `handler::tunnel`). This screen keeps its own demo + empty guards and
     // its own cursor re-anchoring; only the state mutation is shared.
+    // The demo has no process to start or stop.
+    if app.demo_mode {
+        app.notify_warning(crate::messages::DEMO_TUNNELS_DISABLED);
+        return;
+    }
     if app.tunnels.active_contains(&alias) {
         let (stopped, effects) = {
             let mut ctx = super::tunnel::ctx_from_app(app);
@@ -80,10 +85,6 @@ fn toggle_tunnel(app: &mut App) {
         if stopped {
             reposition_cursor_on(app, &alias, &rule);
         }
-        return;
-    }
-    if app.demo_mode {
-        app.notify_warning(crate::messages::DEMO_TUNNELS_DISABLED);
         return;
     }
     if app

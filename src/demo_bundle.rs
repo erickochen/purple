@@ -255,9 +255,7 @@ fn press(app: &mut App, code: KeyCode) -> io::Result<Buffer> {
 /// A fresh demo app. It runs on an empty environment, so it reads and writes
 /// nothing in the real home directory.
 fn demo_app() -> App {
-    let mut app = demo::build_demo_app_with_env(Arc::new(Env::empty()));
-    demo::seed_tunnel_live_snapshots(&mut app);
-    app
+    demo::build_demo_app_with_env(Arc::new(Env::empty()))
 }
 
 /// Builds the app of each tour.

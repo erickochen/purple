@@ -69,7 +69,6 @@ pub fn run(cli: Cli, env: std::sync::Arc<crate::runtime::env::Env>) -> Result<()
     if cli.demo {
         let mut app = demo::build_demo_app();
         demo::seed_whats_new_toast(&mut app);
-        demo::seed_tunnel_live_snapshots(&mut app);
         return run_tui(app);
     }
 

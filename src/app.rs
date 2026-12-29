@@ -778,7 +778,7 @@ impl App {
                     bind_port: rule.bind_port,
                     bind_port_str: rule.bind_port.to_string(),
                     destination: rule.display(),
-                    active: self.tunnels.active.contains_key(alias),
+                    active: self.tunnels.active_contains(alias),
                 }))
             }
             SourceKind::Container => {
@@ -990,7 +990,7 @@ impl App {
                     bind_port: rule.bind_port,
                     bind_port_str: rule.bind_port.to_string(),
                     destination: rule.display(),
-                    active: self.tunnels.active.contains_key(&h.alias),
+                    active: self.tunnels.active_contains(&h.alias),
                 }));
             }
         }

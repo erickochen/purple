@@ -298,6 +298,7 @@ fn visual_host_detail() {
 fn visual_tunnel_list() {
     let _g = setup();
     let mut app = demo::build_demo_app();
+    app.refresh_tunnel_list("bastion-ams");
     app.screen = Screen::TunnelList {
         alias: "bastion-ams".to_string(),
     };
@@ -306,10 +307,25 @@ fn visual_tunnel_list() {
 }
 
 #[test]
+fn visual_tunnel_list_stopped() {
+    let _g = setup();
+    let mut app = demo::build_demo_app();
+    app.tunnels.demo_live_snapshots_mut().clear();
+    app.refresh_tunnel_list("bastion-ams");
+    app.screen = Screen::TunnelList {
+        alias: "bastion-ams".to_string(),
+    };
+    let actual = render_screen(&mut app);
+    assert_golden("tunnel_list_stopped", &actual);
+}
+
+#[test]
 fn visual_tunnels_overview() {
+    // Without live data every row is a stopped tunnel.
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Tunnels;
+    app.tunnels.demo_live_snapshots_mut().clear();
     let actual = render_screen(&mut app);
     assert_golden("tunnels_overview", &actual);
 }
@@ -322,7 +338,6 @@ fn visual_tunnels_overview_active() {
     // Every row shows live speed and uptime from `demo_live_snapshots`. The
     // list leaves a short detail panel at this height, which sums up the
     // clients that do not fit. The tall variant below shows them all.
-    demo::seed_tunnel_live_snapshots(&mut app);
     app.ui.tunnels_overview_state_mut().select(Some(0));
     let actual = render_screen(&mut app);
     assert_golden("tunnels_overview_active", &actual);
@@ -337,7 +352,6 @@ fn visual_tunnels_overview_active_tall() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Tunnels;
-    demo::seed_tunnel_live_snapshots(&mut app);
     app.ui.tunnels_overview_state_mut().select(Some(0));
     let backend = TestBackend::new(120, 50);
     let mut terminal = Terminal::new(backend).expect("create terminal");

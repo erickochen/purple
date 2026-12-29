@@ -6,19 +6,19 @@
 │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
 │ ▌ ● bastion-ams            1080 → any                                                 796.9 KB/s    12m 47s     now  │
 │   ● bastion-ams            8443 → internal.corp:443                                   796.9 KB/s    12m 47s     now  │
+│   ● pve-db-02              5433 → localhost:5432                                      169.9 KB/s     4m 51s     now  │
+│   ● do-work-staging-ams    5432 → localhost:5432                                      105.5 KB/s     5m 22s     now  │
+│   ● pve-redis              6379 → localhost:6379                                      140.6 KB/s     8m 33s     now  │
+│   ● nb-app-01              9443 → localhost:443                                       102.5 KB/s    17m 33s     now  │
+│   ● pve-monitor            3000 → localhost:3000                                       62.5 KB/s    18m 41s     now  │
+│   ● pve-monitor            9090 → localhost:9090                                       62.5 KB/s    18m 41s     now  │
+│   ● pve-db-01              5432 → localhost:5432                                      259.8 KB/s     22m 4s     now  │
+│   ● do-work-web-ams        8084 → localhost:80                                         43.0 KB/s    26m 30s     now  │
 │   ● db-primary             5432 → localhost:5432                                      335.9 KB/s    47m 12s     now  │
 │   ● db-primary             9090 → localhost:9090                                      335.9 KB/s    47m 12s     now  │
 │   ● monitoring             3000 → localhost:3000                                        5.9 KB/s     2h 14m     now  │
 │   ● gateway-vpn            1081 → any                                                 197.3 KB/s      6h 2m     now  │
 │   ● aws-ml-eu              8888 → localhost:8888                                      554.7 KB/s     3h 41m     now  │
-│   ● do-work-web-ams        8084 → localhost:80                                         43.0 KB/s    26m 30s     now  │
-│   ● do-work-staging-ams    5432 → localhost:5432                                      105.5 KB/s     5m 22s     now  │
-│   ● pve-db-01              5432 → localhost:5432                                      259.8 KB/s     22m 4s     now  │
-│   ● pve-db-02              5433 → localhost:5432                                      169.9 KB/s     4m 51s     now  │
-│   ● pve-redis              6379 → localhost:6379                                      140.6 KB/s     8m 33s     now  │
-│   ● pve-monitor            3000 → localhost:3000                                       62.5 KB/s    18m 41s     now  │
-│   ● pve-monitor            9090 → localhost:9090                                       62.5 KB/s    18m 41s     now  │
-│   ● nb-app-01              9443 → localhost:443                                       102.5 KB/s    17m 33s     now  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── getpurple.sh ╯
 ╭ ● active · up 12m 47s ───────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                      │

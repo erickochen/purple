@@ -1917,12 +1917,14 @@ fn host_detail_no_attention_card_when_listing_is_fresh_and_nothing_wrong() {
     assert!(!text.contains("ATTENTION"));
 }
 
-// The "tunnels active" branch (`app.tunnels.active().contains_key`)
-// cannot be exercised cleanly from a unit test: `ActiveTunnel` owns
-// a `std::process::Child` for the live ssh tunnel and has no test
-// constructor. Coverage for that branch lives in the demo flow and
-// visual regression goldens. We do exercise the alternative branch
-// (configured tunnel directives without a live session) below.
+#[test]
+fn host_detail_fleet_marks_a_running_tunnel_as_active() {
+    let _lock = demo_lock();
+    let app = crate::demo::build_demo_app();
+    let text = host_detail_text(&app, "bastion-ams", 1, 1);
+    let row = text.lines().find(|line| line.contains("Tunnels"));
+    assert!(row.is_some_and(|row| row.contains("active")), "{text}");
+}
 
 #[test]
 fn host_detail_fleet_shows_count_when_tunnel_count_is_set_but_inactive() {

@@ -146,7 +146,6 @@ fn setup_providers(app: &mut App) {
 
 fn setup_tunnels(app: &mut App) {
     app.top_page = TopPage::Tunnels;
-    demo::seed_tunnel_live_snapshots(app);
     app.ui.tunnels_overview_state_mut().select(Some(0));
 }
 
@@ -783,8 +782,8 @@ mod tests {
 
     /// `messages::relative_age` leaves "just now" at 5 s, so wait a bit longer.
     const CLOCK_PROBE: std::time::Duration = std::time::Duration::from_millis(5_100);
-    /// gateway-vpn is the fourth demo host and carries a signed certificate.
-    const CERT_HOST_INDEX: usize = 3;
+    /// A demo host with a signed certificate.
+    const CERT_HOST: &str = "gateway-vpn";
 
     #[test]
     fn demo_host_detail_does_not_follow_the_wall_clock() {
@@ -796,13 +795,9 @@ mod tests {
         setup_hosts(&mut pinged);
         let mut signed = demo::build_demo_app();
         setup_hosts(&mut signed);
-        for _ in 0..CERT_HOST_INDEX {
-            signed.select_next();
-        }
+        signed.select_host_by_alias(CERT_HOST);
         assert!(
-            signed
-                .selected_host()
-                .is_some_and(|h| h.alias == "gateway-vpn"),
+            signed.selected_host().is_some_and(|h| h.alias == CERT_HOST),
             "the certificate host is selected"
         );
 

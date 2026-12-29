@@ -142,16 +142,14 @@ fn build_rows(app: &App) -> Vec<TunnelRow> {
         .into_iter()
         .map(|(alias, rule)| {
             let runtime = app.tunnels.active_get(&alias);
-            // In demo mode the runtime map is empty (no real ssh
-            // children), so a host is "active" when it has a seeded
-            // snapshot. That keeps the SPEED column live for snapshot
-            // hosts and the open-dot for the rest.
+            // The demo has no ssh process, so its speed and uptime come from
+            // the seeded snapshot.
             let demo_snapshot = if app.demo_mode {
                 app.tunnels.demo_live_snapshots().get(&alias)
             } else {
                 None
             };
-            let is_active = runtime.is_some() || demo_snapshot.is_some();
+            let is_active = app.tunnels.active_contains(&alias);
             let started_at = runtime.map(|a| a.started_at).or_else(|| {
                 demo_snapshot
                     .map(|s| Instant::now() - std::time::Duration::from_secs(s.uptime_secs))

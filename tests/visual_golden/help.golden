@@ -8,7 +8,7 @@
 │   ● │                                ╵        ╵                                            │─────╮
 │   ● │                                                                                      │     │
 │   ● │                                                                                      │     │
-│   ● │          NAVIGATE                                MANAGE HOSTS                        │     │
+│   ○ │          NAVIGATE                                MANAGE HOSTS                        │     │
 │   ● │                                                                                      │     │
 │   ● │              j/k ↑↓  up / down                         a  add host                   │     │
 │   ● │           PgDn/PgUp  page down / up                    e  edit                       │ion) │

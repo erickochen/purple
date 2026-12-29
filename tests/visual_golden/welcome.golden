@@ -5,27 +5,27 @@
 │     NAME            │                             ╮                        │:22                  │
 │─────────────────────│                ╭─╮╷ ╷╭─ ╭─╮ │ ╭─╮                    │checked just now     │
 │▌  ● bastion-ams ⇄   │                │ ││ ││  │ │ │ ├─╯                    │─────────────────────╯
-│   ● db-primary ↗ ⇄  │                ├─╯╰─╯╵  ├─╯╶┴╴╰─╴ ▪                  │─────────────────────╮
-│   ● monitoring ↗ ⇄  │                ╵        ╵                            │0.82.121.3           │
-│   ● gateway-vpn ⇄   │                                                      │s                    │
-│   ● podman-edge     │                                                      │_ed25519             │
-│   ● prod-eu1        │                                                      │ychain               │
-│   ● prod-eu2        │           Your SSH config, supercharged.             │s                    │
-│   ● aws-api-prod ↗  │                                                      │ad only (production) │
-│   ● aws-api-staging │                                                      │─────────────────────╯
-│   ● aws-worker-eu   │             Press  ?  anytime for help.              │─────────────────────╮
-│   ● aws-batch-us    │                                                      │m ago                │
+│   ● pve-db-02 ⇄     │                ├─╯╰─╯╵  ├─╯╶┴╴╰─╴ ▪                  │─────────────────────╮
+│   ● do-work-staging-│                ╵        ╵                            │0.82.121.3           │
+│   ● pve-redis ⇄     │                                                      │s                    │
+│   ○ nb-app-01 ⇄     │                                                      │_ed25519             │
+│   ● pve-monitor ⇄   │                                                      │ychain               │
+│   ● pve-db-01 ⇄     │           Your SSH config, supercharged.             │s                    │
+│   ● do-work-web-ams │                                                      │ad only (production) │
+│   ● db-primary ↗ ⇄  │                                                      │─────────────────────╯
+│   ● monitoring ↗ ⇄  │             Press  ?  anytime for help.              │─────────────────────╮
+│   ● gateway-vpn ⇄   │                                                      │m ago                │
 │   ● aws-ml-eu ⇄     │                                                      │7                    │
-│   ● do-work-web-ams │         22 hosts loaded from ~/.ssh/config.          │                     │
-│   ● do-work-staging-│                                                      │▄▂▁▁ ▅  ▂▄▃▃  ▄ ▁    │
-│   ● do-work-worker-a│       Your original config has been backed up        │████▆██▇████▇██▆█▇▄▂ │
-│   ● do-work-ci-runne│            to ~/.purple/config.original              │6mo              now │
-│   ● do-personal-blog│                                                      │─────────────────────╯
-│   ● do-personal-mail│                   Enter  continue                    │─────────────────────╮
-│   ● pve-web-01      │                                                      │                     │
-│   ● pve-web-02      │                                                      │─────────────────────╯
-│   ● pve-db-01 ⇄     │                                                      │─────────────────────╮
-│   ● pve-db-02 ⇄     │                                                      │                     │
+│   ● podman-edge     │         22 hosts loaded from ~/.ssh/config.          │                     │
+│   ● prod-eu1        │                                                      │▄▂▁▁ ▅  ▂▄▃▃  ▄ ▁    │
+│   ● prod-eu2        │       Your original config has been backed up        │████▆██▇████▇██▆█▇▄▂ │
+│   ● aws-api-prod ↗  │            to ~/.purple/config.original              │6mo              now │
+│   ● aws-api-staging │                                                      │─────────────────────╯
+│   ● aws-worker-eu   │                   Enter  continue                    │─────────────────────╮
+│   ● aws-batch-us    │                                                      │                     │
+│   ● do-work-worker-a│                                                      │─────────────────────╯
+│   ● do-work-ci-runne│                                                      │) ───────────────────╮
+│   ● do-personal-blog│                                                      │                     │
 ╰─────────────────────│                                                      │l.corp:443           │
  Enter  connect    /  ╰──────────────────────────────────────────────────────╯               ?  more
 ---STYLES---
@@ -480,7 +480,7 @@
 (12,7) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,7) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,7) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,7) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,7) fg=DarkGray bg=Reset mod=DIM
 (16,7) fg=DarkGray bg=Reset mod=DIM
 (17,7) fg=DarkGray bg=Reset mod=DIM
 (18,7) fg=DarkGray bg=Reset mod=DIM
@@ -547,12 +547,12 @@
 (13,8) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,8) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,8) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,8) fg=DarkGray bg=Reset mod=DIM
-(17,8) fg=DarkGray bg=Reset mod=DIM
-(18,8) fg=DarkGray bg=Reset mod=DIM
-(19,8) fg=DarkGray bg=Reset mod=DIM
-(20,8) fg=DarkGray bg=Reset mod=DIM
-(21,8) fg=DarkGray bg=Reset mod=DIM
+(16,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(17,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(18,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(19,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(20,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(21,8) fg=DarkGray bg=Reset mod=BOLD|DIM
 (22,8) fg=Reset bg=Reset mod=DIM
 (39,8) fg=Magenta bg=Reset mod=-
 (40,8) fg=Magenta bg=Reset mod=-
@@ -612,8 +612,8 @@
 (12,9) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,9) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,9) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,9) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,9) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,9) fg=DarkGray bg=Reset mod=DIM
+(16,9) fg=DarkGray bg=Reset mod=DIM
 (17,9) fg=DarkGray bg=Reset mod=DIM
 (18,9) fg=DarkGray bg=Reset mod=DIM
 (19,9) fg=DarkGray bg=Reset mod=DIM
@@ -658,8 +658,8 @@
 (12,10) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,10) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,10) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,10) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,10) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,10) fg=DarkGray bg=Reset mod=DIM
+(16,10) fg=DarkGray bg=Reset mod=DIM
 (17,10) fg=DarkGray bg=Reset mod=DIM
 (18,10) fg=DarkGray bg=Reset mod=DIM
 (19,10) fg=DarkGray bg=Reset mod=DIM
@@ -703,9 +703,9 @@
 (11,11) fg=DarkGray bg=Reset mod=BOLD|DIM
 (12,11) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,11) fg=DarkGray bg=Reset mod=BOLD|DIM
-(14,11) fg=DarkGray bg=Reset mod=DIM
-(15,11) fg=DarkGray bg=Reset mod=DIM
-(16,11) fg=DarkGray bg=Reset mod=DIM
+(14,11) fg=DarkGray bg=Reset mod=BOLD|DIM
+(15,11) fg=DarkGray bg=Reset mod=BOLD|DIM
+(16,11) fg=DarkGray bg=Reset mod=BOLD|DIM
 (17,11) fg=DarkGray bg=Reset mod=DIM
 (18,11) fg=DarkGray bg=Reset mod=DIM
 (19,11) fg=DarkGray bg=Reset mod=DIM
@@ -749,7 +749,7 @@
 (11,12) fg=DarkGray bg=Reset mod=BOLD|DIM
 (12,12) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,12) fg=DarkGray bg=Reset mod=BOLD|DIM
-(14,12) fg=DarkGray bg=Reset mod=DIM
+(14,12) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,12) fg=DarkGray bg=Reset mod=DIM
 (16,12) fg=DarkGray bg=Reset mod=DIM
 (17,12) fg=DarkGray bg=Reset mod=DIM
@@ -829,9 +829,9 @@
 (15,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (16,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (17,13) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,13) fg=DarkGray bg=Reset mod=DIM
-(19,13) fg=DarkGray bg=Reset mod=DIM
-(20,13) fg=DarkGray bg=Reset mod=DIM
+(18,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(19,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(20,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (21,13) fg=DarkGray bg=Reset mod=DIM
 (22,13) fg=Reset bg=Reset mod=DIM
 (77,13) fg=Reset bg=Reset mod=DIM
@@ -873,11 +873,11 @@
 (13,14) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,14) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,14) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,14) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,14) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,14) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,14) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(16,14) fg=DarkGray bg=Reset mod=DIM
+(17,14) fg=DarkGray bg=Reset mod=DIM
+(18,14) fg=DarkGray bg=Reset mod=DIM
+(19,14) fg=DarkGray bg=Reset mod=DIM
+(20,14) fg=DarkGray bg=Reset mod=DIM
 (21,14) fg=DarkGray bg=Reset mod=DIM
 (22,14) fg=Reset bg=Reset mod=DIM
 (77,14) fg=Reset bg=Reset mod=DIM
@@ -919,9 +919,9 @@
 (13,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,15) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(16,15) fg=DarkGray bg=Reset mod=DIM
+(17,15) fg=DarkGray bg=Reset mod=DIM
+(18,15) fg=DarkGray bg=Reset mod=DIM
 (19,15) fg=DarkGray bg=Reset mod=DIM
 (20,15) fg=DarkGray bg=Reset mod=DIM
 (21,15) fg=DarkGray bg=Reset mod=DIM
@@ -993,7 +993,7 @@
 (14,16) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,16) fg=DarkGray bg=Reset mod=BOLD|DIM
 (16,16) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,16) fg=DarkGray bg=Reset mod=BOLD|DIM
+(17,16) fg=DarkGray bg=Reset mod=DIM
 (18,16) fg=DarkGray bg=Reset mod=DIM
 (19,16) fg=DarkGray bg=Reset mod=DIM
 (20,16) fg=DarkGray bg=Reset mod=DIM
@@ -1085,10 +1085,10 @@
 (14,18) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,18) fg=DarkGray bg=Reset mod=BOLD|DIM
 (16,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,18) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,18) fg=DarkGray bg=Reset mod=BOLD|DIM
+(17,18) fg=DarkGray bg=Reset mod=DIM
+(18,18) fg=DarkGray bg=Reset mod=DIM
+(19,18) fg=DarkGray bg=Reset mod=DIM
+(20,18) fg=DarkGray bg=Reset mod=DIM
 (21,18) fg=DarkGray bg=Reset mod=DIM
 (22,18) fg=Reset bg=Reset mod=DIM
 (32,18) fg=Reset bg=Reset mod=DIM
@@ -1163,14 +1163,14 @@
 (11,19) fg=DarkGray bg=Reset mod=BOLD|DIM
 (12,19) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,19) fg=DarkGray bg=Reset mod=BOLD|DIM
-(14,19) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,19) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,19) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,19) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,19) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,19) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,19) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,19) fg=DarkGray bg=Reset mod=BOLD|DIM
+(14,19) fg=DarkGray bg=Reset mod=DIM
+(15,19) fg=DarkGray bg=Reset mod=DIM
+(16,19) fg=DarkGray bg=Reset mod=DIM
+(17,19) fg=DarkGray bg=Reset mod=DIM
+(18,19) fg=DarkGray bg=Reset mod=DIM
+(19,19) fg=DarkGray bg=Reset mod=DIM
+(20,19) fg=DarkGray bg=Reset mod=DIM
+(21,19) fg=DarkGray bg=Reset mod=DIM
 (22,19) fg=Reset bg=Reset mod=DIM
 (77,19) fg=Reset bg=Reset mod=DIM
 (78,19) fg=DarkGray bg=Reset mod=BOLD|DIM
@@ -1209,14 +1209,14 @@
 (11,20) fg=DarkGray bg=Reset mod=BOLD|DIM
 (12,20) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,20) fg=DarkGray bg=Reset mod=BOLD|DIM
-(14,20) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,20) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,20) fg=DarkGray bg=Reset mod=BOLD|DIM
-(17,20) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,20) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,20) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,20) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,20) fg=DarkGray bg=Reset mod=BOLD|DIM
+(14,20) fg=DarkGray bg=Reset mod=DIM
+(15,20) fg=DarkGray bg=Reset mod=DIM
+(16,20) fg=DarkGray bg=Reset mod=DIM
+(17,20) fg=DarkGray bg=Reset mod=DIM
+(18,20) fg=DarkGray bg=Reset mod=DIM
+(19,20) fg=DarkGray bg=Reset mod=DIM
+(20,20) fg=DarkGray bg=Reset mod=DIM
+(21,20) fg=DarkGray bg=Reset mod=DIM
 (22,20) fg=Reset bg=Reset mod=DIM
 (30,20) fg=Reset bg=Reset mod=DIM
 (31,20) fg=Reset bg=Reset mod=DIM
@@ -1298,10 +1298,10 @@
 (15,21) fg=DarkGray bg=Reset mod=BOLD|DIM
 (16,21) fg=DarkGray bg=Reset mod=BOLD|DIM
 (17,21) fg=DarkGray bg=Reset mod=BOLD|DIM
-(18,21) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,21) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,21) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,21) fg=DarkGray bg=Reset mod=BOLD|DIM
+(18,21) fg=DarkGray bg=Reset mod=DIM
+(19,21) fg=DarkGray bg=Reset mod=DIM
+(20,21) fg=DarkGray bg=Reset mod=DIM
+(21,21) fg=DarkGray bg=Reset mod=DIM
 (22,21) fg=Reset bg=Reset mod=DIM
 (35,21) fg=Reset bg=Reset mod=DIM
 (36,21) fg=Reset bg=Reset mod=DIM
@@ -1375,7 +1375,7 @@
 (18,22) fg=DarkGray bg=Reset mod=BOLD|DIM
 (19,22) fg=DarkGray bg=Reset mod=BOLD|DIM
 (20,22) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,22) fg=DarkGray bg=Reset mod=BOLD|DIM
+(21,22) fg=DarkGray bg=Reset mod=DIM
 (22,22) fg=Reset bg=Reset mod=DIM
 (77,22) fg=Reset bg=Reset mod=DIM
 (78,22) fg=DarkGray bg=Reset mod=DIM
@@ -1419,9 +1419,9 @@
 (16,23) fg=DarkGray bg=Reset mod=BOLD|DIM
 (17,23) fg=DarkGray bg=Reset mod=BOLD|DIM
 (18,23) fg=DarkGray bg=Reset mod=BOLD|DIM
-(19,23) fg=DarkGray bg=Reset mod=BOLD|DIM
-(20,23) fg=DarkGray bg=Reset mod=BOLD|DIM
-(21,23) fg=DarkGray bg=Reset mod=BOLD|DIM
+(19,23) fg=DarkGray bg=Reset mod=DIM
+(20,23) fg=DarkGray bg=Reset mod=DIM
+(21,23) fg=DarkGray bg=Reset mod=DIM
 (22,23) fg=Reset bg=Reset mod=DIM
 (41,23) fg=White bg=DarkGray mod=-
 (42,23) fg=White bg=DarkGray mod=-
@@ -1478,8 +1478,8 @@
 (13,24) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,24) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,24) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,24) fg=DarkGray bg=Reset mod=DIM
-(17,24) fg=DarkGray bg=Reset mod=DIM
+(16,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(17,24) fg=DarkGray bg=Reset mod=BOLD|DIM
 (18,24) fg=DarkGray bg=Reset mod=DIM
 (19,24) fg=DarkGray bg=Reset mod=DIM
 (20,24) fg=DarkGray bg=Reset mod=DIM
@@ -1524,12 +1524,12 @@
 (13,25) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,25) fg=DarkGray bg=Reset mod=BOLD|DIM
 (15,25) fg=DarkGray bg=Reset mod=BOLD|DIM
-(16,25) fg=DarkGray bg=Reset mod=DIM
-(17,25) fg=DarkGray bg=Reset mod=DIM
-(18,25) fg=DarkGray bg=Reset mod=DIM
-(19,25) fg=DarkGray bg=Reset mod=DIM
-(20,25) fg=DarkGray bg=Reset mod=DIM
-(21,25) fg=DarkGray bg=Reset mod=DIM
+(16,25) fg=DarkGray bg=Reset mod=BOLD|DIM
+(17,25) fg=DarkGray bg=Reset mod=BOLD|DIM
+(18,25) fg=DarkGray bg=Reset mod=BOLD|DIM
+(19,25) fg=DarkGray bg=Reset mod=BOLD|DIM
+(20,25) fg=DarkGray bg=Reset mod=BOLD|DIM
+(21,25) fg=DarkGray bg=Reset mod=BOLD|DIM
 (22,25) fg=Reset bg=Reset mod=DIM
 (77,25) fg=Reset bg=Reset mod=DIM
 (78,25) fg=DarkGray bg=Reset mod=DIM
@@ -1569,16 +1569,16 @@
 (12,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,26) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,26) fg=DarkGray bg=Reset mod=DIM
-(16,26) fg=DarkGray bg=Reset mod=DIM
-(17,26) fg=DarkGray bg=Reset mod=DIM
-(18,26) fg=DarkGray bg=Reset mod=DIM
-(19,26) fg=DarkGray bg=Reset mod=DIM
-(20,26) fg=DarkGray bg=Reset mod=DIM
-(21,26) fg=DarkGray bg=Reset mod=DIM
+(15,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(16,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(17,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(18,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(19,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(20,26) fg=DarkGray bg=Reset mod=BOLD|DIM
+(21,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (22,26) fg=Reset bg=Reset mod=DIM
 (77,26) fg=Reset bg=Reset mod=DIM
-(78,26) fg=DarkGray bg=Reset mod=DIM
+(78,26) fg=DarkGray bg=Reset mod=BOLD|DIM
 (79,26) fg=DarkGray bg=Reset mod=DIM
 (80,26) fg=DarkGray bg=Reset mod=DIM
 (81,26) fg=DarkGray bg=Reset mod=DIM
@@ -1615,13 +1615,13 @@
 (12,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (13,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,27) fg=DarkGray bg=Reset mod=BOLD|DIM
-(15,27) fg=DarkGray bg=Reset mod=DIM
-(16,27) fg=DarkGray bg=Reset mod=DIM
-(17,27) fg=DarkGray bg=Reset mod=DIM
-(18,27) fg=DarkGray bg=Reset mod=DIM
-(19,27) fg=DarkGray bg=Reset mod=DIM
-(20,27) fg=DarkGray bg=Reset mod=DIM
-(21,27) fg=DarkGray bg=Reset mod=DIM
+(15,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(16,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(17,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(18,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(19,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(20,27) fg=DarkGray bg=Reset mod=BOLD|DIM
+(21,27) fg=DarkGray bg=Reset mod=BOLD|DIM
 (22,27) fg=Reset bg=Reset mod=DIM
 (77,27) fg=Reset bg=Reset mod=DIM
 (78,27) fg=DarkGray bg=Reset mod=DIM
@@ -1670,16 +1670,16 @@
 (21,28) fg=DarkGray bg=Reset mod=DIM
 (22,28) fg=Reset bg=Reset mod=DIM
 (77,28) fg=Reset bg=Reset mod=DIM
-(78,28) fg=DarkGray bg=Reset mod=DIM
-(79,28) fg=DarkGray bg=Reset mod=DIM
-(80,28) fg=DarkGray bg=Reset mod=DIM
-(81,28) fg=DarkGray bg=Reset mod=DIM
-(82,28) fg=DarkGray bg=Reset mod=DIM
-(83,28) fg=DarkGray bg=Reset mod=DIM
-(84,28) fg=DarkGray bg=Reset mod=DIM
-(85,28) fg=DarkGray bg=Reset mod=DIM
-(86,28) fg=DarkGray bg=Reset mod=DIM
-(87,28) fg=DarkGray bg=Reset mod=DIM
+(78,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(79,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(80,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(81,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(82,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(83,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(84,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(85,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(86,28) fg=DarkGray bg=Reset mod=BOLD|DIM
+(87,28) fg=DarkGray bg=Reset mod=BOLD|DIM
 (88,28) fg=DarkGray bg=Reset mod=DIM
 (89,28) fg=DarkGray bg=Reset mod=DIM
 (90,28) fg=DarkGray bg=Reset mod=DIM

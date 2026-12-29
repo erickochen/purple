@@ -206,8 +206,10 @@ impl TunnelState {
         self.active.get_mut(alias)
     }
 
+    /// Whether the tunnel of `alias` runs. A demo snapshot counts as running,
+    /// and only the demo data fills that map.
     pub fn active_contains(&self, alias: &str) -> bool {
-        self.active.contains_key(alias)
+        self.active.contains_key(alias) || self.demo_live_snapshots.contains_key(alias)
     }
 
     pub fn active_insert(&mut self, alias: String, tunnel: ActiveTunnel) {
@@ -551,8 +553,8 @@ impl TunnelState {
 
     /// Drop demo-mode tunnel snapshots whose alias is no longer in
     /// `valid_aliases`. Called from `App::reload_hosts`. Outside demo
-    /// the map stays empty so this is a no-op, but a demo workflow that
-    /// renames or deletes a host should not leak the old snapshot.
+    /// the map stays empty so this is a no-op. In the demo a deleted host
+    /// loses its snapshot here and a renamed host has moved it already.
     pub fn prune_orphans(&mut self, valid_aliases: &HashSet<&str>) {
         let pre = self.demo_live_snapshots.len();
         self.demo_live_snapshots
@@ -565,17 +567,19 @@ impl TunnelState {
         }
     }
 
-    /// Move the active-tunnel handle from `old` to `new` on host
-    /// rename. Called from `App::migrate_alias_keyed_caches` before
-    /// `reload_hosts`, whose prune step would otherwise drop entries
-    /// still under the old alias. No-op when `old == new` or no
-    /// active tunnel exists under `old`.
+    /// Move the active-tunnel handle and the demo snapshot from `old` to
+    /// `new` on host rename. Called from `App::migrate_alias_keyed_caches`
+    /// before `reload_hosts`, whose prune step drops snapshots still under
+    /// the old alias. No-op when `old == new` or nothing exists under `old`.
     pub fn migrate_alias(&mut self, old: &str, new: &str) {
         if old == new {
             return;
         }
         if let Some(t) = self.active.remove(old) {
             self.active.insert(new.to_string(), t);
+        }
+        if let Some(snapshot) = self.demo_live_snapshots.remove(old) {
+            self.demo_live_snapshots.insert(new.to_string(), snapshot);
         }
     }
 }
@@ -770,6 +774,35 @@ mod tests {
             conflict: None,
             last_exit: None,
         }
+    }
+
+    #[test]
+    fn a_demo_snapshot_counts_as_running_without_a_process() {
+        let mut s = TunnelState::default();
+        assert!(!s.active_contains("web"));
+
+        s.demo_live_snapshots
+            .insert("web".to_string(), empty_snapshot());
+
+        assert!(s.active_contains("web"));
+        assert!(!s.active_contains("db"));
+        assert!(s.active.is_empty());
+        assert!(s.active_get("web").is_none());
+    }
+
+    #[test]
+    fn migrate_alias_moves_the_demo_snapshot() {
+        let mut s = TunnelState::default();
+        s.demo_live_snapshots
+            .insert("old".to_string(), empty_snapshot());
+
+        s.migrate_alias("old", "old");
+        assert!(s.active_contains("old"));
+
+        s.migrate_alias("old", "new");
+        s.prune_orphans(&["new"].into_iter().collect());
+        assert!(s.active_contains("new"));
+        assert!(!s.active_contains("old"));
     }
 
     #[test]

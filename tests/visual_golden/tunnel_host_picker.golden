@@ -4,30 +4,30 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │     NAME                   FORWARD                                     SPEED     UPTIME    LAST▾ │
 │ ──────────────────╭ Add Tunnel › Select Host (35) ───────────────────────────╮────────────────── │
-│ ▌ ○ bastion-ams   │ /  type to filter hosts...                               │              <1m  │
-│   ○ bastion-ams   │ ─────────────────────────────────────────────────────────│              <1m  │
-│   ○ db-primary    │  bastion-ams  140.82.121.3                               │               1h  │
-│   ○ db-primary    │  db-primary  10.30.1.5                                   │               1h  │
-│   ○ monitoring    │  db-proton  db1.example.com                              │               2h  │
-│   ○ gateway-vpn   │  monitoring  10.30.2.10                                  │               3h  │
-│   ○ aws-ml-eu     │  gateway-vpn  185.199.108.5                              │              11h  │
-│   ○ do-work-web-am│  podman-edge  10.20.30.40                                │              12h  │
-│   ○ do-work-stagin│  prod-eu1  195.144.107.61                                │              13h  │
-│   ○ pve-db-01     │  prod-eu2  195.144.107.62                                │              20h  │
-│   ○ pve-db-02     │  customer-jump  198.51.100.10                            │              21h  │
-│   ○ pve-redis     │  customer-db-1  198.51.100.20                            │              22h  │
-│   ○ pve-monitor   │  legacy-prod  203.0.113.45                               │               1d  │
-│   ○ pve-monitor   │  aws-api-prod  52.47.100.23                              │               1d  │
-│   ○ nb-app-01     │  aws-api-staging  52.47.100.24                           │               1d  │
-│                   │  aws-worker-eu  i-0a1b2c3d4e5f60003                      │                   │
-│                   │  aws-batch-us  52.47.100.25                              │                   │
+│ ▌ ● bastion-ams   │ /  type to filter hosts...                               │  12m 47s     now  │
+│   ● bastion-ams   │ ─────────────────────────────────────────────────────────│  12m 47s     now  │
+│   ● pve-db-02     │  bastion-ams  140.82.121.3                               │   4m 51s     now  │
+│   ● do-work-stagin│  db-primary  10.30.1.5                                   │   5m 22s     now  │
+│   ● pve-redis     │  db-proton  db1.example.com                              │   8m 33s     now  │
+│   ● nb-app-01     │  monitoring  10.30.2.10                                  │  17m 33s     now  │
+│   ● pve-monitor   │  gateway-vpn  185.199.108.5                              │  18m 41s     now  │
+│   ● pve-monitor   │  podman-edge  10.20.30.40                                │  18m 41s     now  │
+│   ● pve-db-01     │  prod-eu1  195.144.107.61                                │   22m 4s     now  │
+│   ● do-work-web-am│  prod-eu2  195.144.107.62                                │  26m 30s     now  │
+│   ● db-primary    │  customer-jump  198.51.100.10                            │  47m 12s     now  │
+│   ● db-primary    │  customer-db-1  198.51.100.20                            │  47m 12s     now  │
+│   ● monitoring    │  legacy-prod  203.0.113.45                               │   2h 14m     now  │
+│   ● gateway-vpn   │  aws-api-prod  52.47.100.23                              │    6h 2m     now  │
+│   ● aws-ml-eu     │  aws-api-staging  52.47.100.24                           │   3h 41m     now  │
+╰───────────────────│  aws-worker-eu  i-0a1b2c3d4e5f60003                      │───── getpurple.sh ╯
+╭ ● active · up 12m │  aws-batch-us  52.47.100.25                              │───────────────────╮
 │                   │  aws-ml-eu  3.120.55.18                                  │                   │
-│                   ╰──────────────────────────────────────────────────────────╯                   │
-│                    Enter  select    ↑↓  select    Esc  cancel                                    │
+│  curl  :51209 · 3s╰──────────────────────────────────────────────────────────╯⣿⣿⣿⣿  214.8 KB/s   │
+│  +3 more           Enter  select    ↑↓  select    Esc  cancel                                    │
 │                                                                                                  │
-│                                                                                                  │
-╰──────────────────────────────────────────────────────────────────────────────────── getpurple.sh ╯
- Enter  start    /  search    s  sort    :  jump                                             ?  more
+│  ch#25  socks                                                      ├─────────────▸           4s  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter  stop    /  search    s  sort    :  jump                                              ?  more
 ---STYLES---
 (0,0) fg=DarkGray bg=Reset mod=DIM
 (1,0) fg=DarkGray bg=Reset mod=DIM
@@ -1885,10 +1885,10 @@
 (0,24) fg=DarkGray bg=Reset mod=DIM
 (1,24) fg=DarkGray bg=Reset mod=DIM
 (2,24) fg=DarkGray bg=Reset mod=DIM
-(3,24) fg=DarkGray bg=Reset mod=DIM
-(4,24) fg=DarkGray bg=Reset mod=DIM
-(5,24) fg=DarkGray bg=Reset mod=DIM
-(6,24) fg=DarkGray bg=Reset mod=DIM
+(3,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(5,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(6,24) fg=DarkGray bg=Reset mod=BOLD|DIM
 (7,24) fg=DarkGray bg=Reset mod=DIM
 (8,24) fg=DarkGray bg=Reset mod=DIM
 (9,24) fg=DarkGray bg=Reset mod=DIM
@@ -1962,22 +1962,22 @@
 (77,24) fg=Reset bg=Reset mod=DIM
 (78,24) fg=Reset bg=Reset mod=DIM
 (79,24) fg=Reset bg=Reset mod=DIM
-(80,24) fg=DarkGray bg=Reset mod=DIM
-(81,24) fg=DarkGray bg=Reset mod=DIM
-(82,24) fg=DarkGray bg=Reset mod=DIM
-(83,24) fg=DarkGray bg=Reset mod=DIM
+(80,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(81,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(82,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(83,24) fg=DarkGray bg=Reset mod=BOLD|DIM
 (84,24) fg=DarkGray bg=Reset mod=DIM
-(85,24) fg=DarkGray bg=Reset mod=DIM
-(86,24) fg=DarkGray bg=Reset mod=DIM
-(87,24) fg=DarkGray bg=Reset mod=DIM
-(88,24) fg=DarkGray bg=Reset mod=DIM
-(89,24) fg=DarkGray bg=Reset mod=DIM
-(90,24) fg=DarkGray bg=Reset mod=DIM
-(91,24) fg=DarkGray bg=Reset mod=DIM
-(92,24) fg=DarkGray bg=Reset mod=DIM
-(93,24) fg=DarkGray bg=Reset mod=DIM
-(94,24) fg=DarkGray bg=Reset mod=DIM
-(95,24) fg=DarkGray bg=Reset mod=DIM
+(85,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(86,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(87,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(88,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(89,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(90,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(91,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(92,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(93,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(94,24) fg=DarkGray bg=Reset mod=BOLD|DIM
+(95,24) fg=DarkGray bg=Reset mod=BOLD|DIM
 (96,24) fg=DarkGray bg=Reset mod=DIM
 (97,24) fg=DarkGray bg=Reset mod=DIM
 (98,24) fg=DarkGray bg=Reset mod=DIM
@@ -2376,10 +2376,10 @@
 (12,29) fg=DarkGray bg=Reset mod=DIM
 (13,29) fg=DarkGray bg=Reset mod=DIM
 (14,29) fg=DarkGray bg=Reset mod=DIM
-(15,29) fg=DarkGray bg=Reset mod=DIM
+(15,29) fg=White bg=DarkGray mod=DIM
 (16,29) fg=White bg=DarkGray mod=DIM
 (17,29) fg=White bg=DarkGray mod=DIM
-(18,29) fg=White bg=DarkGray mod=DIM
+(18,29) fg=DarkGray bg=Reset mod=DIM
 (19,29) fg=DarkGray bg=Reset mod=DIM
 (20,29) fg=DarkGray bg=Reset mod=DIM
 (21,29) fg=DarkGray bg=Reset mod=DIM
@@ -2389,10 +2389,10 @@
 (25,29) fg=DarkGray bg=Reset mod=DIM
 (26,29) fg=DarkGray bg=Reset mod=DIM
 (27,29) fg=DarkGray bg=Reset mod=DIM
-(28,29) fg=DarkGray bg=Reset mod=DIM
+(28,29) fg=White bg=DarkGray mod=DIM
 (29,29) fg=White bg=DarkGray mod=DIM
 (30,29) fg=White bg=DarkGray mod=DIM
-(31,29) fg=White bg=DarkGray mod=DIM
+(31,29) fg=DarkGray bg=Reset mod=DIM
 (32,29) fg=DarkGray bg=Reset mod=DIM
 (33,29) fg=DarkGray bg=Reset mod=DIM
 (34,29) fg=DarkGray bg=Reset mod=DIM
@@ -2400,10 +2400,10 @@
 (36,29) fg=DarkGray bg=Reset mod=DIM
 (37,29) fg=DarkGray bg=Reset mod=DIM
 (38,29) fg=DarkGray bg=Reset mod=DIM
-(39,29) fg=DarkGray bg=Reset mod=DIM
+(39,29) fg=White bg=DarkGray mod=DIM
 (40,29) fg=White bg=DarkGray mod=DIM
 (41,29) fg=White bg=DarkGray mod=DIM
-(42,29) fg=White bg=DarkGray mod=DIM
+(42,29) fg=DarkGray bg=Reset mod=DIM
 (43,29) fg=DarkGray bg=Reset mod=DIM
 (44,29) fg=DarkGray bg=Reset mod=DIM
 (45,29) fg=DarkGray bg=Reset mod=DIM

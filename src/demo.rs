@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::app::{App, GroupBy, PingStatus, SortMode, SyncRecord, ViewMode};
@@ -8,6 +9,7 @@ use crate::providers::config::ProviderConfig;
 use crate::snippet::SnippetStore;
 use crate::ssh_config::model::SshConfigFile;
 use crate::ssh_keys::SshKeyInfo;
+use crate::tunnel_live::TunnelLiveSnapshot;
 
 /// The demo hosts. `{stale}` marks where the time of a stale host goes.
 const DEMO_SSH_CONFIG: &str = "\
@@ -430,7 +432,8 @@ auto_sync=false
 /// Generate demo history with timestamps relative to the demo clock.
 /// Each entry: (alias, total_connections, spread_days, last_connection_age).
 /// The age is in seconds. A host without one takes the next hour of the
-/// ladder that starts at the clock.
+/// ladder that starts at the clock. A host whose tunnel started later than
+/// that has the start of the tunnel as its last connection.
 const DEMO_HISTORY_SPEC: &[(&str, u32, u64, Option<u64>)] = &[
     ("bastion-ams", 247, 300, None),
     ("db-primary", 142, 250, None),
@@ -482,9 +485,7 @@ const DEMO_HISTORY_SPEC: &[(&str, u32, u64, Option<u64>)] = &[
     ("nb-app-01", 28, 140, None),
 ];
 
-fn build_demo_history() -> ConnectionHistory {
-    use std::collections::HashMap;
-
+fn build_demo_history(tunnels: &HashMap<String, TunnelLiveSnapshot>) -> ConnectionHistory {
     let now = crate::demo_flag::now_secs();
     let day: u64 = 86400;
     let hour: u64 = 3600;
@@ -523,6 +524,10 @@ fn build_demo_history() -> ConnectionHistory {
         timestamps.reverse();
         timestamps.dedup();
         let last_age = last_age.or_else(|| ladder.next()).unwrap_or_default();
+        // A tunnel start is a connection too.
+        let last_age = tunnels
+            .get(alias)
+            .map_or(last_age, |tunnel| last_age.min(tunnel.uptime_secs));
         let last_connected = now - last_age;
         if let Some(first) = timestamps.first_mut() {
             *first = last_connected;
@@ -1999,7 +2004,9 @@ fn build_demo_app_on(env: Option<std::sync::Arc<crate::runtime::env::Env>>) -> A
     app.demo_mode = true;
 
     // History (timestamps relative to now for sparkline visibility)
-    app.history = build_demo_history();
+    let tunnels = demo_tunnel_snapshots();
+    app.history = build_demo_history(&tunnels);
+    *app.tunnels.demo_live_snapshots_mut() = tunnels;
 
     // Provider config — replace disk-loaded config with demo-only providers
     *app.providers.config_mut() = ProviderConfig::parse(DEMO_PROVIDERS);
@@ -2639,10 +2646,8 @@ const SINGLE_CLIENT_TUNNELS: &[SingleClientTunnel] = &[
 
 /// The live snapshot of a tunnel with one client. Its only open channel is the
 /// last one opened.
-fn single_client_snapshot(tunnel: &SingleClientTunnel) -> crate::tunnel_live::TunnelLiveSnapshot {
-    use crate::tunnel_live::{
-        ChannelEventKind, DisplayClient, DisplayEvent, HISTORY_BUCKETS, TunnelLiveSnapshot,
-    };
+fn single_client_snapshot(tunnel: &SingleClientTunnel) -> TunnelLiveSnapshot {
+    use crate::tunnel_live::{ChannelEventKind, DisplayClient, DisplayEvent, HISTORY_BUCKETS};
     let channel_id = tunnel.total_opens;
     TunnelLiveSnapshot {
         uptime_secs: tunnel.uptime_secs,
@@ -2682,10 +2687,8 @@ fn single_client_snapshot(tunnel: &SingleClientTunnel) -> crate::tunnel_live::Tu
     }
 }
 
-/// Seed deterministic tunnel-live snapshots for `--demo` and visual
-/// regression tests. The detail panel reads these instead of the
-/// runtime mpsc state when `App.demo_mode == true`, so the LIVE,
-/// CLIENTS and EVENTS cards render byte-stably across runs.
+/// The live tunnels of the demo by host, the same on every run. A host with a
+/// snapshot reads as running on every screen, without an ssh process.
 ///
 /// Every host with a forward gets a snapshot. The hosts with several clients
 /// are written out here: `bastion-ams`, `db-primary`, `pve-redis`,
@@ -2693,10 +2696,10 @@ fn single_client_snapshot(tunnel: &SingleClientTunnel) -> crate::tunnel_live::Tu
 /// hosts with one client come from `SINGLE_CLIENT_TUNNELS`: `gateway-vpn`,
 /// `aws-ml-eu`, `do-work-web-ams`, `pve-db-02` and `nb-app-01`.
 #[allow(clippy::too_many_lines)] // one long hand-written deterministic data literal
-pub fn seed_tunnel_live_snapshots(app: &mut App) {
+fn demo_tunnel_snapshots() -> HashMap<String, TunnelLiveSnapshot> {
     use crate::tunnel_live::{
         ChannelEventKind, ChannelKind, DisplayClient, DisplayEvent, HISTORY_BUCKETS,
-        PEER_VIZ_BUCKETS, TunnelLiveSnapshot,
+        PEER_VIZ_BUCKETS,
     };
 
     // Receive-heavy profile: a Postgres replication-like read pattern
@@ -2875,16 +2878,14 @@ pub fn seed_tunnel_live_snapshots(app: &mut App) {
         conflict: None,
         last_exit: None,
     };
-    app.tunnels
-        .demo_live_snapshots_mut()
-        .insert("bastion-ams".to_string(), snapshot);
+    let mut snapshots = HashMap::from([("bastion-ams".to_string(), snapshot)]);
 
     // db-primary: sustained OLTP workload through a Postgres tunnel.
     // Four concurrent client processes, four open channels, ~47 minutes
     // of uptime — the canonical "this tunnel has been carrying real
     // production traffic for a while" snapshot. Profile contrasts with
     // bastion-ams (which is a fresher, burstier replication-style host).
-    app.tunnels.demo_live_snapshots_mut().insert(
+    snapshots.insert(
         "db-primary".to_string(),
         TunnelLiveSnapshot {
             uptime_secs: 47 * 60 + 12,
@@ -2990,7 +2991,7 @@ pub fn seed_tunnel_live_snapshots(app: &mut App) {
     // Just-started tunnel (8m), one of the clients still in the
     // "sampling…" warmup window so the renderer exercises the
     // not-yet-throughput-ready branch alongside live ones.
-    app.tunnels.demo_live_snapshots_mut().insert(
+    snapshots.insert(
         "pve-redis".to_string(),
         TunnelLiveSnapshot {
             uptime_secs: 8 * 60 + 33,
@@ -3086,7 +3087,7 @@ pub fn seed_tunnel_live_snapshots(app: &mut App) {
     // dashboard tab keeping a steady ~5 KB/s of websocket chatter. The
     // detail panel exercises the "active but quiet" rendering — bps
     // values muted, single open channel, hours of uptime.
-    app.tunnels.demo_live_snapshots_mut().insert(
+    snapshots.insert(
         "monitoring".to_string(),
         TunnelLiveSnapshot {
             uptime_secs: 2 * 3600 + 14 * 60 + 8,
@@ -3133,7 +3134,7 @@ pub fn seed_tunnel_live_snapshots(app: &mut App) {
     // a migration, so the panel exercises the "fresh tunnel + active
     // psql session" combination. Lower throughput than db-primary, fewer
     // clients, no decay trail yet (uptime < 1 channel rotation).
-    app.tunnels.demo_live_snapshots_mut().insert(
+    snapshots.insert(
         "do-work-staging-ams".to_string(),
         TunnelLiveSnapshot {
             uptime_secs: 5 * 60 + 22,
@@ -3206,7 +3207,7 @@ pub fn seed_tunnel_live_snapshots(app: &mut App) {
     // an Elixir/BEAM application server holds a persistent pool while a
     // human is poking around in DataGrip. Showcases mixed long-lived
     // (BEAM) and short-lived (DataGrip) channel patterns.
-    app.tunnels.demo_live_snapshots_mut().insert(
+    snapshots.insert(
         "pve-db-01".to_string(),
         TunnelLiveSnapshot {
             uptime_secs: 22 * 60 + 4,
@@ -3298,7 +3299,7 @@ pub fn seed_tunnel_live_snapshots(app: &mut App) {
     // the federation endpoint every 15s. Demonstrates a forward used by
     // multiple humans simultaneously, with periodic spikes when panels
     // refresh. Both directives (3000, 9090) share this one snapshot.
-    app.tunnels.demo_live_snapshots_mut().insert(
+    snapshots.insert(
         "pve-monitor".to_string(),
         TunnelLiveSnapshot {
             uptime_secs: 18 * 60 + 41,
@@ -3376,10 +3377,9 @@ pub fn seed_tunnel_live_snapshots(app: &mut App) {
     );
 
     for tunnel in SINGLE_CLIENT_TUNNELS {
-        app.tunnels
-            .demo_live_snapshots_mut()
-            .insert(tunnel.alias.to_string(), single_client_snapshot(tunnel));
+        snapshots.insert(tunnel.alias.to_string(), single_client_snapshot(tunnel));
     }
+    snapshots
 }
 
 /// Seed the upgrade toast so `--demo` always demonstrates the what's new flow.
@@ -3479,8 +3479,7 @@ mod tests {
 
     #[test]
     fn demo_data_covers_the_agreed_share_of_hosts() {
-        let (mut app, _guard) = demo_app();
-        seed_tunnel_live_snapshots(&mut app);
+        let (app, _guard) = demo_app();
         let hosts = app.hosts_state.list().to_vec();
         assert_eq!(hosts.len(), DEMO_HOST_COUNT);
 
@@ -3643,7 +3642,6 @@ mod tests {
     fn demo_tunnel_panel_shows_every_client_and_channel() {
         let (mut app, _guard) = demo_app();
         app.top_page = crate::app::TopPage::Tunnels;
-        seed_tunnel_live_snapshots(&mut app);
         app.ui.tunnels_overview_state_mut().select(Some(0));
         let buf = crate::ui::render_to_buffer(
             &mut app,
@@ -3959,17 +3957,109 @@ mod tests {
     }
 
     #[test]
-    fn the_host_list_steps_back_one_hour_per_row() {
+    fn hosts_without_a_tunnel_or_a_stated_age_keep_one_hour_per_rung() {
         let (app, _guard) = demo_app();
         let clock = crate::demo_flag::now_secs();
-        let mut ages: Vec<u64> = DEMO_HISTORY_SPEC
+        let rungs = DEMO_HISTORY_SPEC
             .iter()
-            .filter(|(_, _, _, last)| last.is_none())
-            .map(|(alias, ..)| clock - app.history.last_connected(alias))
+            .filter(|(_, _, _, last)| last.is_none());
+        let mut checked = 0;
+        for (rung, (alias, ..)) in (0u64..).zip(rungs) {
+            if !app.tunnels.active_contains(alias) {
+                checked += 1;
+                let age = clock - app.history.last_connected(alias);
+                assert_eq!(age, rung * HOUR_SECS, "{alias}");
+            }
+        }
+        assert!(checked > 0, "a demo host has no tunnel");
+    }
+
+    #[test]
+    fn a_host_was_last_connected_no_earlier_than_its_tunnel_started() {
+        let (_, _guard) = demo_app();
+        let pin = crate::demo_flag::PINNED_NOW_SECS;
+        for clock in [pin, pin + PAST_NEW_YEAR_SECS, pin + LATER_SECS] {
+            let app = demo_app_at(clock);
+            let live = app.tunnels.demo_live_snapshots();
+            assert_eq!(live.len(), HOSTS_WITH_FORWARDS);
+            let mut wrong: Vec<String> = live
+                .iter()
+                .map(|(alias, tunnel)| {
+                    let age = clock - app.history.last_connected(alias);
+                    (alias, age, tunnel.uptime_secs)
+                })
+                .filter(|(_, age, uptime)| age > uptime)
+                .map(|(alias, age, uptime)| {
+                    format!("{alias}: connected {age} s ago, tunnel up {uptime} s")
+                })
+                .collect();
+            wrong.sort_unstable();
+            assert!(wrong.is_empty(), "at {clock}:\n{}", wrong.join("\n"));
+        }
+    }
+
+    #[test]
+    fn a_demo_tunnel_reads_as_running_on_every_screen() {
+        /// Tall enough for every section of the detail panel.
+        const TALL_ROWS: u16 = 80;
+        let cols = crate::demo_bundle::DEMO_COLS;
+        let draw = |app: &mut App| -> Vec<String> {
+            let buf = crate::ui::render_to_buffer(app, cols, TALL_ROWS);
+            buf.content()
+                .chunks(usize::from(cols))
+                .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+                .collect()
+        };
+        let (mut app, _guard) = demo_app();
+        assert!(app.tunnels.active().is_empty(), "no process runs");
+
+        app.top_page = crate::app::TopPage::Tunnels;
+        let page = draw(&mut app);
+        for host in app.hosts_state.list().to_vec() {
+            let name = format!(" {} ", host.alias);
+            let running = format!("{}{name}", crate::ui::design::ICON_ONLINE);
+            let rows = page.iter().filter(|row| row.contains(&name));
+            let marked = rows.clone().filter(|row| row.contains(&running)).count();
+            assert_eq!(rows.count(), usize::from(host.tunnel_count), "{name}");
+            assert_eq!(marked, usize::from(host.tunnel_count), "{name}");
+        }
+
+        app.top_page = crate::app::TopPage::Hosts;
+        for host in app.hosts_state.list().to_vec() {
+            let alias = host.alias.as_str();
+            let running = host.tunnel_count > 0;
+            assert_eq!(app.tunnels.active_contains(alias), running, "{alias}");
+            if !running {
+                continue;
+            }
+            app.screen = crate::app::Screen::HostList;
+            app.select_host_by_alias(alias);
+            let detail = draw(&mut app).join("\n");
+            assert!(detail.contains("TUNNELS (active)"), "{alias}:\n{detail}");
+
+            app.refresh_tunnel_list(alias);
+            app.screen = crate::app::Screen::TunnelList {
+                alias: alias.to_string(),
+            };
+            let overlay = draw(&mut app).join("\n");
+            assert!(overlay.contains("[running]"), "{alias}:\n{overlay}");
+            assert!(
+                overlay.contains(crate::messages::footer::ENTER_STOP.trim()),
+                "{alias}:\n{overlay}"
+            );
+        }
+        app.open_jump(crate::app::JumpMode::Hosts);
+        let jump = app.jump.as_ref().expect("jump is open");
+        let tunnels: Vec<bool> = jump
+            .hits()
+            .iter()
+            .filter_map(|hit| match hit {
+                crate::app::JumpHit::Tunnel(tunnel) => Some(tunnel.active),
+                _ => None,
+            })
             .collect();
-        ages.sort_unstable();
-        let steps: Vec<u64> = (0..ages.len() as u64).map(|row| row * HOUR_SECS).collect();
-        assert_eq!(ages, steps);
+        assert!(!tunnels.is_empty(), "Jump lists tunnels");
+        assert!(tunnels.iter().all(|active| *active), "{tunnels:?}");
     }
 
     #[test]

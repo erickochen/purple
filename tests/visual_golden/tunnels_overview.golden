@@ -6,19 +6,19 @@
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
 │ ▌ ○ bastion-ams            1080 → any                                      —                <1m  │
 │   ○ bastion-ams            8443 → internal.corp:443                        —                <1m  │
-│   ○ db-primary             5432 → localhost:5432                           —                 1h  │
-│   ○ db-primary             9090 → localhost:9090                           —                 1h  │
+│   ○ pve-db-02              5433 → localhost:5432                           —                 4m  │
+│   ○ do-work-staging-ams    5432 → localhost:5432                           —                 5m  │
+│   ○ pve-redis              6379 → localhost:6379                           —                 8m  │
+│   ○ nb-app-01              9443 → localhost:443                            —                17m  │
+│   ○ pve-monitor            3000 → localhost:3000                           —                18m  │
+│   ○ pve-monitor            9090 → localhost:9090                           —                18m  │
+│   ○ pve-db-01              5432 → localhost:5432                           —                22m  │
+│   ○ do-work-web-ams        8084 → localhost:80                             —                26m  │
+│   ○ db-primary             5432 → localhost:5432                           —                47m  │
+│   ○ db-primary             9090 → localhost:9090                           —                47m  │
 │   ○ monitoring             3000 → localhost:3000                           —                 2h  │
 │   ○ gateway-vpn            1081 → any                                      —                 3h  │
-│   ○ aws-ml-eu              8888 → localhost:8888                           —                11h  │
-│   ○ do-work-web-ams        8084 → localhost:80                             —                12h  │
-│   ○ do-work-staging-ams    5432 → localhost:5432                           —                13h  │
-│   ○ pve-db-01              5432 → localhost:5432                           —                20h  │
-│   ○ pve-db-02              5433 → localhost:5432                           —                21h  │
-│   ○ pve-redis              6379 → localhost:6379                           —                22h  │
-│   ○ pve-monitor            3000 → localhost:3000                           —                 1d  │
-│   ○ pve-monitor            9090 → localhost:9090                           —                 1d  │
-│   ○ nb-app-01              9443 → localhost:443                            —                 1d  │
+│   ○ aws-ml-eu              8888 → localhost:8888                           —                 3h  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

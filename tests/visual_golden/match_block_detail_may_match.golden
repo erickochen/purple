@@ -4,17 +4,17 @@
 ╭ 39 ── ●27 ✖3 ○3 ─────────────────────────────────────────╮╭─ MATCH BLOCK ────────────────────────╮
 │     NAME                             TAGS          LAST▾ ││ host *.example.com                   │
 │──────────────────────────────────────────────────────────││ localuser dba                        │
-│   ● pve-web-02                       web            19h  ││ Read-only here. Edit it in the       │
-│   ● pve-db-01 ⇄                      database       20h  ││ config file.                         │
-│   ● pve-db-02 ⇄                      database       21h  │╰──────────────────────────────────────╯
-│   ● pve-redis ⇄                      cache          22h  │╭─ CONNECTION ─────────────────────────╮
-│   ● pve-mail                         mail           23h  ││ User          dba                    │
-│   ● pve-monitor ⇄                    monitoring      1d  │╰──────────────────────────────────────╯
-│   ○ db-proton ↗                      production      1d  │╭─ AUTHENTICATION ─────────────────────╮
-│     tp-db-1                          database        1d  ││ IdentityFile  ~/.ssh/id_dba          │
-│     tp-legacy-1                      env:prod        1d  │╰──────────────────────────────────────╯
-│   ○ nb-core-sw01                     prod            1d  │╭─ MAY MATCH (1) ──────────────────────╮
-│   ○ nb-app-01 ⇄                      prod            1d  ││ db-proton                            │
+│   ● do-work-worker-ams               worker         14h  ││ Read-only here. Edit it in the       │
+│   ● do-work-ci-runner ↗              ci             15h  ││ config file.                         │
+│   ● do-personal-blog                 personal       16h  │╰──────────────────────────────────────╯
+│   ● do-personal-mail                 personal       17h  │╭─ CONNECTION ─────────────────────────╮
+│   ● pve-web-01                       web            18h  ││ User          dba                    │
+│   ● pve-web-02                       web            19h  │╰──────────────────────────────────────╯
+│   ● pve-mail                         mail           23h  │╭─ AUTHENTICATION ─────────────────────╮
+│   ○ db-proton ↗                      production      1d  ││ IdentityFile  ~/.ssh/id_dba          │
+│     tp-db-1                          database        1d  │╰──────────────────────────────────────╯
+│     tp-legacy-1                      env:prod        1d  │╭─ MAY MATCH (1) ──────────────────────╮
+│   ○ nb-core-sw01                     prod            1d  ││ db-proton                            │
 │   ● customer-jump                    customer        2d  ││                                      │
 │   ● customer-db-1 ↗                  customer        2d  ││                                      │
 │   ✖ legacy-prod                      production      2w  ││                                      │
@@ -532,9 +532,20 @@
 (13,6) fg=Reset bg=Reset mod=BOLD
 (14,6) fg=Reset bg=Reset mod=BOLD
 (15,6) fg=Reset bg=Reset mod=BOLD
+(16,6) fg=Reset bg=Reset mod=BOLD
+(17,6) fg=Reset bg=Reset mod=BOLD
+(18,6) fg=Reset bg=Reset mod=BOLD
+(19,6) fg=Reset bg=Reset mod=BOLD
+(20,6) fg=Reset bg=Reset mod=BOLD
+(21,6) fg=Reset bg=Reset mod=BOLD
+(22,6) fg=Reset bg=Reset mod=BOLD
+(23,6) fg=Reset bg=Reset mod=BOLD
 (39,6) fg=Magenta bg=Reset mod=-
 (40,6) fg=Magenta bg=Reset mod=-
 (41,6) fg=Magenta bg=Reset mod=-
+(42,6) fg=Magenta bg=Reset mod=-
+(43,6) fg=Magenta bg=Reset mod=-
+(44,6) fg=Magenta bg=Reset mod=-
 (53,6) fg=Reset bg=Reset mod=DIM
 (54,6) fg=Reset bg=Reset mod=DIM
 (55,6) fg=Reset bg=Reset mod=DIM
@@ -587,16 +598,18 @@
 (12,7) fg=Reset bg=Reset mod=BOLD
 (13,7) fg=Reset bg=Reset mod=BOLD
 (14,7) fg=Reset bg=Reset mod=BOLD
-(15,7) fg=Reset bg=Reset mod=DIM
-(16,7) fg=Reset bg=Reset mod=DIM
+(15,7) fg=Reset bg=Reset mod=BOLD
+(16,7) fg=Reset bg=Reset mod=BOLD
+(17,7) fg=Reset bg=Reset mod=BOLD
+(18,7) fg=Reset bg=Reset mod=BOLD
+(19,7) fg=Reset bg=Reset mod=BOLD
+(20,7) fg=Reset bg=Reset mod=BOLD
+(21,7) fg=Reset bg=Reset mod=BOLD
+(22,7) fg=Reset bg=Reset mod=BOLD
+(23,7) fg=Reset bg=Reset mod=DIM
+(24,7) fg=Reset bg=Reset mod=DIM
 (39,7) fg=Magenta bg=Reset mod=-
 (40,7) fg=Magenta bg=Reset mod=-
-(41,7) fg=Magenta bg=Reset mod=-
-(42,7) fg=Magenta bg=Reset mod=-
-(43,7) fg=Magenta bg=Reset mod=-
-(44,7) fg=Magenta bg=Reset mod=-
-(45,7) fg=Magenta bg=Reset mod=-
-(46,7) fg=Magenta bg=Reset mod=-
 (53,7) fg=Reset bg=Reset mod=DIM
 (54,7) fg=Reset bg=Reset mod=DIM
 (55,7) fg=Reset bg=Reset mod=DIM
@@ -631,8 +644,13 @@
 (12,8) fg=Reset bg=Reset mod=BOLD
 (13,8) fg=Reset bg=Reset mod=BOLD
 (14,8) fg=Reset bg=Reset mod=BOLD
-(15,8) fg=Reset bg=Reset mod=DIM
-(16,8) fg=Reset bg=Reset mod=DIM
+(15,8) fg=Reset bg=Reset mod=BOLD
+(16,8) fg=Reset bg=Reset mod=BOLD
+(17,8) fg=Reset bg=Reset mod=BOLD
+(18,8) fg=Reset bg=Reset mod=BOLD
+(19,8) fg=Reset bg=Reset mod=BOLD
+(20,8) fg=Reset bg=Reset mod=BOLD
+(21,8) fg=Reset bg=Reset mod=BOLD
 (39,8) fg=Magenta bg=Reset mod=-
 (40,8) fg=Magenta bg=Reset mod=-
 (41,8) fg=Magenta bg=Reset mod=-
@@ -700,13 +718,21 @@
 (12,9) fg=Reset bg=Reset mod=BOLD
 (13,9) fg=Reset bg=Reset mod=BOLD
 (14,9) fg=Reset bg=Reset mod=BOLD
-(15,9) fg=Reset bg=Reset mod=DIM
-(16,9) fg=Reset bg=Reset mod=DIM
+(15,9) fg=Reset bg=Reset mod=BOLD
+(16,9) fg=Reset bg=Reset mod=BOLD
+(17,9) fg=Reset bg=Reset mod=BOLD
+(18,9) fg=Reset bg=Reset mod=BOLD
+(19,9) fg=Reset bg=Reset mod=BOLD
+(20,9) fg=Reset bg=Reset mod=BOLD
+(21,9) fg=Reset bg=Reset mod=BOLD
 (39,9) fg=Magenta bg=Reset mod=-
 (40,9) fg=Magenta bg=Reset mod=-
 (41,9) fg=Magenta bg=Reset mod=-
 (42,9) fg=Magenta bg=Reset mod=-
 (43,9) fg=Magenta bg=Reset mod=-
+(44,9) fg=Magenta bg=Reset mod=-
+(45,9) fg=Magenta bg=Reset mod=-
+(46,9) fg=Magenta bg=Reset mod=-
 (53,9) fg=Reset bg=Reset mod=DIM
 (54,9) fg=Reset bg=Reset mod=DIM
 (55,9) fg=Reset bg=Reset mod=DIM
@@ -765,10 +791,11 @@
 (11,10) fg=Reset bg=Reset mod=BOLD
 (12,10) fg=Reset bg=Reset mod=BOLD
 (13,10) fg=Reset bg=Reset mod=BOLD
+(14,10) fg=Reset bg=Reset mod=BOLD
+(15,10) fg=Reset bg=Reset mod=BOLD
 (39,10) fg=Magenta bg=Reset mod=-
 (40,10) fg=Magenta bg=Reset mod=-
 (41,10) fg=Magenta bg=Reset mod=-
-(42,10) fg=Magenta bg=Reset mod=-
 (53,10) fg=Reset bg=Reset mod=DIM
 (54,10) fg=Reset bg=Reset mod=DIM
 (55,10) fg=Reset bg=Reset mod=DIM
@@ -809,19 +836,9 @@
 (13,11) fg=Reset bg=Reset mod=BOLD
 (14,11) fg=Reset bg=Reset mod=BOLD
 (15,11) fg=Reset bg=Reset mod=BOLD
-(16,11) fg=Reset bg=Reset mod=BOLD
-(17,11) fg=Reset bg=Reset mod=DIM
-(18,11) fg=Reset bg=Reset mod=DIM
 (39,11) fg=Magenta bg=Reset mod=-
 (40,11) fg=Magenta bg=Reset mod=-
 (41,11) fg=Magenta bg=Reset mod=-
-(42,11) fg=Magenta bg=Reset mod=-
-(43,11) fg=Magenta bg=Reset mod=-
-(44,11) fg=Magenta bg=Reset mod=-
-(45,11) fg=Magenta bg=Reset mod=-
-(46,11) fg=Magenta bg=Reset mod=-
-(47,11) fg=Magenta bg=Reset mod=-
-(48,11) fg=Magenta bg=Reset mod=-
 (53,11) fg=Reset bg=Reset mod=DIM
 (54,11) fg=Reset bg=Reset mod=DIM
 (55,11) fg=Reset bg=Reset mod=DIM
@@ -870,8 +887,8 @@
 (0,12) fg=Reset bg=Reset mod=DIM
 (2,12) fg=Reset bg=Reset mod=BOLD
 (3,12) fg=Reset bg=Reset mod=BOLD
-(4,12) fg=Reset bg=Reset mod=DIM
-(5,12) fg=Reset bg=Reset mod=DIM
+(4,12) fg=Green bg=Reset mod=-
+(5,12) fg=Green bg=Reset mod=-
 (6,12) fg=Reset bg=Reset mod=BOLD
 (7,12) fg=Reset bg=Reset mod=BOLD
 (8,12) fg=Reset bg=Reset mod=BOLD
@@ -880,19 +897,10 @@
 (11,12) fg=Reset bg=Reset mod=BOLD
 (12,12) fg=Reset bg=Reset mod=BOLD
 (13,12) fg=Reset bg=Reset mod=BOLD
-(14,12) fg=Reset bg=Reset mod=BOLD
-(15,12) fg=Reset bg=Reset mod=DIM
-(16,12) fg=Reset bg=Reset mod=DIM
 (39,12) fg=Magenta bg=Reset mod=-
 (40,12) fg=Magenta bg=Reset mod=-
 (41,12) fg=Magenta bg=Reset mod=-
 (42,12) fg=Magenta bg=Reset mod=-
-(43,12) fg=Magenta bg=Reset mod=-
-(44,12) fg=Magenta bg=Reset mod=-
-(45,12) fg=Magenta bg=Reset mod=-
-(46,12) fg=Magenta bg=Reset mod=-
-(47,12) fg=Magenta bg=Reset mod=-
-(48,12) fg=Magenta bg=Reset mod=-
 (53,12) fg=Reset bg=Reset mod=DIM
 (54,12) fg=Reset bg=Reset mod=DIM
 (55,12) fg=Reset bg=Reset mod=DIM
@@ -941,6 +949,8 @@
 (0,13) fg=Reset bg=Reset mod=DIM
 (2,13) fg=Reset bg=Reset mod=BOLD
 (3,13) fg=Reset bg=Reset mod=BOLD
+(4,13) fg=Reset bg=Reset mod=DIM
+(5,13) fg=Reset bg=Reset mod=DIM
 (6,13) fg=Reset bg=Reset mod=BOLD
 (7,13) fg=Reset bg=Reset mod=BOLD
 (8,13) fg=Reset bg=Reset mod=BOLD
@@ -948,6 +958,10 @@
 (10,13) fg=Reset bg=Reset mod=BOLD
 (11,13) fg=Reset bg=Reset mod=BOLD
 (12,13) fg=Reset bg=Reset mod=BOLD
+(13,13) fg=Reset bg=Reset mod=BOLD
+(14,13) fg=Reset bg=Reset mod=BOLD
+(15,13) fg=Reset bg=Reset mod=DIM
+(16,13) fg=Reset bg=Reset mod=DIM
 (39,13) fg=Magenta bg=Reset mod=-
 (40,13) fg=Magenta bg=Reset mod=-
 (41,13) fg=Magenta bg=Reset mod=-
@@ -956,6 +970,8 @@
 (44,13) fg=Magenta bg=Reset mod=-
 (45,13) fg=Magenta bg=Reset mod=-
 (46,13) fg=Magenta bg=Reset mod=-
+(47,13) fg=Magenta bg=Reset mod=-
+(48,13) fg=Magenta bg=Reset mod=-
 (53,13) fg=Reset bg=Reset mod=DIM
 (54,13) fg=Reset bg=Reset mod=DIM
 (55,13) fg=Reset bg=Reset mod=DIM
@@ -1001,18 +1017,14 @@
 (10,14) fg=Reset bg=Reset mod=BOLD
 (11,14) fg=Reset bg=Reset mod=BOLD
 (12,14) fg=Reset bg=Reset mod=BOLD
-(13,14) fg=Reset bg=Reset mod=BOLD
-(14,14) fg=Reset bg=Reset mod=BOLD
-(15,14) fg=Reset bg=Reset mod=BOLD
-(16,14) fg=Reset bg=Reset mod=BOLD
-(39,14) fg=Reset bg=Reset mod=DIM
-(40,14) fg=Reset bg=Reset mod=DIM
-(41,14) fg=Reset bg=Reset mod=DIM
-(42,14) fg=Reset bg=Reset mod=DIM
-(43,14) fg=Reset bg=Reset mod=DIM
-(44,14) fg=Reset bg=Reset mod=DIM
-(45,14) fg=Reset bg=Reset mod=DIM
-(46,14) fg=Reset bg=Reset mod=DIM
+(39,14) fg=Magenta bg=Reset mod=-
+(40,14) fg=Magenta bg=Reset mod=-
+(41,14) fg=Magenta bg=Reset mod=-
+(42,14) fg=Magenta bg=Reset mod=-
+(43,14) fg=Magenta bg=Reset mod=-
+(44,14) fg=Magenta bg=Reset mod=-
+(45,14) fg=Magenta bg=Reset mod=-
+(46,14) fg=Magenta bg=Reset mod=-
 (53,14) fg=Reset bg=Reset mod=DIM
 (54,14) fg=Reset bg=Reset mod=DIM
 (55,14) fg=Reset bg=Reset mod=DIM
@@ -1061,8 +1073,6 @@
 (0,15) fg=Reset bg=Reset mod=DIM
 (2,15) fg=Reset bg=Reset mod=BOLD
 (3,15) fg=Reset bg=Reset mod=BOLD
-(4,15) fg=Reset bg=Reset mod=DIM
-(5,15) fg=Reset bg=Reset mod=DIM
 (6,15) fg=Reset bg=Reset mod=BOLD
 (7,15) fg=Reset bg=Reset mod=BOLD
 (8,15) fg=Reset bg=Reset mod=BOLD
@@ -1074,11 +1084,14 @@
 (14,15) fg=Reset bg=Reset mod=BOLD
 (15,15) fg=Reset bg=Reset mod=BOLD
 (16,15) fg=Reset bg=Reset mod=BOLD
-(17,15) fg=Reset bg=Reset mod=BOLD
 (39,15) fg=Reset bg=Reset mod=DIM
 (40,15) fg=Reset bg=Reset mod=DIM
 (41,15) fg=Reset bg=Reset mod=DIM
 (42,15) fg=Reset bg=Reset mod=DIM
+(43,15) fg=Reset bg=Reset mod=DIM
+(44,15) fg=Reset bg=Reset mod=DIM
+(45,15) fg=Reset bg=Reset mod=DIM
+(46,15) fg=Reset bg=Reset mod=DIM
 (53,15) fg=Reset bg=Reset mod=DIM
 (54,15) fg=Reset bg=Reset mod=DIM
 (55,15) fg=Reset bg=Reset mod=DIM
@@ -1138,8 +1151,9 @@
 (12,16) fg=Reset bg=Reset mod=BOLD
 (13,16) fg=Reset bg=Reset mod=BOLD
 (14,16) fg=Reset bg=Reset mod=BOLD
-(15,16) fg=Reset bg=Reset mod=DIM
-(16,16) fg=Reset bg=Reset mod=DIM
+(15,16) fg=Reset bg=Reset mod=BOLD
+(16,16) fg=Reset bg=Reset mod=BOLD
+(17,16) fg=Reset bg=Reset mod=BOLD
 (39,16) fg=Reset bg=Reset mod=DIM
 (40,16) fg=Reset bg=Reset mod=DIM
 (41,16) fg=Reset bg=Reset mod=DIM

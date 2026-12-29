@@ -404,15 +404,17 @@ fn tunnel_list_key(ctx: &mut TunnelCtx, key: KeyEvent) {
             }
         }
         KeyCode::Enter => {
-            // Start/stop tunnel. The per-host overlay guards empty-list first
-            // (an empty list is a silent no-op), then demo mode.
-            if ctx.tunnels.active_contains(&alias) {
+            // Start/stop tunnel. A stopped tunnel with an empty list is a
+            // silent no-op. The demo has no process to start or stop.
+            let running = ctx.tunnels.active_contains(&alias);
+            if !running && ctx.tunnels.list().is_empty() {
+                return;
+            }
+            if ctx.demo_mode {
+                ctx.notify_warning(crate::messages::DEMO_TUNNELS_DISABLED);
+            } else if running {
                 ctx.stop_active_tunnel(&alias);
-            } else if !ctx.tunnels.list().is_empty() {
-                if ctx.demo_mode {
-                    ctx.notify_warning(crate::messages::DEMO_TUNNELS_DISABLED);
-                    return;
-                }
+            } else {
                 ctx.spawn_active_tunnel(&alias);
             }
         }
