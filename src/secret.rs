@@ -105,8 +105,8 @@ mod tests {
     fn debug_shows_the_length_and_never_the_password() {
         let secret = Secret::from(PASSWORD);
         let shown = format!("{secret:?}");
-        assert!(!shown.contains(PASSWORD), "got: {shown}");
-        assert!(shown.contains(&PASSWORD.len().to_string()), "got: {shown}");
+        assert!(!shown.contains(PASSWORD));
+        assert!(shown.contains(&PASSWORD.len().to_string()));
     }
 
     #[test]

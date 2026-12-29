@@ -203,11 +203,10 @@ fn smart_paste(forms: &mut FormState, status: &mut StatusCenter) {
             let clean_alias = quick_add::default_alias(&parsed.hostname);
             forms.host_mut().apply_smart_paste(parsed, clean_alias);
             status.notify(crate::messages::SMART_PARSED);
+            // The pasted text can hold a password, so its parts stay out of the log.
             log::debug!(
-                "[purple] host_form: smart-paste parsed alias={} host={} user={} port={}",
-                forms.host().alias,
-                forms.host().hostname,
-                forms.host().user,
+                "[purple] host_form: smart-paste filled the form, user_set={} port={}",
+                !forms.host().user.is_empty(),
                 forms.host().port
             );
         }
@@ -283,10 +282,10 @@ fn open_picker_for_focused_field(app: &mut App) {
 }
 
 pub(super) fn submit_form(app: &mut App) {
+    // The name field can still hold a pasted target with a password in it.
     log::debug!(
-        "[purple] host form submit: screen={:?} alias='{}' is_pattern={}",
+        "[purple] host form submit: screen={:?} is_pattern={}",
         std::mem::discriminant(&app.screen),
-        app.forms.host().alias,
         app.forms.host().is_pattern
     );
     // Check for external config changes since form was opened

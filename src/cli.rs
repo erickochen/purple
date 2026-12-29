@@ -22,12 +22,8 @@ pub fn handle_quick_add(
     alias: Option<&str>,
     key: Option<&str>,
 ) -> Result<()> {
-    log::info!(
-        "[purple] cli add: target={} alias={:?} key={:?}",
-        target,
-        alias,
-        key
-    );
+    // The target can hold a password, as in `user:password@host`.
+    log::info!("[purple] cli add: alias={:?} key={:?}", alias, key);
     let parsed = quick_add::parse_target(target).map_err(|e| anyhow::anyhow!(e))?;
 
     let alias_str = alias
@@ -2801,5 +2797,31 @@ mod quick_add_tests {
         handle_quick_add(load(), "deploy@10.0.0.14", None, None).unwrap();
         let aliases: Vec<String> = load().host_entries().into_iter().map(|e| e.alias).collect();
         assert_eq!(aliases, ["10.0.0.13", "10.0.0.14"]);
+    }
+
+    #[test]
+    fn quick_add_keeps_a_password_in_the_target_out_of_the_log() {
+        const PASSWORD: &str = "hunter2";
+        let _lock = crate::demo_flag::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::demo_flag::disable();
+        let dir = tempfile::tempdir().unwrap();
+        let config = SshConfigFile {
+            elements: Vec::new(),
+            path: dir.path().join("config"),
+            crlf: false,
+            bom: false,
+        };
+        let target = format!("sam:{PASSWORD}@web.example.com");
+        let records = crate::logging::capture::capture(|| {
+            handle_quick_add(config, &target, None, None).unwrap();
+        });
+        assert!(crate::logging::capture::has(
+            &records,
+            log::Level::Info,
+            "host added alias=web"
+        ));
+        assert!(!records.iter().any(|(_, line)| line.contains(PASSWORD)));
     }
 }

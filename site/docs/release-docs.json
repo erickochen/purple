@@ -1,4 +1,8 @@
 {
+    "4.5.3": {
+        "The log names an unreadable import line by its number.": "none: no page describes the log line of an import",
+        "The docs compare purple with Termius, lazyssh and sshs.": "start/compare"
+    },
     "4.5.2": {
         "AI clients see every tag a limit counts on a host.": "none: this line sums up the lines below it",
         "list_hosts shows provider tags next to the other tags.": "ai/tools-and-limits",

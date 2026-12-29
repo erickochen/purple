@@ -22,16 +22,17 @@ pub fn import_from_file(
 
     let mut read_errors = 0;
     let mut parse_failures = 0;
-    let lines: Vec<String> = reader
+    let lines: Vec<(usize, String)> = reader
         .lines()
-        .filter_map(|r| match r {
-            Ok(line) => Some(line),
+        .enumerate()
+        .filter_map(|(index, r)| match r {
+            Ok(line) => Some((index + 1, line)),
             Err(_) => {
                 read_errors += 1;
                 None
             }
         })
-        .filter(|line| {
+        .filter(|(_, line)| {
             let trimmed = line.trim();
             !trimmed.is_empty() && !trimmed.starts_with('#')
         })
@@ -40,7 +41,7 @@ pub fn import_from_file(
     let existing = config.host_entries();
     let mut known_addresses = 0;
     let mut entries = Vec::new();
-    for line in &lines {
+    for (number, line) in &lines {
         let trimmed = line.trim();
         match quick_add::parse_target(trimmed) {
             Ok(parsed) => {
@@ -73,7 +74,8 @@ pub fn import_from_file(
                 });
             }
             Err(_) => {
-                debug!("[config] Import: skipped unparseable line: {trimmed}");
+                // The line can hold a password, so only its number is logged.
+                debug!("[config] Import: skipped unparseable line {number}");
                 parse_failures += 1;
             }
         }
@@ -777,6 +779,35 @@ mod tests {
         assert_eq!(skipped, 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unparseable_line_is_logged_by_number_only() {
+        const PASSWORD: &str = "hunter2";
+        let dir = tempfile::tempdir().unwrap();
+        let hosts_file = dir.path().join("hosts.txt");
+        std::fs::write(
+            &hosts_file,
+            format!("# servers\n\nsam:{PASSWORD}@web.example.com:notaport\n"),
+        )
+        .unwrap();
+        let mut config = SshConfigFile {
+            elements: Vec::new(),
+            path: dir.path().join("config"),
+            crlf: false,
+            bom: false,
+        };
+        let records = crate::logging::capture::capture(|| {
+            let (_, _, parse_failures, _) =
+                import_from_file(&mut config, &hosts_file, None).unwrap();
+            assert_eq!(parse_failures, 1);
+        });
+        assert!(crate::logging::capture::has(
+            &records,
+            log::Level::Debug,
+            "skipped unparseable line 3"
+        ));
+        assert!(!records.iter().any(|(_, line)| line.contains(PASSWORD)));
     }
 
     #[test]

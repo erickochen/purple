@@ -9744,6 +9744,37 @@ fn host_form_smart_paste_allows_underscore_hostname() {
     assert_eq!(app.forms.host_mut().alias, "my_host.internal");
 }
 
+/// Paste `target` in the name field, press Enter and return the log lines.
+fn log_of_a_pasted_target(target: &str) -> Vec<(log::Level, String)> {
+    let mut app = make_app("");
+    *app.forms.host_mut() = HostForm::new();
+    app.forms.host_mut().alias = target.to_string();
+    app.forms.host_mut().focused_field = FormField::Alias;
+    app.screen = Screen::AddHost;
+    let tx = mpsc::channel().0;
+    crate::logging::capture::capture(|| {
+        handle_key_event(&mut app, key(KeyCode::Enter), &tx).unwrap();
+    })
+}
+
+#[test]
+fn host_form_keeps_a_pasted_password_out_of_the_log() {
+    const PASSWORD: &str = "hunter2";
+    // The second target has no valid port, so it stays in the name field.
+    for target in [
+        format!("sam:{PASSWORD}@web.example.com"),
+        format!("sam:{PASSWORD}@web.example.com:notaport"),
+    ] {
+        let records = log_of_a_pasted_target(&target);
+        assert!(crate::logging::capture::has(
+            &records,
+            log::Level::Debug,
+            "[purple] host form submit"
+        ));
+        assert!(!records.iter().any(|(_, line)| line.contains(PASSWORD)));
+    }
+}
+
 #[test]
 fn host_form_smart_paste_fires_on_enter() {
     // Enter on Alias also calls maybe_smart_paste before submit.
@@ -16016,7 +16047,7 @@ fn a_region_edited_after_the_prefill_stays_through_the_next_profile() {
 /// App with one Vault SSH host whose `CertificateFile` still names the cert
 /// of an old alias, and a stub `ssh-keygen` that reports every cert valid.
 #[cfg(unix)]
-fn app_with_stale_cert_line(own_cert_exists: bool) -> (App, tempfile::TempDir) {
+fn app_with_stale_signing_line(own_cert_exists: bool) -> (App, tempfile::TempDir) {
     use std::os::unix::fs::PermissionsExt;
     const EXECUTABLE: u32 = 0o755;
     let home = tempfile::tempdir().expect("tempdir");
@@ -16054,7 +16085,7 @@ fn app_with_stale_cert_line(own_cert_exists: bool) -> (App, tempfile::TempDir) {
 #[cfg(unix)]
 #[test]
 fn bulk_sign_skips_a_host_whose_own_cert_is_valid_behind_a_stale_line() {
-    let (mut app, _home) = app_with_stale_cert_line(true);
+    let (mut app, _home) = app_with_stale_signing_line(true);
     let (tx, _rx) = mpsc::channel();
     let _ = handle_key_event(&mut app, key(KeyCode::Char('V')), &tx);
     assert_eq!(app.screen, Screen::HostList, "nothing to confirm");
@@ -16064,7 +16095,7 @@ fn bulk_sign_skips_a_host_whose_own_cert_is_valid_behind_a_stale_line() {
 #[cfg(unix)]
 #[test]
 fn bulk_sign_counts_a_host_without_a_cert_of_its_own() {
-    let (mut app, _home) = app_with_stale_cert_line(false);
+    let (mut app, _home) = app_with_stale_signing_line(false);
     let (tx, _rx) = mpsc::channel();
     let _ = handle_key_event(&mut app, key(KeyCode::Char('V')), &tx);
     assert_eq!(app.screen, Screen::ConfirmVaultSign);

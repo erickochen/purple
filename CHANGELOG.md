@@ -1,3 +1,9 @@
+## 4.5.3 - 2026-12-29
+
+- fix: Add a host by address and its password stays out of the log.
+- change: The log names an unreadable import line by its number.
+- change: The docs compare purple with Termius, lazyssh and sshs.
+
 ## 4.5.2 - 2026-12-29
 
 - feat: AI clients see every tag a limit counts on a host.
