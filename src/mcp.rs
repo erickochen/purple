@@ -667,18 +667,136 @@ fn verify_alias_exists(
         Err(e) => return Err(mcp_tool_error(&format!("Failed to parse SSH config: {e}"))),
     };
     let entries = config.host_entries();
-    if !entries.iter().any(|h| h.alias == alias) {
-        return Err(host_not_found_among(alias, &entries));
+    if !entries.iter().any(|h| names_alias(&h.alias, alias)) {
+        let own = config.own_host_entries();
+        return Err(host_not_found_among(
+            alias,
+            &ListedHost::all(&entries, &own),
+        ));
     }
     Ok(())
 }
 
-/// The error for an alias that is not in `entries`, with the names closest
+/// True when a `Host` line written as `written` is the block of `alias`.
+/// ssh reads `Host "web"` as the block of `web`, and takes no quotes in a
+/// name it is asked to reach.
+fn names_alias(written: &str, alias: &str) -> bool {
+    crate::ssh_config::pattern::unquote_pattern_token(written) == alias
+}
+
+/// One host in an answer: every block that carries its alias, joined the
+/// way ssh and the limits read them.
+struct ListedHost<'a> {
+    alias: String,
+    /// The blocks with the values they inherit.
+    blocks: Vec<&'a crate::ssh_config::model::HostEntry>,
+    /// The same blocks with only what they state themselves.
+    own: Vec<&'a crate::ssh_config::model::HostEntry>,
+}
+
+impl<'a> ListedHost<'a> {
+    /// The hosts of `entries` in config order, one per alias. `own` holds
+    /// the same blocks in the same order, without inherited values.
+    fn all(
+        entries: &'a [crate::ssh_config::model::HostEntry],
+        own: &'a [crate::ssh_config::model::HostEntry],
+    ) -> Vec<Self> {
+        let mut hosts: Vec<Self> = Vec::new();
+        let named = entries
+            .iter()
+            .zip(own)
+            .filter(|(entry, _)| !is_host_pattern(&entry.alias));
+        for (entry, stated) in named {
+            let alias = crate::ssh_config::pattern::unquote_pattern_token(&entry.alias);
+            match hosts.iter_mut().find(|host| host.alias == alias) {
+                Some(host) => {
+                    host.blocks.push(entry);
+                    host.own.push(stated);
+                }
+                None => hosts.push(Self {
+                    alias: alias.into_owned(),
+                    blocks: vec![entry],
+                    own: vec![stated],
+                }),
+            }
+        }
+        hosts
+    }
+
+    /// The first value a block of the host states. Without one, the first
+    /// value the host inherits.
+    fn first_set(
+        &self,
+        field: impl Fn(&'a crate::ssh_config::model::HostEntry) -> &'a str,
+    ) -> &'a str {
+        self.own
+            .iter()
+            .chain(self.blocks.iter())
+            .map(|block| field(block))
+            .find(|value| !value.is_empty())
+            .unwrap_or_default()
+    }
+
+    /// The names a caller may mean by this host: its alias and its address.
+    fn names(&self) -> [&str; 2] {
+        [&self.alias, self.first_set(|block| &block.hostname)]
+    }
+
+    /// The tags of one kind over every block, each tag once.
+    fn joined(
+        &self,
+        field: impl Fn(&'a crate::ssh_config::model::HostEntry) -> &'a [String],
+    ) -> Vec<&'a str> {
+        let mut tags: Vec<&str> = Vec::new();
+        for tag in self.blocks.iter().flat_map(|block| field(block)) {
+            if !tags.contains(&tag.as_str()) {
+                tags.push(tag);
+            }
+        }
+        tags
+    }
+
+    fn tags(&self) -> Vec<&'a str> {
+        self.joined(|block| &block.tags)
+    }
+
+    fn provider_tags(&self) -> Vec<&'a str> {
+        self.joined(|block| &block.provider_tags)
+    }
+
+    /// Inherited tags that no block carries as its own or as a provider tag.
+    fn inherited_tags(&self) -> Vec<&'a str> {
+        let (own, provider) = (self.tags(), self.provider_tags());
+        let mut tags = self.joined(|block| &block.inherited_tags);
+        tags.retain(|tag| !own.contains(tag) && !provider.contains(tag));
+        tags
+    }
+
+    fn provider(&self) -> Option<&'a str> {
+        self.blocks
+            .iter()
+            .find_map(|block| block.provider.as_deref())
+    }
+
+    fn stale(&self) -> bool {
+        self.blocks.iter().any(|block| block.stale.is_some())
+    }
+
+    /// True when `text`, in lower case, is part of a tag or the provider name.
+    fn matches_tag(&self, text: &str) -> bool {
+        self.tags()
+            .into_iter()
+            .chain(self.provider_tags())
+            .chain(self.inherited_tags())
+            .chain(self.provider())
+            .any(|tag| tag.to_lowercase().contains(text))
+    }
+}
+
+/// The error for an alias that is not among `hosts`, with the names closest
 /// to it by alias or hostname.
-fn host_not_found_among(alias: &str, entries: &[crate::ssh_config::model::HostEntry]) -> Value {
-    let hosts = entries
-        .iter()
-        .map(|h| (h.alias.as_str(), [h.alias.as_str(), h.hostname.as_str()]));
+fn host_not_found_among(alias: &str, hosts: &[ListedHost]) -> Value {
+    let hosts = hosts.iter().map(|h| (h.alias.as_str(), h.names()));
     let closest = crate::mcp_suggest::closest(alias, hosts);
     mcp_tool_error(&messages::mcp_host_not_found(alias, &closest))
 }
@@ -1011,7 +1129,7 @@ fn build_all_tools_descriptor() -> Value {
         {
             "name": "list_hosts",
             "title": "List SSH hosts",
-            "description": "List the SSH hosts purple can reach. Call it first: every other tool takes an alias from this list. Returns alias, hostname, user, port, tags and provider per host, plus the total that matched. tag filters on part of a tag or provider name, so prod also matches preprod: check the tags of each host before you act on a group. Set compact for alias, hostname and the two tag lists only. A long list comes in parts: pass next_offset as offset for the next part.",
+            "description": "List the SSH hosts purple can reach. Call it first: every other tool takes an alias from this list. Returns alias, hostname, user, port, tags and provider per host, plus the total that matched. A host carries every tag in tags, provider_tags and inherited_tags. tag filters on part of a tag or provider name, so prod also matches preprod: check the tags of each host before you act on a group. Set compact for alias, hostname and the three tag lists only. A long list comes in parts: pass next_offset as offset for the next part.",
             "annotations": {
                 "title": "List SSH hosts",
                 "readOnlyHint": true,
@@ -1024,11 +1142,11 @@ fn build_all_tools_descriptor() -> Value {
                 "properties": {
                     "tag": {
                         "type": "string",
-                        "description": "Part of a tag or provider name, in upper or lower case. Inherited tags count too"
+                        "description": "Part of a tag or provider name, in upper or lower case. Provider tags and inherited tags count too"
                     },
                     "compact": {
                         "type": "boolean",
-                        "description": "Return only alias, hostname, tags and inherited_tags for each host",
+                        "description": "Return only alias, hostname, tags, provider_tags and inherited_tags for each host",
                         "default": false
                     },
                     "limit": {
@@ -1059,11 +1177,12 @@ fn build_all_tools_descriptor() -> Value {
                                 "user": {"type": "string"},
                                 "port": {"type": "integer"},
                                 "tags": string_list,
+                                "provider_tags": string_list,
                                 "inherited_tags": string_list,
                                 "provider": {"type": ["string", "null"]},
                                 "stale": {"type": "boolean"}
                             },
-                            "required": ["alias", "hostname", "tags", "inherited_tags"]
+                            "required": ["alias", "hostname", "tags", "provider_tags", "inherited_tags"]
                         }
                     },
                     "total": {"type": "integer", "description": "Hosts that matched"},
@@ -1718,38 +1837,12 @@ fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::
         .and_then(Value::as_u64)
         .map_or(0, |n| n as usize);
 
-    let matching: Vec<&crate::ssh_config::model::HostEntry> = entries
-        .iter()
-        .filter(|entry| {
-            // Skip host patterns (already filtered by host_entries, but be safe)
-            if is_host_pattern(&entry.alias) {
-                return false;
-            }
-
-            // Apply tag filter (fuzzy: substring match on own, inherited and
-            // provider tags, plus the provider name)
-            if let Some(tag) = tag_filter {
-                let tag_lower = tag.to_lowercase();
-                let matches_tags = entry
-                    .tags
-                    .iter()
-                    .chain(entry.inherited_tags.iter())
-                    .any(|t| t.to_lowercase().contains(&tag_lower));
-                let matches_provider_tags = entry
-                    .provider_tags
-                    .iter()
-                    .any(|t| t.to_lowercase().contains(&tag_lower));
-                let matches_provider = entry
-                    .provider
-                    .as_ref()
-                    .is_some_and(|p| p.to_lowercase().contains(&tag_lower));
-                if !matches_tags && !matches_provider_tags && !matches_provider {
-                    return false;
-                }
-            }
-
-            true
-        })
+    // The filter reads the same tags the answer shows, plus the provider name.
+    let tag_lower = tag_filter.map(str::to_lowercase);
+    let own = config.own_host_entries();
+    let matching: Vec<ListedHost> = ListedHost::all(&entries, &own)
+        .into_iter()
+        .filter(|host| tag_lower.as_deref().is_none_or(|tag| host.matches_tag(tag)))
         .collect();
 
     let total = matching.len();
@@ -1757,24 +1850,26 @@ fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::
         .into_iter()
         .skip(offset)
         .take(limit)
-        .map(|entry| {
+        .map(|host| {
             if compact {
                 return serde_json::json!({
-                    "alias": entry.alias,
-                    "hostname": entry.hostname,
-                    "tags": entry.tags,
-                    "inherited_tags": entry.inherited_tags,
+                    "alias": host.alias,
+                    "hostname": host.first_set(|block| &block.hostname),
+                    "tags": host.tags(),
+                    "provider_tags": host.provider_tags(),
+                    "inherited_tags": host.inherited_tags(),
                 });
             }
             serde_json::json!({
-                "alias": entry.alias,
-                "hostname": entry.hostname,
-                "user": entry.user,
-                "port": entry.port,
-                "tags": entry.tags,
-                "inherited_tags": entry.inherited_tags,
-                "provider": entry.provider,
-                "stale": entry.stale.is_some(),
+                "alias": host.alias,
+                "hostname": host.first_set(|block| &block.hostname),
+                "user": host.first_set(|block| &block.user),
+                "port": host.blocks[0].port,
+                "tags": host.tags(),
+                "provider_tags": host.provider_tags(),
+                "inherited_tags": host.inherited_tags(),
+                "provider": host.provider(),
+                "stale": host.stale(),
             })
         })
         .collect();
@@ -1814,35 +1909,46 @@ fn tool_get_host(args: &Value, config_path: &Path, env: &crate::runtime::env::En
     };
 
     let entries = config.host_entries();
-    let entry = entries.iter().find(|e| e.alias == alias);
+    let own = config.own_host_entries();
+    let listed = ListedHost::all(&entries, &own);
+    let found = listed.iter().find(|host| host.alias == alias);
 
-    match entry {
-        Some(entry) => {
-            let meta: serde_json::Map<String, Value> = entry
-                .provider_meta
+    match found {
+        Some(host) => {
+            let meta: serde_json::Map<String, Value> = host
+                .blocks
                 .iter()
+                .map(|block| &block.provider_meta)
+                .find(|meta| !meta.is_empty())
+                .into_iter()
+                .flatten()
                 .map(|(k, v)| (k.clone(), Value::String(v.clone())))
                 .collect();
+            let askpass = host.blocks.iter().find_map(|b| b.askpass.as_deref());
+            let tunnel_count = host
+                .blocks
+                .iter()
+                .fold(0u16, |sum, b| sum.saturating_add(b.tunnel_count));
 
             let host = serde_json::json!({
-                "alias": entry.alias,
-                "hostname": entry.hostname,
-                "user": entry.user,
-                "port": entry.port,
-                "identity_file": entry.identity_file,
-                "proxy_jump": entry.proxy_jump,
-                "tags": entry.tags,
-                "provider_tags": entry.provider_tags,
-                "inherited_tags": entry.inherited_tags,
-                "provider": entry.provider,
+                "alias": host.alias,
+                "hostname": host.first_set(|block| &block.hostname),
+                "user": host.first_set(|block| &block.user),
+                "port": host.blocks[0].port,
+                "identity_file": host.first_set(|block| &block.identity_file),
+                "proxy_jump": host.first_set(|block| &block.proxy_jump),
+                "tags": host.tags(),
+                "provider_tags": host.provider_tags(),
+                "inherited_tags": host.inherited_tags(),
+                "provider": host.provider(),
                 "provider_meta": meta,
-                "askpass": entry.askpass,
-                "tunnel_count": entry.tunnel_count,
-                "stale": entry.stale.is_some(),
+                "askpass": askpass,
+                "tunnel_count": tunnel_count,
+                "stale": host.stale(),
             });
             mcp_tool_json(host)
         }
-        None => host_not_found_among(alias, &entries),
+        None => host_not_found_among(alias, &listed),
     }
 }
 

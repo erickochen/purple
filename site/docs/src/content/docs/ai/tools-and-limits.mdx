@@ -148,8 +148,8 @@ A tool is one action that an AI client can ask purple to do. purple has six tool
 
 | Tool | What it does | Can it change a host? |
 | --- | --- | --- |
-| `list_hosts` | Lists your hosts, or only hosts with a certain text in a tag or provider name. `production` also finds `preproduction` | No |
-| `get_host` | Shows the settings of one host | No |
+| `list_hosts` | Lists your hosts with their tags, or only hosts with a certain text in a tag or provider name. `production` also finds `preproduction` | No |
+| `get_host` | Shows the settings and tags of one host | No |
 | `inspect` | Runs a command that only reads. purple refuses any other command | No |
 | `run_command` | Runs any command. For a change, the limit of the host decides | Yes |
 | `list_containers` | Lists the Docker or Podman containers of a host | No |
@@ -247,11 +247,11 @@ The shortcuts of the AI tab itself are under [Approval and audit log](/docs/ai/a
 
 purple reads the file with the limits again for each request of an AI client. That is why a new limit works at once.
 
-A Match block is a part of your SSH config that applies under a condition. purple cannot check some conditions, for example `exec`, which runs a command. A tag from such a block can make a limit stricter, but never less strict. For example, it can change `Ask always` to `Read only`, but not to `Never ask`.
+A Match block is a part of your SSH config that applies under a condition. purple cannot check some conditions, for example `exec`, which runs a command. A tag from such a block can make a limit stricter, but never less strict. For example, it can change `Ask always` to `Read only`, but not to `Never ask`. An AI client does not see this tag in `list_hosts` or `get_host`.
 
 `ssh` can read your SSH config a second time. This happens with `Match final` or with `CanonicalizeHostname`, a setting that completes short host names. A tag from a block that only applies the second time can also only make a limit stricter.
 
-Your SSH config can have more than one block for the same host. The tags of all these blocks count.
+Your SSH config can have more than one block for the same host. The tags of all these blocks count. An AI client sees such a host once, with the tags of all its blocks.
 
 </details>
 

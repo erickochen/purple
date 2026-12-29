@@ -1022,6 +1022,9 @@ impl<'a> SectionIndex<'a> {
     /// which Match blocks apply or may apply and what HostName and User ssh
     /// would have resolved at each Match line.
     pub fn resolve(&self, alias: &str) -> AliasResolution {
+        // ssh reads `Host "web"` as the block of `web`, so every lookup
+        // here takes the name without its quotes.
+        let alias = &*super::pattern::unquote_pattern_token(alias);
         let first = self.walk(&Pass::first(alias), Keep::All);
         let maybe_tags = if !self.complete {
             self.every_tag()
@@ -1064,6 +1067,7 @@ impl<'a> SectionIndex<'a> {
     /// Every pattern block that applies to `alias`, in reading order. A
     /// block from a file included twice is listed once.
     pub fn matching_patterns(&self, alias: &str) -> Vec<PatternEntry> {
+        let alias = &*super::pattern::unquote_pattern_token(alias);
         let applied: std::collections::HashSet<usize> = self
             .walk(&Pass::first(alias), Keep::Nothing)
             .patterns
@@ -1157,6 +1161,7 @@ impl<'a> SectionIndex<'a> {
     /// `(order, status)` for every Match block that applies or may apply to
     /// `alias`. Cheaper than `resolve` because nothing is cloned.
     pub fn match_statuses(&self, alias: &str) -> Vec<(usize, BlockStatus)> {
+        let alias = &*super::pattern::unquote_pattern_token(alias);
         self.walk(&Pass::first(alias), Keep::Nothing).statuses
     }
 
@@ -1182,8 +1187,11 @@ impl<'a> SectionIndex<'a> {
         let always = !self.nested || blocks.iter().any(|block| block.parent.is_none());
         aliases
             .into_iter()
-            .filter(|alias| host_pattern_matches(pattern, alias))
-            .filter(|alias| {
+            .filter(|written| {
+                let alias = &*super::pattern::unquote_pattern_token(written);
+                if !host_pattern_matches(pattern, alias) {
+                    return false;
+                }
                 always || {
                     let applied = self.walk(&Pass::first(alias), Keep::Nothing).patterns;
                     applied
@@ -1199,6 +1207,7 @@ impl<'a> SectionIndex<'a> {
     /// may apply counts and the order of a `PKCS11Provider none` is not
     /// weighed, so an unsure answer is yes.
     pub fn uses_pkcs11(&self, alias: &str) -> bool {
+        let alias = &*super::pattern::unquote_pattern_token(alias);
         self.walk(&Pass::first(alias), Keep::Nothing)
             .res
             .uses_pkcs11

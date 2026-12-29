@@ -421,7 +421,8 @@ impl App {
             return None;
         }
         // Every block of the alias counts, as it does for the server.
-        let tags = HostTags::of_alias(self.hosts_state.list(), &host.alias).unwrap_or_default();
+        let alias = crate::ssh_config::pattern::unquote_pattern_token(&host.alias);
+        let tags = HostTags::of_alias(self.hosts_state.list(), &alias).unwrap_or_default();
         let (limit, tag) = policy.limit_for_host(&tags);
         Some(match tag {
             _ if policy.paused => crate::messages::ai::host_limit_paused(limit.label()),
@@ -475,10 +476,12 @@ impl App {
             .iter()
             .filter_map(|call| call.host.as_deref())
             .collect();
-        let mut tags_of: HashMap<&str, Vec<String>> = HashMap::new();
+        // A call names a host without quotes, so `Host "web"` counts as `web`.
+        let mut tags_of: HashMap<String, Vec<String>> = HashMap::new();
         for host in self.hosts_state.list() {
-            if in_feed.contains(host.alias.as_str()) {
-                let tags = tags_of.entry(host.alias.as_str()).or_default();
+            let alias = crate::ssh_config::pattern::unquote_pattern_token(&host.alias);
+            if in_feed.contains(&*alias) {
+                let tags = tags_of.entry(alias.into_owned()).or_default();
                 tags.extend(host.limit_tags());
                 tags.extend(host.possible_tags.iter().cloned());
             }

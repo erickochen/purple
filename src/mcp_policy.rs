@@ -151,10 +151,10 @@ impl HostTags {
     ) -> Option<Self> {
         let mut found = false;
         let mut tags = Self::default();
-        // ssh reads `Host "web"` as the block of `web`, quotes removed.
-        let named = |written: &str| {
-            written == alias || crate::ssh_config::pattern::unquote_pattern_token(written) == alias
-        };
+        // ssh reads `Host "web"` as the block of `web`, quotes removed. A
+        // name passed with quotes is the name of no host.
+        let named =
+            |written: &str| crate::ssh_config::pattern::unquote_pattern_token(written) == alias;
         for entry in entries.into_iter().filter(|e| named(&e.alias)) {
             found = true;
             for tag in entry.limit_tags() {

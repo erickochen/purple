@@ -1,0 +1,21 @@
+Host "edge.example"
+    HostName 10.0.9.1
+
+Host web
+    HostName 10.0.9.2
+
+Host web
+    User deploy
+    Port 2222
+    ProxyJump b1
+    IdentityFile ~/.ssh/web
+
+Host *.example
+    User fleet
+    Port 2200
+    # purple:tags fleet
+
+Host *
+    User root
+    ProxyJump b2
+    IdentityFile ~/.ssh/all

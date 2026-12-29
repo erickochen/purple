@@ -1623,6 +1623,64 @@ fn limit_line(app: &App, alias: &str) -> Option<String> {
 }
 
 #[test]
+fn a_host_written_with_quotes_shows_the_limit_of_every_block_of_its_name() {
+    let scratch = tempfile::tempdir().expect("tempdir").keep();
+    let config = SshConfigFile {
+        elements: SshConfigFile::parse_content(
+            "Host \"web.example\"\n  HostName 1.1.1.1\n\n\
+             Host web.example\n  # purple:tags prod\n\n\
+             Host *.example\n  # purple:tags fleet\n",
+        ),
+        path: scratch.join("cfg"),
+        crlf: false,
+        bom: false,
+    };
+    let mut app = App::new(config);
+    app.ai
+        .policy_mut()
+        .tags
+        .insert("prod".into(), Limit::ReadOnly);
+    for alias in ["\"web.example\"", "web.example"] {
+        assert_eq!(
+            limit_line(&app, alias).as_deref(),
+            Some("Read only (prod)"),
+            "{alias}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_a_host_written_with_quotes_shows_under_its_tag() {
+    let scratch = tempfile::tempdir().expect("tempdir").keep();
+    let config = SshConfigFile {
+        elements: SshConfigFile::parse_content(
+            "Host \"web\"\n  HostName 1.1.1.1\n  # purple:tags prod\n",
+        ),
+        path: scratch.join("cfg"),
+        crlf: false,
+        bom: false,
+    };
+    let mut app = App::new(config);
+    app.ai
+        .policy_mut()
+        .tags
+        .insert("prod".into(), Limit::ReadOnly);
+    app.ai.set_feed(Feed {
+        rows: vec![FeedRow {
+            at: 5,
+            ..feed_call("web", "uptime", "c", "ran")
+        }],
+        ..Feed::default()
+    });
+    let row = app
+        .ai_limit_rows()
+        .into_iter()
+        .find(|row| row.tag.as_deref() == Some("prod"))
+        .expect("prod row");
+    assert_eq!(app.ai_last_calls(std::slice::from_ref(&row)), [5]);
+}
+
+#[test]
 fn a_limit_on_an_inherited_tag_counts_and_shows_on_the_host() {
     let scratch = tempfile::tempdir().expect("tempdir").keep();
     let config = SshConfigFile {

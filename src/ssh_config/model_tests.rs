@@ -6850,6 +6850,53 @@ fn a_tag_from_an_undecided_block_leaves_tagged_undecided() {
 }
 
 #[test]
+fn a_host_written_with_quotes_inherits_from_the_patterns_of_its_plain_name() {
+    let cfg = "Host \"web.example\"\n  HostName 10.0.0.1\n\n\
+               Host *.example\n  User fleet\n  Port 2200\n  # purple:tags bar\n\n\
+               Host *\n  User root\n";
+    assert_eq!(inherited_tags_of(cfg, "\"web.example\""), vec!["bar"]);
+    let entries = parse_str(cfg).host_entries();
+    assert_eq!(entries[0].user, "fleet");
+    assert_eq!(entries[0].port, 2200);
+    // The block keeps the name as it is written.
+    assert_eq!(entries[0].alias, "\"web.example\"");
+}
+
+#[test]
+fn every_lookup_reads_a_quoted_name_as_its_plain_name() {
+    let cfg = "Host \"web.example\"\n  HostName 10.0.0.1\n\n\
+               Host *.example\n  User fleet\n  Port 2200\n  ProxyJump b1\n\n\
+               Match originalhost web.example\n  # purple:tags gated\n";
+    let config = parse_str(cfg);
+    for alias in ["web.example", "\"web.example\""] {
+        let patterns = config.matching_patterns(alias);
+        assert_eq!(patterns.len(), 1, "{alias}");
+        assert_eq!(patterns[0].pattern, "*.example", "{alias}");
+        assert_eq!(config.matching_match_blocks(alias).len(), 1, "{alias}");
+        let hints = config.inherited_hints(alias);
+        assert_eq!(
+            hints.proxy_jump.map(|(value, _)| value).as_deref(),
+            Some("b1")
+        );
+        assert_eq!(hints.port.map(|(value, _)| value).as_deref(), Some("2200"));
+    }
+    let pattern = &config.matching_patterns("web.example")[0];
+    // The name comes back as it is written, so a caller finds its row.
+    assert_eq!(
+        config.hosts_under_pattern(pattern, ["\"web.example\""]),
+        vec!["\"web.example\""]
+    );
+}
+
+#[test]
+fn a_port_in_a_plain_block_counts_for_the_quoted_block_of_the_same_host() {
+    let cfg = "Host \"web\"\n  HostName 10.0.0.1\n\nHost web\n  Port 2222\n";
+    let entries = parse_str(cfg).host_entries();
+    assert_eq!(entries[0].port, 2222);
+    assert_eq!(entries[1].port, 2222);
+}
+
+#[test]
 fn a_host_inherits_tags_from_every_matching_pattern() {
     let cfg = "Host bar.example\n  HostName bar.example\n\n\
                Host foo.example\n  HostName foo.example\n  # purple:tags foo\n\n\

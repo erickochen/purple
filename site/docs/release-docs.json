@@ -1,4 +1,11 @@
 {
+    "4.5.2": {
+        "AI clients see every tag a limit counts on a host.": "none: this line sums up the lines below it",
+        "list_hosts shows provider tags next to the other tags.": "ai/tools-and-limits",
+        "A host with several blocks is one row with all its tags.": "ai/tools-and-limits",
+        "A host written with quotes answers to its plain name.": "none: no page describes a host name written with quotes",
+        "Such a host takes the tags and settings of its patterns.": "none: no page describes a host name written with quotes"
+    },
     "4.5.1": {
         "Containers read the same on every screen and every start.": "none: this line sums up the lines below it",
         "The demo holds more tunnels, containers and certificates.": "troubleshooting/demo-mode",

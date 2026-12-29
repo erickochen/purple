@@ -1,3 +1,12 @@
+## 4.5.2 - 2026-12-29
+
+- feat: AI clients see every tag a limit counts on a host.
+- change: list_hosts shows provider tags next to the other tags.
+- change: A host with several blocks is one row with all its tags.
+- change: A host written with quotes answers to its plain name.
+- change: Such a host takes the tags and settings of its patterns.
+- Thanks to @SparshKesari for reporting this in #206
+
 ## 4.5.1 - 2026-12-29
 
 - feat: Containers read the same on every screen and every start.

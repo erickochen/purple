@@ -550,6 +550,220 @@ fn tool_list_hosts_filter_by_provider_tags() {
     assert_eq!(hosts[0]["alias"], "tagged-1");
 }
 
+/// The text answer of one tool call on `config`, parsed.
+fn answer_of(tool: &str, args: Value, config: &str) -> Value {
+    let resp = mcp_dispatch(
+        "tools/call",
+        Some(serde_json::json!({"name": tool, "arguments": args})),
+        std::path::Path::new(config),
+    );
+    let result = resp.result.unwrap();
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn list_hosts_shows_the_provider_tags_it_filters_on() {
+    let config = "tests/fixtures/mcp_provider_tags_config";
+    for compact in [false, true] {
+        let args = serde_json::json!({"tag": "backend", "compact": compact});
+        let listing = answer_of("list_hosts", args, config);
+        let host = &listing["hosts"][0];
+        assert_eq!(host["tags"], serde_json::json!(["prod"]), "{compact}");
+        assert_eq!(
+            host["provider_tags"],
+            serde_json::json!(["env:production", "team:backend"]),
+            "{compact}"
+        );
+    }
+}
+
+#[test]
+fn list_hosts_gives_one_row_for_an_alias_with_several_blocks() {
+    let config = "tests/fixtures/mcp_limit_edge_config";
+    let listing = answer_of("list_hosts", serde_json::json!({}), config);
+    let hosts = listing["hosts"].as_array().unwrap();
+    let aliases: Vec<&str> = hosts.iter().map(|h| h["alias"].as_str().unwrap()).collect();
+    assert_eq!(aliases, ["twice", "maybe", "plain", "quoted"]);
+    assert_eq!(listing["total"], 4);
+    assert_eq!(hosts[0]["hostname"], "10.0.7.1");
+    assert_eq!(hosts[0]["tags"], serde_json::json!(["prod"]));
+    // A block written with quotes is the block of the plain name.
+    assert_eq!(hosts[3]["hostname"], "10.0.7.4");
+    assert_eq!(hosts[3]["tags"], serde_json::json!(["q"]));
+}
+
+#[test]
+fn get_host_joins_every_block_of_the_alias() {
+    let config = "tests/fixtures/mcp_limit_edge_config";
+    let twice = answer_of("get_host", serde_json::json!({"alias": "twice"}), config);
+    assert_eq!(twice["hostname"], "10.0.7.1");
+    assert_eq!(twice["tags"], serde_json::json!(["prod"]));
+    let quoted = answer_of("get_host", serde_json::json!({"alias": "quoted"}), config);
+    assert_eq!(quoted["alias"], "quoted");
+    assert_eq!(quoted["hostname"], "10.0.7.4");
+    assert_eq!(quoted["tags"], serde_json::json!(["q"]));
+}
+
+#[test]
+fn a_name_with_its_quotes_is_no_host_and_the_hint_gives_the_plain_name() {
+    let config = std::path::Path::new("tests/fixtures/mcp_limit_edge_config");
+    let args = serde_json::json!({"alias": "\"quoted\""});
+    let params = serde_json::json!({"name": "get_host", "arguments": args});
+    let result = mcp_dispatch("tools/call", Some(params), config)
+        .result
+        .unwrap();
+    assert_eq!(result["isError"], true);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert_eq!(
+        text,
+        messages::mcp_host_not_found("\"quoted\"", &["quoted".to_string()])
+    );
+    let env = crate::runtime::env::Env::empty();
+    assert!(verify_alias_exists("\"quoted\"", config, &env).is_err());
+}
+
+#[test]
+fn a_host_shows_the_values_its_own_blocks_state_first() {
+    let config = "tests/fixtures/mcp_joined_blocks_config";
+    let web = answer_of("get_host", serde_json::json!({"alias": "web"}), config);
+    assert_eq!(web["hostname"], "10.0.9.2");
+    assert_eq!(web["user"], "deploy");
+    assert_eq!(web["port"], 2222);
+    assert_eq!(web["proxy_jump"], "b1");
+    assert_eq!(web["identity_file"], "~/.ssh/web");
+    let listing = answer_of("list_hosts", serde_json::json!({}), config);
+    assert_eq!(listing["hosts"][1]["user"], "deploy");
+    assert_eq!(listing["hosts"][1]["port"], 2222);
+}
+
+#[test]
+fn a_host_written_with_quotes_inherits_like_its_plain_name() {
+    let config = "tests/fixtures/mcp_joined_blocks_config";
+    let edge = answer_of(
+        "get_host",
+        serde_json::json!({"alias": "edge.example"}),
+        config,
+    );
+    assert_eq!(edge["user"], "fleet");
+    assert_eq!(edge["port"], 2200);
+    assert_eq!(edge["proxy_jump"], "b2");
+    assert_eq!(edge["inherited_tags"], serde_json::json!(["fleet"]));
+    let listing = answer_of("list_hosts", serde_json::json!({"tag": "fleet"}), config);
+    assert_eq!(listing["total"], 1);
+    assert_eq!(listing["hosts"][0]["alias"], "edge.example");
+}
+
+#[test]
+fn a_limit_on_an_inherited_tag_holds_for_a_host_written_with_quotes() {
+    let (_dir, mut ctx, _log) =
+        gated_ctx("default = \"never-ask\"\n[tags]\nfleet = \"read-only\"\n");
+    ctx.config_path = std::path::PathBuf::from("tests/fixtures/mcp_joined_blocks_config");
+    let args = serde_json::json!({"alias": "edge.example", "command": RESTART});
+    let result = call(&ctx, "run_command", args);
+    assert_eq!(result["isError"], true);
+    assert!(
+        text_of(&result).contains("Tag fleet"),
+        "{}",
+        text_of(&result)
+    );
+    assert!(seen_by_the_runner().is_empty());
+}
+
+#[test]
+fn a_name_with_its_quotes_is_refused_without_a_question() {
+    let (_dir, mut ctx, _log) = gated_ctx("default = \"ask-always\"\n");
+    ctx.config_path = std::path::PathBuf::from("tests/fixtures/mcp_joined_blocks_config");
+    let env = crate::runtime::env::Env::empty();
+    assert!(mcp_gate::host_tags("\"edge.example\"", &ctx.config_path, &env).is_none());
+    let args = serde_json::json!({"alias": "\"edge.example\"", "command": RESTART});
+    let result = call(&ctx, "run_command", args);
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        text_of(&result),
+        messages::mcp_host_not_found("\"edge.example\"", &[])
+    );
+    assert!(seen_by_the_runner().is_empty());
+}
+
+#[test]
+fn list_hosts_pages_over_hosts_and_not_over_blocks() {
+    let config = "tests/fixtures/mcp_limit_edge_config";
+    let first = answer_of("list_hosts", serde_json::json!({"limit": 1}), config);
+    assert_eq!(first["hosts"][0]["alias"], "twice");
+    assert_eq!(first["total"], 4);
+    assert_eq!(first["next_offset"], 1);
+    let second = answer_of(
+        "list_hosts",
+        serde_json::json!({"limit": 1, "offset": 1}),
+        config,
+    );
+    assert_eq!(second["hosts"][0]["alias"], "maybe");
+}
+
+#[test]
+fn a_tag_that_may_apply_stays_out_of_every_answer() {
+    let config = "tests/fixtures/mcp_limit_edge_config";
+    let listing = answer_of("list_hosts", serde_json::json!({"tag": "guarded"}), config);
+    assert_eq!(listing["total"], 0);
+    let host = answer_of("get_host", serde_json::json!({"alias": "maybe"}), config);
+    for list in ["tags", "provider_tags", "inherited_tags"] {
+        assert_eq!(host[list], serde_json::json!([]), "{list}");
+    }
+}
+
+#[test]
+fn a_host_with_only_a_quoted_block_is_found_by_its_plain_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    std::fs::write(&config, "Host \"only\"\n    HostName 10.0.8.1\n").unwrap();
+    let config = config.to_str().unwrap();
+    let listing = answer_of("list_hosts", serde_json::json!({}), config);
+    assert_eq!(listing["hosts"][0]["alias"], "only");
+    let host = answer_of("get_host", serde_json::json!({"alias": "only"}), config);
+    assert_eq!(host["hostname"], "10.0.8.1");
+    let env = crate::runtime::env::Env::empty();
+    assert!(verify_alias_exists("only", std::path::Path::new(config), &env).is_ok());
+}
+
+/// Every tag a limit counts for certain is in the answer, and no other.
+#[test]
+fn the_tags_in_an_answer_are_the_tags_the_limits_count() {
+    let env = crate::runtime::env::Env::empty();
+    let mut checked = 0;
+    for config in [
+        "tests/fixtures/mcp_test_config",
+        "tests/fixtures/mcp_provider_tags_config",
+        "tests/fixtures/mcp_inherited_tags_config",
+        "tests/fixtures/mcp_limit_edge_config",
+        "tests/fixtures/mcp_joined_blocks_config",
+    ] {
+        let shown = |host: &Value| {
+            let mut tags: Vec<String> = ["tags", "provider_tags", "inherited_tags"]
+                .iter()
+                .flat_map(|list| host[*list].as_array().unwrap().clone())
+                .map(|tag| tag.as_str().unwrap().to_string())
+                .collect();
+            tags.sort();
+            tags
+        };
+        let listing = answer_of("list_hosts", serde_json::json!({}), config);
+        let compact = answer_of("list_hosts", serde_json::json!({"compact": true}), config);
+        for (row, host) in listing["hosts"].as_array().unwrap().iter().enumerate() {
+            let alias = host["alias"].as_str().unwrap();
+            let path = std::path::Path::new(config);
+            let mut counted = mcp_gate::host_tags(alias, path, &env).unwrap().certain;
+            counted.sort();
+            assert_eq!(shown(host), counted, "{config} {alias}");
+            assert_eq!(shown(&compact["hosts"][row]), counted, "{config} {alias}");
+            let one = answer_of("get_host", serde_json::json!({"alias": alias}), config);
+            assert_eq!(shown(&one), counted, "{config} {alias}");
+            checked += 1;
+        }
+    }
+    const HOSTS_IN_THE_FIXTURES: usize = 11;
+    assert_eq!(checked, HOSTS_IN_THE_FIXTURES);
+}
+
 #[test]
 fn tool_list_hosts_filters_on_and_reports_inherited_tags() {
     let config_path = std::path::PathBuf::from("tests/fixtures/mcp_inherited_tags_config");
@@ -3872,7 +4086,16 @@ fn compact_list_hosts_keeps_the_name_the_address_and_the_tags() {
     let host = listing["hosts"][0].as_object().unwrap();
     let mut keys: Vec<&str> = host.keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["alias", "hostname", "inherited_tags", "tags"]);
+    assert_eq!(
+        keys,
+        [
+            "alias",
+            "hostname",
+            "inherited_tags",
+            "provider_tags",
+            "tags"
+        ]
+    );
     assert_eq!(host["alias"], "web-1");
     assert_eq!(host["hostname"], "10.0.1.5");
 }
