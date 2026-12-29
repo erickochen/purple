@@ -210,6 +210,16 @@ fn format_yyyy_mm_dd(ts: u64) -> String {
     format!("{:04}-{:02}-{:02}", y, m, d)
 }
 
+/// `D Mon YYYY` in UTC from a UNIX timestamp, the format of the build date.
+pub(crate) fn format_day_month_year(ts: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (year, month, day) = civil_from_days((ts / SECS_PER_DAY) as i64);
+    let month = MONTHS[month as usize - 1];
+    format!("{day} {month} {year}")
+}
+
 /// Convert "days since 1970-01-01" to proleptic Gregorian (year, month,
 /// day). Algorithm from Howard Hinnant's date library; bounded constant
 /// time, no allocations, works for any reasonable timestamp.
@@ -344,6 +354,13 @@ mod tests {
         assert_eq!(civil_from_days(19794), (2024, 3, 12));
         // 2026-12-28 is 20815 days after 1970-01-01.
         assert_eq!(civil_from_days(20815), (2026, 12, 28));
+    }
+
+    #[test]
+    fn format_day_month_year_known() {
+        assert_eq!(format_day_month_year(0), "1 Jan 1970");
+        // 1798459200 = 2026-12-28 12:00 UTC.
+        assert_eq!(format_day_month_year(1_798_459_200), "28 Dec 2026");
     }
 
     #[test]

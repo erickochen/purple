@@ -84,6 +84,11 @@ pub(crate) fn pin_clock() {
     log::debug!("[purple] demo clock pinned at {PINNED_NOW_SECS}");
 }
 
+/// The time of the demo clock while `pin_clock` holds it.
+pub(crate) fn pinned_secs() -> Option<u64> {
+    (CLOCK_SECS.load(Ordering::Relaxed) == PINNED_NOW_SECS).then_some(PINNED_NOW_SECS)
+}
+
 /// Hold the demo clock at `secs`. `disable` pins it again.
 #[cfg(test)]
 pub(crate) fn set_clock(secs: u64) {

@@ -8,13 +8,22 @@ use super::theme;
 use crate::app::{App, Screen, TopPage};
 
 #[cfg(not(test))]
-fn build_date() -> &'static str {
-    env!("PURPLE_BUILD_DATE")
+fn build_date() -> String {
+    date_or_pin(env!("PURPLE_BUILD_DATE"))
 }
 
 #[cfg(test)]
-fn build_date() -> &'static str {
-    "1 Jan 2000"
+fn build_date() -> String {
+    "1 Jan 2000".to_string()
+}
+
+/// The day of the demo clock while that is pinned and `built` otherwise.
+/// Generated images are then the same on any build day.
+fn date_or_pin(built: &str) -> String {
+    crate::demo_flag::pinned_secs().map_or_else(
+        || built.to_string(),
+        crate::key_activity::format_day_month_year,
+    )
 }
 
 pub fn render(frame: &mut Frame, app: &mut App) {
@@ -787,6 +796,33 @@ mod tests {
     use crate::app::Screen;
     use ratatui::layout::Rect;
     use ratatui::style::Modifier;
+
+    /// Holds the shared test lock and resets the demo state on drop, panics
+    /// included.
+    struct ClockGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl Drop for ClockGuard {
+        fn drop(&mut self) {
+            crate::demo_flag::disable();
+        }
+    }
+
+    #[test]
+    fn the_build_date_follows_the_demo_clock_only_while_it_is_pinned() {
+        const BUILT: &str = "3 Feb 2027";
+        let _guard = ClockGuard(
+            crate::demo_flag::GLOBAL_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        crate::demo_flag::unpin_clock();
+        assert_eq!(date_or_pin(BUILT), BUILT, "a normal run");
+        crate::demo_flag::enable();
+        crate::demo_flag::now_secs();
+        assert_eq!(date_or_pin(BUILT), BUILT, "the interactive demo");
+        crate::demo_flag::pin_clock();
+        assert_eq!(date_or_pin(BUILT), "28 Dec 2026", "generated images");
+    }
 
     #[test]
     fn host_list_produces_two_column_groups() {
