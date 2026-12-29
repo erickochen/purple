@@ -1,3 +1,5 @@
+//! Sample data behind `purple --demo`.
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 

@@ -1,3 +1,5 @@
+//! Reads the built-in `CHANGELOG.md` for the What's New screen.
+
 use std::borrow::Cow;
 use std::sync::OnceLock;
 

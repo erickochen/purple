@@ -1,3 +1,5 @@
+//! Looks for a new release on GitHub and replaces the program with it.
+
 use std::io::Read;
 use std::path::Path;
 use std::sync::mpsc;

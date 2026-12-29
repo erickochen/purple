@@ -1,3 +1,5 @@
+//! Decides at startup whether to show the message about an upgrade.
+
 use semver::Version;
 
 pub struct PostInitOutcome {

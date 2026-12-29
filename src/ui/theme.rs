@@ -1,3 +1,5 @@
+//! Colors and themes: the built-in ones and those from `~/.purple/themes`.
+
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{OnceLock, RwLock};
 

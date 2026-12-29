@@ -1,3 +1,5 @@
+//! Reads and saves the settings in `~/.purple/preferences`.
+
 use std::io;
 use std::path::PathBuf;
 

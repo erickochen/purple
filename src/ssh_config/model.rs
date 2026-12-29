@@ -1,3 +1,5 @@
+//! The SSH config in memory: files, blocks, directives and the hosts in them.
+
 use std::path::PathBuf;
 
 /// Represents the entire SSH config file as a sequence of elements.

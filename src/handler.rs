@@ -1,3 +1,6 @@
+//! Key handling. Each screen has a handler that turns a key press into a change
+//! of the app state.
+
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 

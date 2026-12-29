@@ -1,3 +1,5 @@
+//! Text of the message after an upgrade.
+
 // ── What's New upgrade toast ─────────────────────────────────────────
 //
 // Stable fragment used both to build the toast and to identify it for

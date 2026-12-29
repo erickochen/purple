@@ -1,3 +1,5 @@
+//! Copies files from `~/.purple` to the XDG folders when those are set.
+
 // Seeds the split category directories from the legacy `~/.purple` tree the
 // first time a category resolves somewhere else. Runs once at process start,
 // before logging opens the log file in the state directory.

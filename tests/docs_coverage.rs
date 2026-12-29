@@ -345,3 +345,45 @@ fn code_spans_are_the_text_between_backticks() {
     let spans = code_spans("Set `a` or `b/` here.");
     assert_eq!(spans.into_iter().collect::<Vec<_>>(), ["a", "b/"]);
 }
+
+/// The front page of the crate docs lists each public module with the first
+/// line of its docs. A module without one shows up there as a bare name.
+#[test]
+fn every_public_module_file_opens_with_docs() {
+    const MODULE: &str = "pub mod ";
+    let src = root().join("src");
+    let mut bare = Vec::new();
+    let mut seen = 0;
+    for (parent, folder) in [
+        ("lib.rs", ""),
+        ("messages.rs", "messages"),
+        ("providers/mod.rs", "providers"),
+        ("runtime/mod.rs", "runtime"),
+        ("ssh_config/mod.rs", "ssh_config"),
+    ] {
+        let text = std::fs::read_to_string(src.join(parent)).expect("module list");
+        // A module with its body in the same file ends in a brace, not in `;`.
+        let names = text
+            .lines()
+            .filter_map(|line| line.strip_prefix(MODULE)?.strip_suffix(';'));
+        for name in names {
+            let folder = src.join(folder);
+            let file = [
+                folder.join(format!("{name}.rs")),
+                folder.join(name).join("mod.rs"),
+            ]
+            .into_iter()
+            .find(|path| path.exists())
+            .unwrap_or_else(|| panic!("no file for module {name}"));
+            seen += 1;
+            if !std::fs::read_to_string(&file)
+                .expect("module file")
+                .starts_with("//!")
+            {
+                bare.push(file);
+            }
+        }
+    }
+    assert!(seen > 0, "no public modules found");
+    assert!(bare.is_empty(), "modules without a doc line: {bare:?}");
+}

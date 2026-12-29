@@ -45,7 +45,7 @@ h4,
     font-family: var(--sl-font-mono);
 }
 
-kbd {
+.sl-markdown-content kbd {
     font-family: var(--sl-font-mono);
     font-size: var(--sl-text-sm);
     padding: 0.1em 0.45em;
@@ -67,70 +67,132 @@ kbd {
     color: inherit;
 }
 
-/* The home page: a short hero, then plain groups of links. */
-.hero {
-    padding-block: clamp(1.5rem, 5vmin, 3.5rem) 1rem;
+/* Header links on the right. */
+.website-link {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    text-decoration: none;
 }
-.hero h1 {
-    font-size: clamp(var(--sl-text-3xl), calc(0.5rem + 3.5vw), var(--sl-text-5xl));
+.website-link:hover {
+    color: var(--sl-color-white);
 }
-
-.home-group {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 0.25rem 2rem;
-    padding-block: 1.5rem;
-    border-top: 1px solid var(--sl-color-hairline);
-}
-.sl-markdown-content .home-group .sl-heading-wrapper {
-    margin: 0;
-    padding-top: 0.3rem;
-    font-size: var(--sl-text-base);
-    line-height: 1.4;
-}
-.sl-markdown-content .home-group h2 {
-    margin: 0;
-    font-size: 1em;
-    font-weight: 600;
-    line-height: inherit;
+.social-icons a {
     color: var(--sl-color-gray-2);
 }
-.sl-markdown-content .home-group ul {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
-    gap: 1.25rem 2rem;
-    margin: 0;
+
+/* A page without a sidebar has no menu on a phone, so its header keeps the
+   links to the website and GitHub. */
+@media screen and (max-width: 49.99rem) {
+    :root:not([data-has-sidebar]) .header .right-group {
+        display: flex;
+    }
+    .header .right-group > :not(.social-icons),
+    .header .social-icons::after {
+        display: none;
+    }
+}
+
+/* Cards share one rounded shape and one accent color. */
+.card,
+.sl-link-card,
+.pagination-links a {
+    border-radius: 0.75rem;
+    border-color: var(--sl-color-gray-5);
+    box-shadow: none;
+}
+.card {
+    padding: 1.5rem;
+}
+.card .icon {
+    border: 0;
+    border-radius: 0.5rem;
+    box-sizing: border-box;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0.5rem;
+    color: var(--sl-color-accent-high);
+    background: var(--sl-color-accent-low);
+}
+.sl-link-card:hover,
+.pagination-links a:hover {
+    border-color: var(--sl-color-accent);
+}
+.sl-link-card:hover .icon {
+    color: var(--sl-color-text-accent);
+}
+
+/* A list of links in a card: one row per page, over the full width. */
+.card .body ul {
+    margin-top: 1rem;
     padding: 0;
     list-style: none;
 }
-.sl-markdown-content .home-group li {
+.card .body li {
     margin: 0;
-    color: var(--sl-color-gray-2);
-    font-size: var(--sl-text-sm);
+    border-top: 1px solid var(--sl-color-hairline-light);
 }
-.sl-markdown-content .home-group li a {
-    display: block;
-    width: fit-content;
-    margin-bottom: 0.15rem;
-    font-size: var(--sl-text-lg);
-    font-weight: 600;
-    color: var(--sl-color-white);
+.card .body li a {
+    display: flex;
+    justify-content: space-between;
+    padding-block: 0.5rem;
     text-decoration: none;
 }
-.sl-markdown-content .home-group li a:hover {
-    color: var(--sl-color-text-accent);
+.card .body li a::after {
+    content: "\2192" / "";
+    color: var(--sl-color-gray-3);
+}
+.card .body li a:hover {
     text-decoration: underline;
 }
+
+/* A tab label stays on one line. The row scrolls on a phone. */
+starlight-tabs [role="tab"] {
+    white-space: nowrap;
+}
+
+/* Code blocks, screens and notes follow the shape of the cards. */
+.sl-markdown-content img,
+.home-hero > img {
+    border-radius: 0.75rem;
+}
+.expressive-code {
+    --ec-brdRad: 0.75rem;
+}
+.starlight-aside {
+    border-radius: 0.75rem;
+    border-inline-start-width: 0;
+}
+
+/* The home page: the text of the hero next to the app itself. */
+.home-hero {
+    display: grid;
+    gap: 2rem;
+    align-items: center;
+    padding-block: clamp(1.5rem, 5vmin, 3.5rem) 1rem;
+}
+.home-hero > img {
+    width: 100%;
+    height: auto;
+}
+.home-hero .hero {
+    grid-template-columns: 100%;
+    padding-block: 0;
+}
+.home-hero h1 {
+    font-size: clamp(var(--sl-text-3xl), calc(0.5rem + 3vw), var(--sl-text-5xl));
+}
+.home-hero .sl-link-button {
+    border-radius: 0.5rem;
+}
 @media (min-width: 50rem) {
-    .home-group {
-        grid-template-columns: 12rem 1fr;
+    .home-hero {
+        grid-template-columns: 5fr 7fr;
     }
 }
 
 /* Previous and next links: flat and small, so the page text stays first. */
 .pagination-links a {
     padding: 0.75rem 1rem;
-    box-shadow: none;
 }
 .pagination-links .link-title {
     font-size: var(--sl-text-lg);

@@ -1,3 +1,5 @@
+//! Text of the What's New screen.
+
 // ── What's New overlay strings ──────────────────────────────────────
 
 pub const TITLE: &str = "What's new";

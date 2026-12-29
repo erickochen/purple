@@ -1,3 +1,5 @@
+//! Copies text to the clipboard through the tool the system has.
+
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;

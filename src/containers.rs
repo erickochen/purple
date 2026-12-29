@@ -1,3 +1,6 @@
+//! Docker and Podman over SSH: lists the containers of a host, reads their logs
+//! and starts, stops or restarts them. Nothing is installed on the host.
+
 use std::collections::HashMap;
 
 use log::{error, info};

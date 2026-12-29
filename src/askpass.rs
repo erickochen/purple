@@ -1,3 +1,7 @@
+//! Password sources for SSH. purple answers the password prompt of `ssh` from
+//! the system keychain, 1Password, Bitwarden, pass, Proton Pass, the HashiCorp
+//! Vault KV secrets engine or a command of your own.
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

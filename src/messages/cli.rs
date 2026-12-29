@@ -1,3 +1,5 @@
+//! Text that the subcommands print.
+
 // ── Add host validation ─────────────────────────────────────────
 
 pub const ALIAS_EMPTY: &str = "Alias can't be empty. Use --alias to specify one.";

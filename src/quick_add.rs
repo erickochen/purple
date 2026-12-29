@@ -1,3 +1,5 @@
+//! Parses `user@hostname:port` into the parts of a new host.
+
 /// Parsed target from `user@hostname:port` format.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedTarget {

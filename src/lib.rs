@@ -1,15 +1,53 @@
-//! purple is an open-source terminal SSH manager and SSH config editor for
-//! macOS and Linux. It syncs servers from 18 providers into `~/.ssh/config`
-//! and manages SSH tunnels, Docker and Podman containers, snippets and keys
-//! from one keyboard-driven TUI.
+//! **purple** is a free, open-source terminal SSH manager and SSH config editor
+//! for macOS and Linux. It syncs servers from 18 providers into
+//! `~/.ssh/config` and manages SSH tunnels, Docker and Podman containers,
+//! snippets and keys from one keyboard-driven TUI. An MCP server lets AI
+//! clients work on the same hosts, within limits you set.
 //!
-//! This crate holds the modules behind the `purple` binary. Install it with
-//! `cargo install purple-ssh` or `curl -fsSL getpurple.sh | sh`.
+//! [![The Hosts tab of purple](https://raw.githubusercontent.com/erickochen/purple/master/assets/png/hosts.png)](https://getpurple.sh)
 //!
 //! - Website and live demo: <https://getpurple.sh>
-//! - Source: <https://github.com/erickochen/purple>
 //! - User guide: <https://getpurple.sh/docs/>
-
+//! - Source: <https://github.com/erickochen/purple>
+//!
+//! # Install
+//!
+//! ```sh
+//! cargo install purple-ssh
+//! ```
+//!
+//! The crate is called `purple-ssh`, the program is called `purple`. The
+//! [install page](https://getpurple.sh/docs/start/install/) also covers the
+//! install script, Homebrew, Nix and the AUR. Start with `purple --demo` to look
+//! around without touching your own SSH config.
+//!
+//! # What purple does
+//!
+//! | Part | What you get | Guide | Module |
+//! | --- | --- | --- | --- |
+//! | Hosts | Search, tag, edit and connect to the hosts in your SSH config | [Hosts](https://getpurple.sh/docs/hosts/host-list/) | [`ssh_config`] |
+//! | Providers | Servers from AWS, Azure, Hetzner, Proxmox VE and 14 others as hosts | [Providers](https://getpurple.sh/docs/providers/) | [`providers`] |
+//! | Tunnels | Local, remote and dynamic forwards with live traffic | [Tunnels](https://getpurple.sh/docs/tunnels/) | [`tunnel`], [`tunnel_live`] |
+//! | Containers | Docker and Podman over SSH, with nothing to install on the host | [Containers](https://getpurple.sh/docs/containers/) | [`containers`] |
+//! | Snippets | One command on one or more hosts | [Snippets](https://getpurple.sh/docs/snippets/) | [`snippet`] |
+//! | Files | Local and remote folders side by side, copied with `scp` | [File explorer](https://getpurple.sh/docs/hosts/file-explorer/) | [`file_browser`] |
+//! | Keys | The keys in `~/.ssh` and a push to `authorized_keys` | [Keys](https://getpurple.sh/docs/keys/) | [`ssh_keys`], [`key_push`] |
+//! | Sign-in | Passwords from a password source and short-lived SSH certificates | [Passwords](https://getpurple.sh/docs/sign-in/passwords/) | [`askpass`], [`vault_ssh`] |
+//! | AI | An MCP server with a limit per tag, approvals and an audit log | [Connect a client](https://getpurple.sh/docs/ai/connect-a-client/) | [`mcp`], [`mcp_policy`] |
+//!
+//! purple is an alternative to Termius, lazyssh and sshs. The
+//! [comparison](https://getpurple.sh/docs/start/compare/) shows what each of them
+//! does.
+//!
+//! # About this crate
+//!
+//! These pages describe the modules behind the `purple` program. They help you
+//! read the source or work on it. The modules are not a stable library: any
+//! release can change them.
+#![doc(
+    html_logo_url = "https://raw.githubusercontent.com/erickochen/purple/master/site/purple-logo@2x.png",
+    html_favicon_url = "https://getpurple.sh/docs/favicon.svg"
+)]
 // Library crate root. Hosts every module so the binary entry (src/main.rs)
 // becomes a thin shim and integration tests can reach the same surface.
 

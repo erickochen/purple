@@ -71,19 +71,20 @@ Run `purple`. Press `?` on any screen for help. On Windows it runs inside WSL.
 | Passwords | Read from your keychain, 1Password, Bitwarden, pass, Proton Pass or the HashiCorp Vault KV secrets engine. |
 | Certificates | The HashiCorp Vault SSH secrets engine signs short-lived certificates. |
 
-## purple vs Termius, sshs and Lazydocker
+## purple vs Termius, lazyssh, sshs and Lazydocker
 
-purple is a free, open-source alternative to Termius that runs in the terminal and needs no account.
+purple is a free, open-source alternative to Termius, lazyssh and sshs. It runs in the terminal and needs no account.
 
-| | purple | Termius | sshs | Lazydocker |
-|---|---|---|---|---|
-| Open source | MIT | No | Yes | Yes |
-| Cloud sync | 18 providers | Limited | No | No |
-| Containers over SSH | Yes | No | No | Local only |
-| Live tunnel monitor | Yes | No | No | No |
-| Account required | No | Optional | No | No |
+| | purple | Termius | lazyssh | sshs | Lazydocker |
+|---|---|---|---|---|---|
+| Open source | MIT | No | Yes | Yes | Yes |
+| Edits `~/.ssh/config` | Yes | No | Yes | No | No |
+| Cloud sync | 18 providers | Limited | No | No | No |
+| Containers over SSH | Yes | No | No | No | One host at a time |
+| Live tunnel monitor | Yes | No | No | No | No |
+| Account required | No | Optional | No | No | No |
 
-Termius, sshs and Lazydocker checked in December 2026.
+Checked in December 2026. The [full comparison](https://getpurple.sh/docs/start/compare/) has more rows and tells you when another tool fits better.
 
 ## Why I built this
 

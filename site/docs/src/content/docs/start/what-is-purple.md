@@ -44,6 +44,8 @@ purple reads and edits the same SSH config that the `ssh` command uses. There is
 
 ## When another tool fits better
 
+purple is an alternative to Termius, lazyssh and sshs. The [comparison](/docs/start/compare/) shows what each of them does.
+
 - **You want a desktop app or a native Windows app.** purple runs in a terminal on macOS and Linux.
 - **You want to give a team access with roles.** purple works with the SSH config of one user. It has no accounts and no roles.
 - **You want to create or change servers at a provider.** purple only reads the list of servers from a provider.

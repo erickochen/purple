@@ -1,3 +1,5 @@
+//! Azure: lists virtual machines and their addresses per subscription.
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 

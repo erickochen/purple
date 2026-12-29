@@ -1,3 +1,5 @@
+//! Google Cloud: lists Compute Engine instances with a service account key.
+
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 

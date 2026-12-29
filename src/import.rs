@@ -1,3 +1,5 @@
+//! Imports hosts from a list of addresses or from `~/.ssh/known_hosts`.
+
 use std::io::BufRead;
 use std::path::Path;
 

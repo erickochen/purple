@@ -6,11 +6,23 @@ description = "Free, open-source terminal SSH manager and SSH config editor for 
 license = "MIT"
 repository = "https://github.com/erickochen/purple"
 homepage = "https://getpurple.sh"
+documentation = "https://getpurple.sh/docs/"
 readme = "README.md"
 keywords = ["ssh", "ssh-client", "tui", "ssh-manager", "mcp"]
 categories = ["command-line-utilities", "development-tools"]
 rust-version = "1.88"
 exclude = [".github/", ".gitignore", "assets/", "site/docs/", "site/logos/", "tests/site/"]
+
+# docs.rs builds on Linux, where no Apple compiler exists. The docs only need
+# type checks, so the C code of the TLS library is skipped for macOS there. The
+# rustdoc argument links the source view to definitions.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+cargo-args = [
+    "--config=env.CC_aarch64_apple_darwin='true'",
+    "--config=env.AR_aarch64_apple_darwin='true'",
+]
+rustdoc-args = ["--generate-link-to-definition"]
 
 [lib]
 name = "purple_ssh"

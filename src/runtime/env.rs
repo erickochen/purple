@@ -1,3 +1,5 @@
+//! The folders, variables and home directory of one run, read once at startup.
+
 // Resolved process environment and filesystem paths, captured once at the
 // edge (`launcher::run`) and threaded explicitly from there. Replaces ambient
 // `std::env::var` / `dirs::home_dir()` reads scattered through the codebase so

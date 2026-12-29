@@ -1,3 +1,6 @@
+//! Cloud provider sync. Each provider turns its list of servers into hosts in
+//! the SSH config.
+
 pub mod aws;
 pub mod aws_profile;
 pub mod aws_ssm;

@@ -1,0 +1,30 @@
+---
+// The home page shows the app next to the default hero. The default crops its
+// image to a square, so the screen is placed here at its own shape.
+import { Image } from "astro:assets";
+import Default from "@astrojs/starlight/components/Hero.astro";
+import screen from "../assets/screens/host-list.png";
+
+const HOME_ID = "";
+// The widths cover a phone, the two-column layout and sharp displays.
+const WIDTHS = [640, 960, 1280, 1920];
+const isHome = Astro.locals.starlightRoute.id === HOME_ID;
+---
+
+{
+    isHome ? (
+        <div class="home-hero">
+            <Default />
+            <Image
+                src={screen}
+                widths={WIDTHS}
+                sizes="(min-width: 72rem) 40rem, (min-width: 50rem) 55vw, 95vw"
+                loading="eager"
+                fetchpriority="high"
+                alt="The Hosts tab of purple with a list of hosts and the details of one host"
+            />
+        </div>
+    ) : (
+        <Default />
+    )
+}

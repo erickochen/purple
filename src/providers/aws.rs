@@ -1,3 +1,5 @@
+//! AWS EC2: lists the instances of each region through the signed Query API.
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 

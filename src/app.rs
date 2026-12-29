@@ -1,3 +1,6 @@
+//! State of the TUI. [`App`] holds the hosts, the
+//! selection, the open screen and everything the screens draw.
+
 use crossterm::event::KeyModifiers;
 use ratatui::widgets::ListState;
 

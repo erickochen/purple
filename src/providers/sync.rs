@@ -1,3 +1,6 @@
+//! Merges the servers of a provider into the SSH config: adds, updates and
+//! marks hosts whose server is gone.
+
 use std::collections::HashMap;
 
 use crate::ssh_config::model::{ConfigElement, HostBlock, HostEntry, SshConfigFile};

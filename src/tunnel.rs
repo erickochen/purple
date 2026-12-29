@@ -1,3 +1,6 @@
+//! SSH tunnels: parses forwarding rules and starts and stops local, remote and
+//! dynamic forwards.
+
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 

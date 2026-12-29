@@ -60,7 +60,7 @@
         "priceCurrency": "USD"
       },
       "author": { "@id": "https://getpurple.sh/#author" },
-      "keywords": "SSH, SSH client, SSH server manager, SSH command palette, SSH fuzzy search, SSH command bar, terminal SSH search, SSH tunnel monitor, live SSH tunnel monitoring, real-time SSH tunnel, SSH tunnel dashboard, SSH tunnel throughput, SSH swimlane, Docker, Podman, container management, Docker TUI, multi-host docker management, docker fleet management, manage docker across servers, compose stack restart, docker logs over ssh, docker exec over ssh, lazydocker alternative, Portainer alternative, SSH bookmarks, SSH launcher, TUI, terminal user interface, cloud sync, file transfer, DevOps, sysadmin, multi-cloud, open source, SSH key manager, SSH key push, multi-host SSH key push, ssh-copy-id alternative, SSH key dashboard, SSH key randomart, authorized_keys management",
+      "keywords": "SSH, SSH client, SSH server manager, SSH command palette, SSH fuzzy search, SSH command bar, terminal SSH search, SSH tunnel monitor, live SSH tunnel monitoring, real-time SSH tunnel, SSH tunnel dashboard, SSH tunnel throughput, SSH swimlane, Docker, Podman, container management, Docker TUI, multi-host docker management, docker fleet management, manage docker across servers, compose stack restart, docker logs over ssh, docker exec over ssh, Termius alternative, lazyssh alternative, sshs alternative, lazydocker alternative, Portainer alternative, SSH bookmarks, SSH launcher, TUI, terminal user interface, cloud sync, file transfer, DevOps, sysadmin, multi-cloud, open source, SSH key manager, SSH key push, multi-host SSH key push, ssh-copy-id alternative, SSH key dashboard, SSH key randomart, authorized_keys management",
       "screenshot": "https://raw.githubusercontent.com/erickochen/purple/master/assets/png/og-card.png",
       "featureList": [
         "Jump: universal fuzzy search bar across hosts, tunnels, containers, snippets and actions, with field-prefix syntax (user:, host:, proxy:, vault:, tag:)",
@@ -146,13 +146,18 @@
     },
     {
       "@type": "Question",
+      "name": "Is purple an alternative to lazyssh and sshs?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. All three run in the terminal and read ~/.ssh/config, so you can switch without moving your hosts. purple adds cloud sync with 18 providers, Docker and Podman containers over SSH, live tunnel traffic, file copies, snippets on many hosts and an MCP server. Pick sshs if you only want a list to connect from. Pick lazyssh if you want a smaller program to search, edit, tag and forward ports." }
+    },
+    {
+      "@type": "Question",
       "name": "Is purple an SSH bookmark manager?",
       "acceptedAnswer": { "@type": "Answer", "text": "Yes. purple stores every SSH host in ~/.ssh/config as a named bookmark, fuzzy-searches them by alias, hostname or tag and connects on Enter. Frecency sorting keeps your most-used bookmarks on top." }
     },
     {
       "@type": "Question",
       "name": "How does purple compare to Lazydocker?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Lazydocker is built for one local host. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. Use Lazydocker for single-host local management. Use purple for fleet-wide remote management." }
+      "acceptedAnswer": { "@type": "Answer", "text": "Lazydocker shows one Docker host at a time, most often the local one. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. Use Lazydocker for a single host. Use purple for fleet-wide remote management." }
     },
     {
       "@type": "Question",
@@ -248,6 +253,7 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
 .r>:first-child{color:var(--hi)}
 .r .wide{grid-column:2 / -1}
 .r.head>*{color:var(--fg)}
+.cmp .r{grid-template-columns:calc(var(--cell)*26) repeat(5,1fr)}
 /* The comparison is a real table that keeps the look of the rows above. The
    roles in the markup keep it a table for a browser that drops them once
    the display changes. */
@@ -282,7 +288,7 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
   .tabs button[aria-current="true"]{color:var(--hi)}
   .logos{grid-template-columns:repeat(3,1fr)}
   .scroll{overflow-x:auto}
-  .scroll .r{min-width:calc(var(--cell)*80)}
+  .scroll .r{min-width:calc(var(--cell)*92)}
 }
 @media (max-width:640px){
   .tag{font-size:32px;line-height:40px}
@@ -290,6 +296,7 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
   .logos{grid-template-columns:repeat(2,1fr)}
   .copy{font-size:13px;padding:0 calc(var(--cell)*2);gap:calc(var(--cell)*2)}
   .r{grid-template-columns:calc(var(--cell)*14) repeat(4,1fr)}
+  .cmp .r{grid-template-columns:calc(var(--cell)*14) repeat(5,1fr)}
   .foot{flex-direction:column;height:auto;align-items:flex-start;gap:var(--line);padding:var(--line) 0}
   .foot a{margin-left:0;margin-right:calc(var(--cell)*3)}
   .foot span:first-child a:first-of-type::before{content:"\A";white-space:pre}
@@ -399,22 +406,24 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
 </section>
 
 <section class="sec in">
-  <h2>purple vs Termius, sshs and Lazydocker</h2>
+  <h2>purple vs Termius, lazyssh, sshs and Lazydocker</h2>
+  <p class="say">purple is a free, open-source alternative to Termius, lazyssh and sshs. The <a href="/docs/start/compare/">full comparison</a> has more rows and tells you when another tool fits better.</p>
   <div class="scroll">
   <table class="cmp" role="table">
   <thead role="rowgroup">
-  <tr class="r head" role="row"><td role="cell"></td><th scope="col" role="columnheader" class="y">purple</th><th scope="col" role="columnheader">Termius</th><th scope="col" role="columnheader">sshs</th><th scope="col" role="columnheader">Lazydocker</th></tr>
+  <tr class="r head" role="row"><td role="cell"></td><th scope="col" role="columnheader" class="y">purple</th><th scope="col" role="columnheader">Termius</th><th scope="col" role="columnheader">lazyssh</th><th scope="col" role="columnheader">sshs</th><th scope="col" role="columnheader">Lazydocker</th></tr>
   </thead>
   <tbody role="rowgroup">
-  <tr class="r" role="row"><th scope="row" role="rowheader">Open source</th><td role="cell" class="y">MIT</td><td role="cell">No</td><td role="cell">Yes</td><td role="cell">Yes</td></tr>
-  <tr class="r" role="row"><th scope="row" role="rowheader">Cloud sync</th><td role="cell" class="y">18 providers</td><td role="cell">Limited</td><td role="cell">No</td><td role="cell">No</td></tr>
-  <tr class="r" role="row"><th scope="row" role="rowheader">Containers over SSH</th><td role="cell" class="y">Yes</td><td role="cell">No</td><td role="cell">No</td><td role="cell">Local only</td></tr>
-  <tr class="r" role="row"><th scope="row" role="rowheader">Live tunnel monitor</th><td role="cell" class="y">Yes</td><td role="cell">No</td><td role="cell">No</td><td role="cell">No</td></tr>
-  <tr class="r" role="row"><th scope="row" role="rowheader">Account required</th><td role="cell" class="y">No</td><td role="cell">Optional</td><td role="cell">No</td><td role="cell">No</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Open source</th><td role="cell" class="y">MIT</td><td role="cell">No</td><td role="cell">Yes</td><td role="cell">Yes</td><td role="cell">Yes</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Edits ~/.ssh/config</th><td role="cell" class="y">Yes</td><td role="cell">No</td><td role="cell">Yes</td><td role="cell">No</td><td role="cell">No</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Cloud sync</th><td role="cell" class="y">18 providers</td><td role="cell">Limited</td><td role="cell">No</td><td role="cell">No</td><td role="cell">No</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Containers over SSH</th><td role="cell" class="y">Yes</td><td role="cell">No</td><td role="cell">No</td><td role="cell">No</td><td role="cell">One host at a time</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Live tunnel monitor</th><td role="cell" class="y">Yes</td><td role="cell">No</td><td role="cell">No</td><td role="cell">No</td><td role="cell">No</td></tr>
+  <tr class="r" role="row"><th scope="row" role="rowheader">Account required</th><td role="cell" class="y">No</td><td role="cell">Optional</td><td role="cell">No</td><td role="cell">No</td><td role="cell">No</td></tr>
   </tbody>
   </table>
   </div>
-  <p class="checked">Termius, sshs and Lazydocker checked in December 2026.</p>
+  <p class="checked">Termius, lazyssh, sshs and Lazydocker checked in December 2026.</p>
 </section>
 
 <section class="sec in">
@@ -424,8 +433,9 @@ h1{font:inherit;display:flex;flex-direction:column;align-items:center}
   <div class="qa"><h3>How do I install purple?</h3><p>Run the curl command at the top of this page. You can also install purple with Homebrew, cargo, Nix or from the AUR.</p></div>
   <div class="qa"><h3>How does an AI client connect to purple?</h3><p>Through an MCP server. You set a limit per tag, purple asks you before a change and you can see every command the client ran.</p></div>
   <div class="qa"><h3>Is purple a free, open source Termius alternative?</h3><p>Yes. purple is free, MIT licensed, needs no account and runs natively in your terminal. It edits your real ~/.ssh/config with round-trip fidelity instead of locking hosts in a proprietary database, and it syncs with 18 cloud providers. Termius remains the better fit if you want mobile apps or a desktop GUI.</p></div>
+  <div class="qa"><h3>Is purple an alternative to lazyssh and sshs?</h3><p>Yes. All three run in the terminal and read ~/.ssh/config, so you can switch without moving your hosts. purple adds cloud sync with 18 providers, Docker and Podman containers over SSH, live tunnel traffic, file copies, snippets on many hosts and an MCP server. Pick sshs if you only want a list to connect from. Pick lazyssh if you want a smaller program to search, edit, tag and forward ports.</p></div>
   <div class="qa"><h3>Is purple an SSH bookmark manager?</h3><p>Yes. purple stores every SSH host in ~/.ssh/config as a named bookmark, fuzzy-searches them by alias, hostname or tag and connects on Enter. Frecency sorting keeps your most-used bookmarks on top.</p></div>
-  <div class="qa"><h3>How does purple compare to Lazydocker?</h3><p>Lazydocker is built for one local host. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. Use Lazydocker for single-host local management. Use purple for fleet-wide remote management.</p></div>
+  <div class="qa"><h3>How does purple compare to Lazydocker?</h3><p>Lazydocker shows one Docker host at a time, most often the local one. purple's Containers page lists every container across every cached SSH host in one view: shell in, stream logs, restart, stop, exec or cycle a whole compose stack. Use Lazydocker for a single host. Use purple for fleet-wide remote management.</p></div>
   <div class="qa"><h3>Can I use purple on Windows?</h3><p>Not natively. purple runs on macOS and Linux. On Windows, use WSL (Windows Subsystem for Linux) and install purple inside your WSL distribution with curl -fsSL getpurple.sh | sh. It works the same as on native Linux.</p></div>
 </section>
 </main>

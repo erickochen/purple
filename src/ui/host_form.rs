@@ -1,3 +1,5 @@
+//! The form to add or edit a host.
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};

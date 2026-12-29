@@ -1,0 +1,76 @@
+---
+title: "Compare purple with Termius, lazyssh and sshs"
+description: "purple is a free, open-source alternative to Termius, lazyssh and sshs. See what each SSH manager does and pick the one that fits."
+pageType: plain
+sidebar:
+  label: Compare
+  order: 5
+---
+
+import { Aside, LinkCard } from "@astrojs/starlight/components";
+
+purple, Termius, lazyssh and sshs all give you a list of SSH hosts to connect to. A host is a computer that you log in to with SSH. purple is a free, open-source alternative to the other three. It runs in the terminal and needs no account.
+
+## What each SSH manager does
+
+| | purple | Termius | lazyssh | sshs |
+| --- | --- | --- | --- | --- |
+| Runs in | Terminal | Desktop and phone app | Terminal | Terminal |
+| Open source | Yes, MIT | No | Yes, Apache 2.0 | Yes, MIT |
+| Hosts come from | `~/.ssh/config` | Its own vault | `~/.ssh/config` | `~/.ssh/config` |
+| Edits your SSH config | Yes | No, it imports a copy | Yes | No, it only reads |
+| Tags | Yes | Yes | Yes | No |
+| SSH tunnels | Yes, with live traffic | Yes | Yes, start and stop | No |
+| Copy files | Yes | Yes | No | No |
+| One command on several hosts | Yes | Yes | No | No |
+| Docker and Podman over SSH | Yes | No | No | No |
+| Sync from a provider | [18 providers](/docs/providers/) | AWS, Azure and DigitalOcean, on a paid plan | No | No |
+| AI | [MCP server](/docs/ai/connect-a-client/) with limits per tag | Autocomplete, an agent in preview | No | No |
+| Account | Not needed | Optional | Not needed | Not needed |
+
+The table was checked in December 2026 against the websites and the source code of these programs.
+
+## When Termius fits better
+
+- You want an app for your phone or your desktop.
+- You run Windows and do not want to use WSL, the Linux system for Windows.
+- You want to share hosts with a team from one vault.
+
+purple fits better when you work in the terminal and want your hosts in the file that `ssh` reads.
+
+## When lazyssh fits better
+
+- You want a list to search, edit and connect to, without the other tabs of purple.
+- You run Windows without WSL.
+
+purple fits better when you want to copy files, manage containers or sync hosts from a provider.
+
+## When sshs fits better
+
+- You want a small program that shows your hosts and connects to one.
+- You want a program that never writes to your SSH config.
+- You run Windows without WSL.
+
+purple fits better when you want to add and edit hosts, use tags or open tunnels.
+
+## Switch to purple from lazyssh or sshs
+
+You have nothing to move. purple reads the same `~/.ssh/config`, so your hosts are there when you start it. You can keep using the other program next to purple.
+
+<Aside type="note">
+lazyssh keeps its tags in its own file. purple does not read that file, so [add your tags](/docs/hosts/search-and-tags/) again in purple.
+</Aside>
+
+## Switch to purple from Termius
+
+purple does not read the vault of Termius. Add your hosts in purple, or put them in a text file and import them:
+
+<LinkCard
+  title="Import hosts from a file"
+  href="/docs/hosts/host-list/#import-hosts-from-a-file"
+  description="Write one host per line and add them all at once."
+/>
+
+## Compare purple with Lazydocker
+
+Lazydocker manages the containers of one Docker installation at a time, most often on your own computer. The [Containers tab](/docs/containers/) of purple lists the Docker and Podman containers of all your hosts. Use Lazydocker for your own computer and purple for your servers.

@@ -1,3 +1,5 @@
+//! Writes the model back to the SSH config with an atomic write.
+
 use std::fs;
 use std::time::SystemTime;
 

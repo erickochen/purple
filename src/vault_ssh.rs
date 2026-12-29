@@ -1,3 +1,6 @@
+//! Short-lived SSH certificates, signed by the HashiCorp Vault SSH secrets
+//! engine and renewed before they expire.
+
 use anyhow::{Context, Result};
 use log::{debug, error, info};
 use std::collections::{HashMap, HashSet};

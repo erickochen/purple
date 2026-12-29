@@ -1,3 +1,5 @@
+//! Finds the keys in `~/.ssh` and reads their type, strength and fingerprint.
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;

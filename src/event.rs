@@ -1,3 +1,5 @@
+//! Keyboard, timer and worker events, joined in one channel for the TUI.
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;

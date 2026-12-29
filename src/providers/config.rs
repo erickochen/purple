@@ -1,3 +1,5 @@
+//! The settings of each provider account, as saved in `~/.purple/providers`.
+
 use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;

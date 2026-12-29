@@ -1,3 +1,5 @@
+//! Tells the rest of the program that the demo runs, and what time it is there.
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 

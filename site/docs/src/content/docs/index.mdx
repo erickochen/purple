@@ -10,63 +10,108 @@ hero:
     - text: "Install purple"
       link: "/docs/start/install/"
       icon: "right-arrow"
-    - text: "First steps"
-      link: "/docs/start/first-steps/"
-      variant: "minimal"
+    - text: "Try the demo"
+      link: "https://getpurple.sh/"
+      variant: "secondary"
 ---
 
-<section class="home-group">
+import { Card, CardGrid, LinkCard, TabItem, Tabs } from "@astrojs/starlight/components";
 
-## Begin here
+## Install purple
 
-- [What is purple](/docs/start/what-is-purple/)
-  See what purple does and who it is for.
-- [Install](/docs/start/install/)
-  Pick an install method for macOS or Linux.
-- [First steps](/docs/start/first-steps/)
-  Add your first host and connect to it.
+<Tabs syncKey="install">
+  <TabItem label="Install script" icon="seti:shell">
+    ```bash
+    curl -fsSL getpurple.sh | sh
+    ```
+  </TabItem>
+  <TabItem label="Homebrew" icon="homebrew">
+    ```bash
+    brew install erickochen/purple/purple
+    ```
+  </TabItem>
+  <TabItem label="crates.io" icon="seti:rust">
+    ```bash
+    cargo install purple-ssh
+    ```
+  </TabItem>
+  <TabItem label="Nix" icon="nix">
+    ```bash
+    nix profile install github:erickochen/purple
+    ```
+  </TabItem>
+  <TabItem label="AUR" icon="linux">
+    ```bash
+    paru -S purple-bin
+    ```
+  </TabItem>
+</Tabs>
 
-</section>
+The script works on macOS and Linux, Homebrew on macOS and the AUR on Arch Linux. The [install page](/docs/start/install/) shows how to use `yay`, install on Alpine Linux, get an older release or build from source.
 
-<section class="home-group">
+<CardGrid>
+  <LinkCard title="What is purple" href="/docs/start/what-is-purple/" description="See what purple does and who it is for." />
+  <LinkCard title="First steps" href="/docs/start/first-steps/" description="Add your first host and connect to it." />
+</CardGrid>
 
-## The tabs of the app
+## Use purple
 
-- [Hosts](/docs/hosts/host-list/)
-  Search, tag and sort the hosts in your SSH config.
-- [Tunnels](/docs/tunnels/)
-  Reach a port on a remote network through an SSH connection.
-- [Containers](/docs/containers/)
-  Manage Docker and Podman containers on your hosts.
-- [Snippets](/docs/snippets/)
-  Save a command and run it on one or more hosts.
-- [Keys](/docs/keys/)
-  See your SSH keys and copy a public key to your hosts.
-- [AI](/docs/ai/connect-a-client/)
-  Connect an AI client and set what it may do on your hosts.
+<CardGrid>
+  <Card title="Hosts" icon="laptop">
+    Search, tag and sort the hosts in your SSH config.
 
-</section>
+    - [Host list](/docs/hosts/host-list/)
+    - [Search and tags](/docs/hosts/search-and-tags/)
+    - [Jump](/docs/hosts/jump/)
+    - [File explorer](/docs/hosts/file-explorer/)
+    - [SSH config](/docs/hosts/ssh-config/)
+  </Card>
+  <Card title="Tunnels and containers" icon="random">
+    Do more with a host than log in.
 
-<section class="home-group">
+    - [Tunnels](/docs/tunnels/)
+    - [Containers](/docs/containers/)
+    - [Snippets](/docs/snippets/)
+    - [Keys](/docs/keys/)
+  </Card>
+  <Card title="Sign-in" icon="padlock">
+    Log in without typing a password each time.
 
-## Set up
+    - [Passwords](/docs/sign-in/passwords/)
+    - [Security keys](/docs/sign-in/security-keys/)
+    - [Jump hosts](/docs/sign-in/jump-hosts/)
+    - [Vault SSH certificates](/docs/sign-in/vault-ssh-certificates/)
+  </Card>
+  <Card title="AI" icon="puzzle">
+    Connect an AI client and set what it may do on your hosts.
 
-- [Sign-in](/docs/sign-in/passwords/)
-  Use passwords, security keys, certificates and jump hosts.
-- [Providers](/docs/providers/)
-  Sync your servers from AWS, Proxmox VE and other providers.
+    - [Connect a client](/docs/ai/connect-a-client/)
+    - [Tools and limits](/docs/ai/tools-and-limits/)
+    - [Approval and audit log](/docs/ai/approval-and-audit-log/)
+  </Card>
+  <Card title="Providers" icon="server">
+    Sync your servers into your SSH config.
 
-</section>
+    - [AWS EC2](/docs/providers/aws/)
+    - [Hetzner](/docs/providers/hetzner/)
+    - [Proxmox VE](/docs/providers/proxmox/)
+    - [All 18 providers](/docs/providers/)
+  </Card>
+  <Card title="Reference" icon="open-book">
+    Look up a shortcut, a command or a file.
 
-<section class="home-group">
+    - [Keyboard shortcuts](/docs/reference/keyboard-shortcuts/)
+    - [Commands](/docs/reference/cli/)
+    - [Files and paths](/docs/reference/files-and-paths/)
+    - [Themes](/docs/reference/themes/)
+  </Card>
+</CardGrid>
 
-## Look up and solve
+## Get help
 
-- [Keyboard shortcuts](/docs/reference/keyboard-shortcuts/)
-  Find the shortcut for every tab and form.
-- [Troubleshooting](/docs/troubleshooting/)
-  Find a problem by its message and solve it.
-- [FAQ](/docs/start/faq/)
-  Read about cost, privacy and your SSH config.
-
-</section>
+<CardGrid>
+  <LinkCard title="Troubleshooting" href="/docs/troubleshooting/" description="Find a problem by its message and solve it." />
+  <LinkCard title="FAQ" href="/docs/start/faq/" description="Read about cost, privacy and your SSH config." />
+  <LinkCard title="Compare" href="/docs/start/compare/" description="See purple next to Termius, lazyssh and sshs." />
+  <LinkCard title="Ask on GitHub" href="https://github.com/erickochen/purple/issues" description="Report a bug or share an idea." />
+</CardGrid>

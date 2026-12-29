@@ -1,3 +1,5 @@
+//! Oracle Cloud: lists compute instances with a profile from `~/.oci/config`.
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;

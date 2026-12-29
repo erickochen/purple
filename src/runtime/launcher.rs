@@ -1,3 +1,5 @@
+//! Turns the parsed command line into a run of the TUI or of one subcommand.
+
 // Process bootstrap and the few CLI/TUI entry points that were small enough
 // to live next to fn main while big enough to clutter it. Lives in the lib
 // so integration tests and future entry points (e.g. an embedded TUI) can

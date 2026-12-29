@@ -1,3 +1,5 @@
+//! Parses an SSH config, with its `Include` files, into the model.
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};

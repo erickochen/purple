@@ -1,3 +1,6 @@
+//! What a remote operation needs to reach a host: its alias, the SSH config and
+//! the password source.
+
 use std::path::{Path, PathBuf};
 
 /// Common SSH connection context passed to remote operations.

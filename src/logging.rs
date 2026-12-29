@@ -1,3 +1,5 @@
+//! Sets up the log file and the prefix that names the source of a problem.
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};

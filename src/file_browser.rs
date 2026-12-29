@@ -1,3 +1,6 @@
+//! The file explorer: lists local and remote folders side by side and copies
+//! files with `scp`.
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};

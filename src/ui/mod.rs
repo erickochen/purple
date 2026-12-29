@@ -1,3 +1,5 @@
+//! Draws every screen with ratatui, from the shared parts in the design module.
+
 pub(crate) mod activity_chart;
 mod ai_limits;
 mod ai_overlays;

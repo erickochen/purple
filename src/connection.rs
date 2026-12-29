@@ -1,3 +1,6 @@
+//! Starts an interactive SSH login, in this terminal or in a tmux window, and
+//! reads from the error output why a login failed.
+
 use std::path::Path;
 use std::process::Command;
 

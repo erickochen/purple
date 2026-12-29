@@ -1,3 +1,5 @@
+//! Puts the terminal in full-screen mode and restores it on exit or on a panic.
+
 use std::io::{self, Stdout, stdout};
 use std::sync::Once;
 

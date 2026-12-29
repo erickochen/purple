@@ -6,6 +6,17 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 // Starlight gives the index page an empty id and the 404 route this one.
 const INDEX_ID = "index";
 const NOT_FOUND_ID = "404";
+const SITE = "https://getpurple.sh/";
+// The ids that the landing page gives the app and its author.
+const APP_ID = `${SITE}#app`;
+const AUTHOR_ID = `${SITE}#author`;
+// The picture a chat app or social site shows next to a link.
+const CARD = {
+    url: "https://raw.githubusercontent.com/erickochen/purple/master/assets/png/og-card.png",
+    width: "2288",
+    height: "1196",
+    alt: "The Hosts tab of purple with a list of hosts and the details of one host",
+};
 
 function breadcrumbs(docsUrl: string, pageUrl: string, title: string) {
     const items = [{ name: "Docs", item: docsUrl }];
@@ -54,7 +65,32 @@ export const onRequest = defineRouteMiddleware((context) => {
         headline: data.title,
         description: data.description,
         url: pageUrl,
+        image: CARD.url,
+        inLanguage: "en",
+        ...(route.lastUpdated && {
+            dateModified: route.lastUpdated.toISOString(),
+        }),
+        author: { "@type": "Person", "@id": AUTHOR_ID, name: "Eric Kochen" },
+        about: {
+            "@type": "SoftwareApplication",
+            "@id": APP_ID,
+            name: "purple",
+            url: SITE,
+        },
     };
+    const card = {
+        "og:image": CARD.url,
+        "og:image:width": CARD.width,
+        "og:image:height": CARD.height,
+        "og:image:alt": CARD.alt,
+    };
+    for (const [property, content] of Object.entries(card)) {
+        route.head.push({ tag: "meta", attrs: { property, content } });
+    }
+    route.head.push({
+        tag: "meta",
+        attrs: { name: "twitter:image", content: CARD.url },
+    });
     for (const block of [breadcrumbs(docsUrl, pageUrl, data.title), article]) {
         route.head.push({
             tag: "script",

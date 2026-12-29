@@ -1,3 +1,6 @@
+//! Motion in the TUI: the spinner of a running check and the transitions
+//! between screens.
+
 use std::time::Instant;
 
 use ratatui::buffer::Buffer;

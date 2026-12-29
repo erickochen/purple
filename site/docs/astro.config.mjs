@@ -37,7 +37,18 @@ export default defineConfig({
                 replacesTitle: true,
             },
             customCss: ["./src/styles/purple.css"],
-            components: { Footer: "./src/components/Footer.astro" },
+            components: {
+                Footer: "./src/components/Footer.astro",
+                Hero: "./src/components/Hero.astro",
+                SocialIcons: "./src/components/SocialIcons.astro",
+            },
+            social: [
+                {
+                    icon: "github",
+                    label: "GitHub",
+                    href: "https://github.com/erickochen/purple",
+                },
+            ],
             lastUpdated: true,
             routeMiddleware: "./src/routeData.ts",
             plugins: [

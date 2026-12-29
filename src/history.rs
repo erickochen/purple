@@ -1,3 +1,5 @@
+//! Connection history per host, which feeds the recent and most used sorting.
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;

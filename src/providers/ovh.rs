@@ -1,3 +1,5 @@
+//! OVHcloud: lists Public Cloud instances of a project.
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Deserialize;

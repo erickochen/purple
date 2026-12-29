@@ -1,3 +1,5 @@
+//! Saved commands with parameters, run on one or more hosts over SSH.
+
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};

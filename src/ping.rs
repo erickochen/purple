@@ -1,3 +1,5 @@
+//! Checks whether a host answers on its SSH port.
+
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc;
 use std::thread;

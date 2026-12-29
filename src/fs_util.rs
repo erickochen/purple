@@ -1,3 +1,5 @@
+//! File helpers: atomic writes, lock files, backups and private permissions.
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

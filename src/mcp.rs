@@ -1,3 +1,6 @@
+//! The MCP server. An AI client connects over stdio to list hosts, run commands
+//! and manage containers, within the limits set per tag.
+
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Write;
