@@ -1,3 +1,11 @@
+## 4.5.1 - 2026-12-29
+
+- feat: Containers read the same on every screen and every start.
+- feat: The demo holds more tunnels, containers and certificates.
+- change: Jump, refresh and sorting list containers in a fixed order.
+- change: The host panel counts restarting and paused containers.
+- change: A container shows one state mark wherever you see it.
+
 ## 4.5.0 - 2026-12-28
 
 - feat: Safer syncs, sturdier snippets and tighter AI limits.

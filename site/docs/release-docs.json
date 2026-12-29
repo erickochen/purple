@@ -1,4 +1,11 @@
 {
+    "4.5.1": {
+        "Containers read the same on every screen and every start.": "none: this line sums up the lines below it",
+        "The demo holds more tunnels, containers and certificates.": "troubleshooting/demo-mode",
+        "Jump, refresh and sorting list containers in a fixed order.": "containers",
+        "The host panel counts restarting and paused containers.": "containers",
+        "A container shows one state mark wherever you see it.": "containers"
+    },
     "4.5.0": {
         "Safer syncs, sturdier snippets and tighter AI limits.": "none: this line sums up the lines below it",
         "Pass snippet values with --param. A failed host gives exit 1.": "snippets",

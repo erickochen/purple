@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "purple-ssh"
-version = "4.5.0"
+version = "4.5.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
