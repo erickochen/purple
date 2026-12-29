@@ -15,8 +15,11 @@ These shortcuts work on all six tabs, as long as you do not search:
 
 | Shortcut | What it does |
 | --- | --- |
-| <kbd>Tab</kbd> | Go to the next tab: Hosts, Tunnels, Containers, Snippets, Keys, AI |
+| <kbd>Tab</kbd> | Go to the next tab. The first order is Hosts, Tunnels, Containers, Snippets, Keys, AI |
 | <kbd>Shift+Tab</kbd> | Go to the previous tab |
+| <kbd>1</kbd> to <kbd>6</kbd> | Go to the tab at that place, counted from the left |
+| <kbd>&lt;</kbd> | Move the tab you are on one place to the left. purple saves the order |
+| <kbd>&gt;</kbd> | Move the tab you are on one place to the right. purple saves the order |
 | <kbd>j</kbd> or <kbd>↓</kbd> | Go down |
 | <kbd>k</kbd> or <kbd>↑</kbd> | Go up |
 | <kbd>PgDn</kbd> and <kbd>PgUp</kbd> | Go down or up faster |

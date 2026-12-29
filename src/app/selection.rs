@@ -69,10 +69,10 @@ impl App {
     /// Cycle to the next top page. Logs the transition so Tab-cycle
     /// confusion ("I keep landing on the wrong page after Tab") leaves a
     /// breadcrumb in `~/.purple/purple.log`. Callers should prefer this
-    /// over direct `app.top_page = app.top_page.next()` assignment.
+    /// over assigning `app.top_page` directly.
     pub fn cycle_top_page_next(&mut self) {
         let old = self.top_page;
-        self.top_page = self.top_page.next();
+        self.top_page = self.tab_order.next(old);
         log::debug!("[purple] top_page: {:?} → {:?} (Tab)", old, self.top_page);
         // The toast for a waiting call does not show on the AI tab.
         self.ai_sync_waiting_toast();
@@ -81,13 +81,55 @@ impl App {
     /// Cycle to the previous top page. See `cycle_top_page_next`.
     pub fn cycle_top_page_prev(&mut self) {
         let old = self.top_page;
-        self.top_page = self.top_page.prev();
+        self.top_page = self.tab_order.prev(old);
         log::debug!(
             "[purple] top_page: {:?} → {:?} (Shift+Tab)",
             old,
             self.top_page
         );
         self.ai_sync_waiting_toast();
+    }
+
+    /// Go to the tab at `position` in the top bar, counted from zero.
+    /// Returns false when no tab sits there.
+    pub fn jump_to_top_page(&mut self, position: usize) -> bool {
+        let Some(page) = self.tab_order.at(position) else {
+            return false;
+        };
+        let old = self.top_page;
+        self.top_page = page;
+        log::debug!(
+            "[purple] top_page: {:?} → {:?} (key {})",
+            old,
+            page,
+            position + 1
+        );
+        self.ai_sync_waiting_toast();
+        true
+    }
+
+    /// Move the active tab one place to the left or right and save the new
+    /// order. Does nothing at the end of the row.
+    pub fn move_top_page(&mut self, to_right: bool) {
+        let page = self.top_page;
+        let moved = if to_right {
+            self.tab_order.move_right(page)
+        } else {
+            self.tab_order.move_left(page)
+        };
+        if !moved {
+            log::debug!("[purple] tab_order: {:?} is at the end, not moved", page);
+            return;
+        }
+        log::debug!(
+            "[purple] tab_order: moved {:?}, now {}",
+            page,
+            self.tab_order.to_pref()
+        );
+        let saved = crate::preferences::save_tab_order(self.env().paths(), &self.tab_order);
+        if let Err(e) = saved {
+            self.notify_error(crate::messages::tab_moved_save_failed(&e));
+        }
     }
 
     /// Get the host index from the currently selected display list item.

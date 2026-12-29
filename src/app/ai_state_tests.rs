@@ -2522,3 +2522,15 @@ fn the_toast_waits_while_a_field_or_a_question_on_the_page_has_the_keys() {
     app.ai_sync_waiting_toast();
     assert!(waiting_toast_shows(&app));
 }
+
+#[test]
+fn a_jump_to_the_ai_tab_takes_the_toast_away_and_a_jump_back_shows_it() {
+    let mut app = make_app();
+    app.ai_take_requests(vec![waits("a")]);
+    assert!(waiting_toast_shows(&app));
+    assert!(app.jump_to_top_page(5));
+    assert!(matches!(app.top_page, crate::app::TopPage::Ai));
+    assert!(app.status_center.toast().is_none());
+    assert!(app.jump_to_top_page(0));
+    assert!(waiting_toast_shows(&app));
+}

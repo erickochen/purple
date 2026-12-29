@@ -217,6 +217,9 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         handle_search_keys(app, key);
         return;
     }
+    if super::host_list::tab_row_key(app, key) {
+        return;
+    }
 
     match key.code {
         KeyCode::Char('j') | KeyCode::Down => select_next(app),

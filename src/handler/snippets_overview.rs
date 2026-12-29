@@ -22,6 +22,9 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         handle_search_keys(app, key);
         return;
     }
+    if super::host_list::tab_row_key(app, key) {
+        return;
+    }
     let count = crate::snippet::filtered_indices(app.snippets.store(), app.search.query()).len();
     match key.code {
         KeyCode::Tab => {

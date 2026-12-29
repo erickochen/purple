@@ -344,6 +344,7 @@ fn host_list_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
     // The jump bar (`:`) sits at the very bottom of col1, vertically
     // aligned with `q/Esc quit` in col2, so the last row of both columns is
     // a close/leave action. `r/R` mirrors `p/P` — single-target vs all.
+    // The keys that act on the row of tabs close col1, as on the other tabs.
     let col1 = vec![
         blank(),                    // row 0
         section_header("NAVIGATE"), // row 1
@@ -364,11 +365,15 @@ fn host_list_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         section_header("CLIPBOARD"), // row 16 ↔ col2 TOOLS
         blank(),
         help_line("y", "copy ssh command"),
+        blank(),
+        section_header("NAVIGATE TABS"), // row 20
+        blank(),
+        help_line("Tab", "switch tabs"),
+        help_line("1-6", "go to tab"),
+        help_line("< >", "move tab"),
         help_line("n", "what's new"),
         blank(),
-        blank(),
-        blank(),
-        help_line(":", "jump (search anything)"), // row 23 ↔ col2 q quit
+        help_line(":", "jump (search anything)"), // row 27 ↔ col2 q quit
     ];
 
     let col2 = vec![
@@ -395,7 +400,11 @@ fn host_list_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         help_line_short("C", "containers"),
         help_line_short("K", "SSH keys"),
         help_line_short("S", "providers"),
-        help_line_short("q", "quit"), // row 23 ↔ col1 `:`
+        blank(),
+        blank(),
+        blank(),
+        blank(),
+        help_line_short("q", "quit"), // row 27 ↔ col1 `:`
     ];
 
     (col1, col2)
@@ -494,7 +503,8 @@ fn tunnels_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         help_line("Enter", "start / stop"),
         help_line("s", "cycle sort"),
         blank(),
-        help_line(":", "jump (search anything)"), // row 15 ↔ col2 q quit
+        blank(),
+        help_line(":", "jump (search anything)"), // row 16 ↔ col2 q quit
     ];
 
     let col2 = vec![
@@ -511,9 +521,10 @@ fn tunnels_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         section_header("NAVIGATE TABS"), // row 10 ↔ col1 ACTIONS
         blank(),
         help_line_short("Tab", "switch tabs"),
+        help_line_short("1-6", "go to tab"),
+        help_line_short("< >", "move tab"),
         help_line_short("n", "what's new"),
-        blank(),
-        help_line_short("q", "quit"), // row 15 ↔ col1 `:`
+        help_line_short("q", "quit"), // row 16 ↔ col1 `:`
     ];
 
     (col1, col2)
@@ -566,8 +577,9 @@ fn containers_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         section_header("NAVIGATE TABS"),
         blank(),
         help_line_short("Tab", "switch tabs"),
+        help_line_short("1-6", "go to tab"),
+        help_line_short("< >", "move tab"),
         help_line_short("n", "what's new"),
-        blank(),
         help_line_short("q", "quit"),
     ];
 
@@ -622,6 +634,8 @@ fn keys_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         section_header("TABS"),
         blank(),
         help_line_short("Tab", "switch tabs"),
+        help_line_short("1-6", "go to tab"),
+        help_line_short("< >", "move tab"),
         help_line_short("n", "what's new"),
         help_line_short("q", "quit"),
     ];
@@ -661,6 +675,8 @@ fn snippets_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         section_header("TABS"),
         blank(),
         help_line_short("Tab", "switch tabs"),
+        help_line_short("1-6", "go to tab"),
+        help_line_short("< >", "move tab"),
         help_line_short("n", "what's new"),
         help_line_short("q", "quit"),
     ];
@@ -712,6 +728,8 @@ fn ai_overview_columns() -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         section_header("TABS"),
         blank(),
         help_line_short("Tab", "switch tabs"),
+        help_line_short("1-6", "go to tab"),
+        help_line_short("< >", "move tab"),
         help_line_short(":", "jump"),
         help_line_short("n", "what's new"),
         help_line_short("q", "quit"),
@@ -1408,8 +1426,13 @@ mod tests {
         }
         let mut tokens = Vec::new();
         for part in label.split([' ', '/']).filter(|p| !p.is_empty()) {
+            let digit_range = part
+                .split_once('-')
+                .filter(|(a, b)| [a, b].iter().all(|end| end.parse::<u8>().is_ok()));
             if part.chars().all(|c| "↑↓←→".contains(c)) {
                 tokens.extend(part.chars().map(String::from));
+            } else if let Some((first, last)) = digit_range {
+                tokens.extend([first.to_string(), last.to_string()]);
             } else {
                 tokens.push(part.to_string());
             }
@@ -1463,7 +1486,7 @@ mod tests {
             while let Some(start) = rest.find(open) {
                 let after = &rest[start + open.len()..];
                 let Some(end) = after.find(close) else { break };
-                keys.insert(after[..end].to_string());
+                keys.insert(after[..end].replace("&lt;", "<").replace("&gt;", ">"));
                 rest = &after[end + close.len()..];
             }
         }
@@ -1477,6 +1500,8 @@ mod tests {
         assert_eq!(key_tokens("q/Esc/#"), ["q", "Esc", "#"]);
         assert_eq!(key_tokens("PgDn/PgUp"), ["PgDn", "PgUp"]);
         assert_eq!(key_tokens("Ctrl+C"), ["Ctrl+C"]);
+        assert_eq!(key_tokens("1-6"), ["1", "6"]);
+        assert_eq!(key_tokens("< >"), ["<", ">"]);
     }
 
     #[test]

@@ -4,8 +4,8 @@
 ///
 /// Orthogonal to [`Screen`]. `Screen` tracks overlays and modal forms,
 /// `TopPage` tracks which base view (hosts, tunnels, containers, keys)
-/// renders behind them. Tab/Shift+Tab cycles through the variants when
-/// no overlay is active.
+/// renders behind them. Tab/Shift+Tab cycles through them in the order of
+/// [`TabOrder`] when no overlay is active.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TopPage {
     #[default]
@@ -18,30 +18,115 @@ pub enum TopPage {
 }
 
 impl TopPage {
-    /// Cycle to the next page
-    /// (Hosts -> Tunnels -> Containers -> Snippets -> Keys -> Ai -> Hosts).
-    pub fn next(self) -> Self {
+    /// Every page in the default tab order.
+    pub const ALL: [TopPage; 6] = [
+        TopPage::Hosts,
+        TopPage::Tunnels,
+        TopPage::Containers,
+        TopPage::Snippets,
+        TopPage::Keys,
+        TopPage::Ai,
+    ];
+
+    /// The lowercase name: the tab label and the name in preferences.
+    pub fn name(self) -> &'static str {
         match self {
-            TopPage::Hosts => TopPage::Tunnels,
-            TopPage::Tunnels => TopPage::Containers,
-            TopPage::Containers => TopPage::Snippets,
-            TopPage::Snippets => TopPage::Keys,
-            TopPage::Keys => TopPage::Ai,
-            TopPage::Ai => TopPage::Hosts,
+            TopPage::Hosts => "hosts",
+            TopPage::Tunnels => "tunnels",
+            TopPage::Containers => "containers",
+            TopPage::Snippets => "snippets",
+            TopPage::Keys => "keys",
+            TopPage::Ai => "ai",
         }
     }
 
-    /// Cycle to the previous page
-    /// (Hosts -> Ai -> Keys -> Snippets -> Containers -> Tunnels -> Hosts).
-    pub fn prev(self) -> Self {
-        match self {
-            TopPage::Hosts => TopPage::Ai,
-            TopPage::Tunnels => TopPage::Hosts,
-            TopPage::Containers => TopPage::Tunnels,
-            TopPage::Snippets => TopPage::Containers,
-            TopPage::Keys => TopPage::Snippets,
-            TopPage::Ai => TopPage::Keys,
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|page| page.name().eq_ignore_ascii_case(name))
+    }
+}
+
+/// The order of the tabs in the top bar. Tab, Shift+Tab and the number keys
+/// all follow it. Holds every page exactly once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabOrder([TopPage; TopPage::ALL.len()]);
+
+impl Default for TabOrder {
+    fn default() -> Self {
+        Self(TopPage::ALL)
+    }
+}
+
+impl TabOrder {
+    /// The pages from left to right.
+    pub fn pages(&self) -> [TopPage; TopPage::ALL.len()] {
+        self.0
+    }
+
+    /// The page at `position`, counted from zero.
+    pub fn at(&self, position: usize) -> Option<TopPage> {
+        self.0.get(position).copied()
+    }
+
+    fn position(&self, page: TopPage) -> usize {
+        self.0
+            .iter()
+            .position(|p| *p == page)
+            .expect("the order holds every page")
+    }
+
+    /// The page right of `page`. The last page wraps to the first.
+    pub fn next(&self, page: TopPage) -> TopPage {
+        self.0[(self.position(page) + 1) % self.0.len()]
+    }
+
+    /// The page left of `page`. The first page wraps to the last.
+    pub fn prev(&self, page: TopPage) -> TopPage {
+        self.0[(self.position(page) + self.0.len() - 1) % self.0.len()]
+    }
+
+    /// Moves `page` one place to the left. Returns false at the left end.
+    pub fn move_left(&mut self, page: TopPage) -> bool {
+        let at = self.position(page);
+        if at == 0 {
+            return false;
         }
+        self.0.swap(at, at - 1);
+        true
+    }
+
+    /// Moves `page` one place to the right. Returns false at the right end.
+    pub fn move_right(&mut self, page: TopPage) -> bool {
+        let at = self.position(page);
+        if at + 1 == self.0.len() {
+            return false;
+        }
+        self.0.swap(at, at + 1);
+        true
+    }
+
+    /// The value saved in preferences: the names with commas between them.
+    pub fn to_pref(&self) -> String {
+        let names: Vec<&str> = self.0.iter().map(|page| page.name()).collect();
+        names.join(",")
+    }
+
+    /// Reads a saved value. Unknown and repeated names are skipped. Pages
+    /// the value does not name follow at the end, in the default order.
+    pub fn from_pref(value: &str) -> Self {
+        let mut pages: Vec<TopPage> = Vec::with_capacity(TopPage::ALL.len());
+        let named = value
+            .split(',')
+            .filter_map(|name| TopPage::from_name(name.trim()));
+        for page in named.chain(TopPage::ALL) {
+            if !pages.contains(&page) {
+                pages.push(page);
+            }
+        }
+        let mut order = TopPage::ALL;
+        order.copy_from_slice(&pages);
+        Self(order)
     }
 }
 
@@ -404,30 +489,90 @@ impl Screen {
 
 #[cfg(test)]
 mod top_page_tests {
-    use super::TopPage;
+    use super::{TabOrder, TopPage};
 
     #[test]
     fn cycle_includes_snippets_between_containers_and_keys() {
-        assert_eq!(TopPage::Containers.next(), TopPage::Snippets);
-        assert_eq!(TopPage::Snippets.next(), TopPage::Keys);
-        assert_eq!(TopPage::Keys.prev(), TopPage::Snippets);
-        assert_eq!(TopPage::Snippets.prev(), TopPage::Containers);
+        let order = TabOrder::default();
+        assert_eq!(order.next(TopPage::Containers), TopPage::Snippets);
+        assert_eq!(order.next(TopPage::Snippets), TopPage::Keys);
+        assert_eq!(order.prev(TopPage::Keys), TopPage::Snippets);
+        assert_eq!(order.prev(TopPage::Snippets), TopPage::Containers);
     }
 
     #[test]
     fn full_forward_cycle_wraps() {
+        let order = TabOrder::default();
         let mut p = TopPage::Hosts;
-        for _ in 0..6 {
-            p = p.next();
+        for _ in 0..TopPage::ALL.len() {
+            p = order.next(p);
         }
         assert_eq!(p, TopPage::Hosts);
     }
 
     #[test]
     fn ai_sits_between_keys_and_hosts() {
-        assert_eq!(TopPage::Keys.next(), TopPage::Ai);
-        assert_eq!(TopPage::Ai.next(), TopPage::Hosts);
-        assert_eq!(TopPage::Hosts.prev(), TopPage::Ai);
-        assert_eq!(TopPage::Ai.prev(), TopPage::Keys);
+        let order = TabOrder::default();
+        assert_eq!(order.next(TopPage::Keys), TopPage::Ai);
+        assert_eq!(order.next(TopPage::Ai), TopPage::Hosts);
+        assert_eq!(order.prev(TopPage::Hosts), TopPage::Ai);
+        assert_eq!(order.prev(TopPage::Ai), TopPage::Keys);
+    }
+
+    #[test]
+    fn a_moved_page_changes_what_tab_reaches() {
+        let mut order = TabOrder::default();
+        assert!(order.move_left(TopPage::Containers));
+        assert_eq!(order.at(1), Some(TopPage::Containers));
+        assert_eq!(order.at(2), Some(TopPage::Tunnels));
+        assert_eq!(order.next(TopPage::Hosts), TopPage::Containers);
+        assert_eq!(order.prev(TopPage::Tunnels), TopPage::Containers);
+    }
+
+    #[test]
+    fn a_move_stops_at_both_ends() {
+        let mut order = TabOrder::default();
+        assert!(!order.move_left(TopPage::Hosts));
+        assert!(!order.move_right(TopPage::Ai));
+        assert_eq!(order, TabOrder::default());
+    }
+
+    #[test]
+    fn at_returns_nothing_past_the_last_tab() {
+        assert_eq!(TabOrder::default().at(TopPage::ALL.len()), None);
+    }
+
+    #[test]
+    fn the_saved_value_reads_back_the_same() {
+        let mut order = TabOrder::default();
+        order.move_right(TopPage::Hosts);
+        order.move_left(TopPage::Ai);
+        assert_eq!(order.to_pref(), "tunnels,hosts,containers,snippets,ai,keys");
+        assert_eq!(TabOrder::from_pref(&order.to_pref()), order);
+    }
+
+    #[test]
+    fn a_saved_value_with_faults_still_holds_every_page_once() {
+        for value in ["", "keys", "keys,keys,nope, ai ,", "ai,keys,snippets,x"] {
+            let order = TabOrder::from_pref(value);
+            for page in TopPage::ALL {
+                let count = order.pages().iter().filter(|p| **p == page).count();
+                assert_eq!(count, 1, "value {value:?}, page {page:?}");
+            }
+        }
+        assert_eq!(TabOrder::from_pref(""), TabOrder::default());
+        let order = TabOrder::from_pref("keys,keys,nope, ai ,");
+        assert_eq!(order.to_pref(), "keys,ai,hosts,tunnels,containers,snippets");
+        let long = "keys,".repeat(10_000);
+        assert_eq!(
+            TabOrder::from_pref(&long).to_pref(),
+            "keys,hosts,tunnels,containers,snippets,ai"
+        );
+    }
+
+    #[test]
+    fn a_saved_name_reads_in_any_case() {
+        let order = TabOrder::from_pref("Keys,HOSTS");
+        assert_eq!(order.to_pref(), "keys,hosts,tunnels,containers,snippets,ai");
     }
 }

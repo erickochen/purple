@@ -108,6 +108,14 @@
         page = (page + (shift ? count - 1 : 1)) % count;
         result.hint = "Tab";
         result.taken = true;
+      } else if (key.length === 1 && key >= "1" && key <= "9") {
+        // A number goes to the page at that place. Past the last page it
+        // does nothing.
+        if (+key <= count) {
+          overlay = null;
+          page = +key - 1;
+          result.taken = true;
+        }
       } else if (key === "Escape") {
         if (overlay) overlay = null; else paused = true;
       } else if (OVERLAYS[key]) {

@@ -416,27 +416,17 @@ const TOP_BAR_GAP_MIN: usize = 2;
 
 const TOP_BAR_BRAND: &str = " purple ";
 
-/// The page tabs in the order Tab cycles through them.
-const TOP_BAR_PAGES: [(TopPage, &str); 6] = [
-    (TopPage::Hosts, "hosts"),
-    (TopPage::Tunnels, "tunnels"),
-    (TopPage::Containers, "containers"),
-    (TopPage::Snippets, "snippets"),
-    (TopPage::Keys, "keys"),
-    (TopPage::Ai, "ai"),
-];
+/// Columns the labels of all page tabs take, whatever their order.
+fn top_bar_labels_width() -> usize {
+    TopPage::ALL.iter().map(|page| page.name().len()).sum()
+}
 
 /// The gap that lets the whole bar fit in `width` columns: the full gap when
 /// there is room, down to `TOP_BAR_GAP_MIN` on a narrow terminal.
-/// `extra` is the width of what follows the last label.
+/// `extra` is the width of the marks behind the `ai` label.
 pub(crate) fn top_bar_gap(width: u16, extra: usize) -> usize {
-    let labels: usize = TOP_BAR_BRAND.len()
-        + extra
-        + TOP_BAR_PAGES
-            .iter()
-            .map(|(_, label)| label.len())
-            .sum::<usize>();
-    let room = (width as usize).saturating_sub(labels) / TOP_BAR_PAGES.len();
+    let labels: usize = TOP_BAR_BRAND.len() + extra + top_bar_labels_width();
+    let room = (width as usize).saturating_sub(labels) / TopPage::ALL.len();
     room.clamp(TOP_BAR_GAP_MIN, TOP_BAR_GAP)
 }
 
@@ -445,10 +435,9 @@ pub(crate) fn top_bar_gap(width: u16, extra: usize) -> usize {
 const TOP_BAR_GAP_TIGHT: usize = 1;
 
 /// Columns the page tabs take with `gap` between them and `extra` behind the
-/// last label.
+/// `ai` label.
 fn top_bar_tabs_width(gap: usize, extra: usize) -> usize {
-    let labels: usize = TOP_BAR_PAGES.iter().map(|(_, label)| label.len()).sum();
-    labels + extra + gap * (TOP_BAR_PAGES.len() - 1)
+    top_bar_labels_width() + extra + gap * (TopPage::ALL.len() - 1)
 }
 
 /// Whether the brand badge shows and the gap between the tabs. The marks
@@ -501,8 +490,8 @@ pub(crate) fn top_bar_spans_for(app: &App, width: u16) -> Vec<Span<'static>> {
     if brand {
         spans.push(Span::styled(TOP_BAR_BRAND, theme::brand_badge()));
     }
-    for (page, label) in TOP_BAR_PAGES {
-        if brand || page != TOP_BAR_PAGES[0].0 {
+    for (place, page) in app.tab_order.pages().into_iter().enumerate() {
+        if brand || place > 0 {
             spans.push(Span::raw(gap.clone()));
         }
         let style = if app.top_page == page {
@@ -510,9 +499,11 @@ pub(crate) fn top_bar_spans_for(app: &App, width: u16) -> Vec<Span<'static>> {
         } else {
             theme::muted()
         };
-        spans.push(Span::styled(label, style));
+        spans.push(Span::styled(page.name(), style));
+        if page == TopPage::Ai {
+            spans.extend(marks.iter().cloned());
+        }
     }
-    spans.extend(marks);
     spans
 }
 

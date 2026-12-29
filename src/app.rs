@@ -105,7 +105,7 @@ pub use provider_state::{
 };
 pub(crate) use reload_state::config_changed;
 pub use reload_state::{ConflictState, ReloadState};
-pub use screen::{ContainerLogsSearch, Screen, StackMember, TopPage, WhatsNewState};
+pub use screen::{ContainerLogsSearch, Screen, StackMember, TabOrder, TopPage, WhatsNewState};
 pub use search::SearchState;
 pub use security_key_pins::{PinOutcome, PinTrial, RunEnd, SecurityKeyPins};
 pub use snippet_state::{SnippetHostPick, SnippetHostPickPurpose, SnippetState};
@@ -152,6 +152,8 @@ pub struct App {
     /// Top-level page (Hosts, Tunnels, Containers). Selected by Tab/Shift+Tab
     /// in the navigation bar. Independent of `screen`, which tracks overlays.
     pub top_page: TopPage,
+    /// The order of the tabs in the navigation bar.
+    pub(crate) tab_order: TabOrder,
     /// App lifecycle flag; flip to false to exit the event loop.
     pub running: bool,
     /// All host entries plus selection state.
@@ -291,6 +293,7 @@ impl App {
         Self {
             screen: Screen::HostList,
             top_page: TopPage::default(),
+            tab_order: TabOrder::default(),
             running: true,
             hosts_state,
             status_center: StatusCenter::default(),

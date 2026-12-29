@@ -40,6 +40,10 @@ pub fn sorted_by(label: &str) -> String {
     format!("Sorted by {}.", label)
 }
 
+pub fn tab_moved_save_failed(e: &impl std::fmt::Display) -> String {
+    format!("Tab moved. (save failed: {})", e)
+}
+
 pub fn sorted_by_save_failed(label: &str, e: &impl std::fmt::Display) -> String {
     format!("Sorted by {}. (save failed: {})", label, e)
 }

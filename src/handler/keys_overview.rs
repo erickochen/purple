@@ -70,6 +70,9 @@ fn ctx_from_app(app: &mut App) -> KeysCtx<'_> {
 /// search sub-handler while a query is active so typing characters edits
 /// the query instead of triggering the normal-mode shortcuts.
 pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
+    if app.search.query().is_none() && super::host_list::tab_row_key(app, key) {
+        return;
+    }
     // The in-flight push read is resolved here while we still hold `&App`, so
     // the Esc-cancel guard inside the slice handler is a plain bool.
     let in_flight = push_in_flight(app);

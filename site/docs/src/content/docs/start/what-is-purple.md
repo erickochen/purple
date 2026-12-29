@@ -16,6 +16,9 @@ purple runs on macOS and Linux. On Windows, purple runs inside WSL, the Linux sy
 ## What you can do in each tab
 
 purple shows six tabs at the top of the terminal. Press <kbd>Tab</kbd> to go to the next tab.
+Press <kbd>1</kbd> to <kbd>6</kbd> to go straight to the tab at that place.
+
+You choose the order of the tabs. Press <kbd>&lt;</kbd> or <kbd>&gt;</kbd> to move the tab you are on to the left or right. purple saves the order.
 
 | Tab | What you do there |
 | --- | --- |

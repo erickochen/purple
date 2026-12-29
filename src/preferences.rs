@@ -292,6 +292,30 @@ pub fn save_containers_collapsed_hosts(
     })
 }
 
+const TAB_ORDER_KEY: &str = "tab_order";
+
+/// Load the order of the tabs. Returns the default order when missing.
+pub fn load_tab_order(paths: Option<&Paths>) -> crate::app::TabOrder {
+    load_value(paths, TAB_ORDER_KEY)
+        .map(|v| crate::app::TabOrder::from_pref(&v))
+        .unwrap_or_default()
+}
+
+/// Save the order of the tabs. The default order removes the key.
+pub fn save_tab_order(paths: Option<&Paths>, order: &crate::app::TabOrder) -> io::Result<()> {
+    if *order == crate::app::TabOrder::default() {
+        log::debug!("[purple] clearing {TAB_ORDER_KEY}");
+        return remove_value(paths, TAB_ORDER_KEY).inspect_err(|e| {
+            log::warn!("[config] failed to clear {TAB_ORDER_KEY}: {e}");
+        });
+    }
+    let value = order.to_pref();
+    log::debug!("[purple] saving {TAB_ORDER_KEY}={value}");
+    save_value(paths, TAB_ORDER_KEY, &value).inspect_err(|e| {
+        log::warn!("[config] failed to save {TAB_ORDER_KEY}={value}: {e}");
+    })
+}
+
 /// Load global askpass default from ~/.purple/preferences.
 pub fn load_askpass_default(paths: Option<&Paths>) -> Option<String> {
     load_value(paths, "askpass").filter(|v| !v.is_empty())
@@ -1016,6 +1040,39 @@ mod tests {
             save_containers_collapsed_hosts(Some(paths), &set).unwrap();
             let loaded = load_containers_collapsed_hosts(Some(paths));
             assert_eq!(loaded, set);
+        });
+    }
+
+    // --- tab_order ---
+
+    #[test]
+    fn load_tab_order_defaults_when_missing() {
+        with_temp_prefs(|paths| {
+            assert_eq!(load_tab_order(Some(paths)), crate::app::TabOrder::default());
+        });
+    }
+
+    #[test]
+    fn save_load_tab_order_round_trip() {
+        with_temp_prefs(|paths| {
+            let mut order = crate::app::TabOrder::default();
+            order.move_left(crate::app::TopPage::Containers);
+            save_tab_order(Some(paths), &order).unwrap();
+            let content = std::fs::read_to_string(paths.preferences()).unwrap();
+            assert!(content.contains("tab_order=hosts,containers,tunnels,snippets,keys,ai"));
+            assert_eq!(load_tab_order(Some(paths)), order);
+        });
+    }
+
+    #[test]
+    fn save_tab_order_default_clears_key_and_keeps_the_rest() {
+        with_temp_prefs(|paths| {
+            let path = paths.preferences();
+            std::fs::write(&path, "theme=purple\ntab_order=ai,hosts\n").unwrap();
+            save_tab_order(Some(paths), &crate::app::TabOrder::default()).unwrap();
+            let content = std::fs::read_to_string(&path).unwrap();
+            assert!(!content.contains("tab_order"));
+            assert!(content.contains("theme=purple"));
         });
     }
 

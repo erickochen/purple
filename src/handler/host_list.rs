@@ -90,10 +90,42 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<
     }
 }
 
+/// Keys that act on the row of tabs, the same on every page: a number goes
+/// to the tab at that place, `<` and `>` move the active tab. Returns true
+/// when the key was one of them.
+pub(super) fn tab_row_key(app: &mut App, key: KeyEvent) -> bool {
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return false;
+    }
+    match key.code {
+        KeyCode::Char('<') => app.move_top_page(false),
+        KeyCode::Char('>') => app.move_top_page(true),
+        KeyCode::Char(c) => {
+            let place = c.to_digit(10).and_then(|n| (n as usize).checked_sub(1));
+            if !place.is_some_and(|place| app.jump_to_top_page(place)) {
+                return false;
+            }
+            app.search.set_query(None);
+        }
+        _ => return false,
+    }
+    true
+}
+
 pub(super) fn handle_main_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<AppEvent>) {
     // Handle tag input mode
     if app.tags.input().is_some() {
         super::host_detail::handle_tag_input(app, key);
+        return;
+    }
+    let page = app.top_page;
+    if tab_row_key(app, key) {
+        if app.top_page != page {
+            super::ping::refresh_selected_if_stale(app, events_tx);
+        }
         return;
     }
 

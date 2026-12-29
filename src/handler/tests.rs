@@ -16980,3 +16980,249 @@ fn tab_bulk_total_failure_in_the_overlay_shows_the_error_without_a_listing() {
             .is_some_and(|e| e.contains("2 of 2 failed"))
     );
 }
+
+// --- Keys on the row of tabs ---
+
+fn char_key(c: char) -> KeyEvent {
+    key(KeyCode::Char(c))
+}
+
+fn saved_tab_order(app: &App) -> Option<String> {
+    let path = app.env().paths().expect("test paths").preferences();
+    let content = std::fs::read_to_string(path).unwrap_or_default();
+    content
+        .lines()
+        .find_map(|line| line.strip_prefix("tab_order="))
+        .map(str::to_string)
+}
+
+#[test]
+fn a_number_key_goes_to_the_tab_at_that_place_from_every_tab() {
+    use crate::app::TopPage;
+    let (tx, _rx) = mpsc::channel();
+    for start in TopPage::ALL {
+        for (place, target) in TopPage::ALL.into_iter().enumerate() {
+            let mut app = make_app("Host web\n  HostName web.example\n");
+            app.top_page = start;
+            let digit = char::from_digit(place as u32 + 1, 10).expect("a digit");
+            let _ = handle_key_event(&mut app, char_key(digit), &tx);
+            assert_eq!(app.top_page, target, "key {digit} from {start:?}");
+        }
+    }
+}
+
+#[test]
+fn a_number_past_the_last_tab_and_zero_do_nothing() {
+    use crate::app::TopPage;
+    let (tx, _rx) = mpsc::channel();
+    for start in TopPage::ALL {
+        for digit in ['0', '7', '8', '9'] {
+            let mut app = make_app("Host web\n  HostName web.example\n");
+            app.top_page = start;
+            let _ = handle_key_event(&mut app, char_key(digit), &tx);
+            assert_eq!(app.top_page, start, "key {digit} from {start:?}");
+        }
+    }
+}
+
+#[test]
+fn the_angle_keys_move_the_active_tab_from_every_tab_and_save_the_order() {
+    use crate::app::TopPage;
+    let (tx, _rx) = mpsc::channel();
+    for (place, page) in TopPage::ALL.into_iter().enumerate() {
+        let mut app = make_app("Host web\n  HostName web.example\n");
+        app.top_page = page;
+        let _ = handle_key_event(&mut app, char_key('>'), &tx);
+        assert_eq!(app.top_page, page, "the focus stays on {page:?}");
+        if place + 1 == TopPage::ALL.len() {
+            assert_eq!(app.tab_order, crate::app::TabOrder::default());
+            assert_eq!(saved_tab_order(&app), None, "nothing saved at the end");
+            continue;
+        }
+        assert_eq!(app.tab_order.at(place + 1), Some(page));
+        assert_eq!(saved_tab_order(&app), Some(app.tab_order.to_pref()));
+        let _ = handle_key_event(&mut app, char_key('<'), &tx);
+        assert_eq!(app.tab_order, crate::app::TabOrder::default());
+        assert_eq!(
+            saved_tab_order(&app),
+            None,
+            "the default order saves no line"
+        );
+    }
+}
+
+#[test]
+fn tab_and_the_number_keys_follow_a_changed_order() {
+    use crate::app::TopPage;
+    let (tx, _rx) = mpsc::channel();
+    let mut app = make_app("Host web\n  HostName web.example\n");
+    let _ = handle_key_event(&mut app, char_key('>'), &tx);
+    assert_eq!(
+        app.tab_order.to_pref(),
+        "tunnels,hosts,containers,snippets,keys,ai"
+    );
+    let _ = handle_key_event(&mut app, char_key('1'), &tx);
+    assert_eq!(app.top_page, TopPage::Tunnels);
+    let _ = handle_key_event(&mut app, key(KeyCode::Tab), &tx);
+    assert_eq!(app.top_page, TopPage::Hosts);
+    let _ = handle_key_event(&mut app, key(KeyCode::BackTab), &tx);
+    let _ = handle_key_event(&mut app, key(KeyCode::BackTab), &tx);
+    assert_eq!(app.top_page, TopPage::Ai);
+}
+
+#[test]
+fn the_left_end_stops_a_move() {
+    let (tx, _rx) = mpsc::channel();
+    let mut app = make_app("Host web\n  HostName web.example\n");
+    let _ = handle_key_event(&mut app, char_key('<'), &tx);
+    assert_eq!(app.tab_order, crate::app::TabOrder::default());
+    assert_eq!(saved_tab_order(&app), None);
+}
+
+#[test]
+fn the_tab_row_keys_are_text_while_a_search_is_open() {
+    use crate::app::TopPage;
+    let (tx, _rx) = mpsc::channel();
+    for page in TopPage::ALL {
+        let mut app = make_app("Host web\n  HostName web.example\n");
+        app.top_page = page;
+        let _ = handle_key_event(&mut app, char_key('/'), &tx);
+        assert!(app.search.query().is_some(), "search opens on {page:?}");
+        for c in ['2', '>', '<'] {
+            let _ = handle_key_event(&mut app, char_key(c), &tx);
+        }
+        assert_eq!(app.top_page, page, "no jump on {page:?}");
+        assert_eq!(app.search.query(), Some("2><"), "typed on {page:?}");
+        assert_eq!(app.tab_order, crate::app::TabOrder::default());
+    }
+}
+
+#[test]
+fn the_tab_row_keys_do_nothing_with_ctrl_or_alt_held() {
+    let (tx, _rx) = mpsc::channel();
+    let mut app = make_app("Host web\n  HostName web.example\n");
+    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+        for c in ['2', '>'] {
+            let event = KeyEvent::new(KeyCode::Char(c), modifiers);
+            let _ = handle_key_event(&mut app, event, &tx);
+        }
+    }
+    assert_eq!(app.top_page, crate::app::TopPage::Hosts);
+    assert_eq!(app.tab_order, crate::app::TabOrder::default());
+}
+
+#[test]
+fn a_number_key_leaves_a_tag_being_typed_alone() {
+    let (tx, _rx) = mpsc::channel();
+    let mut app = make_app("Host web\n  HostName web.example\n");
+    app.tags.open_tag_input(String::new());
+    let _ = handle_key_event(&mut app, char_key('2'), &tx);
+    assert_eq!(app.top_page, crate::app::TopPage::Hosts);
+    assert_eq!(app.tags.input(), Some("2"));
+}
+
+#[test]
+fn a_saved_tab_order_is_back_after_a_restart() {
+    let (tx, _rx) = mpsc::channel();
+    let mut app = make_app("Host web\n  HostName web.example\n");
+    app.top_page = crate::app::TopPage::Containers;
+    let _ = handle_key_event(&mut app, char_key('<'), &tx);
+    let moved = app.tab_order;
+    app.tab_order = crate::app::TabOrder::default();
+    crate::runtime::helpers::apply_saved_sort(&mut app);
+    assert_eq!(app.tab_order, moved);
+    assert_eq!(moved.to_pref(), "hosts,containers,tunnels,snippets,keys,ai");
+}
+
+#[test]
+fn a_move_that_cannot_be_saved_says_so_and_still_moves() {
+    let (tx, _rx) = mpsc::channel();
+    let mut app = make_app("Host web\n  HostName web.example\n");
+    let prefs = app.env().paths().expect("test paths").preferences();
+    // A folder where the file belongs makes the write fail.
+    std::fs::create_dir_all(&prefs).expect("block the preferences file");
+    let _ = handle_key_event(&mut app, char_key('>'), &tx);
+    assert_eq!(app.tab_order.at(1), Some(crate::app::TopPage::Hosts));
+    let toast = app.status_center.toast().expect("a toast");
+    assert_eq!(toast.class, crate::app::MessageClass::Error);
+    assert!(toast.text.starts_with("Tab moved. (save failed:"));
+}
+
+#[test]
+fn the_tab_row_keys_wait_while_a_delete_asks_for_an_answer() {
+    use crate::app::TopPage;
+    let (tx, _rx) = mpsc::channel();
+    for page in [TopPage::Tunnels, TopPage::Snippets] {
+        let mut app = make_app("Host web\n  HostName web.example\n");
+        app.top_page = page;
+        match page {
+            TopPage::Tunnels => app.tunnels.request_delete(0),
+            _ => app.snippets.request_delete(0),
+        }
+        for c in ['1', '>', '<'] {
+            let _ = handle_key_event(&mut app, char_key(c), &tx);
+        }
+        assert_eq!(app.top_page, page, "no jump on {page:?}");
+        assert_eq!(app.tab_order, crate::app::TabOrder::default());
+    }
+}
+
+#[test]
+fn a_number_key_to_the_containers_tab_starts_its_listing_like_tab_does() {
+    let (tx, _rx) = mpsc::channel();
+    let spawned_by = |keys: &[KeyEvent]| {
+        let mut app = make_containers_tab_app_offline();
+        app.top_page = crate::app::TopPage::Hosts;
+        let before = crate::containers::listings_spawned();
+        for event in keys {
+            let _ = handle_key_event(&mut app, *event, &tx);
+        }
+        assert_eq!(app.top_page, crate::app::TopPage::Containers);
+        crate::containers::listings_spawned() - before
+    };
+    let by_tab = spawned_by(&[key(KeyCode::Tab), key(KeyCode::Tab)]);
+    let by_number = spawned_by(&[char_key('3')]);
+    assert!(by_number > 0, "the listing starts");
+    assert_eq!(by_number, by_tab);
+}
+
+/// An app on the Hosts tab whose selected host has a ping result that is
+/// too old.
+fn app_with_stale_ping() -> App {
+    let mut app = make_app("Host web1\n  HostName 127.0.0.1\n  Port 59999\n");
+    app.ping.set_auto_ping(true);
+    app.ping
+        .insert_status("web1".to_string(), crate::app::PingStatus::Unreachable);
+    let stale = std::time::Instant::now()
+        - crate::app::ping::STALE_REFRESH_AFTER
+        - std::time::Duration::from_secs(1);
+    app.ping.record_check("web1".to_string(), stale);
+    app
+}
+
+#[test]
+fn a_number_key_away_from_hosts_refreshes_a_stale_ping_like_tab_does() {
+    let (tx, _rx) = mpsc::channel();
+    let mut app = app_with_stale_ping();
+    let _ = handle_key_event(&mut app, char_key('2'), &tx);
+    assert_eq!(app.top_page, crate::app::TopPage::Tunnels);
+    assert!(matches!(
+        app.ping.status_of("web1"),
+        Some(crate::app::PingStatus::Checking)
+    ));
+}
+
+#[test]
+fn a_tab_move_and_a_number_for_the_same_tab_start_no_ping() {
+    let (tx, _rx) = mpsc::channel();
+    let mut app = app_with_stale_ping();
+    // After `>` the Hosts tab sits at place 2.
+    for c in ['<', '>', '2'] {
+        let _ = handle_key_event(&mut app, char_key(c), &tx);
+    }
+    assert_eq!(app.top_page, crate::app::TopPage::Hosts);
+    assert!(matches!(
+        app.ping.status_of("web1"),
+        Some(crate::app::PingStatus::Unreachable)
+    ));
+}

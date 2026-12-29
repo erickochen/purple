@@ -1,3 +1,9 @@
+## 4.6.0 - 2026-12-29
+
+- feat: Put your tabs in the order you work in.
+- feat: Press 1 to 6 to go straight to a tab.
+- feat: Press < or > to move a tab. purple remembers the order.
+
 ## 4.5.3 - 2026-12-29
 
 - fix: Add a host by address and its password stays out of the log.

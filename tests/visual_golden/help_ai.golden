@@ -26,7 +26,7 @@
 │     │          Got an idea or a bug?   github.com/erickochen/purple/issues                 │     │
 │     │                                                                                      │     │
 │     ╰────────────────────────────────────────────────────── v0.0.0-test (built 1 Jan 2000) ╯     │
-╰───── j/k  scroll  [1/8]   Esc  close                                                        irst ╯
+╰───── j/k  scroll  [1/10]   Esc  close                                                       irst ╯
  Enter  detail    /  search    e  limits    b  problems    p  pause all    c  connect        ?  more
 ---STYLES---
 (0,0) fg=DarkGray bg=Reset mod=DIM
@@ -1228,17 +1228,18 @@
 (22,28) fg=Reset bg=Reset mod=DIM
 (23,28) fg=Reset bg=Reset mod=DIM
 (24,28) fg=Reset bg=Reset mod=DIM
-(27,28) fg=White bg=DarkGray mod=-
+(25,28) fg=Reset bg=Reset mod=DIM
 (28,28) fg=White bg=DarkGray mod=-
 (29,28) fg=White bg=DarkGray mod=-
 (30,28) fg=White bg=DarkGray mod=-
 (31,28) fg=White bg=DarkGray mod=-
-(32,28) fg=Reset bg=Reset mod=DIM
+(32,28) fg=White bg=DarkGray mod=-
 (33,28) fg=Reset bg=Reset mod=DIM
 (34,28) fg=Reset bg=Reset mod=DIM
 (35,28) fg=Reset bg=Reset mod=DIM
 (36,28) fg=Reset bg=Reset mod=DIM
 (37,28) fg=Reset bg=Reset mod=DIM
+(38,28) fg=Reset bg=Reset mod=DIM
 (94,28) fg=DarkGray bg=Reset mod=DIM
 (95,28) fg=DarkGray bg=Reset mod=DIM
 (96,28) fg=DarkGray bg=Reset mod=DIM

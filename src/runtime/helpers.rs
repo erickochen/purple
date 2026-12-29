@@ -686,6 +686,7 @@ pub fn apply_saved_sort(app: &mut App) {
     app.hosts_state
         .set_view_mode(crate::preferences::load_view_mode(p));
     app.containers_overview.hydrate_from_prefs(p);
+    app.tab_order = crate::preferences::load_tab_order(p);
     if saved != app::SortMode::Original || !matches!(app.hosts_state.group_by(), app::GroupBy::None)
     {
         app.apply_sort();

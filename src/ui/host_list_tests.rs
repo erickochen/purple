@@ -1489,6 +1489,45 @@ Host do-db
             );
         }
     }
+
+    #[test]
+    fn the_bar_follows_the_tab_order_and_keeps_its_width() {
+        let mut app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
+        let default_width = bar_width(&app, WIDE);
+        app.top_page = TopPage::Ai;
+        for _ in 0..TopPage::ALL.len() {
+            app.tab_order.move_left(TopPage::Ai);
+        }
+        let labels: Vec<String> = top_bar_spans_for(&app, WIDE)
+            .iter()
+            .map(|span| span.content.trim().to_string())
+            .filter(|text| !text.is_empty() && text != "purple")
+            .collect();
+        assert_eq!(
+            labels,
+            ["ai", "hosts", "tunnels", "containers", "snippets", "keys"]
+        );
+        assert_eq!(bar_width(&app, WIDE), default_width);
+    }
+
+    #[test]
+    fn the_ai_marks_stay_behind_the_ai_label_when_it_moves() {
+        let mut app = make_test_app("Host web1\n  HostName 1.1.1.1\n");
+        app.ai.policy_mut().paused = true;
+        app.tab_order.move_left(TopPage::Ai);
+        let spans = top_bar_spans_for(&app, WIDE);
+        let ai = spans
+            .iter()
+            .position(|span| span.content.as_ref() == "ai")
+            .expect("ai span");
+        assert!(
+            spans[ai + 1]
+                .content
+                .contains(crate::ui::design::ICON_PAUSED),
+            "the paused mark follows the ai label"
+        );
+        assert_eq!(spans.last().expect("a span").content.as_ref(), "keys");
+    }
 }
 
 // The empty Hosts tab names the config file purple reads.

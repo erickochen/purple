@@ -53,6 +53,31 @@ test("Shift+Tab goes to the last page", () => {
   assert.equal(demo.view().page, PAGE_COUNT - 1);
 });
 
+test("a number key goes to the page at that place", () => {
+  const demo = demoJs.createDemo(bundle);
+  for (const place of [3, 1, PAGE_COUNT]) {
+    const result = demo.press(String(place), false);
+    assert.deepEqual(result, { hint: null, caption: null, taken: true });
+    assert.equal(demo.view().page, place - 1);
+  }
+  demo.press("?", false);
+  demo.press("2", false);
+  assert.deepEqual(
+    { page: demo.view().page, overlay: demo.view().overlay },
+    { page: 1, overlay: null },
+  );
+});
+
+test("a number past the last page and zero change nothing", () => {
+  const demo = demoJs.createDemo(bundle);
+  demo.press("2", false);
+  const past = demo.press(String(PAGE_COUNT + 1), false);
+  assert.deepEqual(past, { hint: null, caption: null, taken: false });
+  assert.equal(demo.view().page, 1);
+  assert.equal(demo.press("0", false).caption, "other");
+  assert.equal(demo.view().page, 1);
+});
+
 test("j, k and v follow the bundle", () => {
   const demo = demoJs.createDemo(bundle);
   const start = bundle.pages[0].states[0];

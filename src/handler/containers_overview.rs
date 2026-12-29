@@ -907,6 +907,9 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent, events_tx: &mpsc::Sender<
         handle_search_keys(app, key);
         return;
     }
+    if super::host_list::tab_row_key(app, key) {
+        return;
+    }
 
     match key.code {
         // Ctrl-k restarts the whole compose stack of the selected

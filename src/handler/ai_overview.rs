@@ -271,6 +271,9 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) {
         handle_search_key(app, key);
         return;
     }
+    if super::host_list::tab_row_key(app, key) {
+        return;
+    }
     let count = app.ai_page_rows().len();
     match key.code {
         KeyCode::Tab => {
