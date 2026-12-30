@@ -173,10 +173,7 @@ fn label_brew_hint() {
         crate::messages::update::HINT_HOMEBREW,
         80,
     );
-    assert_eq!(
-        label,
-        " v2.7.0: Fix (run brew upgrade erickochen/purple/purple) "
-    );
+    assert_eq!(label, " v2.7.0: Fix (run brew upgrade purple) ");
 }
 
 #[test]

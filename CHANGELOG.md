@@ -1,3 +1,11 @@
+## 4.6.1 - 2026-12-30
+
+- change: purple is in Homebrew now. Run brew install purple.
+- change: Homebrew has purple for Linux as well.
+- change: The update note names brew upgrade purple.
+- change: An install from the old tap moves over by itself.
+- change: On an Intel Mac, use the install script instead.
+
 ## 4.6.0 - 2026-12-29
 
 - feat: Put your tabs in the order you work in.

@@ -1,4 +1,11 @@
 {
+    "4.6.1": {
+        "purple is in Homebrew now. Run brew install purple.": "start/install",
+        "Homebrew has purple for Linux as well.": "start/install",
+        "The update note names brew upgrade purple.": "troubleshooting/updates",
+        "An install from the old tap moves over by itself.": "none: no page names the old tap",
+        "On an Intel Mac, use the install script instead.": "start/install"
+    },
     "4.6.0": {
         "Put your tabs in the order you work in.": "none: this line sums up the lines below it",
         "Press 1 to 6 to go straight to a tab.": "reference/keyboard-shortcuts",

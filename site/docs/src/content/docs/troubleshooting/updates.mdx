@@ -30,7 +30,7 @@ One of these messages after you run `purple update`:
 
 | Text in the message | Command |
 | --- | --- |
-| `Homebrew` | `brew upgrade erickochen/purple/purple` |
+| `Homebrew` | `brew upgrade purple` |
 | `cargo` | `cargo install purple-ssh` |
 | `Nix` | `nix profile upgrade purple` |
 | `a package manager` | The command after `Update with:` in the message. For an AUR package that is `paru -S` and the package name. With `yay`, type `yay` instead of `paru`. Without a command in the message, use the update command of your package manager |
@@ -44,6 +44,57 @@ nix flake update purple
 ```bash
 sudo nixos-rebuild switch --flake .
 ```
+
+## Homebrew has no new version yet
+
+**What you see**
+
+purple shows a new version. But `brew upgrade purple` answers that purple is already installed.
+
+**Why**
+
+purple reads new releases from GitHub. Homebrew adds a release to its own list later.
+
+**What to do**
+
+Run these commands again later. The first one gets the newest list from Homebrew:
+
+```bash
+brew update
+```
+
+```bash
+brew upgrade purple
+```
+
+## Homebrew builds purple from source
+
+**What you see**
+
+`brew upgrade purple` does not download purple. It builds purple on your Mac, together with the Rust tools.
+
+**Why**
+
+Homebrew has a ready package for a Mac with Apple silicon and macOS 15 or newer. Your Mac has an Intel processor or an older macOS.
+
+**What to do**
+
+<Steps>
+
+1. Stop the build with <kbd>Ctrl+C</kbd>.
+2. Remove the purple from Homebrew. Your settings in `~/.purple` stay.
+
+   ```bash
+   brew uninstall purple
+   ```
+
+3. Install purple with the install script. It has a build for your Mac:
+
+   ```bash
+   curl -fsSL getpurple.sh | sh
+   ```
+
+</Steps>
 
 ## No write permission
 
@@ -136,7 +187,7 @@ There are two copies of purple on your computer. Your terminal starts the old on
 
 | How you installed the other copy | Command to remove it |
 | --- | --- |
-| Homebrew | `brew uninstall erickochen/purple/purple` |
+| Homebrew | `brew uninstall purple` |
 | Install script | `rm` and the path from step 1, for example `rm ~/.local/bin/purple` |
 | crates.io | `cargo uninstall purple-ssh` |
 | Nix | `nix profile remove purple` |

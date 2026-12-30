@@ -20,14 +20,14 @@ purple is one program without extra files. Pick one install method and use the s
 
 ## Install purple
 
-On macOS, use Homebrew or the install script. On Linux, use the install script. On Arch Linux, you can also use the AUR.
+On Linux and on a Mac with Apple silicon, use Homebrew or the install script. On a Mac with an Intel processor, use the install script. On Arch Linux, you can also use the AUR.
 
 <Tabs syncKey="install">
   <TabItem label="Homebrew">
-    Homebrew is a package manager. This package is for macOS only.
+    Homebrew is a package manager for macOS and Linux. It has a ready package for Linux and for a Mac with Apple silicon and macOS 15 or newer. On any other Mac, Homebrew builds purple from source, so use the install script there.
 
     ```bash
-    brew install erickochen/purple/purple
+    brew install purple
     ```
   </TabItem>
   <TabItem label="Install script">
@@ -224,7 +224,7 @@ Use the method you installed purple with:
 <Tabs syncKey="install">
   <TabItem label="Homebrew">
     ```bash
-    brew upgrade erickochen/purple/purple
+    brew upgrade purple
     ```
   </TabItem>
   <TabItem label="Install script">
@@ -272,7 +272,10 @@ If the update fails, see [Updates](/docs/troubleshooting/updates/).
 
 ## Complete commands with the Tab key
 
-Your shell can complete `purple` commands when you press the Tab key. Save the completion file for your shell once, then open a new terminal.
+Your shell can complete `purple` commands when you press the Tab key.
+
+- **Homebrew:** the completion files for Bash, Zsh and Fish come with the package. If the Tab key does nothing, follow the [shell completion page of Homebrew](https://docs.brew.sh/Shell-Completion).
+- **Every other install:** save the completion file for your shell once, then open a new terminal.
 
 <Tabs syncKey="shell">
   <TabItem label="Bash">

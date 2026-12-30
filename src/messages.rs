@@ -412,7 +412,7 @@ pub mod update {
 
     /// What the update badge asks for, one phrase per install method.
     pub const HINT_SELF_UPDATE: &str = "run purple update";
-    pub const HINT_HOMEBREW: &str = "run brew upgrade erickochen/purple/purple";
+    pub const HINT_HOMEBREW: &str = "run brew upgrade purple";
     pub const HINT_CARGO: &str = "run cargo install purple-ssh";
     pub const HINT_NIX: &str = "update with Nix";
     pub const HINT_PACKAGE: &str = "update with your package manager";
@@ -423,7 +423,7 @@ pub mod update {
     }
 
     pub const HOMEBREW_INSTALL: &str = "purple appears to be installed via Homebrew.\n  \
-         Update with: brew upgrade erickochen/purple/purple";
+         Update with: brew upgrade purple";
     pub const CARGO_INSTALL: &str = "purple appears to be installed via cargo.\n  \
          Update with: cargo install purple-ssh";
     pub const NIX_INSTALL: &str = "purple appears to be installed via Nix.\n  \

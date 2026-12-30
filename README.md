@@ -22,7 +22,7 @@ Pin a specific version with `PURPLE_VERSION`:
 curl -fsSL getpurple.sh | PURPLE_VERSION=1.2.3 sh
 ```
 ```
-brew install erickochen/purple/purple
+brew install purple
 ```
 ```
 cargo install purple-ssh

@@ -302,7 +302,7 @@ fn test_nix_store_rejects_short_and_deeper_paths() {
 fn test_hint_per_install_method() {
     assert_eq!(
         hint_for(&InstallMethod::Homebrew),
-        "run brew upgrade erickochen/purple/purple"
+        "run brew upgrade purple"
     );
     assert_eq!(
         hint_for(&InstallMethod::Cargo),
@@ -472,7 +472,7 @@ fn self_update_refuses_every_managed_install() {
         self_update_refusal(&InstallMethod::Homebrew).as_deref(),
         Some(
             "purple appears to be installed via Homebrew.\n  \
-             Update with: brew upgrade erickochen/purple/purple"
+             Update with: brew upgrade purple"
         )
     );
     assert_eq!(

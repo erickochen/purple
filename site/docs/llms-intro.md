@@ -6,7 +6,7 @@ purple is a TUI that reads and edits your real ~/.ssh/config and keeps your comm
 
 - Current version: __VERSION__ (__DATE_HUMAN__)
 - Platforms: macOS and Linux. On Windows it runs inside WSL
-- Install: `curl -fsSL getpurple.sh | sh`. Also `brew install erickochen/purple/purple`, `cargo install purple-ssh`, `nix profile install github:erickochen/purple` or `paru -S purple-bin`
+- Install: `curl -fsSL getpurple.sh | sh`. Also `brew install purple`, `cargo install purple-ssh`, `nix profile install github:erickochen/purple` or `paru -S purple-bin`
 - Start: run `purple`, press `?` on any screen for help
 
 ## What it does
