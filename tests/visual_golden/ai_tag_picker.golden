@@ -1,20 +1,20 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ Activity (8 in 24h · 1 blocked · 2 failed) ─ ● Codex CLI   ● Cursor ─────────────────────────────╮
+╭ Activity (11 in 24h · 1 blocked · 3 failed) ─ ● Codex CLI   ● Cursor ────────────────────────────╮
 │    AGE  HOST          COMMAND                                                               TOOK │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
-│ ▌✓ 2m   prod╭ Add a limit for a tag ───────────────────────────────────────────────╮        0.4s │
-│  ⚠ 3m   prod│   api (4)                                                            │           · │
-│  ✖ 9m   moni│   backup (1)                                                         │         12s │
-│  ✓ 14m  db-p│   bastion (1)                                                        │        0.2s │
-│  ○ 21m  moni│   batch (1)                                                          │           · │
-│  ✖ 38m  prod│   cache (2)                                                          │         30s │
-│  ✓ 52m  aws-│   ci (1)                                                             │        1.9s │
-│  · 53m  ·   │   customer (2)                                                       │           · │
-│             │   database (6)                                                       │             │
-│             │   edge (1)                                                           │             │
-│             │   env:prod (2)                                                       │             │
+│ ▌✓ 1m   prod╭ Add a limit for a tag ───────────────────────────────────────────────╮        0.3s │
+│  ✖ 1m   prod│   api (4)                                                            │        0.4s │
+│  ✓ 1m   aws-│   backup (1)                                                         │        0.4s │
+│  ✓ 2m   prod│   bastion (1)                                                        │        0.4s │
+│  ⚠ 3m   prod│   batch (1)                                                          │           · │
+│  ✖ 9m   moni│   cache (2)                                                          │         12s │
+│  ✓ 14m  db-p│   ci (1)                                                             │        0.2s │
+│  ○ 21m  moni│   customer (2)                                                       │           · │
+│  ✖ 38m  prod│   database (6)                                                       │         30s │
+│  ✓ 52m  aws-│   edge (1)                                                           │        1.9s │
+│  · 53m  ·   │   env:prod (2)                                                       │           · │
 │             │   eu (2)                                                             │             │
 │             │   hypervisor (8)                                                     │             │
 │             │   infra (1)                                                          │             │
@@ -373,7 +373,7 @@
 (41,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (42,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (43,3) fg=DarkGray bg=Reset mod=BOLD|DIM
-(44,3) fg=DarkGray bg=Reset mod=DIM
+(44,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (45,3) fg=DarkGray bg=Reset mod=DIM
 (46,3) fg=DarkGray bg=Reset mod=DIM
 (47,3) fg=DarkGray bg=Reset mod=DIM
@@ -915,8 +915,8 @@
 (0,10) fg=DarkGray bg=Reset mod=DIM
 (1,10) fg=DarkGray bg=Reset mod=DIM
 (2,10) fg=DarkGray bg=Reset mod=DIM
-(3,10) fg=DarkGray bg=Reset mod=DIM
-(4,10) fg=DarkGray bg=Reset mod=DIM
+(3,10) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,10) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,10) fg=DarkGray bg=Reset mod=DIM
 (6,10) fg=DarkGray bg=Reset mod=DIM
 (7,10) fg=DarkGray bg=Reset mod=DIM
@@ -1039,10 +1039,10 @@
 (7,13) fg=DarkGray bg=Reset mod=DIM
 (8,13) fg=DarkGray bg=Reset mod=DIM
 (9,13) fg=DarkGray bg=Reset mod=DIM
-(10,13) fg=DarkGray bg=Reset mod=DIM
-(11,13) fg=DarkGray bg=Reset mod=DIM
-(12,13) fg=DarkGray bg=Reset mod=DIM
-(13,13) fg=DarkGray bg=Reset mod=DIM
+(10,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(11,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(12,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(13,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,13) fg=Reset bg=Reset mod=DIM
 (17,13) fg=Reset bg=Reset mod=BOLD
 (18,13) fg=Reset bg=Reset mod=BOLD
@@ -1075,17 +1075,17 @@
 (0,14) fg=DarkGray bg=Reset mod=DIM
 (1,14) fg=DarkGray bg=Reset mod=DIM
 (2,14) fg=DarkGray bg=Reset mod=DIM
-(3,14) fg=DarkGray bg=Reset mod=DIM
-(4,14) fg=DarkGray bg=Reset mod=DIM
+(3,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,14) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,14) fg=DarkGray bg=Reset mod=DIM
 (6,14) fg=DarkGray bg=Reset mod=DIM
 (7,14) fg=DarkGray bg=Reset mod=DIM
 (8,14) fg=DarkGray bg=Reset mod=DIM
 (9,14) fg=DarkGray bg=Reset mod=DIM
-(10,14) fg=DarkGray bg=Reset mod=DIM
-(11,14) fg=DarkGray bg=Reset mod=DIM
-(12,14) fg=DarkGray bg=Reset mod=DIM
-(13,14) fg=DarkGray bg=Reset mod=DIM
+(10,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(11,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(12,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(13,14) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,14) fg=Reset bg=Reset mod=DIM
 (17,14) fg=Reset bg=Reset mod=BOLD
 (18,14) fg=Reset bg=Reset mod=BOLD
@@ -1118,17 +1118,17 @@
 (0,15) fg=DarkGray bg=Reset mod=DIM
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=DIM
-(3,15) fg=DarkGray bg=Reset mod=DIM
-(4,15) fg=DarkGray bg=Reset mod=DIM
+(3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=DarkGray bg=Reset mod=DIM
 (7,15) fg=DarkGray bg=Reset mod=DIM
 (8,15) fg=DarkGray bg=Reset mod=DIM
 (9,15) fg=DarkGray bg=Reset mod=DIM
-(10,15) fg=DarkGray bg=Reset mod=DIM
-(11,15) fg=DarkGray bg=Reset mod=DIM
-(12,15) fg=DarkGray bg=Reset mod=DIM
-(13,15) fg=DarkGray bg=Reset mod=DIM
+(10,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(11,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(12,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(13,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,15) fg=Reset bg=Reset mod=DIM
 (17,15) fg=Reset bg=Reset mod=BOLD
 (18,15) fg=Reset bg=Reset mod=BOLD

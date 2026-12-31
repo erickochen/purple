@@ -138,7 +138,7 @@ The most you can set is 300 seconds. Many AI clients stop waiting after 60 secon
 
 ## See what AI clients did
 
-Press <kbd>Tab</kbd> until you are on the AI tab. The list has a row for each request of an AI client, with the newest on top:
+Press <kbd>Tab</kbd> until you are on the AI tab. The list has a row for each request of an AI client, with the newest on top. A request that ran on several hosts has a row for each host. These are the columns:
 
 | Column | What it shows |
 | --- | --- |
@@ -180,7 +180,7 @@ The audit log is the file `~/.purple/mcp-audit.log`. Only your own user can read
 tail -f ~/.purple/mcp-audit.log
 ```
 
-The file has one line for each request, in the format JSON. This is one line, split here so you can read it:
+The file has one line for each request, in the format JSON. A request that ran on several hosts has one line for each host. This is one line, split here so you can read it:
 
 ```json title="~/.purple/mcp-audit.log"
 {
@@ -204,7 +204,7 @@ The file has one line for each request, in the format JSON. This is one line, sp
 | --- | --- |
 | `ts` | The date and time, in UTC |
 | `tool` | The [tool](/docs/ai/tools-and-limits/#see-which-tools-an-ai-client-has) that the AI client used |
-| `args` | What the AI client sent: the host as `alias` and the command |
+| `args` | What the AI client sent: the host as `alias` and the command. For a call of `inspect_hosts` that purple refused, `aliases` or `tag` holds the hosts |
 | `outcome` | `allowed`, `denied` or `error` |
 | `reason` | Why it did not run, for example `read-only limit`. Otherwise `null` or `approved in purple` |
 | `decision` | How it ended. See the next table |

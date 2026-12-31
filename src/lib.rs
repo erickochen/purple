@@ -84,6 +84,7 @@ pub mod mcp;
 pub mod mcp_approvals;
 pub mod mcp_bundle;
 pub mod mcp_feed;
+pub mod mcp_fleet;
 pub mod mcp_gate;
 pub mod mcp_hint;
 pub mod mcp_install;

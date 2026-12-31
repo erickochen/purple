@@ -1,20 +1,20 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ Activity (8 in 24h · 1 blocked · 2 failed) ─ ● Codex CLI   ● Cursor ─────────────────────────────╮
+╭ Activity (11 in 24h · 1 blocked · 3 failed) ─ ● Codex CLI   ● Cursor ────────────────────────────╮
 │    AGE  HOST          COMMAND                                                               TOOK │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
-│  ✓ 2m   prod-eu1      df -h                                                                 0.4s │
-│  ⚠ 3m   prod-eu1      systemctl restart nginx                                                  · │
-│ ▌✖ 9m   ╭ Call ────────────────────────────────────────────────────────────────────────╮     12s │
-│  ✓ 14m  │                                                                              │    0.2s │
-│  ○ 21m  │  Result                ✖ Approved, failed with exit code 1                   │       · │
-│  ✖ 38m  │  Took                  12.4s                                                 │     30s │
-│  ✓ 52m  │  Host                  monitoring                                            │    1.9s │
-│  · 53m  │  Client                Codex CLI                                             │       · │
-│         │  Time                  9m ago · 2026-12-28 11:51:00 UTC                      │         │
-│         │  Limit                 Ask always (all other hosts)                          │         │
-│         │  Effect                Changes the host                                      │         │
+│  ✓ 1m   prod-eu1      systemctl is-active nginx                                             0.3s │
+│  ✖ 1m   prod-eu2      systemctl is-active nginx                                             0.4s │
+│  ✓ 1m   ╭ Call ────────────────────────────────────────────────────────────────────────╮    0.4s │
+│  ✓ 2m   │                                                                              │    0.4s │
+│  ⚠ 3m   │  Result                ✖ Approved, failed with exit code 1                   │       · │
+│ ▌✖ 9m   │  Took                  12.4s                                                 │     12s │
+│  ✓ 14m  │  Host                  monitoring                                            │    0.2s │
+│  ○ 21m  │  Client                Codex CLI                                             │       · │
+│  ✖ 38m  │  Time                  9m ago · 2026-12-28 11:51:00 UTC                      │     30s │
+│  ✓ 52m  │  Limit                 Ask always (all other hosts)                          │    1.9s │
+│  · 53m  │  Effect                Changes the host                                      │       · │
 │         │                                                                              │         │
 │         │  $ docker compose pull                                                       │         │
 │         │                                                                              │         │
@@ -373,7 +373,7 @@
 (41,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (42,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (43,3) fg=DarkGray bg=Reset mod=BOLD|DIM
-(44,3) fg=DarkGray bg=Reset mod=DIM
+(44,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (45,3) fg=DarkGray bg=Reset mod=DIM
 (46,3) fg=DarkGray bg=Reset mod=DIM
 (47,3) fg=DarkGray bg=Reset mod=DIM
@@ -831,14 +831,14 @@
 (99,7) fg=DarkGray bg=Reset mod=DIM
 (0,8) fg=DarkGray bg=Reset mod=DIM
 (1,8) fg=DarkGray bg=Reset mod=DIM
-(2,8) fg=White bg=Magenta mod=BOLD|DIM
-(3,8) fg=White bg=Magenta mod=BOLD|DIM
-(4,8) fg=White bg=Magenta mod=BOLD|DIM
-(5,8) fg=White bg=Magenta mod=BOLD|DIM
-(6,8) fg=White bg=Magenta mod=BOLD|DIM
-(7,8) fg=White bg=Magenta mod=BOLD|DIM
-(8,8) fg=White bg=Magenta mod=BOLD|DIM
-(9,8) fg=White bg=Magenta mod=BOLD|DIM
+(2,8) fg=DarkGray bg=Reset mod=DIM
+(3,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,8) fg=DarkGray bg=Reset mod=BOLD|DIM
+(5,8) fg=DarkGray bg=Reset mod=DIM
+(6,8) fg=DarkGray bg=Reset mod=DIM
+(7,8) fg=DarkGray bg=Reset mod=DIM
+(8,8) fg=DarkGray bg=Reset mod=DIM
+(9,8) fg=DarkGray bg=Reset mod=DIM
 (10,8) fg=Reset bg=Reset mod=DIM
 (11,8) fg=Reset bg=Reset mod=BOLD
 (12,8) fg=Reset bg=Reset mod=BOLD
@@ -919,14 +919,14 @@
 (87,8) fg=Reset bg=Reset mod=DIM
 (88,8) fg=Reset bg=Reset mod=DIM
 (89,8) fg=Reset bg=Reset mod=DIM
-(90,8) fg=White bg=Magenta mod=BOLD|DIM
-(91,8) fg=White bg=Magenta mod=BOLD|DIM
-(92,8) fg=White bg=Magenta mod=BOLD|DIM
-(93,8) fg=White bg=Magenta mod=BOLD|DIM
-(94,8) fg=White bg=Magenta mod=BOLD|DIM
-(95,8) fg=White bg=Magenta mod=BOLD|DIM
-(96,8) fg=White bg=Magenta mod=BOLD|DIM
-(97,8) fg=White bg=Magenta mod=BOLD|DIM
+(90,8) fg=DarkGray bg=Reset mod=DIM
+(91,8) fg=DarkGray bg=Reset mod=DIM
+(92,8) fg=DarkGray bg=Reset mod=DIM
+(93,8) fg=DarkGray bg=Reset mod=DIM
+(94,8) fg=DarkGray bg=Reset mod=DIM
+(95,8) fg=DarkGray bg=Reset mod=DIM
+(96,8) fg=DarkGray bg=Reset mod=DIM
+(97,8) fg=DarkGray bg=Reset mod=DIM
 (98,8) fg=DarkGray bg=Reset mod=DIM
 (99,8) fg=DarkGray bg=Reset mod=DIM
 (0,9) fg=DarkGray bg=Reset mod=DIM
@@ -954,8 +954,8 @@
 (0,10) fg=DarkGray bg=Reset mod=DIM
 (1,10) fg=DarkGray bg=Reset mod=DIM
 (2,10) fg=DarkGray bg=Reset mod=DIM
-(3,10) fg=DarkGray bg=Reset mod=DIM
-(4,10) fg=DarkGray bg=Reset mod=DIM
+(3,10) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,10) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,10) fg=DarkGray bg=Reset mod=DIM
 (6,10) fg=DarkGray bg=Reset mod=DIM
 (7,10) fg=DarkGray bg=Reset mod=DIM
@@ -1034,14 +1034,14 @@
 (99,10) fg=DarkGray bg=Reset mod=DIM
 (0,11) fg=DarkGray bg=Reset mod=DIM
 (1,11) fg=DarkGray bg=Reset mod=DIM
-(2,11) fg=DarkGray bg=Reset mod=DIM
-(3,11) fg=DarkGray bg=Reset mod=BOLD|DIM
-(4,11) fg=DarkGray bg=Reset mod=BOLD|DIM
-(5,11) fg=DarkGray bg=Reset mod=DIM
-(6,11) fg=DarkGray bg=Reset mod=DIM
-(7,11) fg=DarkGray bg=Reset mod=DIM
-(8,11) fg=DarkGray bg=Reset mod=DIM
-(9,11) fg=DarkGray bg=Reset mod=DIM
+(2,11) fg=White bg=Magenta mod=BOLD|DIM
+(3,11) fg=White bg=Magenta mod=BOLD|DIM
+(4,11) fg=White bg=Magenta mod=BOLD|DIM
+(5,11) fg=White bg=Magenta mod=BOLD|DIM
+(6,11) fg=White bg=Magenta mod=BOLD|DIM
+(7,11) fg=White bg=Magenta mod=BOLD|DIM
+(8,11) fg=White bg=Magenta mod=BOLD|DIM
+(9,11) fg=White bg=Magenta mod=BOLD|DIM
 (10,11) fg=Reset bg=Reset mod=DIM
 (11,11) fg=Reset bg=Reset mod=DIM
 (12,11) fg=Reset bg=Reset mod=DIM
@@ -1073,14 +1073,14 @@
 (38,11) fg=Reset bg=Reset mod=BOLD
 (39,11) fg=Reset bg=Reset mod=BOLD
 (89,11) fg=Reset bg=Reset mod=DIM
-(90,11) fg=DarkGray bg=Reset mod=DIM
-(91,11) fg=DarkGray bg=Reset mod=DIM
-(92,11) fg=DarkGray bg=Reset mod=DIM
-(93,11) fg=DarkGray bg=Reset mod=DIM
-(94,11) fg=DarkGray bg=Reset mod=DIM
-(95,11) fg=DarkGray bg=Reset mod=DIM
-(96,11) fg=DarkGray bg=Reset mod=DIM
-(97,11) fg=DarkGray bg=Reset mod=DIM
+(90,11) fg=White bg=Magenta mod=BOLD|DIM
+(91,11) fg=White bg=Magenta mod=BOLD|DIM
+(92,11) fg=White bg=Magenta mod=BOLD|DIM
+(93,11) fg=White bg=Magenta mod=BOLD|DIM
+(94,11) fg=White bg=Magenta mod=BOLD|DIM
+(95,11) fg=White bg=Magenta mod=BOLD|DIM
+(96,11) fg=White bg=Magenta mod=BOLD|DIM
+(97,11) fg=White bg=Magenta mod=BOLD|DIM
 (98,11) fg=DarkGray bg=Reset mod=DIM
 (99,11) fg=DarkGray bg=Reset mod=DIM
 (0,12) fg=DarkGray bg=Reset mod=DIM
@@ -1197,8 +1197,8 @@
 (0,14) fg=DarkGray bg=Reset mod=DIM
 (1,14) fg=DarkGray bg=Reset mod=DIM
 (2,14) fg=DarkGray bg=Reset mod=DIM
-(3,14) fg=DarkGray bg=Reset mod=DIM
-(4,14) fg=DarkGray bg=Reset mod=DIM
+(3,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,14) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,14) fg=DarkGray bg=Reset mod=DIM
 (6,14) fg=DarkGray bg=Reset mod=DIM
 (7,14) fg=DarkGray bg=Reset mod=DIM
@@ -1275,8 +1275,8 @@
 (0,15) fg=DarkGray bg=Reset mod=DIM
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=DIM
-(3,15) fg=DarkGray bg=Reset mod=DIM
-(4,15) fg=DarkGray bg=Reset mod=DIM
+(3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=DarkGray bg=Reset mod=DIM
 (7,15) fg=DarkGray bg=Reset mod=DIM

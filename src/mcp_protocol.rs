@@ -32,8 +32,10 @@ const ABOUT: &str = "purple runs shell commands over SSH on the hosts in the \
 user's SSH config. Use it for questions about their servers: disk, memory, \
 load, logs, services, ports, packages and containers.";
 const ABOUT_HOSTS: &str = "Call list_hosts first. Every other tool takes an \
-alias from it. For a group of hosts, filter it by tag and make one call per \
-alias.";
+alias from it. To read from a group of hosts, call inspect_hosts with their \
+aliases or a tag.";
+const ABOUT_GROUP_CHANGES: &str = "To change a group of hosts, make one \
+run_command call per alias.";
 const ABOUT_CHANGES: &str = "Use inspect for a command that only reads and \
 run_command for the rest. The user sets a limit per tag, so run_command and \
 container_action can run, wait for the user's approval or be refused. The \
@@ -54,8 +56,16 @@ pub(crate) fn instructions(read_only: bool) -> String {
     } else {
         ABOUT_CHANGES
     };
+    let hosts = if read_only {
+        ABOUT_HOSTS.to_string()
+    } else {
+        format!("{ABOUT_HOSTS} {ABOUT_GROUP_CHANGES}")
+    };
     let version = env!("CARGO_PKG_VERSION");
-    format!("{ABOUT}\n\n{ABOUT_HOSTS}\n\n{changes}\n\n{ABOUT_OUTPUT}\n\nThis is purple {version}.")
+    format!(
+        "{ABOUT}\n\n{hosts}\n\n{changes}\n\n{ABOUT_OUTPUT}\n\n\
+         This is purple {version}."
+    )
 }
 
 /// The first revision with a display title, tool titles and structured

@@ -261,7 +261,7 @@ To protect only some hosts, use a [limit](/docs/ai/tools-and-limits/) for their 
 
 **What you see**
 
-`inspect did not run this.` with a reason. Some examples:
+`inspect did not run this.` or `inspect_hosts did not run this.` with a reason. Both tools give this answer, each with its own name at the start. Some examples:
 
 - `Reason: runs as root (sudo).`
 - `Reason: 'systemctl restart': changes running state.`
@@ -269,7 +269,7 @@ To protect only some hosts, use a [limit](/docs/ai/tools-and-limits/) for their 
 
 **Why**
 
-`inspect` is the tool for commands that only read. purple refuses a command that changes the host. It also refuses a command that is not on its list of reading commands. The same goes for a sign such as `$`.
+`inspect` and `inspect_hosts` are the tools for commands that only read. The first one uses one host, the second one several hosts. purple refuses a command that changes the host. It also refuses a command that is not on its list of reading commands. The same goes for a sign such as `$`.
 
 **What to do**
 
@@ -348,6 +348,8 @@ An AI client that was open before you ran `ssh-add` may not see your key. Quit i
 
 The AI client used a name that is not in your SSH config. It can also be that the client uses another SSH config.
 
+The tool `inspect_hosts` takes a list of names. If one name in the list is unknown, purple refuses the whole call. The command then runs on no host.
+
 **What to do**
 
 <Steps>
@@ -358,6 +360,23 @@ The AI client used a name that is not in your SSH config. It can also be that th
 </Steps>
 
 If you see `SSH config file not found:`, the path behind `--config` is wrong. Correct it and restart the client.
+
+## That is too many hosts
+
+**What you see**
+
+`That is 140 hosts. One call takes 100 at most. Split the hosts over more calls.`
+
+**Why**
+
+The AI client used `inspect_hosts`, the tool that runs one command on several hosts. It named more than 100 hosts, or a tag that more than 100 hosts have. The command ran on no host.
+
+**What to do**
+
+Mostly you do not have to do anything. The AI client reads the message and sends the hosts in more calls. If it does not, do one of these things:
+
+- Ask the AI client to split the hosts over more calls, with at most 100 hosts in each call.
+- Ask your question about a tag that fewer hosts have. See how to [give hosts a tag](/docs/hosts/search-and-tags/#give-a-host-tags).
 
 ## purple writes no audit log
 

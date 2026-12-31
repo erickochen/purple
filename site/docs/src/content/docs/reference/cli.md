@@ -228,7 +228,7 @@ Start MCP server (Model Context Protocol) for AI agent integration
 
 | Option | What it does |
 | --- | --- |
-| `--read-only` | Make every host Read only for this server, whatever the limits say. Denies run_command and container_action and removes them from tools/list. inspect stays |
+| `--read-only` | Make every host Read only for this server, whatever the limits say. Denies run_command and container_action and removes them from tools/list. inspect and inspect_hosts stay |
 | `--no-audit` | Disable the MCP audit log. By default every tool call is appended to mcp-audit.log in the state directory (\~/.purple by default) as JSON Lines |
 | `--audit-log <PATH>` | Custom path for the MCP audit log (default: mcp-audit.log in the state directory, \~/.purple by default). Ignored when `--no-audit` is set |
 | `--approval-wait <SECONDS>` | Seconds a call waits for your yes or no when the client cannot ask you itself. 0 returns at once and keeps the request open. Default: `45` |

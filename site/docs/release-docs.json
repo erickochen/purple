@@ -1,4 +1,12 @@
 {
+    "4.7.0": {
+        "Ask your AI about a whole group of hosts at once.": "ai/tools-and-limits",
+        "Name the hosts or give a tag. Up to 100 hosts in one go.": "ai/tools-and-limits",
+        "Hosts with the same answer come back as one group.": "ai/tools-and-limits",
+        "A host that differs or does not answer stands apart.": "ai/tools-and-limits",
+        "Each host gets its own row in the activity list.": "ai/approval-and-audit-log",
+        "The AI server keeps running when the system is short of threads.": "none: no page describes what happens when the system has no threads left"
+    },
     "4.6.1": {
         "purple is in Homebrew now. Run brew install purple.": "start/install",
         "Homebrew has purple for Linux as well.": "start/install",

@@ -238,7 +238,7 @@ fn the_reason_names_the_part_that_makes_a_limit_ask() {
 
 #[test]
 fn a_reading_command_is_read_only() {
-    for tool in ["run_command", "inspect"] {
+    for tool in ["run_command", "inspect", "inspect_hosts"] {
         let verdict = verdict_for(tool, &json!({"command": "df -h"})).unwrap();
         assert_eq!(verdict.severity, Severity::ReadOnly);
         assert!(verdict.text.is_empty());

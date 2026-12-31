@@ -144,13 +144,14 @@ To protect a file, use an SSH user that may not read it. You can also [hide the 
 
 ## See which tools an AI client has
 
-A tool is one action that an AI client can ask purple to do. purple has six tools:
+A tool is one action that an AI client can ask purple to do. purple has seven tools:
 
 | Tool | What it does | Can it change a host? |
 | --- | --- | --- |
 | `list_hosts` | Lists your hosts with their tags, or only hosts with a certain text in a tag or provider name. `production` also finds `preproduction` | No |
 | `get_host` | Shows the settings and tags of one host | No |
 | `inspect` | Runs a command that only reads. purple refuses any other command | No |
+| `inspect_hosts` | Runs one command that only reads on several hosts at once. Hosts with the same answer come back as one group | No |
 | `run_command` | Runs any command. For a change, the limit of the host decides | Yes |
 | `list_containers` | Lists the Docker or Podman containers of a host | No |
 | `container_action` | Starts, stops or restarts a container. The limit of the host decides | Yes |
@@ -163,8 +164,8 @@ You do not have to know the tools. Ask in your own words and name a host or a ta
 
 | What you ask | What the AI client can run |
 | --- | --- |
-| Which of my hosts tagged `production` are low on disk space? | `df -h` on each host |
-| Is nginx running on every host tagged `web`? | `systemctl is-active nginx` on each host |
+| Which of my hosts tagged `production` are low on disk space? | `df -h` on all these hosts in one call |
+| Is nginx running on every host tagged `web`? | `systemctl is-active nginx` on all these hosts in one call |
 | Which errors did `web-1` log in the last hour? | `journalctl -p err --since -1h --no-pager` |
 | Which of my hosts have updates waiting? | `apt list --upgradable` or `dnf check-update` |
 | When does the certificate of the website on `web-1` expire? | `openssl s_client` and `openssl x509` |
@@ -174,7 +175,7 @@ You do not have to know the tools. Ask in your own words and name a host or a ta
 
 A limit counts for all AI clients. To refuse every change from one client only, start purple with the option `--read-only` in that client. See [how to add an option](/docs/ai/connect-a-client/#start-purple-with-extra-options).
 
-The client then does not have the tools `run_command` and `container_action`. It can still read with `inspect`.
+The client then does not have the tools `run_command` and `container_action`. It can still read with `inspect` and `inspect_hosts`.
 
 ## Set the limits in a file
 
@@ -210,10 +211,13 @@ purple also has fixed numbers that protect your hosts and the AI client:
 | Time that a command may take | 30 seconds. An AI client can ask for up to 300 seconds |
 | Time to connect to a host | 10 seconds |
 | Output that the AI client gets from one command | 32 KB of normal output and 32 KB of errors. purple leaves out the middle of longer output |
+| Hosts in one call of `inspect_hosts` | 100, of which 20 at the same time |
+| Output that the AI client gets from one call of `inspect_hosts` | 128 KB. The groups with the most hosts come first. purple leaves out the output of the first group that does not fit and of every group after it |
+| Time for one call of `inspect_hosts` | 30 seconds for all hosts together. An AI client can ask for up to 300 seconds |
 | Hosts in one answer of `list_hosts` | 200. An AI client can ask for up to 1000 and then for the next part |
 | Requests from one AI client | 120 at once, then 5 per second |
 
-purple handles one request at a time for each AI client. A command gets no terminal, so programs such as `top` in full screen or `vim` do not work. `sudo` only works if it does not ask for a password.
+purple handles one request at a time for each AI client. For the limit of 120 requests, each host in a call of `inspect_hosts` counts as one request. A command gets no terminal, so programs such as `top` in full screen or `vim` do not work. `sudo` only works if it does not ask for a password.
 
 ## Know what limits do not stop
 
@@ -258,7 +262,7 @@ Your SSH config can have more than one block for the same host. The tags of all 
 ## If something goes wrong
 
 - An AI client says `purple did not run this`: see [purple did not run this: Read only](/docs/troubleshooting/mcp-server/#purple-did-not-run-this-read-only).
-- An AI client says `inspect did not run this.` with a reason: see [inspect did not run this](/docs/troubleshooting/mcp-server/#inspect-did-not-run-this).
+- An AI client says `inspect did not run this.` or `inspect_hosts did not run this.` with a reason: see [inspect did not run this](/docs/troubleshooting/mcp-server/#inspect-did-not-run-this).
 - purple shows `Every tag has a limit already. Tag a host to add another.`: there is no tag left to add. You also see this if none of your hosts has a tag.
 - purple shows `mcp-policy.toml cannot be read, so every host is read only until it is fixed.`: correct or delete [the file with the limits](#set-the-limits-in-a-file).
 - A command stops after 30 seconds: see [SSH command timed out](/docs/troubleshooting/mcp-server/#ssh-command-timed-out).

@@ -129,7 +129,8 @@ pub enum Commands {
     #[command(args_conflicts_with_subcommands = true)]
     Mcp {
         /// Make every host Read only for this server, whatever the limits say. Denies
-        /// run_command and container_action and removes them from tools/list. inspect stays.
+        /// run_command and container_action and removes them from tools/list. inspect and
+        /// inspect_hosts stay.
         #[arg(long)]
         read_only: bool,
 

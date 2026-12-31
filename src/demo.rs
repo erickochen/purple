@@ -1681,15 +1681,59 @@ fn demo_ai_clients() -> Vec<crate::mcp_install::ClientState> {
     .collect()
 }
 
-/// Calls for the AI tab, newest first: one of each decision a user meets.
+/// Calls for the AI tab, newest first: one over three hosts and one of each
+/// decision a user meets.
 fn demo_ai_feed() -> crate::mcp_feed::Feed {
     use crate::mcp_feed::FeedRow;
     const MINUTE: u64 = 60;
     let now = crate::demo_flag::now_secs();
-    // Minutes ago, host, command, client, decision, exit code, milliseconds.
+    // Tool, minutes ago, host, command, client, decision, exit code,
+    // milliseconds.
+    const FLEET: &str = "inspect_hosts";
+    const IS_ACTIVE: &str = "systemctl is-active nginx";
     let calls = [
-        (2, "prod-eu1", "df -h", "Cursor", "ran", Some(0), Some(412)),
         (
+            FLEET,
+            1,
+            "prod-eu1",
+            IS_ACTIVE,
+            "Cursor",
+            "ran",
+            Some(0),
+            Some(388),
+        ),
+        (
+            FLEET,
+            1,
+            "prod-eu2",
+            IS_ACTIVE,
+            "Cursor",
+            "ran",
+            Some(3),
+            Some(402),
+        ),
+        (
+            FLEET,
+            1,
+            "aws-api-prod",
+            IS_ACTIVE,
+            "Cursor",
+            "ran",
+            Some(0),
+            Some(451),
+        ),
+        (
+            "run_command",
+            2,
+            "prod-eu1",
+            "df -h",
+            "Cursor",
+            "ran",
+            Some(0),
+            Some(412),
+        ),
+        (
+            "run_command",
             3,
             "prod-eu1",
             "systemctl restart nginx",
@@ -1699,6 +1743,7 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
             None,
         ),
         (
+            "run_command",
             9,
             "monitoring",
             "docker compose pull",
@@ -1708,6 +1753,7 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
             Some(12_400),
         ),
         (
+            "run_command",
             14,
             "db-primary",
             "tail -n 50 /var/log/postgresql/postgresql.log",
@@ -1717,6 +1763,7 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
             Some(287),
         ),
         (
+            "run_command",
             21,
             "monitoring",
             "rm -rf /var/lib/grafana/sessions",
@@ -1726,6 +1773,7 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
             None,
         ),
         (
+            "run_command",
             38,
             "prod-eu2",
             "uptime",
@@ -1735,6 +1783,7 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
             Some(30_000),
         ),
         (
+            "run_command",
             52,
             "aws-api-prod",
             "journalctl -u api --since -1h",
@@ -1756,8 +1805,8 @@ fn demo_ai_feed() -> crate::mcp_feed::Feed {
     let mut rows: Vec<FeedRow> = calls
         .into_iter()
         .map(
-            |(minutes_ago, host, command, client, decision, exit, ms)| FeedRow {
-                tool: "run_command".to_string(),
+            |(tool, minutes_ago, host, command, client, decision, exit, ms)| FeedRow {
+                tool: tool.to_string(),
                 host: Some(host.to_string()),
                 command: Some(command.to_string()),
                 raw_command: Some(command.to_string()),

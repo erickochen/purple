@@ -1476,11 +1476,15 @@ fn visual_ai_activity_detail_failed() {
     let _g = setup();
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Ai;
+    // An approved call that failed shows the limit and the effect as well.
     let failed = app
         .ai_page_rows()
         .iter()
-        .position(|call| matches!(call.result(), crate::mcp_feed::CallResult::Failed(_)))
-        .expect("a failed run in the demo feed");
+        .position(|call| {
+            call.decision == crate::mcp::DECISION_APPROVED
+                && matches!(call.result(), crate::mcp_feed::CallResult::Failed(_))
+        })
+        .expect("an approved run that failed in the demo feed");
     app.ai.activity_state_mut().select(Some(failed));
     app.ai_open_detail();
     let actual = render_screen(&mut app);

@@ -172,7 +172,7 @@ impl FeedRow {
 const OUTCOME_ERROR: &str = "error";
 
 /// The tools that run a command the client wrote.
-const SHELL_TOOLS: [&str; 2] = ["run_command", "inspect"];
+const SHELL_TOOLS: [&str; 3] = ["run_command", "inspect", "inspect_hosts"];
 
 /// The newest calls first.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

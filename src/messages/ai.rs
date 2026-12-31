@@ -421,9 +421,11 @@ pub fn reason_words(reason: &str) -> Option<&str> {
         "read-only limit" => "the limit is Read only",
         "read-only mode" => "purple runs in read-only mode",
         "cannot ask" => "the client cannot ask",
-        "not read-only" => "inspect only reads",
+        "not read-only" => "this tool only reads",
         "policy unreadable" => "the limits file cannot be read",
         "client left" => "the client left",
+        "time ran out" => "the time of the call ran out",
+        "no worker" => "purple could not start a thread",
         other => other,
     })
 }
@@ -624,6 +626,26 @@ pub const HINT_UNREACHABLE: &str = "The host did not answer. It may be off, behi
 pub const RATE_LIMITED: &str = "Too many tool calls in a short time, so purple did not run this \
      one. Wait a second and send the same call again.";
 
+/// The error of a host where ssh failed and wrote nothing.
+pub const FLEET_NO_REASON: &str = "ssh gave no reason.";
+/// The error of a host when the system gives no thread to run it.
+pub const FLEET_NO_WORKER: &str = "purple could not start a worker for this host.";
+/// The error of a host when purple itself failed while it ran the command.
+pub const FLEET_HOST_PANICKED: &str = "purple failed while it ran the command on this host.";
+
+/// ssh was started, so the command can have begun on the host.
+pub fn ssh_not_watched(error: &impl std::fmt::Display) -> String {
+    format!(
+        "purple could not start a thread to wait for ssh and stopped it: {error}. \
+         The command may have started on the host."
+    )
+}
+
+/// ssh was started, so the command can have begun on the host.
+pub fn ssh_wait_failed(error: &impl std::fmt::Display) -> String {
+    format!("Failed to wait for ssh: {error}. The command may have started on the host.")
+}
+
 pub fn waiting_for_approval(host: &str) -> String {
     format!(
         "purple has not run this on {host}. It waits for the user's approval. \
@@ -642,14 +664,45 @@ pub fn client_left(host: &str) -> String {
 }
 
 /// A server that only reads has no `run_command` to name.
-pub fn inspect_refused(verdict: &str, read_only: bool) -> String {
+pub fn inspect_refused(tool: &str, verdict: &str, read_only: bool) -> String {
     let otherwise = if read_only {
         ""
     } else {
         " or send it through run_command, which can ask the user first"
     };
     format!(
-        "inspect did not run this. Reason: {verdict}. Rewrite it with \
+        "{tool} did not run this. Reason: {verdict}. Rewrite it with \
          reading commands purple knows{otherwise}."
+    )
+}
+
+pub const FLEET_PICK_ONE: &str = "Give aliases or tag, one of the two.";
+
+pub const FLEET_ALIASES_EMPTY: &str = "aliases must be a list with at least one host alias.";
+
+pub const FLEET_COMMAND_MISSING: &str = "Missing required parameter: command";
+
+pub fn config_not_parsed(error: &impl std::fmt::Display) -> String {
+    format!("Failed to parse SSH config: {error}")
+}
+
+pub fn fleet_tag_without_hosts(tag: &str) -> String {
+    format!(
+        "No host carries the tag {tag}. A tag must match exactly. \
+         Call list_hosts to see the tags."
+    )
+}
+
+pub fn fleet_too_many_hosts(count: usize, max: usize) -> String {
+    format!(
+        "That is {count} hosts. One call takes {max} at most. \
+         Split the hosts over more calls."
+    )
+}
+
+pub fn fleet_rate_limited(count: usize) -> String {
+    format!(
+        "purple did not run this. {count} hosts do not fit in the calls \
+         this client has left right now. Wait a moment or name fewer hosts."
     )
 }

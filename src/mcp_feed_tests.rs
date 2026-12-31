@@ -302,6 +302,16 @@ fn a_result_and_its_reason_are_shown_in_words() {
     }
     // A reason that repeats the result is left out.
     assert_eq!(reason_words(DenyReason::Paused.as_str()), None);
+    // Both inspect and inspect_hosts give this reason.
+    assert_eq!(reason_words("not read-only"), Some("this tool only reads"));
+    // The reasons of a host an inspect_hosts call did not run.
+    for reason in [
+        crate::mcp::REASON_TIME_RAN_OUT,
+        crate::mcp::REASON_NO_WORKER,
+    ] {
+        let words = reason_words(reason).expect("it has words");
+        assert_ne!(words, reason);
+    }
     assert_eq!(reason_words("declined"), None);
     assert_eq!(reason_words("something new"), Some("something new"));
 }
@@ -554,6 +564,7 @@ fn only_the_tools_that_take_a_command_count_as_shell() {
     };
     assert!(tool("run_command").is_shell());
     assert!(tool("inspect").is_shell());
+    assert!(tool("inspect_hosts").is_shell());
     for other in [
         "list_hosts",
         "get_host",
@@ -747,4 +758,22 @@ fn a_full_list_with_an_older_file_beside_it_says_there_is_more() {
     let feed = read_tail(&path, AI_FEED_TAIL_BYTES, 2);
     assert!(feed.cut);
     assert_eq!(feed.rows.len(), 2);
+}
+
+#[test]
+fn a_refused_call_over_several_hosts_is_a_shell_row_without_a_host() {
+    let line = serde_json::json!({
+        "ts": "2026-12-31T10:00:00Z",
+        "tool": "inspect_hosts",
+        "args": {"tag": "prod", "command": "systemctl restart nginx"},
+        "outcome": "denied",
+        "reason": "not read-only",
+        "decision": "denied"
+    })
+    .to_string();
+    let row = parse_row(&line).unwrap();
+    assert!(row.is_shell());
+    assert!(row.reaches_host());
+    assert_eq!(row.host, None);
+    assert_eq!(row.command.as_deref(), Some("systemctl restart nginx"));
 }

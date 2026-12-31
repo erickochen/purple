@@ -98,7 +98,7 @@ fn mcp_e2e_full_session() {
     );
     assert_eq!(resp["id"], 2);
     let tools = resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 7);
 
     // 4. Call list_hosts
     let resp = send_and_receive(
@@ -375,7 +375,7 @@ fn mcp_e2e_unknown_method_gets_an_error_and_the_server_stays_up() {
         &mut stdout,
         &serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
     );
-    assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 7);
 
     drop(stdin);
     child.wait().unwrap();

@@ -1,20 +1,20 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ Activity (8 in 24h · 1 blocked · 2 failed) ─ ● Codex CLI   ● Cursor ─────────────────────────────╮
+╭ Activity (11 in 24h · 1 blocked · 3 failed) ─ ● Codex CLI   ● Cursor ────────────────────────────╮
 │    AGE  HOST          COMMAND                                                               TOOK │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
-│ ▌✓ 2m   prod-eu1      df -h                                                                 0.4s │
+│ ▌✓ 1m   prod-eu1      systemctl is-active nginx                                             0.3s │
+│  ✖ 1m   prod-eu2      systemctl is-active nginx                                             0.4s │
+│  ✓ 1m   aws-api-prod  systemctl is-active nginx                                             0.4s │
+│  ✓ 2m   prod-eu1      df -h                                                                 0.4s │
 │  ⚠ 3m   prod-eu1      systemctl restart nginx                                                  · │
-│  ✖ 9m   monitoring    docker compose pull                                                    12s │
-│  ✓ 14m  db-primary    tail -n 50 /var/log/postgresql/postgresql.log                         0.2s │
-│  ○ 21m  monitoring    rm -rf /var/lib/grafana/sessions                                         · │
-│  ✖ 38m  prod╭ Connect › 1 selected of 5 (3 eligible) ──────────────────────────────╮         30s │
-│  ✓ 52m  aws-│   [-]  Claude Code       (not installed)                             │        1.9s │
-│  · 53m  ·   │   [-]  Claude Desktop    (not installed)                             │           · │
-│             │   [x]  Codex CLI         (connected)                                 │             │
-│             │   [ ]  Cursor            (connected)                                 │             │
-│             │   [ ]  VS Code                                                       │             │
+│  ✖ 9m   moni╭ Connect › 1 selected of 5 (3 eligible) ──────────────────────────────╮         12s │
+│  ✓ 14m  db-p│   [-]  Claude Code       (not installed)                             │        0.2s │
+│  ○ 21m  moni│   [-]  Claude Desktop    (not installed)                             │           · │
+│  ✖ 38m  prod│   [x]  Codex CLI         (connected)                                 │         30s │
+│  ✓ 52m  aws-│   [ ]  Cursor            (connected)                                 │        1.9s │
+│  · 53m  ·   │   [ ]  VS Code                                                       │           · │
 │             ╰──────────────────────────────────────────────────────────────────────╯             │
 │              Enter  connect    Space  toggle    a  all    y  copy    Esc  cancel                 │
 │                                                                                                  │
@@ -373,7 +373,7 @@
 (41,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (42,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (43,3) fg=DarkGray bg=Reset mod=BOLD|DIM
-(44,3) fg=DarkGray bg=Reset mod=DIM
+(44,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (45,3) fg=DarkGray bg=Reset mod=DIM
 (46,3) fg=DarkGray bg=Reset mod=DIM
 (47,3) fg=DarkGray bg=Reset mod=DIM
@@ -1032,8 +1032,8 @@
 (0,10) fg=DarkGray bg=Reset mod=DIM
 (1,10) fg=DarkGray bg=Reset mod=DIM
 (2,10) fg=DarkGray bg=Reset mod=DIM
-(3,10) fg=DarkGray bg=Reset mod=DIM
-(4,10) fg=DarkGray bg=Reset mod=DIM
+(3,10) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,10) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,10) fg=DarkGray bg=Reset mod=DIM
 (6,10) fg=DarkGray bg=Reset mod=DIM
 (7,10) fg=DarkGray bg=Reset mod=DIM
@@ -1305,10 +1305,10 @@
 (7,13) fg=DarkGray bg=Reset mod=DIM
 (8,13) fg=DarkGray bg=Reset mod=DIM
 (9,13) fg=DarkGray bg=Reset mod=DIM
-(10,13) fg=DarkGray bg=Reset mod=DIM
-(11,13) fg=DarkGray bg=Reset mod=DIM
-(12,13) fg=DarkGray bg=Reset mod=DIM
-(13,13) fg=DarkGray bg=Reset mod=DIM
+(10,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(11,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(12,13) fg=DarkGray bg=Reset mod=BOLD|DIM
+(13,13) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,13) fg=Reset bg=Reset mod=DIM
 (18,13) fg=Reset bg=Reset mod=DIM
 (19,13) fg=Reset bg=Reset mod=DIM
@@ -1364,17 +1364,17 @@
 (0,14) fg=DarkGray bg=Reset mod=DIM
 (1,14) fg=DarkGray bg=Reset mod=DIM
 (2,14) fg=DarkGray bg=Reset mod=DIM
-(3,14) fg=DarkGray bg=Reset mod=DIM
-(4,14) fg=DarkGray bg=Reset mod=DIM
+(3,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,14) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,14) fg=DarkGray bg=Reset mod=DIM
 (6,14) fg=DarkGray bg=Reset mod=DIM
 (7,14) fg=DarkGray bg=Reset mod=DIM
 (8,14) fg=DarkGray bg=Reset mod=DIM
 (9,14) fg=DarkGray bg=Reset mod=DIM
-(10,14) fg=DarkGray bg=Reset mod=DIM
-(11,14) fg=DarkGray bg=Reset mod=DIM
-(12,14) fg=DarkGray bg=Reset mod=DIM
-(13,14) fg=DarkGray bg=Reset mod=DIM
+(10,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(11,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(12,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(13,14) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,14) fg=Reset bg=Reset mod=DIM
 (15,14) fg=White bg=Magenta mod=BOLD
 (16,14) fg=White bg=Magenta mod=BOLD
@@ -1464,17 +1464,17 @@
 (0,15) fg=DarkGray bg=Reset mod=DIM
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=DIM
-(3,15) fg=DarkGray bg=Reset mod=DIM
-(4,15) fg=DarkGray bg=Reset mod=DIM
+(3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=DarkGray bg=Reset mod=DIM
 (7,15) fg=DarkGray bg=Reset mod=DIM
 (8,15) fg=DarkGray bg=Reset mod=DIM
 (9,15) fg=DarkGray bg=Reset mod=DIM
-(10,15) fg=DarkGray bg=Reset mod=DIM
-(11,15) fg=DarkGray bg=Reset mod=DIM
-(12,15) fg=DarkGray bg=Reset mod=DIM
-(13,15) fg=DarkGray bg=Reset mod=DIM
+(10,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(11,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(12,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(13,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (14,15) fg=Reset bg=Reset mod=DIM
 (18,15) fg=Reset bg=Reset mod=DIM
 (19,15) fg=Reset bg=Reset mod=DIM

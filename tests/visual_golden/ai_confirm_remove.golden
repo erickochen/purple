@@ -1,21 +1,21 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ Activity (8 in 24h · 1 blocked · 2 failed) ─ ● Codex CLI   ● Cursor ─────────────────────────────╮
+╭ Activity (11 in 24h · 1 blocked · 3 failed) ─ ● Codex CLI   ● Cursor ────────────────────────────╮
 │    AGE  HOST          COMMAND                                                               TOOK │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
-│ ▌✓ 2m   prod-eu1      df -h                                                                 0.4s │
-│  ⚠ 3m   prod-eu1      systemctl restart nginx                                                  · │
-│  ✖ 9m   monitoring    docker compose pull                                                    12s │
-│  ✓ 14m  db-primary    tail -n 50 /var/log/postgresql/postgresql.log                         0.2s │
+│ ▌✓ 1m   prod-eu1      systemctl is-active nginx                                             0.3s │
+│  ✖ 1m   prod-eu2      systemctl is-active nginx                                             0.4s │
+│  ✓ 1m   aws-api-prod  systemctl is-active nginx                                             0.4s │
+│  ✓ 2m   prod-eu1      df -h                                                                 0.4s │
 │ ╭ Limits (5) ──────────────────────────────────────────────────────────────────────────────────╮ │
 │ │  LIMIT       TAG  ╭ Remove limit? ───────────────────────────────────────╮              LAST │ │
 │ │ ──────────────────│                                                      │────────────────── │ │
-│ │ ▌Read only   produ│  Remove the limit for production?                    │                2m │ │
+│ │ ▌Read only   produ│  Remove the limit for production?                    │                1m │ │
 │ │  Ask always  inter│                                                      │                   │ │
 │ │  Ask always  stagi│  Its hosts follow their other tags or the limit for  │                   │ │
 │ │  Never ask   perso│  all other hosts.                                    │                   │ │
-│ │  Ask always  All o│                                                      │                2m │ │
+│ │  Ask always  All o│                                                      │                1m │ │
 │ ╰───────────────────╰──────────────────────────────────────────────────────╯rictest limit wins ╯ │
 │  Enter  set limit    y  remove    n/Esc  keep                                                    │
 │                                                                                                  │
@@ -373,7 +373,7 @@
 (41,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (42,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (43,3) fg=DarkGray bg=Reset mod=BOLD|DIM
-(44,3) fg=DarkGray bg=Reset mod=DIM
+(44,3) fg=DarkGray bg=Reset mod=BOLD|DIM
 (45,3) fg=DarkGray bg=Reset mod=DIM
 (46,3) fg=DarkGray bg=Reset mod=DIM
 (47,3) fg=DarkGray bg=Reset mod=DIM

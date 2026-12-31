@@ -20,7 +20,7 @@ pub(crate) struct Verdict {
 }
 
 const READ_TOOLS: [&str; 3] = ["list_hosts", "get_host", "list_containers"];
-const COMMAND_TOOLS: [&str; 2] = ["run_command", "inspect"];
+const COMMAND_TOOLS: [&str; 3] = ["run_command", "inspect", "inspect_hosts"];
 
 /// The effects a reason always names: data is deleted or overwritten, or
 /// purple does not know the command.

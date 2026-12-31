@@ -1,3 +1,13 @@
+## 4.7.0 - 2026-12-31
+
+- feat: Ask your AI about a whole group of hosts at once.
+- feat: Name the hosts or give a tag. Up to 100 hosts in one go.
+- feat: Hosts with the same answer come back as one group.
+- feat: A host that differs or does not answer stands apart.
+- change: Each host gets its own row in the activity list.
+- change: The AI server keeps running when the system is short of threads.
+- More in the docs under AI, Tools and limits.
+
 ## 4.6.1 - 2026-12-30
 
 - change: purple is in Homebrew now. Run brew install purple.

@@ -162,6 +162,14 @@ fn discover_result_has_the_required_fields() {
     assert_eq!(info["name"], "purple");
 }
 
+#[test]
+fn the_instructions_point_a_group_of_hosts_at_inspect_hosts() {
+    assert!(instructions(false).contains("inspect_hosts"));
+    assert!(instructions(false).contains("one run_command call per alias"));
+    assert!(instructions(true).contains("inspect_hosts"));
+    assert!(!instructions(true).contains("run_command"));
+}
+
 type TestPeer = LinePeer<Vec<u8>>;
 
 fn peer_over(input: &str) -> TestPeer {

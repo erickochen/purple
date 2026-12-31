@@ -1,14 +1,14 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ Activity ─ problems only (4 of 8) ─ ● Codex CLI   ● Cursor ──────────────────────────────────────╮
+╭ Activity ─ problems only (5 of 11) ─ ● Codex CLI   ● Cursor ─────────────────────────────────────╮
 │    AGE  HOST        COMMAND                                                                 TOOK │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
-│ ▌⚠ 3m   prod-eu1    systemctl restart nginx                                                    · │
+│ ▌✖ 1m   prod-eu2    systemctl is-active nginx                                               0.4s │
+│  ⚠ 3m   prod-eu1    systemctl restart nginx                                                    · │
 │  ✖ 9m   monitoring  docker compose pull                                                      12s │
 │  ○ 21m  monitoring  rm -rf /var/lib/grafana/sessions                                           · │
 │  ✖ 38m  prod-eu2    uptime                                                                   30s │
-│                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -310,11 +310,11 @@
 (32,3) fg=Reset bg=Reset mod=BOLD|DIM
 (33,3) fg=Reset bg=Reset mod=BOLD|DIM
 (34,3) fg=Reset bg=Reset mod=BOLD|DIM
-(35,3) fg=Reset bg=Reset mod=DIM
+(35,3) fg=Reset bg=Reset mod=BOLD|DIM
 (36,3) fg=Reset bg=Reset mod=DIM
 (37,3) fg=Reset bg=Reset mod=DIM
-(38,3) fg=Green bg=Reset mod=DIM
-(39,3) fg=Reset bg=Reset mod=DIM
+(38,3) fg=Reset bg=Reset mod=DIM
+(39,3) fg=Green bg=Reset mod=DIM
 (40,3) fg=Reset bg=Reset mod=DIM
 (41,3) fg=Reset bg=Reset mod=DIM
 (42,3) fg=Reset bg=Reset mod=DIM
@@ -327,8 +327,8 @@
 (49,3) fg=Reset bg=Reset mod=DIM
 (50,3) fg=Reset bg=Reset mod=DIM
 (51,3) fg=Reset bg=Reset mod=DIM
-(52,3) fg=Green bg=Reset mod=DIM
-(53,3) fg=Reset bg=Reset mod=DIM
+(52,3) fg=Reset bg=Reset mod=DIM
+(53,3) fg=Green bg=Reset mod=DIM
 (54,3) fg=Reset bg=Reset mod=DIM
 (55,3) fg=Reset bg=Reset mod=DIM
 (56,3) fg=Reset bg=Reset mod=DIM
@@ -696,8 +696,8 @@
 (97,7) fg=Reset bg=Reset mod=DIM
 (99,7) fg=Reset bg=Reset mod=DIM
 (0,8) fg=Reset bg=Reset mod=DIM
-(3,8) fg=Reset bg=Reset mod=DIM
-(4,8) fg=Reset bg=Reset mod=DIM
+(3,8) fg=Yellow bg=Reset mod=BOLD
+(4,8) fg=Yellow bg=Reset mod=BOLD
 (5,8) fg=Reset bg=Reset mod=DIM
 (6,8) fg=Reset bg=Reset mod=DIM
 (7,8) fg=Reset bg=Reset mod=DIM
@@ -723,8 +723,8 @@
 (97,8) fg=Reset bg=Reset mod=DIM
 (99,8) fg=Reset bg=Reset mod=DIM
 (0,9) fg=Reset bg=Reset mod=DIM
-(3,9) fg=Red bg=Reset mod=BOLD
-(4,9) fg=Red bg=Reset mod=BOLD
+(3,9) fg=Reset bg=Reset mod=DIM
+(4,9) fg=Reset bg=Reset mod=DIM
 (5,9) fg=Reset bg=Reset mod=DIM
 (6,9) fg=Reset bg=Reset mod=DIM
 (7,9) fg=Reset bg=Reset mod=DIM
@@ -750,6 +750,31 @@
 (97,9) fg=Reset bg=Reset mod=DIM
 (99,9) fg=Reset bg=Reset mod=DIM
 (0,10) fg=Reset bg=Reset mod=DIM
+(3,10) fg=Red bg=Reset mod=BOLD
+(4,10) fg=Red bg=Reset mod=BOLD
+(5,10) fg=Reset bg=Reset mod=DIM
+(6,10) fg=Reset bg=Reset mod=DIM
+(7,10) fg=Reset bg=Reset mod=DIM
+(8,10) fg=Reset bg=Reset mod=DIM
+(9,10) fg=Reset bg=Reset mod=DIM
+(10,10) fg=Reset bg=Reset mod=BOLD
+(11,10) fg=Reset bg=Reset mod=BOLD
+(12,10) fg=Reset bg=Reset mod=BOLD
+(13,10) fg=Reset bg=Reset mod=BOLD
+(14,10) fg=Reset bg=Reset mod=BOLD
+(15,10) fg=Reset bg=Reset mod=BOLD
+(16,10) fg=Reset bg=Reset mod=BOLD
+(17,10) fg=Reset bg=Reset mod=BOLD
+(18,10) fg=Reset bg=Reset mod=BOLD
+(19,10) fg=Reset bg=Reset mod=BOLD
+(20,10) fg=Reset bg=Reset mod=BOLD
+(21,10) fg=Reset bg=Reset mod=BOLD
+(92,10) fg=Reset bg=Reset mod=DIM
+(93,10) fg=Reset bg=Reset mod=DIM
+(94,10) fg=Reset bg=Reset mod=DIM
+(95,10) fg=Reset bg=Reset mod=DIM
+(96,10) fg=Reset bg=Reset mod=DIM
+(97,10) fg=Reset bg=Reset mod=DIM
 (99,10) fg=Reset bg=Reset mod=DIM
 (0,11) fg=Reset bg=Reset mod=DIM
 (99,11) fg=Reset bg=Reset mod=DIM

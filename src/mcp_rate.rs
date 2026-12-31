@@ -26,15 +26,30 @@ impl RateLimit {
     /// Takes one call. False when it does not fit. The next one then fits
     /// within a second.
     pub(crate) fn take(&mut self, now: Instant) -> bool {
+        self.take_many(now, 1)
+    }
+
+    /// Takes `count` calls together. False when they do not all fit. None
+    /// is taken then.
+    pub(crate) fn take_many(&mut self, now: Instant, count: u32) -> bool {
         let passed = now.saturating_duration_since(self.filled_at).as_secs_f64();
         let back = passed * f64::from(CALLS_PER_SECOND);
         self.left = (self.left + back).min(f64::from(BURST));
         self.filled_at = now;
-        let fits = self.left >= 1.0;
+        let fits = self.left >= f64::from(count);
         if fits {
-            self.left -= 1.0;
+            self.left -= f64::from(count);
         }
         fits
+    }
+
+    /// A limit with `left` calls. For tests.
+    #[cfg(test)]
+    pub(crate) fn with_left(now: Instant, left: u32) -> Self {
+        Self {
+            left: f64::from(left),
+            filled_at: now,
+        }
     }
 
     /// A limit with nothing left. For tests.
@@ -67,6 +82,17 @@ mod tests {
             assert!(limit.take(later), "call {call}");
         }
         assert!(!limit.take(later));
+    }
+
+    #[test]
+    fn several_calls_are_taken_together_or_not_at_all() {
+        let start = Instant::now();
+        let mut limit = RateLimit::with_left(start, 5);
+        assert!(!limit.take_many(start, 6));
+        // The refusal took nothing.
+        assert!(limit.take_many(start, 5));
+        assert!(!limit.take(start));
+        assert!(limit.take_many(start, 0));
     }
 
     #[test]

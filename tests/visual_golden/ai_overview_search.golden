@@ -1,7 +1,7 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  purple       hosts      tunnels      containers      snippets      keys      ai                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ Activity (8 in 24h · 1 blocked · 2 failed) ─ ● Codex CLI   ● Cursor ─────────────────────────────╮
+╭ Activity (11 in 24h · 1 blocked · 3 failed) ─ ● Codex CLI   ● Cursor ────────────────────────────╮
 │    AGE  HOST        COMMAND                                                                 TOOK │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
 │ ▌✖ 9m   monitoring  docker compose pull                                                      12s │
@@ -26,7 +26,7 @@
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────── newest first ╯
- /  codex_ (3 of 8)                                                                                 
+ /  codex_ (3 of 11)                                                                                
  Enter  detail    /  search    e  limits    b  problems    p  pause all    c  connect        ?  more
 ---STYLES---
 (0,0) fg=Reset bg=Reset mod=DIM
@@ -319,11 +319,11 @@
 (41,3) fg=Magenta bg=Reset mod=BOLD
 (42,3) fg=Magenta bg=Reset mod=BOLD
 (43,3) fg=Magenta bg=Reset mod=BOLD
-(44,3) fg=Magenta bg=Reset mod=DIM
+(44,3) fg=Magenta bg=Reset mod=BOLD
 (45,3) fg=Magenta bg=Reset mod=DIM
 (46,3) fg=Magenta bg=Reset mod=DIM
-(47,3) fg=Green bg=Reset mod=DIM
-(48,3) fg=Magenta bg=Reset mod=-
+(47,3) fg=Magenta bg=Reset mod=DIM
+(48,3) fg=Green bg=Reset mod=DIM
 (49,3) fg=Magenta bg=Reset mod=-
 (50,3) fg=Magenta bg=Reset mod=-
 (51,3) fg=Magenta bg=Reset mod=-
@@ -336,8 +336,8 @@
 (58,3) fg=Magenta bg=Reset mod=-
 (59,3) fg=Magenta bg=Reset mod=-
 (60,3) fg=Magenta bg=Reset mod=-
-(61,3) fg=Green bg=Reset mod=DIM
-(62,3) fg=Magenta bg=Reset mod=-
+(61,3) fg=Magenta bg=Reset mod=-
+(62,3) fg=Green bg=Reset mod=DIM
 (63,3) fg=Magenta bg=Reset mod=-
 (64,3) fg=Magenta bg=Reset mod=-
 (65,3) fg=Magenta bg=Reset mod=-
@@ -871,6 +871,7 @@
 (16,28) fg=Reset bg=Reset mod=DIM
 (17,28) fg=Reset bg=Reset mod=DIM
 (18,28) fg=Reset bg=Reset mod=DIM
+(19,28) fg=Reset bg=Reset mod=DIM
 (0,29) fg=White bg=DarkGray mod=-
 (1,29) fg=White bg=DarkGray mod=-
 (2,29) fg=White bg=DarkGray mod=-

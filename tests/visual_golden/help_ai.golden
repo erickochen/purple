@@ -4,17 +4,17 @@
 ╭ Acti│                                             ╮                                        │─────╮
 │    A│                                ╭─╮╷ ╷╭─ ╭─╮ │ ╭─╮                                    │TOOK │
 │ ────│                                │ ││ ││  │ │ │ ├─╯                                    │──── │
-│ ▌✓ 2│                                ├─╯╰─╯╵  ├─╯╶┴╴╰─╴ ▪                                  │0.4s │
-│  ⚠ 3│                                ╵        ╵                                            │   · │
+│ ▌✓ 1│                                ├─╯╰─╯╵  ├─╯╶┴╴╰─╴ ▪                                  │0.3s │
+│  ✖ 1│                                ╵        ╵                                            │0.4s │
+│  ✓ 1│                                                                                      │0.4s │
+│  ✓ 2│                                                                                      │0.4s │
+│  ⚠ 3│          ACTIVITY                                CLIENTS                             │   · │
 │  ✖ 9│                                                                                      │ 12s │
-│  ✓ 1│                                                                                      │0.2s │
-│  ○ 2│          ACTIVITY                                CLIENTS                             │   · │
-│  ✖ 3│                                                                                      │ 30s │
-│  ✓ 5│              j/k ↑↓  up / down                         c  connect client             │1.9s │
-│  · 5│           PgDn/PgUp  page down / up                    W  answer a call              │   · │
-│     │                 g/G  first / last                                                    │     │
-│     │               Enter  the call in full            RESULT                              │     │
-│     │                   /  search calls                                                    │     │
+│  ✓ 1│              j/k ↑↓  up / down                         c  connect client             │0.2s │
+│  ○ 2│           PgDn/PgUp  page down / up                    W  answer a call              │   · │
+│  ✖ 3│                 g/G  first / last                                                    │ 30s │
+│  ✓ 5│               Enter  the call in full            RESULT                              │1.9s │
+│  · 5│                   /  search calls                                                    │   · │
 │     │                   b  only the problems                 ✓  ran                        │     │
 │     │                 Esc  clear search                      ✖  failed                     │     │
 │     │                                                        ⚠  blocked                    │     │
@@ -444,8 +444,8 @@
 (0,10) fg=DarkGray bg=Reset mod=DIM
 (1,10) fg=DarkGray bg=Reset mod=DIM
 (2,10) fg=DarkGray bg=Reset mod=DIM
-(3,10) fg=DarkGray bg=Reset mod=DIM
-(4,10) fg=DarkGray bg=Reset mod=DIM
+(3,10) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,10) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,10) fg=DarkGray bg=Reset mod=DIM
 (6,10) fg=Reset bg=Reset mod=DIM
 (17,10) fg=Reset bg=Reset mod=BOLD
@@ -607,8 +607,8 @@
 (0,14) fg=DarkGray bg=Reset mod=DIM
 (1,14) fg=DarkGray bg=Reset mod=DIM
 (2,14) fg=DarkGray bg=Reset mod=DIM
-(3,14) fg=DarkGray bg=Reset mod=DIM
-(4,14) fg=DarkGray bg=Reset mod=DIM
+(3,14) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,14) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,14) fg=DarkGray bg=Reset mod=DIM
 (6,14) fg=Reset bg=Reset mod=DIM
 (17,14) fg=Magenta bg=Reset mod=BOLD
@@ -645,8 +645,8 @@
 (0,15) fg=DarkGray bg=Reset mod=DIM
 (1,15) fg=DarkGray bg=Reset mod=DIM
 (2,15) fg=DarkGray bg=Reset mod=DIM
-(3,15) fg=DarkGray bg=Reset mod=DIM
-(4,15) fg=DarkGray bg=Reset mod=DIM
+(3,15) fg=DarkGray bg=Reset mod=BOLD|DIM
+(4,15) fg=DarkGray bg=Reset mod=BOLD|DIM
 (5,15) fg=DarkGray bg=Reset mod=DIM
 (6,15) fg=Reset bg=Reset mod=DIM
 (17,15) fg=Magenta bg=Reset mod=BOLD
