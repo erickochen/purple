@@ -225,8 +225,10 @@ The title of the list on the AI tab shows the connected clients, each with a gre
 An AI client can only use a host that lets you in without a question. purple does not type a password or a PIN for it. A [password source](/docs/sign-in/passwords/), the place where purple reads a password, does not help here. To test this for the host `web-1`, run:
 
 ```bash
-ssh -o BatchMode=yes web-1 uptime
+ssh -o BatchMode=yes -o ControlPath=none web-1 uptime
 ```
+
+With `BatchMode=yes`, `ssh` asks no questions. With `ControlPath=none`, it logs in by itself and does not use a connection that you have open. purple [does the same](/docs/ai/tools-and-limits/#know-which-ssh-settings-a-command-does-not-use) for an AI client.
 
 If you see how long the server has been running, AI clients can use the host. If you see an error, look for it here:
 

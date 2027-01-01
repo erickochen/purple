@@ -1161,7 +1161,9 @@ fn list_containers_reports_a_listing_that_failed() {
         serde_json::json!({"alias": "web-1"}),
     );
     assert_eq!(result["isError"], true);
-    assert_eq!(text_of(&result), "SSH command failed: connection refused");
+    let hint = messages::ai::HINT_CONNECTION_REFUSED;
+    let expected = format!("SSH command failed: {}\n{hint}", REFUSED_LINE.trim());
+    assert_eq!(text_of(&result), expected);
 }
 
 #[test]
@@ -2453,8 +2455,10 @@ fn host_without_runtime(
 /// A host ssh cannot reach.
 fn unreachable_host(_alias: &str, _config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
     note(command, limits);
-    Ok((255, String::new(), "connection refused\n".to_string()))
+    Ok((255, String::new(), REFUSED_LINE.to_string()))
 }
+
+const REFUSED_LINE: &str = "ssh: connect to host 10.0.0.5 port 22: Connection refused\r\n";
 
 /// Runs `uptime` on web-1 with `timeout` as given by the client and returns
 /// the timeout the runner got.
@@ -5656,6 +5660,277 @@ fn a_refused_login_comes_back_with_a_hint() {
     assert!(text_of(&action).ends_with(messages::ai::HINT_LOGIN_REFUSED));
 }
 
+// --- the four ends of a command ---
+
+/// What ssh prints before anything else when it does not keep host keys.
+const KEY_ADDED: &str =
+    "Warning: Permanently added '[127.0.0.1]:2222' (ED25519) to the list of known hosts.\r\n";
+const CUT_LINE: &str = "Connection to 127.0.0.1 closed by remote host.\r\n";
+
+fn exits_7(_alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
+    Ok((7, "out\n".into(), KEY_ADDED.into()))
+}
+
+fn not_reached(_alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
+    Ok((255, String::new(), format!("{KEY_ADDED}{REFUSED_LINE}")))
+}
+
+fn cut_halfway(_alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
+    let stderr = format!("{KEY_ADDED}{CUT_LINE}");
+    Ok((255, "the output so far\n".into(), stderr))
+}
+
+fn killed_by_a_signal(
+    _alias: &str,
+    _config: &Path,
+    _command: &str,
+    _limits: &RunLimits,
+) -> RunOutput {
+    Ok((255, String::new(), KEY_ADDED.into()))
+}
+
+fn exits_255_itself(
+    _alias: &str,
+    _config: &Path,
+    _command: &str,
+    _limits: &RunLimits,
+) -> RunOutput {
+    Ok((255, String::new(), format!("{KEY_ADDED}own error text\n")))
+}
+
+/// Calls `tool` on web-1 over `runner`. Returns the result, its one audit
+/// line and what was logged.
+fn end_of(tool: &str, args: Value, runner: Runner) -> (Value, Value, Vec<(log::Level, String)>) {
+    let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+    ctx.runner = runner;
+    let mut result = Value::Null;
+    let records = crate::logging::capture::capture(|| result = call(&ctx, tool, args));
+    let mut entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 1);
+    (result, entries.remove(0), records)
+}
+
+fn logged_an_error(records: &[(log::Level, String)]) -> bool {
+    crate::logging::capture::has(records, log::Level::Error, "[external]")
+}
+
+const COMMAND_TOOLS: [&str; 2] = ["inspect", "run_command"];
+
+/// The note holds for a command that ran, one a signal ended and an ssh that
+/// failed without a message.
+const HINT_255: &str = "Exit code 255 came without a connection error that purple knows. The \
+     command may have returned it, a signal may have ended the command or the connection failed \
+     without a message. The command may still run on the host.";
+
+/// Prints what ssh gives for a connection that closes during the login.
+fn closed_without_advice(
+    _alias: &str,
+    _config: &Path,
+    _command: &str,
+    _limits: &RunLimits,
+) -> RunOutput {
+    let stderr = "Connection closed by 10.0.0.9 port 22\r\n";
+    Ok((255, String::new(), stderr.into()))
+}
+
+#[test]
+fn a_connection_error_without_advice_names_a_nested_ssh_as_a_cause() {
+    let nested = messages::ai::HINT_NESTED_SSH;
+    for tool in COMMAND_TOOLS {
+        let (result, _, _) = end_of(tool, on_web1("uptime"), closed_without_advice);
+        assert_eq!(structured(&result)["hint"], nested, "{tool}");
+    }
+    let args = serde_json::json!({"aliases": ["web-1"], "command": "uptime"});
+    let (result, _, _) = end_of("inspect_hosts", args, closed_without_advice);
+    assert_eq!(structured(&result)["unreachable"][0]["hint"], nested);
+}
+
+/// Like [`full_and_different`] with exit code 255.
+fn full_with_255(alias: &str, config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
+    let (_, stdout, stderr) = full_and_different(alias, config, command, limits)?;
+    Ok((255, stdout, stderr))
+}
+
+#[test]
+fn every_group_with_a_255_carries_the_note_and_fits_the_schema() {
+    let (dir, mut ctx, _log) = gated_ctx(NEVER_ASK);
+    ctx.runner = full_with_255;
+    let fitting = mcp_fleet::FLEET_RESULT_MAX_BYTES / mcp_output::RESULT_MAX_BYTES;
+    use_fleet_of(fitting + 1, &dir, &mut ctx);
+    let args = serde_json::json!({"tag": "fleet", "command": "uptime"});
+    let answer = assert_structured(&ctx, "inspect_hosts", args);
+    let groups = answer["groups"].as_array().unwrap();
+    assert!(groups[0].get("stdout").is_some());
+    assert_eq!(groups[fitting]["output_omitted"], true);
+    for group in groups {
+        assert_eq!(group["hint"], HINT_255);
+    }
+}
+
+#[test]
+fn a_command_that_ends_by_itself_keeps_its_exit_code() {
+    for tool in COMMAND_TOOLS {
+        let (result, entry, records) = end_of(tool, on_web1("uptime"), exits_7);
+        assert!(result.get("isError").is_none(), "{tool}");
+        let output = structured(&result);
+        assert_eq!(output["exit_code"], 7);
+        assert!(output.get("hint").is_none());
+        assert_eq!(entry["outcome"], "allowed");
+        assert_eq!(entry["exit"], 7);
+        assert!(!logged_an_error(&records), "{records:?}");
+    }
+}
+
+#[test]
+fn a_host_ssh_did_not_reach_comes_back_with_its_hint() {
+    for tool in COMMAND_TOOLS {
+        let (result, entry, records) = end_of(tool, on_web1("uptime"), not_reached);
+        assert!(result.get("isError").is_none(), "{tool}");
+        let output = structured(&result);
+        assert_eq!(output["exit_code"], 255);
+        let hint = output["hint"].as_str().unwrap();
+        assert!(hint.starts_with(messages::ai::HINT_CONNECTION_REFUSED));
+        assert!(hint.ends_with(messages::ai::HINT_NESTED_SSH));
+        assert_eq!(entry["exit"], 255);
+        assert!(entry["reason"].is_null());
+        assert!(logged_an_error(&records), "{records:?}");
+    }
+}
+
+#[test]
+fn a_connection_that_dropped_is_an_error_with_the_output_so_far() {
+    for tool in COMMAND_TOOLS {
+        let (result, entry, records) = end_of(tool, on_web1("uptime"), cut_halfway);
+        assert_eq!(result["isError"], true, "{tool}");
+        let expected = format!(
+            "The connection to the host was lost while the command ran. The output may be \
+             partial and the command may still run on the host.\nstdout:\nthe output so far\n\
+             stderr:\n{KEY_ADDED}{}",
+            CUT_LINE.trim()
+        );
+        assert_eq!(text_of(&result), expected);
+        assert_eq!(entry["outcome"], "error");
+        assert_eq!(entry["decision"], "ran");
+        assert_eq!(entry["reason"], "connection lost");
+        assert_eq!(entry["exit"], 255);
+        assert!(logged_an_error(&records), "{records:?}");
+    }
+}
+
+#[test]
+fn a_255_without_a_connection_error_is_a_result_with_a_note() {
+    for tool in COMMAND_TOOLS {
+        for runner in [killed_by_a_signal as Runner, exits_255_itself] {
+            let (result, entry, records) = end_of(tool, on_web1("uptime"), runner);
+            assert!(result.get("isError").is_none(), "{tool}");
+            let output = structured(&result);
+            assert_eq!(output["exit_code"], 255);
+            assert_eq!(output["hint"], HINT_255);
+            assert_eq!(entry["outcome"], "allowed");
+            assert_eq!(entry["exit"], 255);
+            assert!(entry["reason"].is_null());
+            assert!(!logged_an_error(&records), "{records:?}");
+        }
+    }
+}
+
+#[test]
+fn inspect_hosts_tells_the_four_ends_apart() {
+    let args = || serde_json::json!({"aliases": ["web-1"], "command": "uptime"});
+
+    let (result, entry, records) = end_of("inspect_hosts", args(), exits_7);
+    assert_eq!(structured(&result)["groups"][0]["exit_code"], 7);
+    assert_eq!(entry["outcome"], "allowed");
+    assert!(!logged_an_error(&records));
+
+    let (result, entry, records) = end_of("inspect_hosts", args(), not_reached);
+    let host = &structured(&result)["unreachable"][0];
+    assert!(
+        host["error"]
+            .as_str()
+            .unwrap()
+            .contains(REFUSED_LINE.trim())
+    );
+    let hint = host["hint"].as_str().unwrap();
+    assert!(hint.starts_with(messages::ai::HINT_CONNECTION_REFUSED));
+    assert_eq!(entry["outcome"], "error");
+    assert!(entry["reason"].is_null());
+    assert!(logged_an_error(&records));
+
+    let (result, entry, records) = end_of("inspect_hosts", args(), cut_halfway);
+    let answer = structured(&result);
+    assert_eq!(answer["ran"], 0);
+    let error = messages::ai::FLEET_CONNECTION_LOST;
+    let lost = serde_json::json!([{"alias": "web-1", "error": error}]);
+    assert_eq!(answer["unreachable"], lost);
+    assert_eq!(entry["outcome"], "error");
+    assert_eq!(entry["decision"], "ran");
+    assert_eq!(entry["reason"], "connection lost");
+    assert!(logged_an_error(&records));
+
+    for runner in [killed_by_a_signal as Runner, exits_255_itself] {
+        let (result, entry, records) = end_of("inspect_hosts", args(), runner);
+        let answer = structured(&result);
+        assert_eq!(answer["ran"], 1);
+        assert_eq!(answer["groups"][0]["exit_code"], 255);
+        assert_eq!(answer["groups"][0]["hint"], HINT_255);
+        assert_eq!(answer["unreachable"], serde_json::json!([]));
+        assert_eq!(entry["outcome"], "allowed");
+        assert_eq!(entry["exit"], 255);
+        assert!(!logged_an_error(&records));
+    }
+}
+
+/// Lists a docker host and loses the connection on the command after it.
+fn cut_on_the_action(alias: &str, config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
+    if note(command, limits) == 1 {
+        Ok((0, DOCKER_LISTING.to_string(), String::new()))
+    } else {
+        cut_halfway(alias, config, command, limits)
+    }
+}
+
+#[test]
+fn the_container_tools_tell_a_dropped_connection_from_a_failed_command() {
+    let alias = || serde_json::json!({"alias": "web-1"});
+    let stop = || serde_json::json!({"alias": "web-1", "container_id": "web", "action": "stop"});
+    let ran = "The connection to the host was lost while the command ran.";
+    let not_sent = "so the container action was not sent.";
+    for (tool, args, runner, text) in [
+        ("list_containers", alias(), cut_halfway as Runner, ran),
+        ("container_action", stop(), cut_halfway, not_sent),
+        ("container_action", stop(), cut_on_the_action, ran),
+    ] {
+        let (result, entry, _) = end_of(tool, args, runner);
+        assert_eq!(result["isError"], true, "{tool}");
+        assert!(text_of(&result).contains(text), "{tool}: {result}");
+        assert!(text_of(&result).contains("the output so far"), "{tool}");
+        assert_eq!(entry["outcome"], "error");
+        assert_eq!(entry["reason"], "connection lost", "{tool}");
+    }
+    for (tool, args) in [("list_containers", alias()), ("container_action", stop())] {
+        let (result, entry, records) = end_of(tool, args, killed_by_a_signal);
+        assert!(text_of(&result).ends_with(messages::ai::HINT_NO_EXIT_CODE));
+        assert!(entry["reason"].is_null());
+        assert!(!logged_an_error(&records));
+    }
+}
+
+#[test]
+fn a_dropped_connection_holds_its_output_to_what_a_result_carries() {
+    let long = "x".repeat(mcp_output::RESULT_MAX_BYTES * 2);
+    let error = lost_error(messages::ai::connection_lost, &long, &long);
+    let text = text_of(&error);
+    assert_eq!(text.matches(mcp_output::CUT_MARKER).count(), 2);
+    assert!(text.len() < long.len() + messages::ai::connection_lost("", "").len() * 2);
+}
+
+#[test]
+fn a_dropped_connection_without_output_says_so() {
+    let text = messages::ai::connection_lost("", CUT_LINE);
+    assert!(text.contains("\nstdout:\n(empty)\nstderr:\nConnection to"));
+}
+
 #[test]
 fn a_command_that_ran_has_no_hint() {
     let (_dir, ctx, _log) = gated_ctx("default = \"never-ask\"\n");
@@ -6262,7 +6537,7 @@ fn inspect_hosts_shows_an_outlier_apart_and_logs_its_exit_code() {
 
 fn web_unreachable(alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
     match alias {
-        "web-1" => Ok((255, String::new(), "ssh: no route\n".into())),
+        "web-1" => Ok((255, String::new(), REFUSED_LINE.into())),
         _ => Ok((0, "ok".into(), String::new())),
     }
 }

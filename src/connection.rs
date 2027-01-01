@@ -233,7 +233,7 @@ pub(crate) fn session_end(stderr: &str) -> Option<SessionEnd> {
 }
 
 /// A line ssh logs at `LogLevel` VERBOSE or DEBUG while it shuts down.
-fn is_closing_log_line(line: &str) -> bool {
+pub(crate) fn is_closing_log_line(line: &str) -> bool {
     [
         "Transferred: ",
         "Bytes per second: ",
@@ -261,8 +261,8 @@ pub(crate) fn reached_host(code: i32, stderr: &str) -> bool {
 }
 
 /// Intended log severity for an ssh exit code. The single source of truth for
-/// the started/ended/failed routing in `spawn_ssh_and_wait` and the MCP
-/// `run_command` tool, so the error-vs-debug decision is testable as data.
+/// the started/ended/failed routing in `spawn_ssh_and_wait`, so the
+/// error-vs-debug decision is testable as data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SshExitClass {
     /// Exit 0: the command ran and succeeded.
@@ -840,8 +840,8 @@ mod tests {
 
     #[test]
     fn classify_ssh_exit_routes_only_255_to_error() {
-        // Pins the error-vs-debug routing shared by spawn_ssh_and_wait and the
-        // MCP run_command tool. A revert to "any non-zero is an error" fails here.
+        // Pins the error-vs-debug routing of spawn_ssh_and_wait. A revert to
+        // "any non-zero is an error" fails here.
         assert_eq!(classify_ssh_exit(0), SshExitClass::Success);
         assert_eq!(classify_ssh_exit(255), SshExitClass::TransportFailure);
         // Routine remote-command statuses stay out of the error arm.

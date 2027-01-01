@@ -1,6 +1,7 @@
 use super::*;
 use crate::logging::capture;
 use log::Level;
+use std::sync::OnceLock;
 
 /// Far over what a call without waiting takes.
 const AT_ONCE: Duration = Duration::from_secs(5);
@@ -26,36 +27,232 @@ fn text_of(result: &Value) -> &str {
     result["content"][0]["text"].as_str().unwrap()
 }
 
+/// Writes `text` as a program into a directory of its own. Each is written
+/// once for all tests, since a script run right after it is written can be
+/// busy on Linux. The program ends at once when it gets no arguments.
+#[cfg(unix)]
+fn write_program(text: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("ssh");
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let deadline = std::time::Instant::now() + GENEROUS;
+    while std::process::Command::new(&script).output().is_err() {
+        assert!(std::time::Instant::now() < deadline, "the program starts");
+        std::thread::sleep(POLL_PAUSE);
+    }
+    (dir, script)
+}
+
 /// Stands in for ssh. With the alias `script` it becomes a shell that runs
 /// the command. Otherwise it prints each argument on its own line and ends
-/// with status 3. Written once for all tests, since a script run right after
-/// it is written can be busy on Linux.
+/// with status 3. The alias and the command are its last two arguments.
 #[cfg(unix)]
 fn ssh_stand_in() -> &'static std::path::Path {
-    use std::os::unix::fs::PermissionsExt;
-    static SCRIPT: std::sync::OnceLock<(tempfile::TempDir, std::path::PathBuf)> =
-        std::sync::OnceLock::new();
+    static SCRIPT: OnceLock<(tempfile::TempDir, std::path::PathBuf)> = OnceLock::new();
     let (_dir, script) = SCRIPT.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("ssh");
-        std::fs::write(
-            &script,
+        write_program(
             "#!/bin/sh\n\
-             if [ \"$8\" = script ]; then exec sh -c \"$9\"; fi\n\
+             for last in \"$@\"; do alias=$before; before=$last; done\n\
+             if [ \"$alias\" = script ]; then exec sh -c \"$last\"; fi\n\
              printf '%s\\n' \"$@\"\n\
              echo 'no route' >&2\n\
              exit 3\n",
         )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let deadline = std::time::Instant::now() + AT_ONCE;
-        while std::process::Command::new(&script).output().is_err() {
-            assert!(std::time::Instant::now() < deadline, "the stand-in starts");
-            std::thread::sleep(POLL_PAUSE);
-        }
-        (dir, script)
     });
     script
+}
+
+/// The arguments for `version` up to the `--` in front of the alias.
+fn options_for(version: Option<SshVersion>) -> Vec<String> {
+    let command = "df -h; echo 'a b'";
+    let args = ssh_args(version, Path::new("/some/dir/ssh config"), "web-1", command);
+    let mut args: Vec<String> = args.into_iter().map(|a| a.into_string().unwrap()).collect();
+    let end = args.split_off(args.len() - 3);
+    assert_eq!(end, ["--", "web-1", command], "{version:?}");
+    args
+}
+
+/// What every client gets.
+const BASE_TIER: [&str; 13] = [
+    "-F",
+    "/some/dir/ssh config",
+    "-T",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "ControlPath=none",
+    "-o",
+    "ClearAllForwardings=yes",
+];
+const TIER_7_6: [&str; 4] = ["-o", "RemoteCommand=none", "-o", "PermitLocalCommand=no"];
+const TIER_8_7: [&str; 4] = [
+    "-o",
+    "ForkAfterAuthentication=no",
+    "-o",
+    "SessionType=default",
+];
+
+#[test]
+fn an_ssh_gets_only_the_options_its_release_knows() {
+    let middle = [&BASE_TIER[..], &TIER_7_6].concat();
+    let all = [&middle[..], &TIER_8_7].concat();
+    for version in [None, Some((6, 9)), Some((7, 5))] {
+        assert_eq!(options_for(version), BASE_TIER, "{version:?}");
+    }
+    for version in [(7, 6), (8, 0), (8, 6)] {
+        assert_eq!(options_for(Some(version)), middle, "{version:?}");
+    }
+    for version in [(8, 7), (9, 0), (10, 6)] {
+        assert_eq!(options_for(Some(version)), all, "{version:?}");
+    }
+}
+
+#[test]
+fn the_release_is_read_from_what_ssh_prints() {
+    for (text, version) in [
+        ("OpenSSH_10.6p1, LibreSSL 3.3.6\n", Some((10, 6))),
+        (
+            "OpenSSH_8.0p1, OpenSSL 1.1.1k  FIPS 25 Mar 2021\n",
+            Some((8, 0)),
+        ),
+        ("OpenSSH_7.4p1", Some((7, 4))),
+        ("a warning first\r\nOpenSSH_9.9p2, x\r\n", Some((9, 9))),
+        ("", None),
+        ("dropbear 2024.86\n", None),
+        ("OpenSSH_next\n", None),
+        ("OpenSSH_9.\n", None),
+    ] {
+        assert_eq!(openssh_release(text), version, "{text:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_release_comes_from_the_program_itself() {
+    let (_dir, program) = write_program(
+        "#!/bin/sh\n\
+         [ \"$*\" = -V ] && echo 'OpenSSH_8.7p1, OpenSSL 3.0' >&2\n",
+    );
+    let version = ssh_version(program.as_os_str(), &limits(GENEROUS.as_secs()));
+    assert_eq!(version, Some((8, 7)));
+}
+
+/// A cache that holds `version`, so no call probes.
+fn kept(version: SshVersion) -> ReleaseCache {
+    let releases = ReleaseCache::new();
+    assert_eq!(releases.get(|| Some(version)), Some(version));
+    releases
+}
+
+/// A release that knows none of the newer options.
+const OLD_RELEASE: SshVersion = (7, 0);
+
+fn no_probe() -> Option<SshVersion> {
+    panic!("nothing has to probe here")
+}
+
+#[test]
+fn a_release_is_kept_once_it_is_read_and_asked_again_until_then() {
+    let releases = ReleaseCache::new();
+    assert_eq!(releases.get(|| None), None);
+    assert_eq!(releases.get(|| Some((9, 9))), Some((9, 9)));
+    assert_eq!(releases.get(no_probe), Some((9, 9)));
+}
+
+#[test]
+fn a_call_that_waited_for_a_probe_takes_its_result() {
+    let releases = ReleaseCache::new();
+    let came_at = releases.probes.load(Ordering::SeqCst);
+    assert_eq!(releases.get(|| None), None);
+    assert_eq!(releases.get_since(came_at, no_probe), None);
+}
+
+#[test]
+fn the_hosts_of_a_fleet_share_one_probe() {
+    let releases = ReleaseCache::new();
+    let probes = AtomicUsize::new(0);
+    let all_here = std::sync::Barrier::new(crate::mcp_fleet::MAX_PARALLEL_HOSTS);
+    std::thread::scope(|scope| {
+        for _ in 0..crate::mcp_fleet::MAX_PARALLEL_HOSTS {
+            scope.spawn(|| {
+                all_here.wait();
+                let version = releases.get(|| {
+                    probes.fetch_add(1, Ordering::SeqCst);
+                    Some((9, 9))
+                });
+                assert_eq!(version, Some((9, 9)));
+            });
+        }
+    });
+    assert_eq!(probes.load(Ordering::SeqCst), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_the_probe_without_a_warning() {
+    let note = Note::new();
+    let text = format!(
+        "#!/bin/sh\n[ \"$1\" = -V ] || exit 0\n{}\n",
+        ends_on_term(&note)
+    );
+    let (_dir, program) = write_program(&text);
+    let stop = AtomicBool::new(false);
+    let mut version = Some(OLD_RELEASE);
+    let (records, pid) = std::thread::scope(|scope| {
+        let client = scope.spawn(|| {
+            let pid = note.wait();
+            stop.store(true, Ordering::Relaxed);
+            pid
+        });
+        let limits = RunLimits {
+            timeout_secs: GENEROUS.as_secs() * 2,
+            stop: &stop,
+        };
+        let records = capture::capture(|| version = ssh_version(program.as_os_str(), &limits));
+        (records, client.join().unwrap())
+    });
+    assert_eq!(version, None);
+    assert!(!is_alive(&pid.expect("the probe ran")));
+    assert!(!capture::has(&records, Level::Warn, ""), "{records:?}");
+}
+
+/// The release of `program`, which has to fail with one warning.
+fn failed_version(program: &OsStr, timeout_secs: u64) -> Vec<(Level, String)> {
+    let mut version = Some((0, 0));
+    let limits = limits(timeout_secs);
+    let records = capture::capture(|| version = ssh_version(program, &limits));
+    assert_eq!(version, None);
+    let warning = "[external] MCP ssh version not read, newer options are left out";
+    assert!(capture::has(&records, Level::Warn, warning), "{records:?}");
+    assert_eq!(records.len(), 1, "{records:?}");
+    records
+}
+
+#[test]
+fn an_ssh_without_a_release_is_logged_once() {
+    failed_version(OsStr::new("/nonexistent/purple/ssh"), GENEROUS.as_secs());
+    #[cfg(unix)]
+    {
+        let (_dir, program) = write_program("#!/bin/sh\necho 'some other ssh' >&2\n");
+        failed_version(program.as_os_str(), GENEROUS.as_secs());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ssh_that_hangs_on_its_release_is_ended() {
+    let (_dir, program) = write_program("#!/bin/sh\n[ \"$1\" = -V ] && exec sleep 600\n");
+    // The time is up from the start, so the wait ends without a clock.
+    let started = Instant::now();
+    let records = failed_version(program.as_os_str(), 0);
+    assert!(started.elapsed() < GENEROUS);
+    assert!(records[0].1.contains("TimeUp"), "{records:?}");
 }
 
 #[cfg(unix)]
@@ -64,6 +261,7 @@ fn ssh_exec_passes_the_config_and_returns_what_ssh_gave() {
     let config = std::path::Path::new("/some/dir/ssh config");
     let (exit, stdout, stderr) = ssh_exec_with(
         ssh_stand_in().as_os_str(),
+        &kept((10, 6)),
         "web-1",
         config,
         "df -h; echo 'a b'",
@@ -73,20 +271,9 @@ fn ssh_exec_passes_the_config_and_returns_what_ssh_gave() {
     assert_eq!(exit, 3);
     assert_eq!(stderr, "no route\n");
     let args: Vec<&str> = stdout.lines().collect();
-    assert_eq!(
-        args,
-        [
-            "-F",
-            "/some/dir/ssh config",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "BatchMode=yes",
-            "--",
-            "web-1",
-            "df -h; echo 'a b'",
-        ]
-    );
+    let end = ["--", "web-1", "df -h; echo 'a b'"];
+    let expected = [&BASE_TIER[..], &TIER_7_6, &TIER_8_7, &end].concat();
+    assert_eq!(args, expected);
 }
 
 #[cfg(unix)]
@@ -114,7 +301,8 @@ fn ssh_exec_ends_a_command_that_outlasts_its_timeout() {
 #[test]
 fn ssh_exec_reports_a_program_that_does_not_start() {
     let failure = ssh_exec_with(
-        std::ffi::OsStr::new("/nonexistent/purple/ssh"),
+        OsStr::new("/nonexistent/purple/ssh"),
+        &kept(OLD_RELEASE),
         "web-1",
         std::path::Path::new("/dev/null"),
         "uptime",
@@ -227,6 +415,7 @@ fn shell(script: &str) -> Child {
 fn run_script(script: &str, limits: &RunLimits) -> RunOutput {
     ssh_exec_with(
         ssh_stand_in().as_os_str(),
+        &kept(OLD_RELEASE),
         "script",
         Path::new("/dev/null"),
         script,
@@ -361,10 +550,16 @@ fn a_stop_before_the_call_starts_no_ssh() {
     let result = run_script(&note.write("$$"), &limits);
     assert_eq!(result, Err(RunFailure::Stopped { started: false }));
     assert!(!note.path().exists());
-    // A program that does not exist is not even tried.
-    let nothing = std::ffi::OsStr::new("/nonexistent/purple/ssh");
-    let result = ssh_exec_with(nothing, "web-1", Path::new("/dev/null"), "uptime", &limits);
+    // Nor is the release asked for: the program notes every start.
+    let text = format!("#!/bin/sh\n[ $# = 0 ] || {{ {}; }}\n", note.write("$$"));
+    let (_dir, program) = write_program(&text);
+    let releases = ReleaseCache::new();
+    let config = Path::new("/dev/null");
+    let program = program.as_os_str();
+    let result = ssh_exec_with(program, &releases, "web-1", config, "uptime", &limits);
     assert_eq!(result, Err(RunFailure::Stopped { started: false }));
+    assert!(!note.path().exists());
+    assert_eq!(releases.probes.load(Ordering::SeqCst), 0);
 }
 
 #[cfg(unix)]

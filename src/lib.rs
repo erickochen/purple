@@ -83,6 +83,7 @@ pub mod logging;
 pub mod mcp;
 pub mod mcp_approvals;
 pub mod mcp_bundle;
+pub mod mcp_exit;
 pub mod mcp_feed;
 pub mod mcp_fleet;
 pub mod mcp_gate;

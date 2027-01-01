@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use log::{debug, error, warn};
 use serde_json::{Value, json};
 
-use crate::connection::{SshExitClass, classify_ssh_exit};
+use crate::mcp_exit::{SshEnd, ssh_end};
+use crate::mcp_hint;
 use crate::mcp_output;
 use crate::mcp_run::{RunFailure, RunLimits, Runner};
 
@@ -152,12 +153,6 @@ struct Group<'a> {
     stderr: &'a str,
 }
 
-/// True when ssh itself failed. Output on stdout means the command started,
-/// so its exit code is its own.
-pub(crate) fn ssh_did_not_reach(exit: i32, stdout: &str) -> bool {
-    matches!(classify_ssh_exit(exit), SshExitClass::TransportFailure) && stdout.is_empty()
-}
-
 /// The answer of one call: equal results joined, largest group first.
 pub(crate) fn answer(results: &[HostResult]) -> Value {
     let mut groups: Vec<Group> = Vec::new();
@@ -180,27 +175,29 @@ pub(crate) fn answer(results: &[HostResult]) -> Value {
                 exit,
                 stdout,
                 stderr,
-            } if ssh_did_not_reach(*exit, stdout) => {
-                unreachable.push(unreachable_entry(alias, *exit, stdout, stderr));
-            }
-            HostOutcome::Ran {
-                exit,
-                stdout,
-                stderr,
-            } => {
-                let same = groups.iter_mut().find(|group| {
-                    group.exit == *exit && group.stdout == stdout && group.stderr == stderr
-                });
-                match same {
-                    Some(group) => group.aliases.push(alias),
-                    None => groups.push(Group {
-                        aliases: vec![alias],
-                        exit: *exit,
-                        stdout,
-                        stderr,
-                    }),
+            } => match ssh_end(*exit, stdout, stderr) {
+                SshEnd::NotReached => {
+                    unreachable.push(unreachable_entry(alias, *exit, stdout, stderr));
                 }
-            }
+                SshEnd::Dropped => {
+                    let error = crate::messages::ai::FLEET_CONNECTION_LOST;
+                    unreachable.push(json!({"alias": alias, "error": error}));
+                }
+                SshEnd::Exit(_) | SshEnd::NoExitCode => {
+                    let same = groups.iter_mut().find(|group| {
+                        group.exit == *exit && group.stdout == stdout && group.stderr == stderr
+                    });
+                    match same {
+                        Some(group) => group.aliases.push(alias),
+                        None => groups.push(Group {
+                            aliases: vec![alias],
+                            exit: *exit,
+                            stdout,
+                            stderr,
+                        }),
+                    }
+                }
+            },
         }
     }
     let ran: usize = groups.iter().map(|group| group.aliases.len()).sum();
@@ -221,16 +218,10 @@ pub(crate) fn answer(results: &[HostResult]) -> Value {
 }
 
 fn unreachable_entry(alias: &str, exit: i32, stdout: &str, stderr: &str) -> Value {
-    let said = stderr.trim();
-    let error = if said.is_empty() {
-        crate::messages::ai::FLEET_NO_REASON.to_string()
-    } else {
-        mcp_output::cap(said, UNREACHABLE_ERROR_MAX_BYTES).0
-    };
+    let (error, _) = mcp_output::cap(stderr.trim(), UNREACHABLE_ERROR_MAX_BYTES);
     let mut entry = json!({"alias": alias, "error": error});
-    if let Some(hint) = crate::mcp_hint::for_exit(exit, stdout, stderr) {
-        let nested = crate::messages::ai::HINT_NESTED_SSH;
-        entry["hint"] = Value::from(format!("{hint} {nested}"));
+    if let Some(hint) = mcp_hint::for_command(exit, stdout, stderr) {
+        entry["hint"] = Value::from(hint);
     }
     entry
 }
@@ -250,22 +241,27 @@ fn group_json(group: &Group, room: &mut Room) -> Value {
     let (stderr, stderr_cut) = mcp_output::cap(group.stderr, max);
     let size = stdout.len() + stderr.len();
     room.full |= room.used + size > FLEET_RESULT_MAX_BYTES;
-    if room.full {
-        return json!({
+    let mut shown = if room.full {
+        json!({
             "aliases": group.aliases,
             "exit_code": group.exit,
             "output_omitted": true,
-        });
+        })
+    } else {
+        room.used += size;
+        json!({
+            "aliases": group.aliases,
+            "exit_code": group.exit,
+            "stdout": stdout,
+            "stderr": stderr,
+            "stdout_truncated": stdout_cut,
+            "stderr_truncated": stderr_cut,
+        })
+    };
+    if let Some(hint) = mcp_hint::for_command(group.exit, group.stdout, group.stderr) {
+        shown["hint"] = Value::from(hint);
     }
-    room.used += size;
-    json!({
-        "aliases": group.aliases,
-        "exit_code": group.exit,
-        "stdout": stdout,
-        "stderr": stderr,
-        "stdout_truncated": stdout_cut,
-        "stderr_truncated": stderr_cut,
-    })
+    shown
 }
 
 /// Hosts that run at the same time, the number Snippets use.

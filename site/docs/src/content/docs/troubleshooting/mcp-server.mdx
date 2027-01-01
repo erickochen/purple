@@ -291,7 +291,10 @@ You find examples under [Know what counts as a change](/docs/ai/tools-and-limits
 
 **Why**
 
-A command gets 30 seconds. This one needs more time or never ends.
+A command gets 30 seconds. There are two possible reasons why that was not enough:
+
+- The command needs more time or never ends.
+- The command never started, because a [jump host](/docs/sign-in/jump-hosts/) waits for an answer. A jump host is a server you connect through. If `ssh` does not know its host key, the code that proves its identity, `ssh` asks if you trust it. For an AI client that runs in a terminal, this question appears in that terminal. An AI client without a terminal gets the error `Host key verification failed` at once.
 
 When the time is up, purple asks `ssh` to stop. If `ssh` still runs two seconds later, purple forces it to end. This closes the connection, but the command on the host can go on without it.
 
@@ -299,9 +302,10 @@ When the time is up, purple asks `ssh` to stop. If `ssh` still runs two seconds 
 
 <Steps>
 
-1. Check if the command still runs on the host. For example, ask the AI client to run `ps aux` there.
-2. Ask the AI client to run the command again with a longer time, for example 300 seconds. That is the most purple allows.
-3. For a command that needs even more time, connect to the host yourself with <kbd>Enter</kbd> on the Hosts tab.
+1. If the host has a jump host, connect to that jump host once with <kbd>Enter</kbd> on the Hosts tab. If `ssh` asks about the host key, answer the question.
+2. Check if the command still runs on the host. For example, ask the AI client to run `ps aux` there.
+3. Ask the AI client to run the command again with a longer time, for example 300 seconds. That is the most purple allows.
+4. For a command that needs even more time, connect to the host yourself with <kbd>Enter</kbd> on the Hosts tab.
 
 </Steps>
 
@@ -339,13 +343,71 @@ A pipe closes the input of purple after the last request. For purple, that is th
 
 </Steps>
 
+## The connection to the host was lost
+
+**What you see**
+
+One of these messages:
+
+- `The connection to the host was lost while the command ran. The output may be partial and the command may still run on the host.`
+- From the tool `inspect_hosts`, for a host under `unreachable`: `The connection to this host was lost while the command ran. Its output so far is left out. The command may still run on the host. Run inspect on this host to read it again.`
+- `The connection to the host was lost while purple looked for its container runtime, so the container action was not sent.`
+
+Below the first and the last message, you see the output that arrived before the connection closed. In the [audit log](/docs/ai/approval-and-audit-log/#find-the-audit-log), the call has the reason `connection lost`.
+
+**Why**
+
+`ssh` connected to the host, but the connection closed too early. For example, the server restarted or the network was gone for a while.
+
+With the first two messages, the command had started. purple cannot see if it stopped, still runs or ended. With the last message, purple did not start, stop or restart the container.
+
+**What to do**
+
+<Steps>
+
+1. For a command that only reads, tell the AI client to run it again. The same goes for the message about the container runtime.
+2. For a command that changes the host, first check what it did. Ask the AI client if the command still runs, for example with `ps aux`.
+3. Run the change again only if it stopped before it was done.
+4. If the connection closes more often, follow the steps under [Connection closed by the server](/docs/troubleshooting/connections/#connection-closed-by-the-server).
+
+</Steps>
+
+## Exit code 255 without a connection error
+
+**What you see**
+
+A result with exit code 255 and this text: `Exit code 255 came without a connection error that purple knows. The command may have returned it, a signal may have ended the command or the connection failed without a message. The command may still run on the host.`
+
+The tool `inspect_hosts` shows this text with each group of hosts that has such a result. The tools `list_containers` and `container_action` show it behind their own error.
+
+**Why**
+
+An exit code is the number that a command gives when it ends. `ssh` gives 255 when a connection fails, but a command can give 255 too. Here, purple saw no connection error that it knows. There are three possible reasons:
+
+- The command gave 255 itself, because something went wrong in it.
+- A signal ended the command. That is how a system stops a program, for example when the memory is full.
+- The connection failed without a message. With `LogLevel QUIET` in your SSH config, `ssh` never prints a reason.
+
+purple cannot see which reason it was. The command may have ended, may still run or may not have started.
+
+**What to do**
+
+<Steps>
+
+1. Read the output and the errors in the result. They often say what went wrong. If they are about the connection, look them up under [Connections](/docs/troubleshooting/connections/).
+2. Before you run a change again, check on the host what the command did. Ask the AI client if it still runs, for example with `ps aux`.
+3. If there is no output, check if the system stopped the program. Ask the AI client to read the log of the host, for example with `journalctl -p err --since -1h --no-pager`.
+4. If your SSH config has `LogLevel QUIET` for this host, remove that line. `ssh` then prints the reason the next time.
+
+</Steps>
+
 ## The host refused the login
 
 **What you see**
 
-A result with exit code 255 and the text `The host refused the login.`
+The text `The host refused the login.` A result of `inspect` or `run_command` has exit code 255 with it. `inspect_hosts` shows the host under `unreachable`.
 
-Exit code 255 alone only says that `ssh` failed. If the text is different, for example `The host did not answer.`, see [Connections](/docs/troubleshooting/connections/).
+If the text is different, for example `The host did not answer.`, see [Connections](/docs/troubleshooting/connections/). In both cases, `ssh` could not connect or log in.
 
 **Why**
 
@@ -355,20 +417,83 @@ An AI client can only use a host that lets you in without a question. purple doe
 
 <Steps>
 
-1. Test the host in your terminal. Use the name of your host:
+1. Test the host in your terminal. Use the name of your host. The part `ControlPath=none` makes `ssh` log in again, as it does for an AI client:
 
    ```bash
-   ssh -o BatchMode=yes web-1 uptime
+   ssh -o BatchMode=yes -o ControlPath=none web-1 uptime
    ```
 
 2. For `Permission denied`, put your [public key on the server](/docs/keys/#put-a-public-key-on-your-servers). If the key has a passphrase, run `ssh-add` first.
-3. For `Host key verification failed`, connect to the host once with <kbd>Enter</kbd> on the Hosts tab.
+3. For `Host key verification failed`, connect to the host once with <kbd>Enter</kbd> on the Hosts tab. If the host has a jump host, connect to the jump host first.
 4. For a host with a certificate from HashiCorp Vault, run `purple vault sign web-1`.
 5. When the command shows how long the server is on, tell the AI client to try again.
 
 </Steps>
 
 An AI client that was open before you ran `ssh-add` may not see your key. Quit it and open it again from the same terminal.
+
+## An AI client logs in again although you are connected
+
+**What you see**
+
+You have a connection to the host open in your terminal. One of these things happens when an AI client uses the same host:
+
+- The AI client gets `The host refused the login.`
+- Your security key, a small device that you touch to sign in, asks for a touch for each command.
+
+**Why**
+
+With `ControlMaster` and `ControlPath` in your SSH config, several sessions can use one login. This is a shared connection. purple does not use it for an AI client, so each command logs in to the host by itself.
+
+See [which SSH settings a command does not use](/docs/ai/tools-and-limits/#know-which-ssh-settings-a-command-does-not-use).
+
+**What to do**
+
+Give the host a way to log in that needs no answer from you:
+
+<Steps>
+
+1. Put the [public key](/docs/keys/#put-a-public-key-on-your-servers) of an SSH key without a PIN or a touch on the server.
+2. If the key has a passphrase, run `ssh-add`. Your `ssh-agent`, a program that keeps keys ready, then uses the key without a question.
+3. Check that `ssh` uses this key for the host. Run the test in step 1 of [The host refused the login](#the-host-refused-the-login).
+4. Tell the AI client to try again.
+
+</Steps>
+
+## Your session over a jump host ends
+
+**What you see**
+
+You work on a server that you reach through a [jump host](/docs/sign-in/jump-hosts/). An AI client runs a command through the same jump host. When that command ends, your own session closes too.
+
+**Why**
+
+Your SSH config has `ControlMaster auto` for the jump host, but no `ControlPersist`. Your sessions then share one connection to the jump host. The first `ssh` that connects opens it, and all sessions end when that `ssh` ends.
+
+Here, the `ssh` of the AI client was first. purple keeps a command away from a shared connection to the host itself. It cannot do that for a jump host, because `ssh` makes that connection with the settings in your SSH config.
+
+**What to do**
+
+Let the shared connection stay open after the command ends:
+
+<Steps>
+
+1. Open `~/.ssh/config` in a text editor and find the jump host.
+2. Add `ControlPersist`. With `10m`, the connection stays open until nobody has used it for 10 minutes:
+
+   ```ssh-config title="~/.ssh/config" ins={5}
+   Host bastion
+     HostName bastion.example.com
+     ControlMaster auto
+     ControlPath ~/.ssh/control-%C
+     ControlPersist 10m
+   ```
+
+3. Save the file and connect to your server again.
+
+</Steps>
+
+You can also leave your SSH config as it is. Then connect to the jump host yourself before the AI client runs a command. Keep that session open while you work. Your own `ssh` is then the first one.
 
 ## Host not found
 

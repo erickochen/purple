@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::mcp_approvals::{self, Waited};
+use crate::mcp_exit::{SshEnd, ssh_end};
 use crate::mcp_fleet;
 use crate::mcp_gate;
 use crate::mcp_hint;
@@ -89,10 +90,11 @@ reads on several hosts over SSH at the same time. Use it in place of one \
 inspect call per host. Give aliases or tag, one of the two. A tag selects \
 the hosts that carry exactly that tag. The command follows the rules of \
 inspect. Hosts that answered the same share one group, so an outlier \
-stands apart. unreachable lists hosts ssh could not reach or that gave no \
-answer in time. timeout counts for the whole call. not_run lists hosts \
-whose turn did not come in time. It also lists hosts that were stopped or \
-not started because the input of purple closed. Call again for those.";
+stands apart. unreachable lists hosts ssh could not reach, that lost the \
+connection or that gave no answer in time. timeout counts for the whole \
+call. not_run lists hosts whose turn did not come in time. It also lists \
+hosts that were stopped or not started because the input of purple closed. \
+Call again for those.";
 
 const FLEET_ARG_COMMAND: &str = "The command to execute. It must only read.";
 const FLEET_ARG_ALIASES: &str = "The host aliases to run on. Leave out when tag is given";
@@ -227,6 +229,11 @@ impl McpContext {
         let mut note = self.last_run.lock().unwrap_or_else(|e| e.into_inner());
         note.exit = result.as_ref().ok().map(|(code, _, _)| *code);
         note.stopped = matches!(result, Err(RunFailure::Stopped { .. }));
+        note.lost = result.as_ref().is_ok_and(|(exit, stdout, stderr)| {
+            let end = ssh_end(*exit, stdout, stderr);
+            log_end(alias, *exit, end);
+            end == SshEnd::Dropped
+        });
         if !matches!(result, Err(RunFailure::Stopped { started: false })) {
             self.reached_host.store(true, Ordering::Relaxed);
             note.ran = true;
@@ -298,6 +305,22 @@ struct RunNote {
     /// True when the last command was stopped or kept from starting because
     /// the client ended the call.
     stopped: bool,
+    /// True when the connection dropped during the last command.
+    lost: bool,
+}
+
+/// Logs how ssh ended on a host. A failed connection is an error to act on.
+/// Any other exit code belongs to the command and is in the answer.
+fn log_end(alias: &str, exit: i32, end: SshEnd) {
+    match end {
+        SshEnd::NotReached | SshEnd::Dropped => {
+            error!("[external] MCP ssh_exec failed: alias={alias} exit={exit} end={end:?}");
+        }
+        SshEnd::Exit(0) => {}
+        SshEnd::Exit(_) | SshEnd::NoExitCode => {
+            debug!("[external] MCP ssh_exec exit: alias={alias} exit={exit}");
+        }
+    }
 }
 
 /// The audit log follows the rule of every log purple keeps.
@@ -1106,7 +1129,7 @@ fn command_output_schema() -> Value {
             "stderr_truncated": {"type": "boolean"},
             "hint": {
                 "type": "string",
-                "description": "What to do about a failed SSH connection. Only there when purple knows the reason"
+                "description": "What to do about a failed SSH connection. With exit code 255 and no known connection error it says what that code can mean"
             }
         },
         "required": ["exit_code", "stdout", "stderr", "stdout_truncated", "stderr_truncated"]
@@ -1119,8 +1142,10 @@ const FLEET_OUT_GROUPS: &str = "Hosts joined by equal exit code, stdout and \
 stderr, largest group first";
 const FLEET_OUT_OMITTED: &str = "True when the answer was full. Run inspect \
 on one of the aliases for the output";
-const FLEET_OUT_UNREACHABLE: &str = "Hosts ssh could not reach or that gave \
-no answer in time";
+const FLEET_OUT_HINT: &str = "What exit code 255 can mean when there is no \
+known connection error";
+const FLEET_OUT_UNREACHABLE: &str = "Hosts ssh could not reach, that lost \
+the connection or that gave no answer in time";
 const FLEET_OUT_NOT_RUN: &str = "Hosts whose turn did not come in time, and \
 hosts that were stopped or not started because the input of purple closed";
 
@@ -1147,7 +1172,8 @@ fn fleet_output_schema() -> Value {
                         "output_omitted": {
                             "type": "boolean",
                             "description": FLEET_OUT_OMITTED
-                        }
+                        },
+                        "hint": {"type": "string", "description": FLEET_OUT_HINT}
                     },
                     "required": ["aliases", "exit_code"]
                 }
@@ -1512,6 +1538,7 @@ const REASON_ARGUMENTS_TOO_LARGE: &str = "arguments too large";
 const REASON_CONFIG_UNREADABLE: &str = "config unreadable";
 pub(crate) const REASON_TIME_RAN_OUT: &str = "time ran out";
 pub(crate) const REASON_NO_WORKER: &str = "no worker";
+pub(crate) const REASON_CONNECTION_LOST: &str = "connection lost";
 
 fn invalid_params(detail: &str) -> JsonRpcResponse {
     let message = format!("Invalid params: {detail}");
@@ -1791,15 +1818,23 @@ fn audit_fleet_host(
     entry.severity = call.severity;
     entry.category = call.category;
     match &result.outcome {
-        HostOutcome::Ran { exit, stdout, .. } => {
+        HostOutcome::Ran {
+            exit,
+            stdout,
+            stderr,
+        } => {
             entry.exit = Some(*exit);
             entry.ms = Some(result.ms);
-            if mcp_fleet::ssh_did_not_reach(*exit, stdout) {
-                error!("[external] MCP fleet host failed: alias={alias} exit={exit}");
+            let end = ssh_end(*exit, stdout, stderr);
+            if matches!(end, SshEnd::NotReached | SshEnd::Dropped) {
+                error!("[external] MCP fleet host failed: alias={alias} exit={exit} end={end:?}");
                 entry.outcome = AuditOutcome::Error;
                 tally.failed += 1;
             } else {
                 tally.ran += 1;
+            }
+            if end == SshEnd::Dropped {
+                entry.reason = Some(REASON_CONNECTION_LOST);
             }
         }
         HostOutcome::Failed(error) => {
@@ -2291,6 +2326,9 @@ fn handle_tools_call(
             REASON_ABANDONED
         });
     }
+    if note.lost {
+        entry.reason = Some(REASON_CONNECTION_LOST);
+    }
     // A call that ended before the host has nothing the host answered.
     if note.ran && entry.decision != DECISION_REJECTED {
         entry.exit = note.exit;
@@ -2469,19 +2507,10 @@ fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
     debug!("[purple] MCP tool: run_command alias={alias}");
     match ctx.on_host(runner, alias, command, timeout_secs) {
         Ok((exit_code, stdout, stderr)) => {
-            // 255 is an ssh transport failure (auth, network, host-key) the
-            // caller must act on; 1-254 is the remote command's own status,
-            // already returned in the JSON result, so it stays at debug.
-            match crate::connection::classify_ssh_exit(exit_code) {
-                crate::connection::SshExitClass::TransportFailure => {
-                    error!("[external] MCP ssh_exec failed: alias={alias} exit={exit_code}");
-                }
-                crate::connection::SshExitClass::RemoteStatus => {
-                    debug!("[external] MCP ssh_exec exit: alias={alias} exit={exit_code}");
-                }
-                crate::connection::SshExitClass::Success => {}
+            if ssh_end(exit_code, &stdout, &stderr) == SshEnd::Dropped {
+                return lost_error(messages::ai::connection_lost, &stdout, &stderr);
             }
-            let hint = mcp_hint::for_exit(exit_code, &stdout, &stderr);
+            let hint = mcp_hint::for_command(exit_code, &stdout, &stderr);
             let (stdout, stdout_cut) = mcp_output::cap(&stdout, mcp_output::RESULT_MAX_BYTES);
             let (stderr, stderr_cut) = mcp_output::cap(&stderr, mcp_output::RESULT_MAX_BYTES);
             if stdout_cut || stderr_cut {
@@ -2497,13 +2526,20 @@ fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
                 "stderr_truncated": stderr_cut
             });
             if let Some(hint) = hint {
-                let nested = messages::ai::HINT_NESTED_SSH;
-                result["hint"] = Value::from(format!("{hint} {nested}"));
+                result["hint"] = Value::from(hint);
             }
             mcp_tool_json(result)
         }
         Err(failure) => failure.tool_error(),
     }
+}
+
+/// The tool error for a connection that dropped during a command. `text`
+/// makes it from both streams, each held to what a result carries.
+fn lost_error(text: fn(&str, &str) -> String, stdout: &str, stderr: &str) -> Value {
+    let (stdout, _) = mcp_output::cap(stdout, mcp_output::RESULT_MAX_BYTES);
+    let (stderr, _) = mcp_output::cap(stderr, mcp_output::RESULT_MAX_BYTES);
+    mcp_tool_error(&text(&stdout, &stderr))
 }
 
 fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
@@ -2524,6 +2560,9 @@ fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value
         Err(failure) => return failure.tool_error(),
     };
 
+    if ssh_end(exit_code, &stdout, &stderr) == SshEnd::Dropped {
+        return lost_error(messages::ai::connection_lost, &stdout, &stderr);
+    }
     if exit_code != 0 {
         let text = format!("SSH command failed: {}", stderr.trim());
         return mcp_tool_error(&mcp_hint::with_hint(text, exit_code, &stdout, &stderr));
@@ -2606,6 +2645,10 @@ fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Valu
             Err(failure) => return failure.tool_error(),
         };
 
+    if ssh_end(detect_exit, &detect_stdout, &detect_stderr) == SshEnd::Dropped {
+        let text = messages::ai::connection_lost_before_action;
+        return lost_error(text, &detect_stdout, &detect_stderr);
+    }
     if detect_exit != 0 {
         let text = format!(
             "Failed to detect container runtime: {}",
@@ -2626,11 +2669,19 @@ fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Valu
 
     let action_command = crate::containers::container_action_command(runtime, action, container_id);
 
-    let (action_exit, _action_stdout, action_stderr) =
+    let (action_exit, action_stdout, action_stderr) =
         match ctx.on_host(runner, alias, &action_command, 30) {
             Ok(r) => r,
             Err(failure) => return failure.tool_error(),
         };
+
+    if ssh_end(action_exit, &action_stdout, &action_stderr) == SshEnd::Dropped {
+        return lost_error(
+            messages::ai::connection_lost,
+            &action_stdout,
+            &action_stderr,
+        );
+    }
 
     if action_exit == 0 {
         let past = match action_str {
@@ -2645,7 +2696,12 @@ fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Valu
         }))
     } else {
         let text = format!("Container action failed: {}", action_stderr.trim());
-        mcp_tool_error(&mcp_hint::with_hint(text, action_exit, "", &action_stderr))
+        mcp_tool_error(&mcp_hint::with_hint(
+            text,
+            action_exit,
+            &action_stdout,
+            &action_stderr,
+        ))
     }
 }
 

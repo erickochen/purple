@@ -152,16 +152,16 @@ fn a_host_that_was_not_reached_stands_apart() {
         stdout: String::new(),
         stderr: "ssh: connect to host a port 22: Connection refused\n".into(),
     };
-    let silent = HostOutcome::Ran {
+    let dropped = HostOutcome::Ran {
         exit: 255,
-        stdout: String::new(),
-        stderr: String::new(),
+        stdout: "the output so far\n".into(),
+        stderr: "Connection to 127.0.0.1 closed by remote host.\r\n".into(),
     };
     let results = [
         with("a", transport),
         with("b", HostOutcome::Failed("SSH command timed out".into())),
         with("c", HostOutcome::NotRun),
-        with("d", silent),
+        with("d", dropped),
         ran("e", 0, "ok"),
     ];
     let got = answer(&results);
@@ -176,10 +176,8 @@ fn a_host_that_was_not_reached_stands_apart() {
             .contains("refused")
     );
     assert_eq!(unreachable[1]["error"], "SSH command timed out");
-    assert_eq!(
-        unreachable[2]["error"],
-        crate::messages::ai::FLEET_NO_REASON
-    );
+    let lost = crate::messages::ai::FLEET_CONNECTION_LOST;
+    assert_eq!(unreachable[2], json!({"alias": "d", "error": lost}));
     assert_eq!(got["not_run"], json!(["c"]));
 }
 
@@ -576,15 +574,18 @@ fn a_run_without_one_worker_reports_every_host() {
 }
 
 #[test]
-fn a_command_that_exits_255_with_output_did_reach_its_host() {
-    assert!(ssh_did_not_reach(255, ""));
-    assert!(!ssh_did_not_reach(255, "said this"));
-    assert!(!ssh_did_not_reach(1, ""));
-    let got = answer(&[ran("a", 255, "said this")]);
-    assert_eq!(got["ran"], 1);
-    assert_eq!(got["groups"][0]["exit_code"], 255);
-    assert_eq!(got["groups"][0]["stdout"], "said this");
-    assert_eq!(got["unreachable"], json!([]));
+fn a_255_without_a_connection_error_is_a_group() {
+    // A command with output, one a signal ended and one with its own error.
+    for host in [
+        ran("a", 255, "said this"),
+        ran("a", 255, ""),
+        refused("a", "own error text\n"),
+    ] {
+        let got = answer(&[host]);
+        assert_eq!(got["ran"], 1);
+        assert_eq!(got["groups"][0]["exit_code"], 255);
+        assert_eq!(got["unreachable"], json!([]));
+    }
 }
 
 #[test]
@@ -664,7 +665,8 @@ fn an_unreachable_host_gets_the_advice_of_inspect() {
 
 #[test]
 fn a_long_ssh_error_is_cut() {
-    let long = "x".repeat(UNREACHABLE_ERROR_MAX_BYTES * 4);
+    let rest = "x".repeat(UNREACHABLE_ERROR_MAX_BYTES * 4);
+    let long = format!("Unable to negotiate with {rest}");
     let got = answer(&[refused("a", &long)]);
     let error = got["unreachable"][0]["error"].as_str().unwrap();
     assert!(error.len() < long.len());

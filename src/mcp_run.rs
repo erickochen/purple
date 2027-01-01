@@ -1,17 +1,21 @@
 //! Starts `ssh` for the MCP server and waits for it.
 
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::{Child, ExitStatus};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use log::{debug, error, warn};
 use serde_json::Value;
 
+use crate::askpass_env::BATCH_MODE_OPT;
 use crate::mcp::mcp_tool_error;
 use crate::mcp_output;
 use crate::messages;
+use crate::security_key::openssh_release;
 
 /// What bounds one run of a command.
 pub(crate) struct RunLimits<'a> {
@@ -99,38 +103,178 @@ const DRAIN_GRACE: Duration = Duration::from_secs(1);
 /// An ssh that is about to end does so within a few of these.
 const EXIT_POLL: Duration = Duration::from_millis(10);
 
+/// Time for `ssh -V`, which reaches no host. Long enough for a loaded machine
+/// and never more than the call itself gets.
+const VERSION_TIMEOUT_SECS: u64 = 5;
+
+/// Major and minor release of an OpenSSH client.
+type SshVersion = (u32, u32);
+
+/// The first release that knows `RemoteCommand`.
+const KNOWS_REMOTE_COMMAND: SshVersion = (7, 6);
+
+/// The first release that knows `ForkAfterAuthentication` and `SessionType`.
+const KNOWS_SESSION_TYPE: SshVersion = (8, 7);
+
+/// Options for every client. They keep a call apart from the user's shared
+/// connections and port forwards.
+const BASE_OPTIONS: [&str; 5] = [
+    "ConnectTimeout=10",
+    BATCH_MODE_OPT,
+    "ControlMaster=no",
+    "ControlPath=none",
+    "ClearAllForwardings=yes",
+];
+
+/// Options that keep other commands from the config out of a call.
+const COMMAND_OPTIONS: [&str; 2] = ["RemoteCommand=none", "PermitLocalCommand=no"];
+
+/// Options that make ssh wait for the command and give its exit code.
+const SESSION_OPTIONS: [&str; 2] = ["ForkAfterAuthentication=no", "SessionType=default"];
+
+/// The arguments of one call. An ssh refuses to start on an option it does not
+/// know, so `version` decides which ones it gets. Without a version only the
+/// options every client knows are passed.
+fn ssh_args(
+    version: Option<SshVersion>,
+    config_path: &Path,
+    alias: &str,
+    command: &str,
+) -> Vec<OsString> {
+    let knows = |since: SshVersion| version.is_some_and(|version| version >= since);
+    let mut options = BASE_OPTIONS.to_vec();
+    if knows(KNOWS_REMOTE_COMMAND) {
+        options.extend(COMMAND_OPTIONS);
+    }
+    if knows(KNOWS_SESSION_TYPE) {
+        options.extend(SESSION_OPTIONS);
+    }
+    let mut args: Vec<OsString> = vec!["-F".into(), config_path.into(), "-T".into()];
+    for option in options {
+        args.extend(["-o".into(), option.into()]);
+    }
+    args.extend(["--".into(), alias.into(), command.into()]);
+    args
+}
+
+/// The release of the installed ssh. A release that was read stays for the
+/// life of the process. Without one the next call asks again.
+struct ReleaseCache {
+    release: Mutex<Option<SshVersion>>,
+    /// Probes that ended.
+    probes: AtomicUsize,
+}
+
+impl ReleaseCache {
+    const fn new() -> Self {
+        Self {
+            release: Mutex::new(None),
+            probes: AtomicUsize::new(0),
+        }
+    }
+
+    /// The kept release, else what `probe` gives. One caller probes at a time.
+    fn get(&self, probe: impl FnOnce() -> Option<SshVersion>) -> Option<SshVersion> {
+        self.get_since(self.probes.load(Ordering::SeqCst), probe)
+    }
+
+    /// [`Self::get`] for a caller that came when `seen` probes had ended. One
+    /// that waited while another probed takes the result of that probe, so
+    /// the hosts of a fleet never probe one after the other.
+    fn get_since(
+        &self,
+        seen: usize,
+        probe: impl FnOnce() -> Option<SshVersion>,
+    ) -> Option<SshVersion> {
+        let mut release = self.release.lock().unwrap_or_else(|e| e.into_inner());
+        if release.is_none() && self.probes.load(Ordering::SeqCst) == seen {
+            *release = probe();
+            self.probes.fetch_add(1, Ordering::SeqCst);
+        }
+        *release
+    }
+}
+
+/// Asks `program` for its release. `None` when it gives none within `limits`.
+fn ssh_version(program: &OsStr, limits: &RunLimits) -> Option<SshVersion> {
+    let version = version_text(program, limits).and_then(|text| {
+        openssh_release(&text).ok_or_else(|| "it names no OpenSSH release".to_string())
+    });
+    match version {
+        Ok(version) => {
+            debug!("[purple] MCP ssh version read: {version:?}");
+            Some(version)
+        }
+        Err(_) if limits.stop.load(Ordering::Relaxed) => {
+            debug!("[purple] MCP ssh version not read, the call was stopped");
+            None
+        }
+        Err(e) => {
+            warn!("[external] MCP ssh version not read, newer options are left out: {e}");
+            None
+        }
+    }
+}
+
+/// What `program -V` writes to stderr. An error is for the log.
+fn version_text(program: &OsStr, limits: &RunLimits) -> Result<String, String> {
+    let mut child = std::process::Command::new(program)
+        .arg("-V")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let shown = "ssh -V";
+    let streams = start_readers(&mut child, shown, start_thread).map_err(|e| e.to_string())?;
+    match wait_for_end(&mut child, &streams, limits) {
+        Ok((_, _, stderr)) => Ok(stderr),
+        // The process id may belong to another process, so no signal is sent.
+        Err(Cut::WaitFailed(e)) => Err(e.to_string()),
+        Err(cut) => {
+            stop_child(&mut child, shown);
+            Err(format!("{cut:?}"))
+        }
+    }
+}
+
 /// Runs an SSH command until it ends, its time is up or the call is stopped.
 #[cfg_attr(test, allow(dead_code))]
 fn ssh_exec(alias: &str, config_path: &Path, command: &str, limits: &RunLimits) -> RunOutput {
-    let program = std::ffi::OsStr::new(SSH_PROGRAM);
-    ssh_exec_with(program, alias, config_path, command, limits)
+    static INSTALLED: ReleaseCache = ReleaseCache::new();
+    let program = OsStr::new(SSH_PROGRAM);
+    ssh_exec_with(program, &INSTALLED, alias, config_path, command, limits)
 }
 
-/// [`ssh_exec`] with the program to start given by the caller.
+fn not_started(alias: &str) -> RunOutput {
+    debug!("[purple] MCP ssh not started, the call was stopped: alias={alias}");
+    Err(RunFailure::Stopped { started: false })
+}
+
+/// [`ssh_exec`] with the program to start and the place its release is kept
+/// given by the caller.
 fn ssh_exec_with(
-    program: &std::ffi::OsStr,
+    program: &OsStr,
+    releases: &ReleaseCache,
     alias: &str,
     config_path: &Path,
     command: &str,
     limits: &RunLimits,
 ) -> RunOutput {
     if limits.stop.load(Ordering::Relaxed) {
-        debug!("[purple] MCP ssh not started, the call was stopped: alias={alias}");
-        return Err(RunFailure::Stopped { started: false });
+        return not_started(alias);
     }
-    let config_str = config_path.to_string_lossy();
+    let probe_limits = RunLimits {
+        timeout_secs: VERSION_TIMEOUT_SECS.min(limits.timeout_secs),
+        stop: limits.stop,
+    };
+    let version = releases.get(|| ssh_version(program, &probe_limits));
+    // A stop can come while the release is read.
+    if limits.stop.load(Ordering::Relaxed) {
+        return not_started(alias);
+    }
     let child = match std::process::Command::new(program)
-        .args([
-            "-F",
-            &config_str,
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "BatchMode=yes",
-            "--",
-            alias,
-            command,
-        ])
+        .args(ssh_args(version, config_path, alias, command))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

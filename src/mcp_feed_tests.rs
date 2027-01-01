@@ -305,8 +305,9 @@ fn a_result_and_its_reason_are_shown_in_words() {
     assert_eq!(reason_words(DenyReason::Paused.as_str()), None);
     // Both inspect and inspect_hosts give this reason.
     assert_eq!(reason_words("not read-only"), Some("this tool only reads"));
-    // The reasons of a host an inspect_hosts call did not run.
+    // The reasons of a host that gave no full answer.
     for reason in [
+        crate::mcp::REASON_CONNECTION_LOST,
         crate::mcp::REASON_TIME_RAN_OUT,
         crate::mcp::REASON_NO_WORKER,
     ] {

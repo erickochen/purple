@@ -427,6 +427,7 @@ pub fn reason_words(reason: &str) -> Option<&str> {
         "approved, client left" => "it was approved, then the client left",
         "time ran out" => "the time of the call ran out",
         "no worker" => "purple could not start a thread",
+        "connection lost" => "the connection was lost while the command ran",
         other => other,
     })
 }
@@ -622,6 +623,37 @@ pub const HINT_CONNECTION_REFUSED: &str = "The machine answered, but nothing acc
      port. Check the port with get_host. The ssh server may also be down.";
 pub const HINT_UNREACHABLE: &str = "The host did not answer. It may be off, behind a firewall or \
      only reachable over a VPN or a jump host. Ask the user before trying again.";
+/// The note beside an exit code 255 without a known connection error.
+pub const HINT_NO_EXIT_CODE: &str = "Exit code 255 came without a connection error that purple \
+     knows. The command may have returned it, a signal may have ended the command or the \
+     connection failed without a message. The command may still run on the host.";
+
+/// The error of a command whose connection dropped, with its output so far.
+pub fn connection_lost(stdout: &str, stderr: &str) -> String {
+    format!(
+        "The connection to the host was lost while the command ran. \
+         The output may be partial and the command may still run on the host.{}",
+        output_so_far(stdout, stderr)
+    )
+}
+
+/// The error of a container action whose connection dropped before the
+/// action was sent.
+pub fn connection_lost_before_action(stdout: &str, stderr: &str) -> String {
+    format!(
+        "The connection to the host was lost while purple looked for its container \
+         runtime, so the container action was not sent.{}",
+        output_so_far(stdout, stderr)
+    )
+}
+
+fn output_so_far(stdout: &str, stderr: &str) -> String {
+    let shown = |text: &str| match text.trim_end() {
+        "" => "(empty)".to_string(),
+        text => text.to_string(),
+    };
+    format!("\nstdout:\n{}\nstderr:\n{}", shown(stdout), shown(stderr))
+}
 
 /// A client made more calls than fit.
 pub const RATE_LIMITED: &str = "Too many tool calls in a short time, so purple did not run this \
@@ -635,8 +667,10 @@ pub fn arguments_too_large(bytes: usize, max_bytes: usize) -> String {
     )
 }
 
-/// The error of a host where ssh failed and wrote nothing.
-pub const FLEET_NO_REASON: &str = "ssh gave no reason.";
+/// The error of a host whose connection dropped during the command.
+pub const FLEET_CONNECTION_LOST: &str = "The connection to this host was lost while the command \
+     ran. Its output so far is left out. The command may still run on the host. Run inspect on \
+     this host to read it again.";
 /// The error of a host when the system gives no thread to run it.
 pub const FLEET_NO_WORKER: &str = "purple could not start a worker for this host.";
 /// The error of a host when purple itself failed while it ran the command.

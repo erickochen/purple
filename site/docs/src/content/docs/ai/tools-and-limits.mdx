@@ -220,7 +220,29 @@ purple also has fixed numbers that protect your hosts and the AI client:
 | Hosts in one answer of `list_hosts` | 200. An AI client can ask for up to 1000 and then for the next part |
 | Requests from one AI client | 120 at once, then 5 per second |
 
-purple handles one request at a time for each AI client. If the client cancels a request that still waits for its turn, that request never starts. For the limit of 120 requests, each host in a call of `inspect_hosts` counts as one request. A command gets no terminal, so programs such as `top` in full screen or `vim` do not work. `sudo` only works if it does not ask for a password.
+purple handles one request at a time for each AI client. If the client cancels a request that still waits for its turn, that request never starts. For the limit of 120 requests, each host in a call of `inspect_hosts` counts as one request.
+
+## Know which SSH settings a command does not use
+
+purple runs each command of an AI client with `ssh` and your SSH config. The address, the user, the SSH key and the jump host of a host work as usual. purple switches off the settings below, so the AI client gets only the result of its own command:
+
+| Setting in your SSH config | What purple does | Why | Which `ssh` |
+| --- | --- | --- | --- |
+| `ControlMaster` and `ControlPath`. They let several sessions use one login, a shared connection | Each command logs in by itself, even if you have a shared connection open | Your own sessions on the host stay open when the command ends | Every version |
+| `LocalForward`, `RemoteForward` and `DynamicForward` | It opens no tunnels | A tunnel that you have open can already use the port | Every version |
+| `RequestTTY` | The command gets no terminal. Programs such as `top` in full screen or `vim` do not work. `sudo` only works if it does not ask for a password | A terminal mixes the errors with the normal output | Every version |
+| `RemoteCommand` | It runs the command of the AI client instead | `ssh` cannot run both | OpenSSH 7.6 or newer |
+| `LocalCommand` | It does not run this command on your computer | Its output would mix with the output of the host | OpenSSH 7.6 or newer |
+| `ForkAfterAuthentication` and `SessionType` | It waits until the command ends | The AI client gets the real exit code, the number that says if the command worked | OpenSSH 8.7 or newer |
+
+The last column shows which version of `ssh` your computer needs for this. purple asks `ssh` for its version and leaves out what an older `ssh` does not know. With an `ssh` older than OpenSSH 7.6, a `LocalCommand` in your SSH config can still run. To see your version, run `ssh -V`.
+
+purple switches these settings off for the host itself, not for a [jump host](/docs/sign-in/jump-hosts/), a server you connect through. `ssh` connects to the jump host with the settings in your SSH config.
+
+This matters if the jump host has `ControlMaster auto` without `ControlPersist`, the setting that keeps a shared connection open. The command of an AI client can then open the shared connection to the jump host. Your own sessions that use this connection close when the command ends. Two things prevent this:
+
+- Set `ControlPersist` for the jump host. See [the steps](/docs/troubleshooting/mcp-server/#your-session-over-a-jump-host-ends).
+- Open your own session to the jump host before the AI client runs a command.
 
 ## Know what limits do not stop
 
@@ -260,6 +282,8 @@ A Match block is a part of your SSH config that applies under a condition. purpl
 
 Your SSH config can have more than one block for the same host. The tags of all these blocks count. An AI client sees such a host once, with the tags of all its blocks.
 
+When purple stops a command, it ends the `ssh` that it started. The connection to a [jump host](/docs/sign-in/jump-hosts/) that you set with `ProxyJump` then ends by itself, unless `ControlPersist` keeps it open. A `ProxyCommand` is a program of your own that makes the connection. If that program does not end when its connection closes, it can keep running on your computer.
+
 </details>
 
 ## If something goes wrong
@@ -269,5 +293,8 @@ Your SSH config can have more than one block for the same host. The tags of all 
 - purple shows `Every tag has a limit already. Tag a host to add another.`: there is no tag left to add. You also see this if none of your hosts has a tag.
 - purple shows `mcp-policy.toml cannot be read, so every host is read only until it is fixed.`: correct or delete [the file with the limits](#set-the-limits-in-a-file).
 - A command stops after 30 seconds: see [SSH command timed out](/docs/troubleshooting/mcp-server/#ssh-command-timed-out).
+- An AI client says `The connection to the host was lost while the command ran.`: see [The connection to the host was lost](/docs/troubleshooting/mcp-server/#the-connection-to-the-host-was-lost).
+- An AI client does not use your open connection: see [An AI client logs in again although you are connected](/docs/troubleshooting/mcp-server/#an-ai-client-logs-in-again-although-you-are-connected).
+- Your own session closes when an AI client runs a command: see [Your session over a jump host ends](/docs/troubleshooting/mcp-server/#your-session-over-a-jump-host-ends).
 - You cancel a call or close the AI client while a command runs: see [The client ended the call](/docs/troubleshooting/mcp-server/#the-client-ended-the-call).
 - An AI client says that the arguments or the command take too many bytes: see [The call is too large](/docs/troubleshooting/mcp-server/#the-call-is-too-large).
