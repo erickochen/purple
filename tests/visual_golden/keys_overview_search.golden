@@ -12,7 +12,7 @@
 │ id_rsa.bak               │ │                     │ │ ╭─╮  Strength    45 / 100                   │
 │                          │ │              B=EO^  │ │ │░│  Passphrase  none                       │
 │                          │ │             ooBOB^  │ │ │░│  Agent       loaded                     │
-│                          │ │            o +=o@o  │ │ │░│  Modified    2021-12-29 (5y ago)        │
+│                          │ │            o +=o@o  │ │ │░│  Modified    2022-01-02 (5y ago)        │
 │                          │ │         . o o .o +  │ │ │░│  Type        RSA 2048                   │
 │                          │ │          S      +   │ │ │░│  Fingerprint SHA256:bGVnYWN5cnNha2V5Zm… │
 │                          │ │         .           │ │ │█│  Path        ~/.ssh/id_rsa_legacy       │

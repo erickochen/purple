@@ -12,7 +12,7 @@
 │▌yubikey_work             │ │                     │ │ ╭─╮  Strength    100 / 100                  │
 │ customer-x               │ │              .o++=  │ │ │█│  Passphrase  none                       │
 │ id_rsa_legacy            │ │                 *=  │ │ │█│  Agent       loaded                     │
-│ id_rsa.bak               │ │              + *.#  │ │ │█│  Modified    2026-05-02 (8mo ago)       │
+│ id_rsa.bak               │ │              + *.#  │ │ │█│  Modified    2026-05-06 (8mo ago)       │
 │                          │ │           . o * EX  │ │ │█│  Type        SK-ED25519 256             │
 │                          │ │          S . o o+&  │ │ │█│  Fingerprint SHA256:eXVia2V5d29ya2RlbW… │
 │                          │ │           . .  o@*  │ │ │█│  Path        ~/.ssh/yubikey_work        │

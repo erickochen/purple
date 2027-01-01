@@ -12,7 +12,7 @@
 │ yubikey_work        │                                                      │00                   │
 │ customer-x          │  Push id_ed25519.pub to 3 hosts?                     │ted                  │
 │ id_rsa_legacy       │                                                      │                     │
-│ id_rsa.bak          │  bastion-ams                                         │1-08 (2y ago)        │
+│ id_rsa.bak          │  bastion-ams                                         │1-12 (2y ago)        │
 │                     │  db-primary                                          │9 256                │
 │                     │  db-proton                                           │:dGVzdGRlbW9rZXlmb3… │
 │                     │                                                      │/id_ed25519          │

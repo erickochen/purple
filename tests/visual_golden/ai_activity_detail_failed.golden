@@ -12,7 +12,7 @@
 │ ▌✖ 9m   │  Took                  12.4s                                                 │     12s │
 │  ✓ 14m  │  Host                  monitoring                                            │    0.2s │
 │  ○ 21m  │  Client                Codex CLI                                             │       · │
-│  ✖ 38m  │  Time                  9m ago · 2026-12-28 11:51:00 UTC                      │     30s │
+│  ✖ 38m  │  Time                  9m ago · 2027-01-01 11:51:00 UTC                      │     30s │
 │  ✓ 52m  │  Limit                 Ask always (all other hosts)                          │    1.9s │
 │  · 53m  │  Effect                Changes the host                                      │       · │
 │         │                                                                              │         │

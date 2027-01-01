@@ -12,7 +12,7 @@
 │  ✖ 9m   │  Result                ⚠ Blocked (the limit is Read only)                    │     12s │
 │  ✓ 14m  │  Host                  prod-eu1                                              │    0.2s │
 │  ○ 21m  │  Client                Cursor                                                │       · │
-│  ✖ 38m  │  Time                  3m ago · 2026-12-28 11:57:00 UTC                      │     30s │
+│  ✖ 38m  │  Time                  3m ago · 2027-01-01 11:57:00 UTC                      │     30s │
 │  ✓ 52m  │  Limit                 Read only (production)                                │    1.9s │
 │  · 53m  │  Effect                Changes the host                                      │       · │
 │         │                                                                              │         │

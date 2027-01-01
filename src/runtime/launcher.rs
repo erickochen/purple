@@ -844,7 +844,7 @@ mod tests {
         let drawn = std::fs::read_to_string(out_dir.join("keys.svg")).expect("read svg");
         // The selected key is 780 days old on the pinned day.
         assert!(
-            drawn.contains("2024-11-08"),
+            drawn.contains("2024-11-12"),
             "the drawn data follows the pin"
         );
     }

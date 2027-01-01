@@ -839,7 +839,7 @@ mod tests {
         crate::demo_flag::now_secs();
         assert_eq!(date_or_pin(BUILT), BUILT, "the interactive demo");
         crate::demo_flag::pin_clock();
-        assert_eq!(date_or_pin(BUILT), "28 Dec 2026", "generated images");
+        assert_eq!(date_or_pin(BUILT), "1 Jan 2027", "generated images");
     }
 
     #[test]

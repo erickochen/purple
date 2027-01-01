@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 static DEMO_MODE: AtomicBool = AtomicBool::new(false);
 
 /// The demo clock where output has to be the same on every run:
-/// 2026-12-28 12:00:00 UTC. Tests and `purple gen-assets` use it.
-pub(crate) const PINNED_NOW_SECS: u64 = 1_798_459_200;
+/// 2027-01-01 12:00:00 UTC. Tests and `purple gen-assets` use it.
+pub(crate) const PINNED_NOW_SECS: u64 = 1_798_804_800;
 
 /// Value of `CLOCK_SECS` before the first read of the demo clock.
 const CLOCK_NOT_STARTED: u64 = 0;
@@ -136,10 +136,10 @@ mod tests {
     }
 
     #[test]
-    fn the_pin_is_noon_on_28_december_2026() {
+    fn the_pin_is_noon_on_1_january_2027() {
         assert_eq!(
             crate::mcp::format_iso8601_utc(PINNED_NOW_SECS),
-            "2026-12-28T12:00:00Z"
+            "2027-01-01T12:00:00Z"
         );
     }
 

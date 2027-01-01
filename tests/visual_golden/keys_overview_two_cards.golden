@@ -12,7 +12,7 @@
 │ yubikey_work             │ │                    ..=*@@O  │ │ ╭─╮  Strength    95 / 100                                                                                                               │
 │ customer-x               │ │                   . oE+++#  │ │ │░│  Passphrase  encrypted                                                                                                              │
 │ id_rsa_legacy            │ │                  + .  . ==  │ │ │█│  Agent       loaded                                                                                                                 │
-│ id_rsa.bak               │ │                 o o    ..X  │ │ │█│  Modified    2024-11-08 (2y ago)                                                                                                    │
+│ id_rsa.bak               │ │                 o o    ..X  │ │ │█│  Modified    2024-11-12 (2y ago)                                                                                                    │
 │                          │ │              . .        B=  │ │ │█│  Type        ED25519 256                                                                                                            │
 │                          │ │             . .        .o+  │ │ │█│  Fingerprint SHA256:dGVzdGRlbW9rZXlmb3JwdXJwbGVzc2gNcAdGhI                                                                          │
 │                          │ │              S         .+   │ │ │█│  Path        ~/.ssh/id_ed25519                                                                                                      │

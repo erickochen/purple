@@ -1,6 +1,6 @@
 # purple. Privacy Policy
 
-Last updated: 2026-12-31
+Last updated: 2027-01-01
 
 purple is an open-source SSH manager published by Eric Kochen as an individual. This policy covers the binary, the MCP server (`purple mcp`) and the Claude Desktop Extension (`.mcpb`).
 

@@ -859,10 +859,10 @@ fn visual_container_logs() {
         container_id: "f9a0b1c2d3e4".to_string(),
         container_name: "api".to_string(),
         body: vec![
-            "2026-12-28 11:59:44  10.0.0.42  GET /api/v1/health 200 17ms".to_string(),
-            "2026-12-28 11:59:47  198.51.100.7  POST /webhooks/github 202 41ms".to_string(),
-            "2026-12-28 11:59:51  upstream timed out (110: Operation timed out)".to_string(),
-            "2026-12-28 11:59:57  10.0.0.42  GET /api/v1/health 200 16ms".to_string(),
+            "2027-01-01 11:59:44  10.0.0.42  GET /api/v1/health 200 17ms".to_string(),
+            "2027-01-01 11:59:47  198.51.100.7  POST /webhooks/github 202 41ms".to_string(),
+            "2027-01-01 11:59:51  upstream timed out (110: Operation timed out)".to_string(),
+            "2027-01-01 11:59:57  10.0.0.42  GET /api/v1/health 200 16ms".to_string(),
         ],
         fetched_at: crate::demo_flag::now_secs() - 3,
         error: None,
@@ -881,10 +881,10 @@ fn visual_container_logs_search_active() {
     let mut app = demo::build_demo_app();
     app.top_page = crate::app::TopPage::Containers;
     let body = vec![
-        "2026-12-28 11:59:44  10.0.0.42  GET /api/v1/health 200 17ms".to_string(),
-        "2026-12-28 11:59:47  198.51.100.7  POST /webhooks/github 202 41ms".to_string(),
-        "2026-12-28 11:59:51  upstream timed out (110: Operation timed out)".to_string(),
-        "2026-12-28 11:59:57  10.0.0.42  GET /api/v1/health 200 16ms".to_string(),
+        "2027-01-01 11:59:44  10.0.0.42  GET /api/v1/health 200 17ms".to_string(),
+        "2027-01-01 11:59:47  198.51.100.7  POST /webhooks/github 202 41ms".to_string(),
+        "2027-01-01 11:59:51  upstream timed out (110: Operation timed out)".to_string(),
+        "2027-01-01 11:59:57  10.0.0.42  GET /api/v1/health 200 16ms".to_string(),
     ];
     // Hand-built post-Enter state: query confirmed, three hits across
     // /api/v1/health and the GET lines, cursor parked on the first.
