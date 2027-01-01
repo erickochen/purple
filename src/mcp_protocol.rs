@@ -2,15 +2,17 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, ErrorKind, Write};
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use log::{debug, warn};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::mcp::JsonRpcRequest;
 use crate::mcp_approvals;
+use crate::mcp_message::Message;
 use crate::mcp_requests::{Requests, SharedRequests, lock};
+use crate::messages::ai as text;
 
 /// The stateless revision. Each request carries its version in `_meta`.
 pub(crate) const MODERN_VERSION: &str = "2026-07-28";
@@ -19,17 +21,43 @@ pub(crate) const HANDSHAKE_VERSIONS: [&str; 4] =
     ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// The handshake revisions without elicitation.
 const NO_ELICITATION_VERSIONS: [&str; 2] = ["2025-03-26", "2024-11-05"];
+/// The one revision on which a client can send a batch.
+const BATCH_VERSION: &str = "2025-03-26";
 /// The method name as the specification spells it.
 pub(crate) const CANCEL_NOTIFICATION: &str = concat!("notifications/cancel", "led");
+/// Opens a session on the handshake generation.
+pub(crate) const INITIALIZE: &str = "initialize";
+/// Says that the client is ready for requests of the server.
+pub(crate) const INITIALIZED_NOTIFICATION: &str = "notifications/initialized";
+pub(crate) const PING: &str = "ping";
+pub(crate) const DISCOVER: &str = "server/discover";
+pub(crate) const LISTEN: &str = "subscriptions/listen";
+const ACKNOWLEDGED_NOTIFICATION: &str = "notifications/subscriptions/acknowledged";
 /// `UnsupportedProtocolVersionError` in the 2026-07-28 schema.
 pub(crate) const UNSUPPORTED_VERSION_CODE: i64 = -32022;
 /// One hour. The tool list only changes when the server restarts.
-const DISCOVER_TTL_MS: u64 = 3_600_000;
+const CACHE_TTL_MS: u64 = 3_600_000;
 
+/// How each `_meta` key of the protocol itself starts.
+const META_PREFIX: &str = "io.modelcontextprotocol/";
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
 const META_CLIENT_CAPS: &str = "io.modelcontextprotocol/clientCapabilities";
+const META_LOG_LEVEL: &str = "io.modelcontextprotocol/logLevel";
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+const META_SUBSCRIPTION: &str = "io.modelcontextprotocol/subscriptionId";
+
+/// The log levels of the specification, the severities of RFC 5424.
+const LOG_LEVELS: [&str; 8] = [
+    "debug",
+    "info",
+    "notice",
+    "warning",
+    "error",
+    "critical",
+    "alert",
+    "emergency",
+];
 
 /// Some clients show a model only this line until it needs a tool, so it
 /// names the questions purple answers.
@@ -73,6 +101,8 @@ pub(crate) fn instructions(read_only: bool) -> String {
     )
 }
 
+/// The first revision with tool annotations.
+const ANNOTATIONS_SINCE: &str = "2025-03-26";
 /// The first revision with a display title, tool titles and structured
 /// tool results.
 const TITLES_SINCE: &str = "2025-06-18";
@@ -119,12 +149,22 @@ pub(crate) enum Generation {
     Stateless,
 }
 
+impl Generation {
+    /// True when a client of this session can send a batch.
+    pub(crate) fn takes_batches(&self) -> bool {
+        matches!(self, Self::Handshake(version) if version == BATCH_VERSION)
+    }
+}
+
 /// What the server knows about the client on the other end.
 #[derive(Debug, Default)]
 pub(crate) struct Session {
     pub(crate) generation: Generation,
     pub(crate) client_name: Option<String>,
+    /// True when the client says it can show a question.
     pub(crate) can_ask: bool,
+    /// True once a handshake client said that it is ready.
+    initialized: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -132,6 +172,8 @@ pub(crate) enum MetaCheck {
     Legacy,
     Modern,
     Unsupported(String),
+    /// What is wrong with the `_meta` of a stateless request.
+    Malformed(String),
 }
 
 /// The names two command line clients give themselves, with the label
@@ -199,26 +241,68 @@ impl Session {
         }
     }
 
-    /// Reads the `_meta` of one request. A session that opened with
-    /// `initialize` stays on the handshake generation.
-    pub(crate) fn read_meta(&mut self, params: Option<&Value>) -> MetaCheck {
+    /// True when the client's revision knows tool annotations. A client that
+    /// never said its revision gets them.
+    pub(crate) fn annotated(&self) -> bool {
+        match &self.generation {
+            Generation::Handshake(version) => version.as_str() >= ANNOTATIONS_SINCE,
+            Generation::Stateless | Generation::Unknown => true,
+        }
+    }
+
+    /// True when the server can put a question to the client now. On a
+    /// handshake session that waits until the client said it is ready.
+    pub(crate) fn takes_questions(&self) -> bool {
+        let handshake = matches!(self.generation, Generation::Handshake(_));
+        self.can_ask && (!handshake || self.initialized)
+    }
+
+    /// Notes that a handshake client is ready.
+    pub(crate) fn client_is_ready(&mut self) {
         if matches!(self.generation, Generation::Handshake(_)) {
+            self.initialized = true;
+            debug!("[purple] MCP client is ready");
+        }
+    }
+
+    /// Reads the `_meta` of one request. A session that opened with
+    /// `initialize` stays on the handshake generation. Only a sound stateless
+    /// request changes what the session knows.
+    pub(crate) fn read_meta(&mut self, method: &str, params: Option<&Value>) -> MetaCheck {
+        if method == INITIALIZE || matches!(self.generation, Generation::Handshake(_)) {
             return MetaCheck::Legacy;
         }
-        let version = params
-            .and_then(|p| p.get("_meta"))
-            .and_then(|meta| Some((meta, meta.get(META_VERSION)?.as_str()?)));
-        let Some((meta, version)) = version else {
+        let meta = params.and_then(|p| p.get("_meta"));
+        let names_protocol = meta
+            .and_then(Value::as_object)
+            .is_some_and(|meta| meta.keys().any(|key| key.starts_with(META_PREFIX)));
+        let stateless = self.generation == Generation::Stateless;
+        if !names_protocol && !stateless && method != DISCOVER {
             // Capabilities travel with each request, so none are assumed.
             self.can_ask = false;
             return MetaCheck::Legacy;
+        }
+        let field = |key: &str| meta.and_then(|meta| meta.get(key));
+        let version = match field(META_VERSION) {
+            Some(Value::String(version)) => version,
+            Some(_) => return MetaCheck::Malformed(text::meta_key_not_text(META_VERSION)),
+            None => return MetaCheck::Malformed(text::meta_key_missing(META_VERSION)),
         };
         if version != MODERN_VERSION {
-            return MetaCheck::Unsupported(version.to_string());
+            return MetaCheck::Unsupported(version.clone());
+        }
+        let caps = match field(META_CLIENT_CAPS) {
+            Some(caps) if caps.is_object() => caps,
+            Some(_) => return MetaCheck::Malformed(text::meta_key_not_an_object(META_CLIENT_CAPS)),
+            None => return MetaCheck::Malformed(text::meta_key_missing(META_CLIENT_CAPS)),
+        };
+        let known = |level: &Value| level.as_str().is_some_and(|l| LOG_LEVELS.contains(&l));
+        if field(META_LOG_LEVEL).is_some_and(|level| !known(level)) {
+            return MetaCheck::Malformed(text::meta_log_level_unknown(META_LOG_LEVEL));
         }
         self.generation = Generation::Stateless;
-        self.client_name = client_name(meta.get(META_CLIENT_INFO));
-        self.can_ask = declares_form(meta.get(META_CLIENT_CAPS));
+        self.client_name = client_name(field(META_CLIENT_INFO));
+        self.can_ask = declares_form(Some(caps));
         MetaCheck::Modern
     }
 
@@ -235,22 +319,71 @@ impl Session {
         self.can_ask = !NO_ELICITATION_VERSIONS.contains(&version)
             && declares_form(params.and_then(|p| p.get("capabilities")));
         self.generation = Generation::Handshake(version.to_string());
+        self.initialized = false;
         version.to_string()
     }
 }
 
+/// The fields every stateless result has: its type and the server behind it.
+/// A result that set its type keeps it.
+pub(crate) fn complete(result: &mut Map<String, Value>) {
+    result
+        .entry("resultType")
+        .or_insert_with(|| json!("complete"));
+    let meta = result.entry("_meta").or_insert_with(|| json!({}));
+    if let Some(meta) = meta.as_object_mut() {
+        meta.insert(META_SERVER_INFO.to_string(), server_info(MODERN_VERSION));
+    }
+}
+
+/// How long and for whom a client can keep a stateless result.
+pub(crate) fn add_cache_hints(result: &mut Map<String, Value>) {
+    result.insert("ttlMs".to_string(), json!(CACHE_TTL_MS));
+    result.insert("cacheScope".to_string(), json!("private"));
+}
+
 pub(crate) fn discover_result(read_only: bool) -> Value {
+    let mut result = Map::new();
+    complete(&mut result);
+    result.insert("supportedVersions".to_string(), json!([MODERN_VERSION]));
+    result.insert("capabilities".to_string(), json!({"tools": {}}));
+    result.insert("instructions".to_string(), json!(instructions(read_only)));
+    add_cache_hints(&mut result);
+    Value::Object(result)
+}
+
+/// The first message of a subscription. purple has no change to report, so
+/// the set of notifications it agrees to is empty.
+pub(crate) fn subscription_opened(id: &Value) -> Value {
     json!({
-        "resultType": "complete",
-        "supportedVersions": [MODERN_VERSION],
-        "capabilities": {"tools": {}},
-        "_meta": {
-            META_SERVER_INFO: server_info(MODERN_VERSION)
-        },
-        "instructions": instructions(read_only),
-        "ttlMs": DISCOVER_TTL_MS,
-        "cacheScope": "private"
+        "jsonrpc": "2.0",
+        "method": ACKNOWLEDGED_NOTIFICATION,
+        "params": {
+            "_meta": {META_SUBSCRIPTION: id},
+            "notifications": {}
+        }
     })
+}
+
+/// Says that the server ends a subscription. Its result follows.
+pub(crate) fn subscription_canceled(id: &Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": CANCEL_NOTIFICATION,
+        "params": {
+            "_meta": {META_SUBSCRIPTION: id},
+            "requestId": id,
+            "reason": text::SUBSCRIPTION_INPUT_ENDED
+        }
+    })
+}
+
+/// The result that ends a subscription when the server stops.
+pub(crate) fn subscription_ended(id: &Value) -> Value {
+    let mut result = Map::new();
+    result.insert("_meta".to_string(), json!({META_SUBSCRIPTION: id}));
+    complete(&mut result);
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,7 +399,9 @@ pub(crate) enum Answer {
 
 /// The way the server puts a yes or no question to the client.
 pub(crate) trait Peer {
-    fn ask(&mut self, message: &str) -> Answer;
+    /// Waits up to `wait` for the answer. No answer in that time counts as a
+    /// dismissed question.
+    fn ask(&mut self, message: &str, wait: Duration) -> Answer;
 
     /// True when the client gave up on the request being answered.
     fn abandoned(&mut self) -> bool {
@@ -280,7 +415,7 @@ pub(crate) struct NoPeer;
 
 #[cfg(test)]
 impl Peer for NoPeer {
-    fn ask(&mut self, _message: &str) -> Answer {
+    fn ask(&mut self, _message: &str, _wait: Duration) -> Answer {
         Answer::Cancel
     }
 }
@@ -301,10 +436,15 @@ pub(crate) enum Incoming {
 
 /// Newline-delimited JSON over a reader and a writer. A thread reads the
 /// lines, so the server can see what arrives while it waits on something
-/// else.
+/// else. That thread also takes a ping that stands behind another request and
+/// hands it to a thread that only writes pongs, so it never waits on a client
+/// that reads nothing.
 pub(crate) struct LinePeer<W: Write> {
     lines: Receiver<Incoming>,
-    writer: W,
+    /// Shared with the thread that writes pongs.
+    writer: Arc<Mutex<W>>,
+    /// Disconnects when that thread has written its last pong.
+    pongs: Receiver<()>,
     queued: VecDeque<Incoming>,
     asked: u64,
     /// The record the reading thread keeps up to date.
@@ -348,20 +488,50 @@ fn read_incoming(reader: &mut impl BufRead, max: usize) -> std::io::Result<Optio
     }
 }
 
+/// Writes one message as one line. The lock is held until the line is out, so
+/// two writers never mix.
+fn write_line<W: Write>(writer: &Mutex<W>, json: &str) -> std::io::Result<()> {
+    let mut writer = writer.lock().unwrap_or_else(PoisonError::into_inner);
+    writeln!(writer, "{json}")?;
+    writer.flush()
+}
+
+/// The pongs that wait for their turn to be written. Far more than a client
+/// that reads its pongs leaves open, and small in memory.
+const PONG_QUEUE: usize = 1024;
+
+/// How long the server waits at its end for the last pongs. A client that
+/// reads has them long before that.
+pub(crate) const PONG_GRACE: Duration = Duration::from_secs(1);
+
+/// Answers a ping that stood behind another request.
+fn answer_ping<W: Write>(writer: &Mutex<W>, id: &Value) {
+    let answer = json!({"jsonrpc": "2.0", "id": id, "result": {}});
+    match write_line(writer, &answer.to_string()) {
+        Ok(()) => debug!("[purple] MCP ping answered behind another request"),
+        Err(e) => warn!("[external] MCP ping could not be answered: {e}"),
+    }
+}
+
 /// Gives each line of `reader` to `hand_on` until the input ends or
 /// `hand_on` says that nobody listens. The record knows of a line before the
-/// server can see it.
+/// server can see it. A ping the record leaves to this thread goes to `pong`
+/// and nowhere else, so it gets one answer.
 fn forward_lines(
     mut reader: impl BufRead,
     mut hand_on: impl FnMut(Incoming) -> bool,
+    mut pong: impl FnMut(&Value),
     requests: &Mutex<Requests>,
     max: usize,
 ) {
     loop {
         match read_incoming(&mut reader, max) {
             Ok(Some(incoming)) => {
-                if let Incoming::Line(line) = &incoming {
-                    record_line(requests, line);
+                if let Incoming::Line(line) = &incoming
+                    && let Some(ping) = record_line(requests, line)
+                {
+                    pong(&ping);
+                    continue;
                 }
                 if !hand_on(incoming) {
                     return;
@@ -379,18 +549,47 @@ fn forward_lines(
 }
 
 /// Keeps the record up to date with one line. It reads a request the way
-/// `serve` does, so each request in the record is also finished.
-fn record_line(requests: &Mutex<Requests>, line: &str) {
-    let Some(message) = JsonRpcRequest::from_line(line) else {
-        return;
-    };
-    match &message.id {
-        Some(id) if message.method == "initialize" => lock(requests).read_initialize(id),
-        Some(id) => lock(requests).read(id),
-        None if message.method == CANCEL_NOTIFICATION => {
-            record_cancel(requests, message.params.as_ref());
+/// `serve` does, so each request in the record is also finished. Returns the
+/// id of a ping the reading thread has to answer.
+fn record_line(requests: &Mutex<Requests>, line: &str) -> Option<Value> {
+    match Message::read(line) {
+        Message::Request { id, method, .. } if method == PING => {
+            let at_once = lock(requests).read_ping(&id);
+            at_once.then_some(id)
         }
-        None => {}
+        Message::Batch(entries) => {
+            // `serve` refuses a batch on these sessions, so a cancel in it
+            // does not count.
+            let refused = {
+                let requests = lock(requests);
+                let generation = requests.generation();
+                *generation != Generation::Unknown && !generation.takes_batches()
+            };
+            for entry in entries {
+                let message = Message::of(entry);
+                if !(refused && matches!(message, Message::Notification { .. })) {
+                    record_message(requests, &message);
+                }
+            }
+            None
+        }
+        message => {
+            record_message(requests, &message);
+            None
+        }
+    }
+}
+
+fn record_message(requests: &Mutex<Requests>, message: &Message) {
+    match message {
+        Message::Request { id, method, .. } if method == INITIALIZE => {
+            lock(requests).read_initialize(id);
+        }
+        Message::Request { id, .. } => lock(requests).read(id),
+        Message::Notification { method, params } if method == CANCEL_NOTIFICATION => {
+            record_cancel(requests, params.as_ref());
+        }
+        _ => {}
     }
 }
 
@@ -415,6 +614,10 @@ fn record_cancel(requests: &Mutex<Requests>, params: Option<&Value>) {
     debug!("[purple] MCP request canceled by the client: id={shown} reason={reason}");
 }
 
+/// The lines a question still looks at when its time is up. More than a client
+/// has on their way, and a bound for one that never stops sending.
+const LAST_LOOK_LINES: usize = 1000;
+
 /// What one incoming line means while the server waits on something.
 enum Arrival {
     /// A response, with its id.
@@ -425,7 +628,7 @@ enum Arrival {
     Other,
 }
 
-impl<W: Write> LinePeer<W> {
+impl<W: Write + Send + 'static> LinePeer<W> {
     pub(crate) fn new(
         reader: impl BufRead + Send + 'static,
         writer: W,
@@ -442,51 +645,65 @@ impl<W: Write> LinePeer<W> {
         max: usize,
     ) -> Self {
         let (sender, lines) = std::sync::mpsc::channel();
-        let record = Arc::clone(&requests);
+        let writer = Arc::new(Mutex::new(writer));
+        let (record, output) = (Arc::clone(&requests), Arc::clone(&writer));
         let hand_on = move |incoming| sender.send(incoming).is_ok();
-        std::thread::spawn(move || forward_lines(reader, hand_on, &record, max));
+        let (pings, queued_pings) = sync_channel::<Value>(PONG_QUEUE);
+        let (done, pongs) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _done: std::sync::mpsc::Sender<()> = done;
+            for id in queued_pings {
+                answer_ping(&output, &id);
+            }
+        });
+        // The queue is full only when the client reads nothing.
+        let pong = move |id: &Value| {
+            if pings.try_send(id.clone()).is_err() {
+                debug!("[purple] MCP pong dropped, the client does not read");
+            }
+        };
+        std::thread::spawn(move || forward_lines(reader, hand_on, pong, &record, max));
         Self {
             lines,
             writer,
+            pongs,
             queued: VecDeque::new(),
             asked: 0,
             requests,
         }
     }
+}
 
-    /// Sorts one line that arrived during a wait. A request goes into the
-    /// queue, and so does a line that is no JSON object, so the main loop
-    /// answers it the way it always does.
+impl<W: Write> LinePeer<W> {
+    /// Sorts one line that arrived during a wait. What the main loop has to
+    /// answer or note goes into the queue.
     fn receive(&mut self, incoming: Incoming) -> Arrival {
         let Incoming::Line(line) = incoming else {
             self.queued.push_back(incoming);
             return Arrival::Other;
         };
-        // Read the way the record reads it, so a recorded cancel is seen here.
-        if let Some(message) = JsonRpcRequest::from_line(&line)
-            && message.id.is_none()
-            && message.method == CANCEL_NOTIFICATION
-        {
-            let params = message.params.as_ref();
-            return Arrival::Cancel(params.and_then(|p| p.get("requestId")).cloned());
-        }
-        let value = serde_json::from_str::<Value>(line.trim());
-        let Some(value) = value.ok().filter(Value::is_object) else {
-            if !line.trim().is_empty() {
-                self.queued.push_back(Incoming::Line(line));
-            }
+        if line.trim().is_empty() {
             return Arrival::Other;
-        };
-        let Some(method) = value.get("method").and_then(Value::as_str) else {
-            return Arrival::Response(value);
-        };
-        let shown = mcp_approvals::quoted_part(method);
-        if value.get("id").is_some() {
-            debug!("[purple] MCP request queued during a wait: {shown}");
-            self.queued.push_back(Incoming::Line(line));
-        } else {
-            debug!("[purple] MCP notification dropped during a wait: {shown}");
         }
+        // Read the way the record reads it, so a recorded cancel is seen here.
+        match Message::read(&line) {
+            Message::Notification { method, params } if method == CANCEL_NOTIFICATION => {
+                let id = params.as_ref().and_then(|p| p.get("requestId")).cloned();
+                return Arrival::Cancel(id);
+            }
+            Message::Notification { method, .. } if method != INITIALIZED_NOTIFICATION => {
+                let shown = mcp_approvals::quoted_part(&method);
+                debug!("[purple] MCP notification dropped during a wait: {shown}");
+                return Arrival::Other;
+            }
+            Message::Response(value) => return Arrival::Response(value),
+            Message::Request { method, .. } => {
+                let shown = mcp_approvals::quoted_part(&method);
+                debug!("[purple] MCP request queued during a wait: {shown}");
+            }
+            _ => {}
+        }
+        self.queued.push_back(Incoming::Line(line));
         Arrival::Other
     }
 
@@ -502,13 +719,30 @@ impl<W: Write> LinePeer<W> {
     }
 
     pub(crate) fn send(&mut self, json: &str) -> std::io::Result<()> {
-        writeln!(self.writer, "{json}")?;
-        self.writer.flush()
+        write_line(&self.writer, json)
+    }
+
+    /// Waits for the pongs of an input that ended, so none is lost with the
+    /// process. A client that reads nothing holds this up for `grace` only.
+    pub(crate) fn wait_for_pongs(&self, grace: Duration) {
+        if self.pongs.recv_timeout(grace) == Err(RecvTimeoutError::Timeout) {
+            debug!("[purple] MCP pongs left unwritten, the client does not read");
+        }
+    }
+
+    /// Takes the question with this id back.
+    fn cancel_question(&mut self, id: &str) -> std::io::Result<()> {
+        let cancel = json!({
+            "jsonrpc": "2.0",
+            "method": CANCEL_NOTIFICATION,
+            "params": {"requestId": id, "reason": text::QUESTION_TIMED_OUT}
+        });
+        self.send(&cancel.to_string())
     }
 
     #[cfg(test)]
-    pub(crate) fn into_writer(self) -> W {
-        self.writer
+    pub(crate) fn writer(&self) -> std::sync::MutexGuard<'_, W> {
+        self.writer.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -531,7 +765,7 @@ impl<W: Write> Peer for LinePeer<W> {
     /// arrive in between wait in the queue. A cancellation of the request
     /// being answered means the client is gone. Other notifications are
     /// dropped.
-    fn ask(&mut self, message: &str) -> Answer {
+    fn ask(&mut self, message: &str, wait: Duration) -> Answer {
         if self.canceled() {
             debug!("[purple] MCP question not sent, the client canceled the call");
             return Answer::Gone;
@@ -551,9 +785,34 @@ impl<W: Write> Peer for LinePeer<W> {
             return Answer::Gone;
         }
         debug!("[purple] MCP question sent: id={id}");
+        let deadline = Instant::now() + wait;
+        let mut looked_at = 0;
         loop {
-            let Ok(incoming) = self.lines.recv() else {
-                return Answer::Gone;
+            let left = deadline.saturating_duration_since(Instant::now());
+            // After the deadline only what is there already still counts.
+            let next = if !left.is_zero() {
+                self.lines.recv_timeout(left)
+            } else if looked_at < LAST_LOOK_LINES {
+                looked_at += 1;
+                self.lines.try_recv().map_err(|e| match e {
+                    TryRecvError::Empty => RecvTimeoutError::Timeout,
+                    TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                })
+            } else {
+                Err(RecvTimeoutError::Timeout)
+            };
+            let incoming = match next {
+                Ok(incoming) => incoming,
+                Err(RecvTimeoutError::Disconnected) => return Answer::Gone,
+                // One last look follows.
+                Err(RecvTimeoutError::Timeout) if looked_at == 0 => continue,
+                Err(RecvTimeoutError::Timeout) => {
+                    debug!("[purple] MCP question got no answer in time: id={id}");
+                    if self.canceled() || self.cancel_question(&id).is_err() {
+                        return Answer::Gone;
+                    }
+                    return Answer::Cancel;
+                }
             };
             // The record knows of a cancel before its line gets here. A no
             // can stand in front of that line, so the wait ends at the line.

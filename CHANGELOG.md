@@ -1,3 +1,13 @@
+## 4.8.0 - 2027-01-01
+
+- feat: Cancel an AI call and its ssh command stops with it.
+- feat: Close the AI client and the running command stops.
+- feat: A no from you always wins over an earlier yes.
+- change: An AI call logs in by itself and gets no terminal.
+- change: Port forwards and local commands skip an AI call.
+- fix: A lost connection shows as lost, with the output so far.
+- More in the docs under AI and under Troubleshooting.
+
 ## 4.7.0 - 2026-12-31
 
 - feat: Ask your AI about a whole group of hosts at once.

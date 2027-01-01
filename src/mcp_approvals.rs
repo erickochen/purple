@@ -510,10 +510,9 @@ fn take_answer(dir: &Path, id: &str, now: u64) -> Option<Waited> {
         return None;
     }
     let request_file = file_of(dir, id);
-    let claim = dir.join(format!("{id}.{}.{CLAIM_EXTENSION}", std::process::id()));
+    let claim = claim_of(dir, id);
     std::fs::rename(&request_file, &claim).ok()?;
-    let claimed = read(&claim).filter(|r| r.id == id && r.intact() && !r.expired(now));
-    let waited = match claimed.map(|r| r.status) {
+    let waited = match sound_request(&claim, id, now).map(|r| r.status) {
         Some(Status::Approved) => Waited::Approved,
         Some(Status::Declined) => Waited::Declined,
         // The file changed under the rename. Put it back for the next look.
@@ -533,9 +532,38 @@ pub(crate) fn answer_given(dir: &Path, id: &str) -> Option<Waited> {
 }
 
 /// Drops the request `id` after the client's own question settled the call,
-/// so an answer left in purple cannot count for a later call.
-pub(crate) fn settle(dir: &Path, id: &str) {
-    remove(&file_of(dir, id));
+/// so an answer left in purple cannot count for a later call. True when the
+/// request held a no. The file is claimed before it is read, so no answer is
+/// removed unread.
+pub(crate) fn settle(dir: &Path, id: &str, now: u64) -> bool {
+    let (request_file, claim) = (file_of(dir, id), claim_of(dir, id));
+    let holds_a_no = |path: &Path| {
+        let held = sound_request(path, id, now);
+        held.is_some_and(|request| request.status == Status::Declined)
+    };
+    match std::fs::rename(&request_file, &claim) {
+        Ok(()) => {
+            let declined = holds_a_no(&claim);
+            remove(&claim);
+            declined
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        // The file stays where it is. A no in it still counts.
+        Err(e) => {
+            warn!("[config] MCP approval request {id} not claimed: {e}");
+            holds_a_no(&request_file)
+        }
+    }
+}
+
+/// Where this process puts the file of a request it takes.
+fn claim_of(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.{}.{CLAIM_EXTENSION}", std::process::id()))
+}
+
+/// The request in the file at `path`, when it is sound and still counts.
+fn sound_request(path: &Path, id: &str, now: u64) -> Option<Request> {
+    read(path).filter(|r| r.id == id && r.intact() && !r.expired(now))
 }
 
 /// Returns a claimed file to its place, unless a newer request sits there.
@@ -563,7 +591,7 @@ fn keep_open(dir: &Path, request: &Request, now: u64) -> std::io::Result<()> {
     }
     // Take the file first, so an answer written right now is not lost.
     let request_file = file_of(dir, id);
-    let claim = dir.join(format!("{id}.{}.{CLAIM_EXTENSION}", std::process::id()));
+    let claim = claim_of(dir, id);
     if std::fs::rename(&request_file, &claim).is_err() {
         return Ok(());
     }

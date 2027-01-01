@@ -201,16 +201,51 @@ pub(crate) fn host_tags(
 /// Binds an approval to one exact call. A retry with other arguments gets
 /// another value.
 pub(crate) fn ask_state(key: &[u8], tool: &str, args: &Value) -> String {
+    signed(key, tool, &args.to_string())
+}
+
+/// Two parts under one HMAC, as hex.
+fn signed(key: &[u8], first: &str, second: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(key)
         .expect("Hmac::<Sha256>::new_from_slice accepts any key length (RFC 2104)");
-    mac.update(tool.as_bytes());
+    mac.update(first.as_bytes());
     mac.update(b"\n");
-    mac.update(args.to_string().as_bytes());
+    mac.update(second.as_bytes());
     mac.finalize()
         .into_bytes()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// How long a yes counts after its question. Time to read a command and
+/// answer, and short enough that an old yes runs nothing.
+pub(crate) const REQUEST_STATE_TTL_SECS: u64 = 600;
+
+/// Stands between the time and the HMAC of a state.
+const STATE_SEPARATOR: char = '.';
+
+/// The `requestState` of a question made at `made`, in seconds since 1970.
+/// `call` is the [`ask_state`] of its call.
+pub(crate) fn request_state(key: &[u8], call: &str, made: u64) -> String {
+    let made = made.to_string();
+    let proof = signed(key, &made, call);
+    format!("{made}{STATE_SEPARATOR}{proof}")
+}
+
+/// When `state` was made, in seconds since 1970. `None` when it was not made
+/// here for `call`.
+pub(crate) fn state_made_at(key: &[u8], call: &str, state: &str) -> Option<u64> {
+    let (made, _) = state.split_once(STATE_SEPARATOR)?;
+    let made = made.parse().ok()?;
+    (state == request_state(key, call, made)).then_some(made)
+}
+
+/// True when a state made at `made` is not too old at `now`. One from after
+/// `now` is not fresh either, since its age is unknown.
+pub(crate) fn state_is_fresh(made: u64, now: u64) -> bool {
+    now.checked_sub(made)
+        .is_some_and(|age| age <= REQUEST_STATE_TTL_SECS)
 }
 
 #[cfg(test)]

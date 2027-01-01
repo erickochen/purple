@@ -15,10 +15,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::mcp_approvals::{self, Waited};
+use crate::mcp_args;
 use crate::mcp_exit::{SshEnd, ssh_end};
 use crate::mcp_fleet;
 use crate::mcp_gate;
 use crate::mcp_hint;
+use crate::mcp_message::Message;
 use crate::mcp_output;
 use crate::mcp_policy::{self, DenyReason, Limit, Outcome, Policy};
 use crate::mcp_protocol::{self, Answer, Generation, Incoming, LinePeer, MetaCheck, Peer, Session};
@@ -45,6 +47,10 @@ const READ_COMMAND_TOOLS: [&str; 2] = ["inspect", "inspect_hosts"];
 /// The longest a call waits for an answer in purple: five minutes, the
 /// same ceiling a command gets.
 pub const MAX_APPROVAL_WAIT_SECS: u64 = 300;
+
+/// How long a question the client shows stays open: as long as a command can
+/// take, so a client that never answers does not hold the server forever.
+const QUESTION_WAIT_SECS: u64 = 300;
 
 /// The wait for `--approval-wait`, held to its ceiling.
 pub fn approval_wait(seconds: u64) -> Duration {
@@ -133,13 +139,16 @@ pub struct McpContext {
     pub(crate) stop: Arc<AtomicBool>,
     /// Made at start. `None` means a stateless client cannot be asked.
     pub(crate) ask_key: Option<[u8; ASK_KEY_LEN]>,
-    /// The states of the stateless questions that wait for an answer.
+    /// The calls whose stateless question waits for an answer, each as its
+    /// [`mcp_gate::ask_state`]. Questions about the same call count as one.
     open_questions: Mutex<HashSet<String>>,
     /// Where requests wait for an answer outside the client. `None` when
     /// the home directory is unknown.
     pub(crate) approvals_dir: Option<PathBuf>,
     /// How long a call waits for that answer.
     pub(crate) approval_wait: Duration,
+    /// How long a question waits that the client shows itself.
+    question_wait: Duration,
     /// Set when the call being answered handed a command to the runner.
     reached_host: AtomicBool,
     /// What the host answered to the call being answered.
@@ -183,6 +192,7 @@ impl McpContext {
             open_questions: Mutex::new(HashSet::new()),
             approvals_dir,
             approval_wait: Duration::from_secs(mcp_approvals::DEFAULT_WAIT_SECS),
+            question_wait: Duration::from_secs(QUESTION_WAIT_SECS),
             reached_host: AtomicBool::new(false),
             last_run: Mutex::new(RunNote::default()),
             rate: Mutex::new(RateLimit::new(Instant::now())),
@@ -191,7 +201,7 @@ impl McpContext {
 
     /// The client on the other end of `reader` and `writer`. It shares the
     /// record of open requests with this context.
-    pub(crate) fn peer<W: Write>(
+    pub(crate) fn peer<W: Write + Send + 'static>(
         &self,
         reader: impl BufRead + Send + 'static,
         writer: W,
@@ -252,21 +262,21 @@ impl McpContext {
         *self.last_run.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn open_question(&self, state: &str) {
+    fn open_question(&self, call: &str) {
         let mut open = self
             .open_questions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        open.insert(state.to_string());
+        open.insert(call.to_string());
     }
 
-    /// Closes a question. False when none was open under `state`.
-    fn close_question(&self, state: &str) -> bool {
+    /// Closes the question about `call`. False when none was open.
+    fn close_question(&self, call: &str) -> bool {
         let mut open = self
             .open_questions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        open.remove(state)
+        open.remove(call)
     }
 
     /// The limits as they are on disk right now.
@@ -612,8 +622,7 @@ const UNKNOWN_TOOL_CUT: &str = "...";
 /// A tool name as the logs show it. A name purple does not know is text a
 /// client chose, so it is made printable and held to a length.
 fn tool_for_log(name: &str) -> Cow<'_, str> {
-    let tools = all_tools_descriptor().as_array();
-    if tools.is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name)) {
+    if tool_descriptor(name).is_some() {
         return Cow::Borrowed(name);
     }
     let kept: String = name.chars().take(UNKNOWN_TOOL_MAX).collect();
@@ -701,7 +710,6 @@ pub fn default_audit_log_path(paths: Option<&crate::runtime::env::Paths>) -> Opt
 /// A JSON-RPC 2.0 request.
 #[derive(Debug, Deserialize)]
 pub struct JsonRpcRequest {
-    #[allow(dead_code)]
     pub jsonrpc: String,
     #[serde(default)]
     pub id: Option<Value>,
@@ -978,11 +986,53 @@ pub(crate) fn dispatch_in(
     session: &mut Session,
     peer: &mut dyn Peer,
 ) -> JsonRpcResponse {
-    let modern = match session.read_meta(params.as_ref()) {
+    let modern = match check_meta(method, params.as_ref(), session) {
+        Ok(modern) => modern,
+        Err(refusal) => return *refusal,
+    };
+    let mut response = match method {
+        mcp_protocol::INITIALIZE => {
+            handle_initialize(params.as_ref(), session, ctx.options.read_only)
+        }
+        mcp_protocol::DISCOVER => {
+            let result = mcp_protocol::discover_result(ctx.options.read_only);
+            JsonRpcResponse::success(None, result)
+        }
+        // The handshake revisions ask every side to answer a ping with an
+        // empty result. The stateless one has no ping.
+        mcp_protocol::PING if !modern => JsonRpcResponse::success(None, serde_json::json!({})),
+        "tools/list" => handle_tools_list(params.as_ref(), ctx, modern),
+        "tools/call" => handle_tools_call(params, ctx, session, peer),
+        _ => method_not_found(method),
+    };
+    strip_newer_fields(&mut response, session);
+    if modern && let Some(result) = response.result.as_mut().and_then(Value::as_object_mut) {
+        mcp_protocol::complete(result);
+    }
+    response
+}
+
+fn method_not_found(method: &str) -> JsonRpcResponse {
+    let message = format!("Method not found: {method}");
+    JsonRpcResponse::error(None, METHOD_NOT_FOUND, message)
+}
+
+/// Reads the `_meta` of a request. True for a sound stateless request, false
+/// for one of the handshake generation. The error is the answer.
+fn check_meta(
+    method: &str,
+    params: Option<&Value>,
+    session: &mut Session,
+) -> Result<bool, Box<JsonRpcResponse>> {
+    match session.read_meta(method, params) {
         MetaCheck::Unsupported(requested) => {
             let shown = mcp_approvals::quoted_part(&requested);
             debug!("[purple] MCP unsupported protocol version: {shown}");
-            return unsupported_version(&requested);
+            Err(Box::new(unsupported_version(&requested)))
+        }
+        MetaCheck::Malformed(detail) => {
+            debug!("[purple] MCP stateless request refused: {detail}");
+            Err(Box::new(invalid_params(&detail)))
         }
         MetaCheck::Modern => {
             debug!(
@@ -991,60 +1041,34 @@ pub(crate) fn dispatch_in(
                 session.client_name,
                 session.can_ask
             );
-            true
+            Ok(true)
         }
-        MetaCheck::Legacy => false,
-    };
-    let mut response = match method {
-        "initialize" => handle_initialize(params.as_ref(), session, ctx.options.read_only),
-        "server/discover" => {
-            let result = mcp_protocol::discover_result(ctx.options.read_only);
-            JsonRpcResponse::success(None, result)
-        }
-        // The protocol asks every side to answer a ping with an empty result.
-        "ping" => JsonRpcResponse::success(None, serde_json::json!({})),
-        "tools/list" => handle_tools_list(ctx),
-        "tools/call" => handle_tools_call(params, ctx, session, peer),
-        _ => {
-            let message = format!("Method not found: {method}");
-            JsonRpcResponse::error(None, METHOD_NOT_FOUND, message)
-        }
-    };
-    if !session.structured() {
-        strip_structured(&mut response);
+        MetaCheck::Legacy => Ok(false),
     }
-    if modern {
-        mark_complete(&mut response);
-    }
-    response
 }
 
-/// The tool fields a client on an older revision does not know.
-const NEWER_TOOL_FIELDS: [&str; 2] = ["title", "outputSchema"];
+/// The tool fields that came with structured results.
+const STRUCTURED_TOOL_FIELDS: [&str; 2] = ["title", "outputSchema"];
 
-/// Takes the structured content and the newer tool fields out of a result
-/// for a client whose revision does not know them. The text stays.
-fn strip_structured(response: &mut JsonRpcResponse) {
+/// Takes what the client's revision does not know out of a result: the
+/// structured content and the newer tool fields. The text stays.
+fn strip_newer_fields(response: &mut JsonRpcResponse, session: &Session) {
     let Some(result) = response.result.as_mut().and_then(Value::as_object_mut) else {
         return;
     };
-    result.remove("structuredContent");
+    let mut unknown: Vec<&str> = Vec::new();
+    if !session.structured() {
+        result.remove("structuredContent");
+        unknown.extend(STRUCTURED_TOOL_FIELDS);
+    }
+    if !session.annotated() {
+        unknown.push("annotations");
+    }
     let tools = result.get_mut("tools").and_then(Value::as_array_mut);
     for tool in tools.into_iter().flatten() {
         if let Some(tool) = tool.as_object_mut() {
-            for field in NEWER_TOOL_FIELDS {
-                tool.remove(field);
-            }
+            tool.retain(|field, _| !unknown.contains(&field.as_str()));
         }
-    }
-}
-
-/// Stateless results name their type. A result that set one keeps it.
-fn mark_complete(response: &mut JsonRpcResponse) {
-    if let Some(result) = response.result.as_mut().and_then(Value::as_object_mut) {
-        result
-            .entry("resultType")
-            .or_insert_with(|| Value::String("complete".to_string()));
     }
 }
 
@@ -1085,9 +1109,15 @@ fn handle_initialize(
     )
 }
 
-fn handle_tools_list(ctx: &McpContext) -> JsonRpcResponse {
+fn handle_tools_list(params: Option<&Value>, ctx: &McpContext, modern: bool) -> JsonRpcResponse {
+    // purple hands out no cursor, so it knows none.
+    let cursor = params.and_then(|params| params.get("cursor"));
+    if cursor.is_some_and(|cursor| !cursor.is_null()) {
+        debug!("[purple] MCP tools/list with a cursor refused");
+        return invalid_params(messages::ai::TOOLS_LIST_CURSOR);
+    }
     let all_tools = all_tools_descriptor();
-    let tools = if ctx.options.read_only {
+    let mut tools = if ctx.options.read_only {
         let filtered: Vec<Value> = all_tools
             .as_array()
             .map(|arr| {
@@ -1106,6 +1136,9 @@ fn handle_tools_list(ctx: &McpContext) -> JsonRpcResponse {
     } else {
         serde_json::json!({ "tools": all_tools })
     };
+    if modern && let Some(result) = tools.as_object_mut() {
+        mcp_protocol::add_cache_hints(result);
+    }
     JsonRpcResponse::success(None, tools)
 }
 
@@ -1115,6 +1148,12 @@ fn handle_tools_list(ctx: &McpContext) -> JsonRpcResponse {
 fn all_tools_descriptor() -> &'static Value {
     static DESCRIPTOR: OnceLock<Value> = OnceLock::new();
     DESCRIPTOR.get_or_init(build_all_tools_descriptor)
+}
+
+/// The list entry of one tool. `None` for a name purple does not know.
+fn tool_descriptor(name: &str) -> Option<&'static Value> {
+    let tools = all_tools_descriptor().as_array()?;
+    tools.iter().find(|tool| tool["name"] == name)
 }
 
 /// The shape of what `run_command` and `inspect` return.
@@ -1552,8 +1591,36 @@ fn run_tool(tool_name: &str, args: &Value, ctx: &McpContext, runner: Runner) -> 
         "run_command" | "inspect" => tool_run_command(args, ctx, runner),
         "list_containers" => tool_list_containers(args, ctx, runner),
         "container_action" => tool_container_action(args, ctx, runner),
-        _ => mcp_tool_error(&format!("Unknown tool: {tool_name}")),
+        _ => mcp_tool_error(&messages::ai::unknown_tool(&tool_for_log(tool_name))),
     }
+}
+
+/// True for a tool purple knows with arguments that are an object.
+fn is_well_formed(tool: &str, args: &Value) -> bool {
+    tool_descriptor(tool).is_some() && args.is_object()
+}
+
+/// The answer to a call that does not have the form the protocol asks for: a
+/// tool purple does not know or arguments that are no object. It gets the
+/// audit line of a call that ended before any host.
+fn refuse_malformed_call(
+    ctx: &McpContext,
+    entry: AuditEntry<'_>,
+    args: &Value,
+) -> Result<(), Box<JsonRpcResponse>> {
+    let tool = entry.tool;
+    if is_well_formed(tool, args) {
+        return Ok(());
+    }
+    let (answer, reason) = if tool_descriptor(tool).is_none() {
+        let text = messages::ai::unknown_tool(&tool_for_log(tool));
+        (JsonRpcResponse::error(None, INVALID_PARAMS, text), None)
+    } else {
+        let answer = invalid_params(messages::ai::ARGUMENTS_NOT_AN_OBJECT);
+        (answer, Some(REASON_BAD_ARGUMENTS))
+    };
+    audit_rejected(ctx, entry, reason);
+    Err(Box::new(answer))
 }
 
 /// Records a call that did not run and returns its text to the client.
@@ -1578,19 +1645,24 @@ fn finish_denied(
 /// Records a call that ended before any host and returns its error.
 fn finish_rejected(
     ctx: &McpContext,
-    mut entry: AuditEntry<'_>,
+    entry: AuditEntry<'_>,
     reason: &'static str,
     result: Value,
 ) -> JsonRpcResponse {
+    audit_rejected(ctx, entry, Some(reason));
+    JsonRpcResponse::success(None, result)
+}
+
+fn audit_rejected(ctx: &McpContext, mut entry: AuditEntry<'_>, reason: Option<&'static str>) {
     entry.outcome = AuditOutcome::Error;
-    entry.reason = Some(reason);
+    entry.reason = reason;
     entry.decision = DECISION_REJECTED;
     ctx.audit_call(&entry);
     debug!(
-        "[purple] MCP call rejected before the host: tool={} reason={reason}",
-        tool_for_log(entry.tool)
+        "[purple] MCP call rejected before the host: tool={} reason={}",
+        tool_for_log(entry.tool),
+        reason.unwrap_or("none")
     );
-    JsonRpcResponse::success(None, result)
 }
 
 /// The most bytes the arguments of one call hold as compact JSON. The AI tab
@@ -1610,11 +1682,11 @@ const FLEET_DEFAULT_TIMEOUT_SECS: u64 = 30;
 const FLEET_MAX_TIMEOUT_SECS: u64 = 300;
 
 /// The seconds an `inspect_hosts` call gets, held to its bounds.
-fn fleet_timeout_secs(args: &Value) -> u64 {
-    args.get("timeout")
-        .and_then(Value::as_u64)
+fn fleet_timeout_secs(args: &Value) -> Result<u64, Value> {
+    let asked = mcp_args::count(args, "timeout")?;
+    Ok(asked
         .unwrap_or(FLEET_DEFAULT_TIMEOUT_SECS)
-        .clamp(1, FLEET_MAX_TIMEOUT_SECS)
+        .clamp(1, FLEET_MAX_TIMEOUT_SECS))
 }
 
 /// The `aliases` of a call as its audit line shows them. The list is shown
@@ -1660,13 +1732,11 @@ fn call_args_for_audit<'a>(tool: &str, args: &'a Value) -> Cow<'a, Value> {
 
 /// Runs one reading command on several hosts. The read test passed.
 fn handle_inspect_hosts(args: &Value, ctx: &McpContext, entry: AuditEntry<'_>) -> JsonRpcResponse {
-    let command = args
-        .get("command")
-        .and_then(Value::as_str)
-        .filter(|command| !command.trim().is_empty());
-    let Some(command) = command else {
-        let error = mcp_tool_error(messages::ai::FLEET_COMMAND_MISSING);
-        return finish_rejected(ctx, entry, REASON_BAD_ARGUMENTS, error);
+    let (command, timeout_secs) = match (mcp_args::command(args), fleet_timeout_secs(args)) {
+        (Ok(command), Ok(timeout_secs)) => (command, timeout_secs),
+        (Err(error), _) | (_, Err(error)) => {
+            return finish_rejected(ctx, entry, REASON_BAD_ARGUMENTS, error);
+        }
     };
     let bytes = logged_bytes(command);
     if bytes > mcp_fleet::MAX_FLEET_COMMAND_BYTES {
@@ -1695,7 +1765,6 @@ fn handle_inspect_hosts(args: &Value, ctx: &McpContext, entry: AuditEntry<'_>) -
         let decision = DECISION_REJECTED;
         return finish_denied(ctx, entry, REASON_TOO_MANY, decision, &text);
     }
-    let timeout_secs = fleet_timeout_secs(args);
     debug!(
         "[purple] MCP tool: inspect_hosts hosts={} timeout={timeout_secs}",
         aliases.len()
@@ -1927,27 +1996,36 @@ impl McpContext {
         Some(answer)
     }
 
-    /// Removes the request of a call the client's own question settled.
-    fn settle_request(&self, tool: &str, args: &Value) {
-        if let Some(dir) = self.approvals_dir.as_deref() {
-            mcp_approvals::settle(dir, &self.request_id_of(tool, args));
-        }
+    /// Removes the request of a call the client's own question settled. True
+    /// when the user had said no to it in purple.
+    fn settle_request(&self, tool: &str, args: &Value) -> bool {
+        self.approvals_dir.as_deref().is_some_and(|dir| {
+            let id = self.request_id_of(tool, args);
+            mcp_approvals::settle(dir, &id, mcp_approvals::unix_now())
+        })
     }
 
-    /// Takes the no a stateless retry carries for an open question: it closes
-    /// the question and settles the request in purple. True when there was
-    /// one.
+    /// True when the call carries a no, so it never runs. The state decides
+    /// how far the no reaches. One made here for this call closes the question
+    /// and settles the request in purple. Any other stops this call alone.
     fn take_carried_decline(&self, params: &Value, tool: &str, args: &Value) -> bool {
-        let Some(key) = self.ask_key else {
+        // A call of the wrong form gets the error for that.
+        if carried_action(params) != Some(ACTION_DECLINE) || !is_well_formed(tool, args) {
             return false;
-        };
-        let state = mcp_gate::ask_state(&key, tool, args);
-        let declined = stateless_answer(params, &state) == Some(Answer::Decline)
-            && self.close_question(&state);
-        if declined {
-            self.settle_request(tool, args);
         }
-        declined
+        let state = params.get("requestState").and_then(Value::as_str);
+        let question = self.ask_key.and_then(|key| {
+            let call = mcp_gate::ask_state(&key, tool, args);
+            mcp_gate::state_made_at(&key, &call, state?).map(|_| call)
+        });
+        match question {
+            Some(call) => {
+                self.close_question(&call);
+                self.settle_request(tool, args);
+            }
+            None => debug!("[purple] MCP decline without a state of this call stops it alone"),
+        }
+        true
     }
 
     /// Opens a request for approval in purple and waits up to `wait` for
@@ -1983,21 +2061,33 @@ fn ask_subject(tool_name: &str, args: &Value) -> String {
     mcp_approvals::printable_ascii(&mcp_approvals::subject_of(tool_name, args))
 }
 
-/// The answer a stateless retry carries, when its state matches this call.
-fn stateless_answer(params: &Value, expected_state: &str) -> Option<Answer> {
-    let state = params.get("requestState").and_then(Value::as_str)?;
-    if state != expected_state {
-        return None;
-    }
-    let action = params
+/// The action of a yes and of a no, as the specification spells them.
+const ACTION_ACCEPT: &str = "accept";
+const ACTION_DECLINE: &str = "decline";
+
+/// The action a stateless retry carries for the question of purple.
+fn carried_action(params: &Value) -> Option<&str> {
+    params
         .get("inputResponses")
         .and_then(|r| r.get(ASK_REQUEST))
         .and_then(|r| r.get("action"))
-        .and_then(Value::as_str)?;
-    Some(match action {
-        "accept" => Answer::Accept,
-        "decline" => Answer::Decline,
-        _ => Answer::Cancel,
+        .and_then(Value::as_str)
+}
+
+/// The answer a stateless retry carries, when its state was made for `call`
+/// and is fresh at `now`. A call with a no does not get this far.
+fn stateless_answer(params: &Value, key: &[u8], call: &str, now: u64) -> Option<Answer> {
+    let action = carried_action(params)?;
+    let state = params.get("requestState").and_then(Value::as_str)?;
+    let made = mcp_gate::state_made_at(key, call, state);
+    if !made.is_some_and(|made| mcp_gate::state_is_fresh(made, now)) {
+        debug!("[purple] MCP request state does not count, the call is judged without it");
+        return None;
+    }
+    Some(if action == ACTION_ACCEPT {
+        Answer::Accept
+    } else {
+        Answer::Cancel
     })
 }
 
@@ -2053,6 +2143,15 @@ fn finish_carried_decline(
     finish_denied(ctx, entry, REASON_DECLINED, DECISION_DECLINED, &text)
 }
 
+/// The `arguments` of a call. Left out or null, they are an empty object.
+fn arguments_of(params: &Value) -> Value {
+    params
+        .get("arguments")
+        .filter(|args| !args.is_null())
+        .cloned()
+        .unwrap_or(serde_json::json!({}))
+}
+
 fn handle_tools_call(
     params: Option<Value>,
     ctx: &McpContext,
@@ -2065,10 +2164,7 @@ fn handle_tools_call(
     let Some(tool_name) = params.get("name").and_then(Value::as_str) else {
         return invalid_params("missing tool name");
     };
-    let args = params
-        .get("arguments")
-        .cloned()
-        .unwrap_or(serde_json::json!({}));
+    let args = arguments_of(&params);
 
     let shown_args = call_args_for_audit(tool_name, &args);
     let oversize = oversize(&args);
@@ -2099,6 +2195,13 @@ fn handle_tools_call(
         let error = mcp_tool_error(&text);
         return finish_rejected(ctx, entry, REASON_ARGUMENTS_TOO_LARGE, error);
     }
+    // Comes after the size bound, so its audit line holds no large arguments.
+    let mut entry = AuditEntry::basic(tool_name, &shown_args, AuditOutcome::Error);
+    entry.client = session.client_name.clone();
+    entry.log_commands = policy.log_commands;
+    if let Err(answer) = refuse_malformed_call(ctx, entry, &args) {
+        return *answer;
+    }
     if !ctx.is_tool_allowed(tool_name) {
         let shown = tool_for_log(tool_name);
         debug!("[purple] MCP tool denied (read-only mode): tool={shown}");
@@ -2120,6 +2223,12 @@ fn handle_tools_call(
     }
     let changing = verdict.as_ref().filter(|v| v.severity > Severity::ReadOnly);
 
+    // Comes before the limits, so nobody is asked about a call that cannot run.
+    if let Some(tool) = tool_descriptor(tool_name)
+        && let Err(error) = mcp_args::check_types(&args, &tool["inputSchema"])
+    {
+        return finish_rejected(ctx, entry, REASON_BAD_ARGUMENTS, error);
+    }
     if READ_COMMAND_TOOLS.contains(&tool_name)
         && let Some(v) = changing
     {
@@ -2153,7 +2262,7 @@ fn handle_tools_call(
         entry.limit = Some(limit);
         entry.tag = tag.clone();
         let stateless = session.generation == Generation::Stateless;
-        let can_ask = session.can_ask && (!stateless || ctx.ask_key.is_some());
+        let can_ask = session.takes_questions() && (!stateless || ctx.ask_key.is_some());
         let outcome = mcp_policy::decide(
             limit,
             v.severity,
@@ -2186,15 +2295,16 @@ fn handle_tools_call(
         } else {
             None
         };
-        // The state of the question on the stateless generation.
-        let state = ctx
+        // The key and the call of a question on the stateless generation.
+        let question = ctx
             .ask_key
             .filter(|_| stateless && outcome == Outcome::Ask)
-            .map(|key| mcp_gate::ask_state(&key, tool_name, &args));
+            .map(|key| (key, mcp_gate::ask_state(&key, tool_name, &args)));
         // An answer the retry carries counts once, for a question that is
         // open. A yes in it settles the call. A no was taken before this.
-        let carried = state.as_ref().and_then(|state| {
-            stateless_answer(&params, state).filter(|_| ctx.close_question(state))
+        let now = mcp_approvals::unix_now();
+        let carried = question.as_ref().and_then(|(key, call)| {
+            stateless_answer(&params, key, call, now).filter(|_| ctx.close_question(call))
         });
         // A yes or no the user gave in purple counts before the client is
         // asked again and ends the open question. A no wins on either side,
@@ -2205,8 +2315,8 @@ fn handle_tools_call(
             if !client_said_yes || given == Some(Waited::Declined) {
                 waited = given;
             }
-            if let (Some(_), Some(state)) = (waited, state.as_ref()) {
-                ctx.close_question(state);
+            if let (Some(_), Some((_, call))) = (waited, question.as_ref()) {
+                ctx.close_question(call);
             }
         }
         if outcome == Outcome::Ask && waited.is_none() {
@@ -2224,21 +2334,25 @@ fn handle_tools_call(
                 shown_tag.as_deref(),
                 limit.label(),
             );
-            let answer = match (carried, state.as_ref()) {
+            let answer = match (carried, question.as_ref()) {
                 (Some(answer), _) => answer,
-                (None, Some(state)) => {
-                    ctx.open_question(state);
+                (None, Some((key, call))) => {
+                    ctx.open_question(call);
                     debug!("[purple] MCP question returned: tool={tool_name} alias={alias}");
-                    return input_required(&prompt, state);
+                    return input_required(&prompt, &mcp_gate::request_state(key, call, now));
                 }
                 (None, None) => {
                     debug!("[purple] MCP question asked: tool={tool_name} alias={alias}");
-                    peer.ask(&prompt)
+                    peer.ask(&prompt, ctx.question_wait)
                 }
             };
             match answer {
+                // A no given in purple while the question was open wins. It is
+                // booked below.
+                Answer::Accept if ctx.settle_request(tool_name, &args) => {
+                    waited = Some(Waited::Declined);
+                }
                 Answer::Accept => {
-                    ctx.settle_request(tool_name, &args);
                     entry.decision = DECISION_APPROVED;
                     debug!("[purple] MCP call approved: tool={tool_name} alias={alias}");
                 }
@@ -2342,7 +2456,39 @@ fn handle_tools_call(
     JsonRpcResponse::success(None, result)
 }
 
+/// What a `list_hosts` call asks for.
+struct HostListing<'a> {
+    tag: Option<&'a str>,
+    compact: bool,
+    limit: usize,
+    offset: usize,
+}
+
+impl<'a> HostListing<'a> {
+    fn from_args(args: &'a Value) -> Result<Self, Value> {
+        let held = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
+        let limit = mcp_args::count(args, "limit")?;
+        Ok(Self {
+            tag: mcp_args::optional_text(args, "tag")?,
+            compact: mcp_args::flag(args, "compact")?.unwrap_or_default(),
+            limit: limit
+                .map_or(LIST_HOSTS_DEFAULT_LIMIT, held)
+                .clamp(1, LIST_HOSTS_MAX_LIMIT),
+            offset: mcp_args::count(args, "offset")?.map_or(0, held),
+        })
+    }
+}
+
 fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::Env) -> Value {
+    let HostListing {
+        tag,
+        compact,
+        limit,
+        offset,
+    } = match HostListing::from_args(args) {
+        Ok(asked) => asked,
+        Err(error) => return error,
+    };
     if let Err(e) = require_config_exists(config_path) {
         return e;
     }
@@ -2352,20 +2498,9 @@ fn tool_list_hosts(args: &Value, config_path: &Path, env: &crate::runtime::env::
     };
 
     let entries = config.host_entries();
-    let tag_filter = args.get("tag").and_then(|t| t.as_str());
-    let compact = args.get("compact").and_then(Value::as_bool) == Some(true);
-    let limit = args
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map_or(LIST_HOSTS_DEFAULT_LIMIT, |n| n as usize)
-        .clamp(1, LIST_HOSTS_MAX_LIMIT);
-    let offset = args
-        .get("offset")
-        .and_then(Value::as_u64)
-        .map_or(0, |n| n as usize);
 
     // The filter reads the same tags the answer shows, plus the provider name.
-    let tag_lower = tag_filter.map(str::to_lowercase);
+    let tag_lower = tag.map(str::to_lowercase);
     let own = config.own_host_entries();
     let matching: Vec<ListedHost> = ListedHost::all(&entries, &own)
         .into_iter()
@@ -2422,9 +2557,9 @@ const LIST_HOSTS_DEFAULT_LIMIT: usize = 200;
 const LIST_HOSTS_MAX_LIMIT: usize = 1000;
 
 fn tool_get_host(args: &Value, config_path: &Path, env: &crate::runtime::env::Env) -> Value {
-    let alias = match args.get("alias").and_then(|a| a.as_str()) {
-        Some(a) if !a.is_empty() => a,
-        _ => return mcp_tool_error("Missing required parameter: alias"),
+    let alias = match mcp_args::required_text(args, "alias") {
+        Ok(alias) => alias,
+        Err(error) => return error,
     };
 
     if let Err(e) = require_config_exists(config_path) {
@@ -2479,23 +2614,27 @@ fn tool_get_host(args: &Value, config_path: &Path, env: &crate::runtime::env::En
     }
 }
 
+/// The time one command gets when the client names none.
+const COMMAND_DEFAULT_TIMEOUT_SECS: u64 = 30;
+/// The longest one command takes, as its schema says. A client cannot hold
+/// the server for hours with a large timeout.
+const COMMAND_MAX_TIMEOUT_SECS: u64 = 300;
+
+/// The alias, the command and the timeout of a call that runs a command.
+fn command_args(args: &Value) -> Result<(&str, &str, u64), Value> {
+    let alias = mcp_args::required_text(args, "alias")?;
+    let command = mcp_args::command(args)?;
+    let timeout_secs = mcp_args::count(args, "timeout")?
+        .unwrap_or(COMMAND_DEFAULT_TIMEOUT_SECS)
+        .clamp(1, COMMAND_MAX_TIMEOUT_SECS);
+    Ok((alias, command, timeout_secs))
+}
+
 fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
-    let alias = match args.get("alias").and_then(|a| a.as_str()) {
-        Some(a) if !a.is_empty() => a,
-        _ => return mcp_tool_error("Missing required parameter: alias"),
+    let (alias, command, timeout_secs) = match command_args(args) {
+        Ok(asked) => asked,
+        Err(error) => return error,
     };
-    let command = match args.get("command").and_then(|c| c.as_str()) {
-        Some(c) if !c.trim().is_empty() => c,
-        _ => return mcp_tool_error("Missing required parameter: command"),
-    };
-    // Clamp to the schema-advertised maximum. A misbehaving or compromised
-    // client could otherwise hold the single-threaded MCP server for hours
-    // by sending an unreasonably large timeout.
-    let timeout_secs = args
-        .get("timeout")
-        .and_then(|t| t.as_u64())
-        .unwrap_or(30)
-        .clamp(1, 300);
 
     if let Err(e) = verify_alias_exists(alias, &ctx.config_path, &ctx.env) {
         return e;
@@ -2543,9 +2682,9 @@ fn lost_error(text: fn(&str, &str) -> String, stdout: &str, stderr: &str) -> Val
 }
 
 fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
-    let alias = match args.get("alias").and_then(|a| a.as_str()) {
-        Some(a) if !a.is_empty() => a,
-        _ => return mcp_tool_error("Missing required parameter: alias"),
+    let alias = match mcp_args::required_text(args, "alias") {
+        Ok(alias) => alias,
+        Err(error) => return error,
     };
 
     if let Err(e) = verify_alias_exists(alias, &ctx.config_path, &ctx.env) {
@@ -2602,18 +2741,19 @@ fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value
     }
 }
 
+/// The alias, the container and the action of a `container_action` call.
+fn container_args(args: &Value) -> Result<(&str, &str, &str), Value> {
+    let alias = mcp_args::required_text(args, "alias")?;
+    let container_id = mcp_args::required_text(args, "container_id")?;
+    let action = mcp_args::optional_text(args, "action")?
+        .ok_or_else(|| mcp_tool_error(&messages::ai::missing_parameter("action")))?;
+    Ok((alias, container_id, action))
+}
+
 fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
-    let alias = match args.get("alias").and_then(|a| a.as_str()) {
-        Some(a) if !a.is_empty() => a,
-        _ => return mcp_tool_error("Missing required parameter: alias"),
-    };
-    let container_id = match args.get("container_id").and_then(|c| c.as_str()) {
-        Some(c) if !c.is_empty() => c,
-        _ => return mcp_tool_error("Missing required parameter: container_id"),
-    };
-    let action_str = match args.get("action").and_then(|a| a.as_str()) {
-        Some(a) => a,
-        None => return mcp_tool_error("Missing required parameter: action"),
+    let (alias, container_id, action_str) = match container_args(args) {
+        Ok(asked) => asked,
+        Err(error) => return error,
     };
 
     // Validate container ID (injection prevention)
@@ -2724,23 +2864,23 @@ pub fn run(
     );
     let mut ctx = McpContext::new(config_path.to_path_buf(), options, env);
     ctx.approval_wait = approval_wait;
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    let mut peer = ctx.peer(std::io::BufReader::new(stdin), stdout.lock());
+    let stdin = std::io::BufReader::new(std::io::stdin());
+    let mut peer = ctx.peer(stdin, std::io::stdout());
     serve(&ctx, &mut peer)
 }
 
-/// True for a JSON-RPC message that carries a result or an error and no
-/// method.
-fn is_stray_response(line: &str) -> bool {
-    serde_json::from_str::<Value>(line).is_ok_and(|message| {
-        message.get("method").is_none()
-            && (message.get("result").is_some() || message.get("error").is_some())
-    })
+/// What the server sends for one message of the client.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Response(JsonRpcResponse),
+    Notification(Value),
 }
 
-fn is_array(line: &str) -> bool {
-    serde_json::from_str::<Value>(line).is_ok_and(|message| message.is_array())
+/// The answer to a message that is no request the server can take. It has no
+/// `id` when the message has no usable one, as the MCP schema asks.
+fn refusal(id: Option<Value>, code: i64, text: &str) -> Reply {
+    Reply::Response(JsonRpcResponse::error(id, code, text.to_string()))
 }
 
 /// Answer requests from `peer` until its input ends.
@@ -2751,60 +2891,151 @@ pub(crate) fn serve<W: Write>(ctx: &McpContext, peer: &mut LinePeer<W>) -> anyho
             Incoming::Line(line) => line,
             Incoming::NotText => {
                 debug!("[purple] MCP line with a byte that is no UTF-8 refused");
-                send_error(peer, PARSE_ERROR, messages::ai::PARSE_ERROR.to_string())?;
+                let reply = refusal(None, PARSE_ERROR, messages::ai::PARSE_ERROR);
+                send_json(peer, &reply)?;
                 continue;
             }
             Incoming::TooLong(max) => {
                 debug!("[purple] MCP line over {max} bytes refused");
-                send_error(peer, INVALID_REQUEST, messages::ai::line_too_long(max))?;
+                let text = messages::ai::line_too_long(max);
+                send_json(peer, &refusal(None, INVALID_REQUEST, &text))?;
                 continue;
             }
         };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if line.trim().is_empty() {
             continue;
         }
-        let request = match JsonRpcRequest::from_line(trimmed) {
-            Some(request) => request,
-            // A response that matches no open question gets no reply.
-            None if is_stray_response(trimmed) => {
-                debug!("[purple] MCP response without an open question ignored");
-                continue;
+        match Message::read(&line) {
+            Message::Batch(entries) => answer_batch(ctx, &mut session, peer, entries)?,
+            message => {
+                if let Some(reply) = answer_message(ctx, &mut session, peer, message) {
+                    send_json(peer, &reply)?;
+                }
             }
-            None if is_array(trimmed) => {
-                debug!("[purple] MCP line with an array refused");
-                let text = messages::ai::NOT_ONE_OBJECT.to_string();
-                send_error(peer, INVALID_REQUEST, text)?;
-                continue;
-            }
-            None => {
-                send_error(peer, PARSE_ERROR, messages::ai::PARSE_ERROR.to_string())?;
-                continue;
-            }
-        };
-        // Notifications carry no id and get no response.
-        let Some(id) = request.id else {
-            let shown = mcp_approvals::quoted_part(&request.method);
+        }
+    }
+    // The input ended and every request before that is answered.
+    let open = lock(&ctx.requests).take_subscriptions();
+    for id in open {
+        debug!("[purple] MCP subscription ends with the input");
+        send_json(peer, &mcp_protocol::subscription_canceled(&id))?;
+        send_json(peer, &mcp_protocol::subscription_ended(&id))?;
+    }
+    peer.wait_for_pongs(mcp_protocol::PONG_GRACE);
+    Ok(())
+}
+
+fn send_json<W: Write>(peer: &mut LinePeer<W>, message: &impl Serialize) -> anyhow::Result<()> {
+    peer.send(&serde_json::to_string(message)?)?;
+    Ok(())
+}
+
+/// Answers one message. `None` for a message that gets no answer.
+fn answer_message(
+    ctx: &McpContext,
+    session: &mut Session,
+    peer: &mut dyn Peer,
+    message: Message,
+) -> Option<Reply> {
+    match message {
+        Message::Request { id, method, params } => {
+            answer_request(ctx, session, peer, id, &method, params)
+        }
+        Message::Notification { method, .. } => {
+            let shown = mcp_approvals::quoted_part(&method);
             debug!("[purple] MCP notification: {shown}");
-            continue;
-        };
-        let (method, params) = (request.method, request.params);
-        if let Some(response) = answer_request(ctx, &mut session, peer, id, &method, params) {
-            peer.send(&serde_json::to_string(&response)?)?;
+            if method == mcp_protocol::INITIALIZED_NOTIFICATION {
+                session.client_is_ready();
+            }
+            None
         }
+        Message::Response(_) => {
+            debug!("[purple] MCP response without an open question ignored");
+            None
+        }
+        Message::Invalid { id } => {
+            debug!("[purple] MCP message that is no request refused");
+            Some(refusal(id, INVALID_REQUEST, messages::ai::INVALID_REQUEST))
+        }
+        // `serve` takes a batch itself, so this one sits inside another.
+        Message::Batch(_) => {
+            debug!("[purple] MCP batch inside a batch refused");
+            let text = messages::ai::NOT_ONE_OBJECT;
+            Some(refusal(None, INVALID_REQUEST, text))
+        }
+        Message::NotJson => {
+            debug!("[purple] MCP line that is no JSON refused");
+            let text = messages::ai::PARSE_ERROR;
+            Some(refusal(None, PARSE_ERROR, text))
+        }
+    }
+}
+
+/// Answers the entries of a batch in order, with one array. Only a session
+/// on the revision with batches takes one.
+fn answer_batch<W: Write>(
+    ctx: &McpContext,
+    session: &mut Session,
+    peer: &mut LinePeer<W>,
+    entries: Vec<Value>,
+) -> anyhow::Result<()> {
+    let refused = if !session.generation.takes_batches() {
+        Some(messages::ai::NOT_ONE_OBJECT)
+    } else if entries.is_empty() {
+        Some(messages::ai::EMPTY_BATCH)
+    } else {
+        None
+    };
+    let messages = entries.into_iter().map(Message::of);
+    if let Some(text) = refused {
+        debug!("[purple] MCP line with an array refused");
+        // The reader noted each request in it.
+        for message in messages {
+            if let Message::Request { id, .. } = message {
+                lock(&ctx.requests).finish(&id);
+            }
+        }
+        return send_json(peer, &refusal(None, INVALID_REQUEST, text));
+    }
+    let mut replies = Vec::new();
+    for message in messages {
+        replies.extend(match message {
+            Message::Request { id, method, .. } if method == mcp_protocol::INITIALIZE => {
+                debug!("[purple] MCP initialize inside a batch refused");
+                lock(&ctx.requests).finish(&id);
+                let text = messages::ai::INITIALIZE_IN_BATCH;
+                Some(refusal(Some(id), INVALID_REQUEST, text))
+            }
+            message => answer_message(ctx, session, peer, message),
+        });
+    }
+    debug!("[purple] MCP batch answered: replies={}", replies.len());
+    if replies.is_empty() {
+        return Ok(());
+    }
+    send_json(peer, &replies)
+}
+
+/// Checks a `subscriptions/listen`. An error is the answer to a request that
+/// opens no subscription.
+fn check_subscription(
+    params: Option<&Value>,
+    session: &mut Session,
+) -> Result<(), Box<JsonRpcResponse>> {
+    if !check_meta(mcp_protocol::LISTEN, params, session)? {
+        return Err(Box::new(method_not_found(mcp_protocol::LISTEN)));
+    }
+    let filter = params.and_then(|params| params.get("notifications"));
+    if !filter.is_some_and(Value::is_object) {
+        let text = messages::ai::SUBSCRIPTION_WITHOUT_FILTER;
+        return Err(Box::new(invalid_params(text)));
     }
     Ok(())
 }
 
-/// Answers a line that names no request.
-fn send_error<W: Write>(peer: &mut LinePeer<W>, code: i64, text: String) -> anyhow::Result<()> {
-    let response = JsonRpcResponse::error(None, code, text);
-    peer.send(&serde_json::to_string(&response)?)?;
-    Ok(())
-}
-
 /// Handles one request from its begin to its end in the record. `None` when
-/// the client canceled it, since a canceled request gets no response.
+/// the client canceled it, since a canceled request gets no response. A
+/// subscription stays open and gets its acknowledgment here.
 fn answer_request(
     ctx: &McpContext,
     session: &mut Session,
@@ -2812,7 +3043,7 @@ fn answer_request(
     id: Value,
     method: &str,
     params: Option<Value>,
-) -> Option<JsonRpcResponse> {
+) -> Option<Reply> {
     let shown = mcp_approvals::quoted_part(method);
     debug!("[purple] MCP request: method={shown}");
     let begun = lock(&ctx.requests).begin(&id);
@@ -2824,40 +3055,50 @@ fn answer_request(
         lock(&ctx.requests).finish(&id);
         return None;
     }
-    let mut response = dispatch_in(method, params, ctx, session, peer);
+    // `None` for a subscription, which has no response yet.
+    let response = if method == mcp_protocol::LISTEN {
+        check_subscription(params.as_ref(), session)
+            .err()
+            .map(|refusal| *refusal)
+    } else {
+        Some(dispatch_in(method, params, ctx, session, peer))
+    };
     let canceled = {
         let mut requests = lock(&ctx.requests);
-        let canceled = requests.canceled(&id);
-        requests.finish(&id);
-        canceled
+        requests.set_generation(&session.generation);
+        requests.conclude(&id, response.is_none())
     };
     if canceled {
         debug!("[purple] MCP response left out, the client canceled the call: method={shown}");
         return None;
     }
+    let Some(mut response) = response else {
+        debug!("[purple] MCP subscription opened, nothing to report on it");
+        return Some(Reply::Notification(mcp_protocol::subscription_opened(&id)));
+    };
     debug!(
         "[purple] MCP response: method={shown} success={}",
         response.error.is_none()
     );
     response.id = Some(id);
-    Some(response)
+    Some(Reply::Response(response))
 }
 
 /// Writes the audit line of a tool call that was canceled before its turn. A
 /// no it carries still counts.
 fn audit_skipped_call(ctx: &McpContext, session: &mut Session, params: Option<&Value>) {
-    // A stateless request names its client itself.
-    session.read_meta(params);
+    // A stateless request names its client itself. One that is refused for
+    // its `_meta` is no tool call.
+    if check_meta("tools/call", params, session).is_err() {
+        return;
+    }
     let Some(params) = params else {
         return;
     };
     let Some(tool) = params.get("name").and_then(Value::as_str) else {
         return;
     };
-    let args = params
-        .get("arguments")
-        .cloned()
-        .unwrap_or(serde_json::json!({}));
+    let args = arguments_of(params);
     let oversize = oversize(&args);
     let loaded = ctx.load_policy();
     let client = session.client_name.clone();

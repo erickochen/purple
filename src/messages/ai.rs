@@ -695,8 +695,65 @@ pub const SSH_NOT_STARTED_INPUT_ENDED: &str = "The input of purple closed before
 /// The error for a line that is no request in JSON.
 pub const PARSE_ERROR: &str = "Parse error";
 
-/// The error for a line that holds an array.
+/// The error for JSON that is no request, no notification and no response.
+pub const INVALID_REQUEST: &str = "Invalid request: not a JSON-RPC 2.0 message with a method, \
+     and an id that is text or a number when it has one";
+
+/// The error for an array on a revision without batches.
 pub const NOT_ONE_OBJECT: &str = "Invalid request: a line holds one JSON object";
+
+/// The error for a batch without entries.
+pub const EMPTY_BATCH: &str = "Invalid request: the batch is empty";
+
+/// The error for an `initialize` between other messages.
+pub const INITIALIZE_IN_BATCH: &str = "Invalid request: initialize cannot be part of a batch";
+
+/// A request of the stateless revision lacks a field it has to carry.
+pub fn meta_key_missing(key: &str) -> String {
+    format!("_meta has no {key}")
+}
+
+pub fn meta_key_not_text(key: &str) -> String {
+    format!("{key} in _meta must be text")
+}
+
+pub fn meta_key_not_an_object(key: &str) -> String {
+    format!("{key} in _meta must be an object")
+}
+
+pub fn meta_log_level_unknown(key: &str) -> String {
+    format!("{key} in _meta is no known log level")
+}
+
+pub const TOOLS_LIST_CURSOR: &str = "unknown cursor, the tool list has one page";
+
+pub const ARGUMENTS_NOT_AN_OBJECT: &str = "arguments must be an object";
+
+pub const SUBSCRIPTION_WITHOUT_FILTER: &str = "notifications must be an object";
+
+/// The reason purple gives when it ends a subscription itself.
+pub const SUBSCRIPTION_INPUT_ENDED: &str = "The input of purple closed";
+
+pub fn unknown_tool(name: &str) -> String {
+    format!("Unknown tool: {name}")
+}
+
+/// The reason purple gives with the cancel of its own question.
+pub const QUESTION_TIMED_OUT: &str = "No answer came in time";
+
+pub fn missing_parameter(name: &str) -> String {
+    format!("Missing required parameter: {name}")
+}
+
+pub const EXPECTED_TEXT: &str = "text";
+pub const EXPECTED_COUNT: &str = "a whole number of 0 or more";
+pub const EXPECTED_FLAG: &str = "true or false";
+pub const EXPECTED_NAMES: &str = "a list of texts";
+
+/// A field of a tool call has another type than its schema names.
+pub fn argument_of_wrong_type(field: &str, expected: &str) -> String {
+    format!("purple did not run this. {field} must be {expected}.")
+}
 
 /// The error for a line the server does not read to its end.
 pub fn line_too_long(max_bytes: usize) -> String {
@@ -732,7 +789,11 @@ pub fn waiting_for_approval(host: &str) -> String {
     )
 }
 
+/// The user said no. `host` is empty for a call that names no single host.
 pub fn declined(host: &str) -> String {
+    if host.is_empty() {
+        return "purple did not run this. The user declined it.".to_string();
+    }
     format!("purple did not run this on {host}. The user declined it.")
 }
 
@@ -757,8 +818,6 @@ pub fn inspect_refused(tool: &str, verdict: &str, read_only: bool) -> String {
 pub const FLEET_PICK_ONE: &str = "Give aliases or tag, one of the two.";
 
 pub const FLEET_ALIASES_EMPTY: &str = "aliases must be a list with at least one host alias.";
-
-pub const FLEET_COMMAND_MISSING: &str = "Missing required parameter: command";
 
 pub fn fleet_command_too_large(bytes: usize, max_bytes: usize) -> String {
     format!(

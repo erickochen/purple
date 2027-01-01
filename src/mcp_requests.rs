@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
+use crate::mcp_protocol::Generation;
+
 /// The record as the reader and the loop hold it.
 pub(crate) type SharedRequests = Arc<Mutex<Requests>>;
 
@@ -32,6 +34,10 @@ pub(crate) struct Requests {
     pending: Vec<Open>,
     /// The id of the request being answered.
     current: Option<Value>,
+    /// The ids of the subscriptions that are open. They hold up nothing.
+    subscriptions: Vec<Value>,
+    /// The generation of the session after the last finished request.
+    generation: Generation,
     input_ended: bool,
     /// True while the current request is canceled or the input has ended.
     /// Only the methods here change it.
@@ -55,6 +61,43 @@ impl Requests {
         self.note(id, false);
     }
 
+    /// Reads a ping. True when the reader has to answer it at once: on a
+    /// handshake session with another request in front of it. Otherwise the
+    /// ping is noted like any request and the loop answers it.
+    pub(crate) fn read_ping(&mut self, id: &Value) -> bool {
+        let handshake = matches!(self.generation, Generation::Handshake(_));
+        let at_once = handshake && !self.pending.is_empty();
+        if !at_once {
+            self.read(id);
+        }
+        at_once
+    }
+
+    pub(crate) fn generation(&self) -> &Generation {
+        &self.generation
+    }
+
+    pub(crate) fn set_generation(&mut self, generation: &Generation) {
+        self.generation = generation.clone();
+    }
+
+    /// Finishes the request that was handled. One that `subscribes` stays open
+    /// as a subscription, unless a cancel came in while it was handled. True
+    /// when the client canceled it.
+    pub(crate) fn conclude(&mut self, id: &Value, subscribes: bool) -> bool {
+        let canceled = self.canceled(id);
+        self.finish(id);
+        if subscribes && !canceled {
+            self.subscriptions.push(id.clone());
+        }
+        canceled
+    }
+
+    /// Takes the open subscriptions out of the record.
+    pub(crate) fn take_subscriptions(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.subscriptions)
+    }
+
     fn note(&mut self, id: &Value, can_cancel: bool) {
         self.pending.push(Open {
             id: id.clone(),
@@ -63,9 +106,12 @@ impl Requests {
         });
     }
 
-    /// Cancels the request with this id. True when it was open.
+    /// Cancels the request with this id. True when it was open. An open
+    /// subscription ends here.
     pub(crate) fn cancel(&mut self, id: &Value) -> bool {
-        let mut open = false;
+        let subscribed = self.subscriptions.len();
+        self.subscriptions.retain(|open| open != id);
+        let mut open = self.subscriptions.len() < subscribed;
         for request in &mut self.pending {
             if request.can_cancel && request.id == *id {
                 request.canceled = true;
@@ -242,6 +288,54 @@ mod tests {
         assert!(!requests.current_canceled());
         assert!(!stops(&requests), "nothing is being answered");
         assert_eq!(requests.begin(&json!(1)), None);
+    }
+
+    #[test]
+    fn a_ping_is_for_the_reader_only_behind_another_request_on_a_handshake() {
+        let handshake = Generation::Handshake("2025-06-18".into());
+        for (generation, busy, at_once) in [
+            (&handshake, true, true),
+            (&handshake, false, false),
+            (&Generation::Stateless, true, false),
+            (&Generation::Unknown, true, false),
+        ] {
+            let mut requests = with_read(if busy { &[1] } else { &[] });
+            requests.set_generation(generation);
+            assert_eq!(requests.read_ping(&json!(9)), at_once, "{generation:?}");
+            // A ping the reader answers leaves nothing open.
+            assert_eq!(requests.pending_ids().contains(&json!(9)), !at_once);
+        }
+    }
+
+    #[test]
+    fn a_cancel_while_a_subscription_is_handled_keeps_it_closed() {
+        let mut requests = with_read(&[1]);
+        requests.begin(&json!(1));
+        assert!(requests.cancel(&json!(1)));
+        assert!(requests.conclude(&json!(1), true));
+        assert!(requests.take_subscriptions().is_empty());
+        assert!(requests.pending_ids().is_empty());
+    }
+
+    #[test]
+    fn an_open_subscription_ends_with_its_cancel_and_stops_nothing() {
+        let mut requests = Requests::default();
+        for id in [json!("a"), json!("b")] {
+            requests.read(&id);
+            requests.begin(&id);
+            assert!(!requests.conclude(&id, true));
+        }
+        assert!(requests.pending_ids().is_empty());
+        requests.read(&json!(1));
+        requests.begin(&json!(1));
+        assert!(requests.cancel(&json!("a")));
+        assert!(
+            !requests.cancel(&json!("a")),
+            "a second cancel finds nothing"
+        );
+        assert!(!stops(&requests));
+        assert_eq!(requests.take_subscriptions(), [json!("b")]);
+        assert!(requests.take_subscriptions().is_empty());
     }
 
     #[test]

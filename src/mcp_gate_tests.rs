@@ -336,6 +336,34 @@ fn ask_state_changes_with_tool_arguments_or_key() {
 }
 
 #[test]
+fn a_request_state_is_fresh_until_it_is_too_old() {
+    const MADE: u64 = 1_000_000;
+    let fresh_at = |now| state_is_fresh(MADE, now);
+    assert!(fresh_at(MADE));
+    assert!(fresh_at(MADE + REQUEST_STATE_TTL_SECS));
+    assert!(!fresh_at(MADE + REQUEST_STATE_TTL_SECS + 1));
+    assert!(!fresh_at(MADE - 1), "made after now");
+}
+
+#[test]
+fn a_request_state_tells_its_time_only_for_its_own_call_and_key() {
+    const MADE: u64 = 1_000_000;
+    let call = ask_state(b"key", "run_command", &json!({"command": "reboot"}));
+    let other = ask_state(b"key", "run_command", &json!({"command": "uptime"}));
+    let state = request_state(b"key", &call, MADE);
+    assert_eq!(state_made_at(b"key", &call, &state), Some(MADE));
+    assert_eq!(state_made_at(b"key", &other, &state), None);
+    assert_eq!(state_made_at(b"other", &call, &state), None);
+    // A newer time in front of the same proof.
+    let (_, proof) = state.split_once('.').unwrap();
+    let newer = format!("{}.{proof}", MADE + 1);
+    // And a state without a time.
+    for made_up in [newer.as_str(), call.as_str(), proof, "", "."] {
+        assert_eq!(state_made_at(b"key", &call, made_up), None, "{made_up}");
+    }
+}
+
+#[test]
 fn ask_state_is_lowercase_hex_of_a_sha256() {
     let state = ask_state(b"key", "run_command", &json!({}));
     assert_eq!(state.len(), 64);

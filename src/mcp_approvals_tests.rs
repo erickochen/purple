@@ -293,6 +293,97 @@ fn listing_removes_what_expired_and_skips_what_it_cannot_trust() {
     assert!(take_answer(dir.path(), &swapped.id, NOW).is_none());
 }
 
+/// The files in `dir`.
+fn files_in(dir: &Path) -> usize {
+    std::fs::read_dir(dir).unwrap().count()
+}
+
+#[test]
+fn settling_reports_a_stored_no_and_leaves_no_file() {
+    for (answered, held_a_no) in [(Some(false), true), (Some(true), false), (None, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let request = restart(NOW);
+        save(dir.path(), &request).unwrap();
+        if let Some(approve) = answered {
+            assert!(answer(dir.path(), &request.id, approve, NOW).unwrap());
+        }
+        let settled = settle(dir.path(), &request.id, NOW);
+        assert_eq!(settled, held_a_no, "{answered:?}");
+        assert_eq!(files_in(dir.path()), 0, "{answered:?}");
+        // The file is gone, so a second look finds nothing stored.
+        assert!(!settle(dir.path(), &request.id, NOW), "{answered:?}");
+        assert!(take_answer(dir.path(), &request.id, NOW).is_none());
+    }
+}
+
+#[test]
+fn settling_counts_no_answer_that_is_too_old_or_not_of_the_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = restart(NOW);
+    save(dir.path(), &request).unwrap();
+    assert!(answer(dir.path(), &request.id, false, NOW).unwrap());
+    let stored = std::fs::read(file_of(dir.path(), &request.id)).unwrap();
+    // Far past the life of any answer.
+    let later = NOW * 2;
+    assert!(!settle(dir.path(), &request.id, later));
+    let other = on_web1("uptime", NOW).id;
+    std::fs::write(file_of(dir.path(), &other), stored).unwrap();
+    assert!(!settle(dir.path(), &other, NOW));
+    assert_eq!(files_in(dir.path()), 0);
+}
+
+/// Takes the write access of a directory away until it is dropped.
+#[cfg(unix)]
+struct ReadOnlyDir<'a>(&'a Path);
+
+#[cfg(unix)]
+impl<'a> ReadOnlyDir<'a> {
+    fn new(dir: &'a Path) -> Self {
+        Self::set_mode(dir, 0o500);
+        Self(dir)
+    }
+
+    fn set_mode(dir: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnlyDir<'_> {
+    fn drop(&mut self) {
+        Self::set_mode(self.0, 0o700);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stored_no_counts_when_its_file_cannot_be_claimed() {
+    for (answered, held_a_no) in [(Some(false), true), (Some(true), false), (None, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let request = restart(NOW);
+        save(dir.path(), &request).unwrap();
+        if let Some(approve) = answered {
+            assert!(answer(dir.path(), &request.id, approve, NOW).unwrap());
+        }
+        let _read_only = ReadOnlyDir::new(dir.path());
+        if std::fs::write(dir.path().join("probe"), "").is_ok() {
+            eprintln!("skipped: permissions do not bind this user, which is root");
+            return;
+        }
+        let mut settled = false;
+        let records = crate::logging::capture::capture(|| {
+            settled = settle(dir.path(), &request.id, NOW);
+        });
+        assert_eq!(settled, held_a_no, "{answered:?}");
+        let warning = format!("[config] MCP approval request {} not claimed", request.id);
+        let warned = crate::logging::capture::has(&records, log::Level::Warn, &warning);
+        assert!(warned, "{records:?}");
+        // An answer that is too old counts no more here either.
+        assert!(!settle(dir.path(), &request.id, NOW * 2), "{answered:?}");
+    }
+}
+
 #[test]
 fn listing_a_missing_directory_is_empty() {
     let dir = tempfile::tempdir().unwrap();

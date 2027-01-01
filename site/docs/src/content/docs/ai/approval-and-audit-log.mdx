@@ -110,14 +110,16 @@ Type `y` or `n` and press <kbd>Enter</kbd>. If there are no open questions, you 
 
 ## Know how long a question stays open
 
-These times count when you answer in purple:
+How long you have depends on where the question is. In an AI client that shows the question itself, one of the first two rows counts. The other rows are for a question that starts in purple or moves there:
 
 | What | How long |
 | --- | --- |
+| Some AI clients show the question while purple waits for your answer | 5 minutes. Then purple withdraws the question there and you can still answer it in purple |
+| Other AI clients send your answer to purple in a new request | A yes counts until 10 minutes after purple asked. After a later yes, the command does not run and purple asks again |
 | An AI client that cannot show the question waits for your answer | 45 seconds. Then purple tells the client that the command did not run yet |
 | An AI client waits after you close its own question without an answer | It does not wait. purple tells the client at once that the command did not run yet |
 | The question stays open in purple | 1 hour |
-| Your answer stays valid after the AI client stops waiting | 10 minutes. In that time, the client must try the same command again |
+| Your answer in purple stays valid after the AI client stops waiting | 10 minutes. In that time, the client must try the same command again |
 
 Your approval is for one command on one host, one time. If the AI client wants to run the command again, purple asks again.
 

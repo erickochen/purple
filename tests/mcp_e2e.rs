@@ -416,21 +416,26 @@ impl Drop for Server {
     }
 }
 
+/// Starts the server with the programs in `programs` in front of the others.
+/// Returns it with its input and what it sends.
 #[cfg(unix)]
-#[test]
-fn mcp_e2e_a_cancel_ends_ssh_and_gets_no_response() {
-    let home = tempfile::tempdir().unwrap();
-    let programs = tempfile::tempdir().unwrap();
-    let pid_file = write_ssh_that_stays(programs.path());
-    let mut path = vec![programs.path().to_path_buf()];
+fn start_with(
+    programs: &std::path::Path,
+    home: &std::path::Path,
+) -> (
+    Server,
+    std::process::ChildStdin,
+    std::sync::mpsc::Receiver<serde_json::Value>,
+) {
+    let mut path = vec![programs.to_path_buf()];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let child = sandboxed(home.path())
+    let child = sandboxed(home)
         .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
         .env("PATH", std::env::join_paths(path).unwrap())
         .spawn()
         .expect("Failed to start purple mcp");
     let mut server = Server(child);
-    let mut stdin = server.0.stdin.take().unwrap();
+    let stdin = server.0.stdin.take().unwrap();
     let stdout = BufReader::new(server.0.stdout.take().unwrap());
     // Read on a thread, so a message that does not come fails the test.
     let (sender, messages) = std::sync::mpsc::channel();
@@ -442,6 +447,93 @@ fn mcp_e2e_a_cancel_ends_ssh_and_gets_no_response() {
             }
         }
     });
+    (server, stdin, messages)
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_ping_is_answered_while_ssh_runs() {
+    let home = tempfile::tempdir().unwrap();
+    let programs = tempfile::tempdir().unwrap();
+    let pid_file = write_ssh_that_stays(programs.path());
+    let (mut server, mut stdin, messages) = start_with(programs.path(), home.path());
+    let mut send = |id: i64, method: &str, params: serde_json::Value| {
+        let message = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": method, "params": params
+        });
+        send_notification(&mut stdin, &message);
+    };
+    let handshake = serde_json::json!({"protocolVersion": "2025-11-25", "capabilities": {}});
+    send(1, "initialize", handshake);
+    assert_eq!(messages.recv_timeout(PATIENCE).unwrap()["id"], 1);
+    let call = serde_json::json!({
+        "name": "run_command",
+        "arguments": {"alias": "web-1", "command": "uptime", "timeout": 300}
+    });
+    send(2, "tools/call", call);
+    wait_until("ssh runs", || pid_file.exists());
+    send(3, "ping", serde_json::json!({}));
+    let pong = messages.recv_timeout(PATIENCE).expect("an answer");
+    assert_eq!(
+        pong,
+        serde_json::json!({"jsonrpc": "2.0", "id": 3, "result": {}})
+    );
+    drop(stdin);
+    assert_eq!(messages.recv_timeout(PATIENCE).unwrap()["id"], 2);
+    assert!(messages.recv_timeout(PATIENCE).is_err(), "nothing follows");
+    assert!(server.0.wait().unwrap().success());
+}
+
+#[test]
+fn mcp_e2e_a_subscription_ends_with_a_result_when_the_input_closes() {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = sandboxed(home.path())
+        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
+        .spawn()
+        .expect("Failed to start purple mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let meta = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    let resp = send_and_receive(
+        &mut stdin,
+        &mut stdout,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": "sub-1",
+            "method": "subscriptions/listen",
+            "params": {"_meta": meta, "notifications": {"toolsListChanged": true}}
+        }),
+    );
+    assert_eq!(resp["method"], "notifications/subscriptions/acknowledged");
+    assert_eq!(resp["params"]["notifications"], serde_json::json!({}));
+    drop(stdin);
+    let rest: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+        .collect();
+    assert_eq!(rest.len(), 2, "{rest:?}");
+    let (cancel, end) = (&rest[0], &rest[1]);
+    assert_eq!(
+        cancel["method"],
+        concat!("notifications/cancel", "led"),
+        "{cancel}"
+    );
+    assert_eq!(cancel["params"]["requestId"], "sub-1");
+    assert_eq!(end["id"], "sub-1");
+    assert_eq!(end["result"]["resultType"], "complete");
+    assert!(child.wait().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_cancel_ends_ssh_and_gets_no_response() {
+    let home = tempfile::tempdir().unwrap();
+    let programs = tempfile::tempdir().unwrap();
+    let pid_file = write_ssh_that_stays(programs.path());
+    let (mut server, mut stdin, messages) = start_with(programs.path(), home.path());
 
     send_notification(
         &mut stdin,

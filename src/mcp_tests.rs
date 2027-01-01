@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "mcp_conformance_tests.rs"]
+mod conformance;
+
 /// A policy file that lets every call run and hides commands, so tests of
 /// argument handling are answered by the tool and not by the gate.
 fn open_policy() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -395,14 +398,10 @@ fn tools_call_unknown_tool() {
         Some(serde_json::json!({"name": "nonexistent_tool", "arguments": {}})),
         &config_path,
     );
-    let result = resp.result.unwrap();
-    assert!(result["isError"].as_bool().unwrap());
-    assert!(
-        result["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Unknown tool")
-    );
+    assert!(resp.result.is_none());
+    let err = resp.error.unwrap();
+    assert_eq!(err.code, -32602);
+    assert_eq!(err.message, "Unknown tool: nonexistent_tool");
 }
 
 #[test]
@@ -998,10 +997,18 @@ fn tool_run_command_rejects_non_string_command() {
 }
 
 #[test]
-fn tool_run_command_timeout_string_falls_back_to_default() {
-    assert_eq!(timeout_handed_to_the_runner(serde_json::json!("soon")), 30);
+fn run_command_takes_no_timeout_that_is_no_whole_number() {
     assert_eq!(timeout_handed_to_the_runner(Value::Null), 30);
-    assert_eq!(timeout_handed_to_the_runner(serde_json::json!(-5)), 30);
+    assert_eq!(timeout_handed_to_the_runner(serde_json::json!(45.0)), 45);
+    for wrong in [serde_json::json!("soon"), serde_json::json!(-5)] {
+        let (_dir, mut ctx, _log) = gated_ctx(NEVER_ASK);
+        ctx.runner = never_runs;
+        let mut args = on_web1("uptime");
+        args["timeout"] = wrong;
+        let result = call(&ctx, "run_command", args);
+        assert_eq!(result["isError"], true);
+        assert!(text_of(&result).contains("timeout must be a whole number"));
+    }
 }
 
 // --- container_action additional tests ---
@@ -2031,18 +2038,23 @@ fn initialize_answers_with_the_latest_version_by_default() {
 }
 
 fn serve_lines(input: &str) -> Vec<Value> {
-    let ctx = plain_ctx();
-    let mut out = Vec::new();
-    {
-        let reader = std::io::Cursor::new(input.as_bytes().to_vec());
-        let mut peer = ctx.peer(reader, &mut out);
-        serve(&ctx, &mut peer).unwrap();
-    }
-    String::from_utf8(out)
+    sent_for(&plain_ctx(), input)
+}
+
+/// The messages in what a server wrote, one per line.
+fn messages_in(written: &[u8]) -> Vec<Value> {
+    std::str::from_utf8(written)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+/// Serves `input` and returns what the server sent.
+fn sent_for(ctx: &McpContext, input: impl Into<Vec<u8>>) -> Vec<Value> {
+    let mut peer = ctx.peer(std::io::Cursor::new(input.into()), Vec::new());
+    serve(ctx, &mut peer).unwrap();
+    messages_in(&peer.writer())
 }
 
 #[test]
@@ -2502,6 +2514,14 @@ fn call(ctx: &McpContext, tool: &str, args: Value) -> Value {
     dispatch("tools/call", Some(params), ctx).result.unwrap()
 }
 
+/// The protocol error a call gets that has no tool result.
+fn call_error(ctx: &McpContext, tool: &str, args: Value) -> JsonRpcError {
+    let params = serde_json::json!({"name": tool, "arguments": args});
+    let response = dispatch("tools/call", Some(params), ctx);
+    assert!(response.result.is_none());
+    response.error.unwrap()
+}
+
 fn on_web1(command: &str) -> Value {
     serde_json::json!({"alias": "web-1", "command": command})
 }
@@ -2777,7 +2797,7 @@ struct ScriptedPeer {
 }
 
 impl Peer for ScriptedPeer {
-    fn ask(&mut self, message: &str) -> Answer {
+    fn ask(&mut self, message: &str, _wait: Duration) -> Answer {
         self.asked.push(message.to_string());
         self.answer
     }
@@ -2790,6 +2810,7 @@ fn handshake_session(version: &str) -> Session {
         "capabilities": {"elicitation": {}},
         "clientInfo": {"name": "Tester", "version": "1"}
     })));
+    session.client_is_ready();
     session
 }
 
@@ -2903,7 +2924,11 @@ fn stateless_client_gets_an_input_required_result() {
     let message = request["params"]["message"].as_str().unwrap();
     assert!(message.contains("Run this on web-1?"));
     assert_eq!(request["params"]["requestedSchema"]["type"], "object");
-    assert_eq!(result["requestState"].as_str().unwrap().len(), 64);
+    // The time it was made, then a proof of 64 characters.
+    let state = result["requestState"].as_str().unwrap();
+    let (made, proof) = state.split_once('.').unwrap();
+    assert!(made.parse::<u64>().unwrap() <= mcp_approvals::unix_now());
+    assert_eq!(proof.len(), 64);
     assert!(read_audit_entries(&log).is_empty());
 }
 
@@ -2930,7 +2955,8 @@ fn stateless_retry_with_decline_does_not_run() {
 fn an_approval_for_another_command_does_not_carry_over() {
     let (_dir, ctx, _log) = gated_ctx("");
     let key = ctx.ask_key.unwrap();
-    let other = crate::mcp_gate::ask_state(&key, "run_command", &on_web1("uptime"));
+    let other = mcp_gate::ask_state(&key, "run_command", &on_web1("uptime"));
+    let other = mcp_gate::request_state(&key, &other, mcp_approvals::unix_now());
     let result = stateless_call(&ctx, retry("accept", &Value::String(other)));
     assert_eq!(result["resultType"], "input_required");
 }
@@ -3072,6 +3098,9 @@ fn serve_ignores_a_response_that_matches_no_question() {
 
 const ASKING_HANDSHAKE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}},"clientInfo":{"name":"Wire","version":"1"}}}"#;
 
+/// What a client sends once it has the answer to its handshake.
+const INITIALIZED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+
 #[test]
 fn a_question_over_the_wire_runs_on_accept_and_keeps_the_queue() {
     let accept = r#"{"jsonrpc":"2.0","id":"purple-ask-1","result":{"action":"accept"}}"#;
@@ -3176,7 +3205,7 @@ fn a_call_that_ends_before_the_host_is_logged_as_rejected() {
     call(&ctx, "run_command", unknown_host);
     call(&ctx, "run_command", serde_json::json!({"alias": "web-1"}));
     call(&ctx, "list_containers", serde_json::json!({}));
-    call(&ctx, "no_such_tool", serde_json::json!({}));
+    call_error(&ctx, "no_such_tool", serde_json::json!({}));
     let entries = read_audit_entries(&log);
     assert_eq!(entries.len(), 4);
     for entry in &entries {
@@ -3531,7 +3560,7 @@ fn approving_without_a_state_directory_is_an_error() {
 struct LeavingPeer;
 
 impl Peer for LeavingPeer {
-    fn ask(&mut self, _message: &str) -> Answer {
+    fn ask(&mut self, _message: &str, _wait: Duration) -> Answer {
         Answer::Cancel
     }
     fn abandoned(&mut self) -> bool {
@@ -3617,13 +3646,7 @@ fn a_cancel_during_a_held_call_ends_the_wait() {
 
     let call = request(2, "tools/call", restart_params());
     let input = format!("{call}\n{}\n", cancel_of(&serde_json::json!(2)));
-    let mut out = Vec::new();
-    {
-        let reader = std::io::Cursor::new(input.into_bytes());
-        let mut peer = ctx.peer(reader, &mut out);
-        serve(&ctx, &mut peer).unwrap();
-    }
-    assert_eq!(String::from_utf8(out).unwrap(), "");
+    assert!(sent_for(&ctx, input).is_empty());
 }
 
 #[test]
@@ -3694,13 +3717,7 @@ fn a_shell_pipe_that_ends_its_input_still_leaves_a_request() {
     let call = serde_json::json!({
         "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": restart_params()
     });
-    let mut out = Vec::new();
-    {
-        let reader = std::io::Cursor::new(format!("{call}\n").into_bytes());
-        let mut peer = ctx.peer(reader, &mut out);
-        serve(&ctx, &mut peer).unwrap();
-    }
-    let reply: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
+    let reply = sent_for(&ctx, format!("{call}\n")).remove(0);
     assert!(text_of(&reply["result"]).contains("purple mcp approve"));
     assert_eq!(open_ids(&approvals).len(), 1);
 }
@@ -3784,6 +3801,7 @@ impl Client {
     fn ask_about_a_restart(&self) {
         self.send(ASKING_HANDSHAKE);
         assert_eq!(self.reply()["id"], 1);
+        self.send(INITIALIZED);
         self.send(&request(2, "tools/call", restart_params()));
         assert_eq!(self.reply()["method"], "elicitation/create");
     }
@@ -3982,18 +4000,12 @@ fn a_call_canceled_in_the_queue_never_reaches_its_host() {
 /// Serves `lines` once the reader has seen all of them. Returns what the
 /// server sent.
 fn serve_after_reading(ctx: &McpContext, lines: &[String]) -> Vec<Value> {
-    let mut out = Vec::new();
-    {
-        let reader = std::io::Cursor::new(lines.join("\n").into_bytes());
-        let mut peer = ctx.peer(reader, &mut out);
-        // The end of the input sets the flag, and it is read last.
-        wait_until("the input was read", || ctx.stop.load(Ordering::SeqCst));
-        serve(ctx, &mut peer).unwrap();
-    }
-    let out = String::from_utf8(out).unwrap();
-    out.lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    let reader = std::io::Cursor::new(lines.join("\n").into_bytes());
+    let mut peer = ctx.peer(reader, Vec::new());
+    // The end of the input sets the flag, and it is read last.
+    wait_until("the input was read", || ctx.stop.load(Ordering::SeqCst));
+    serve(ctx, &mut peer).unwrap();
+    messages_in(&peer.writer())
 }
 
 #[test]
@@ -4464,14 +4476,14 @@ fn an_unknown_tool_name_is_held_to_a_length_in_the_logs() {
     for read_only in [false, true] {
         let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
         ctx.options.read_only = read_only;
-        let mut result = Value::Null;
+        let mut answer = None;
         let records = crate::logging::capture::capture(|| {
-            result = call(&ctx, &name, serde_json::json!({}));
+            answer = Some(call_error(&ctx, &name, serde_json::json!({})));
         });
-        assert_eq!(result["isError"], true);
-        if !read_only {
-            assert_eq!(text_of(&result), format!("Unknown tool: {name}"));
-        }
+        // The answer shows the name the way the logs do.
+        let answer = answer.unwrap();
+        assert_eq!(answer.code, -32602);
+        assert_eq!(answer.message, format!("Unknown tool: {shown}"));
         assert_eq!(last_audit_entry(&log)["tool"], shown.as_str());
         assert!(records.iter().all(|(_, text)| !text.contains(&name)));
     }
@@ -4568,23 +4580,21 @@ fn a_stateless_call_that_ended_already_uses_up_no_answer() {
     approve_the_restart(&ctx, &approvals);
     // Opened by hand, since a call that opens it would use the approval.
     let key = ctx.ask_key.unwrap();
-    let state = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
-    ctx.open_question(&state);
+    let restart = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
+    ctx.open_question(&restart);
+    let state = mcp_gate::request_state(&key, &restart, mcp_approvals::unix_now());
     lock(&ctx.requests).end_input();
-    for extra in [
-        serde_json::json!({}),
-        retry("accept", &Value::from(&*state)),
-    ] {
+    for extra in [serde_json::json!({}), retry("accept", &Value::from(state))] {
         let result = stateless_call(&ctx, extra);
         assert_eq!(result["isError"], true, "{result}");
         assert_ended_before_the_host(&last_audit_entry(&log));
     }
-    assert!(ctx.close_question(&state), "the question is still open");
+    assert!(ctx.close_question(&restart), "the question is still open");
     let left = answer_left_in_purple(&ctx, &approvals);
     assert_eq!(left, Some(Waited::Approved));
     // A new call opens no question either.
     stateless_call(&ctx, serde_json::json!({}));
-    assert!(!ctx.close_question(&state));
+    assert!(!ctx.close_question(&restart));
 }
 
 /// Checks that the restart call was declined, that no approval is left for it
@@ -4760,7 +4770,7 @@ fn a_stateless_no_under_unreadable_limits_is_booked_without_a_limit() {
 }
 
 #[test]
-fn a_no_for_a_question_that_is_not_open_changes_nothing() {
+fn a_no_reaches_as_far_as_its_state_was_made_for() {
     let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_ALWAYS);
     ctx.runner = never_runs;
     let state = open_question_and_approval(&ctx, &approvals);
@@ -4768,20 +4778,25 @@ fn a_no_for_a_question_that_is_not_open_changes_nothing() {
     let key = ctx.ask_key.unwrap();
     let other = mcp_gate::ask_state(&key, "run_command", &on_web1("systemctl stop nginx"));
     ctx.open_question(&other);
-    // A call that ended uses nothing else, so only the no could change it.
-    lock(&ctx.requests).end_input();
-    for forged in [Value::from("made up"), Value::from(&*other)] {
-        stateless_call(&ctx, retry("decline", &forged));
-        assert_ended_before_the_host(&last_audit_entry(&log));
+    let other_state = mcp_gate::request_state(&key, &other, mcp_approvals::unix_now());
+    // A state that is not of this call stops the call that carries it alone.
+    for forged in [Value::from("made up"), Value::from(other_state)] {
+        let result = stateless_call(&ctx, retry("decline", &forged));
+        assert_eq!(text_of(&result), messages::ai::declined("web-1"));
+        assert_eq!(decline_line(&log), expected_decline_line("ask-always"));
     }
     assert_eq!(read_audit_entries(&log).len(), calls + 2);
     assert!(ctx.close_question(&other), "the other question is open");
-    // A stale no: the state is right and its question is closed.
-    assert!(ctx.close_question(state.as_str().unwrap()));
-    stateless_call(&ctx, retry("decline", &state));
-    assert_ended_before_the_host(&last_audit_entry(&log));
+    let restart = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
+    assert!(ctx.close_question(&restart), "its own question too");
     let left = answer_left_in_purple(&ctx, &approvals);
     assert_eq!(left, Some(Waited::Approved));
+    // With its own state the no settles the call, with no question open.
+    approve_the_restart(&ctx, &approvals);
+    let result = stateless_call(&ctx, retry("decline", &state));
+    assert_eq!(text_of(&result), messages::ai::declined("web-1"));
+    assert_eq!(decline_line(&log), expected_decline_line("ask-always"));
+    assert_eq!(answer_left_in_purple(&ctx, &approvals), None);
 }
 
 /// A client that answers the question of request 2 and cancels that request
@@ -4816,7 +4831,7 @@ fn answered_and_canceled(ctx: &McpContext, action: &str) -> Vec<Value> {
     let (input, reader) = open_input();
     let restart = request(2, "tools/call", restart_params());
     input
-        .send(format!("{ASKING_HANDSHAKE}\n{restart}\n"))
+        .send(format!("{ASKING_HANDSHAKE}\n{INITIALIZED}\n{restart}\n"))
         .unwrap();
     let answer = serde_json::json!({
         "jsonrpc": "2.0", "id": "purple-ask-1", "result": {"action": action}
@@ -4832,11 +4847,7 @@ fn answered_and_canceled(ctx: &McpContext, action: &str) -> Vec<Value> {
     };
     let mut peer = ctx.peer(reader, writer);
     serve(ctx, &mut peer).unwrap();
-    String::from_utf8(peer.into_writer().sent)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    messages_in(&peer.writer().sent)
 }
 
 #[test]
@@ -4989,16 +5000,7 @@ fn a_line_with_an_invalid_byte_is_a_parse_error_and_nothing_runs() {
     let mut input = format!("{head}{call}").into_bytes();
     input.push(0xe9);
     input.extend_from_slice(format!("\"}}}}}}{tail}{}\n", list_tools(2)).as_bytes());
-    let mut out = Vec::new();
-    {
-        let mut peer = ctx.peer(std::io::Cursor::new(input), &mut out);
-        serve(&ctx, &mut peer).unwrap();
-    }
-    let out = String::from_utf8(out).unwrap();
-    let replies: Vec<Value> = out
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let replies = sent_for(&ctx, input);
     assert_eq!(replies.len(), 2, "{replies:?}");
     assert_eq!(replies[0]["error"]["code"], -32700);
     assert_eq!(replies[1]["id"], 2);
@@ -5010,18 +5012,11 @@ fn a_line_over_the_bound_is_an_invalid_request_and_the_next_is_answered() {
     let ctx = plain_ctx();
     let long = request(1, &"x".repeat(SMALL_BOUND), serde_json::json!({}));
     let input = format!("{long}\n{}\n", list_tools(2));
-    let mut out = Vec::new();
-    {
-        let reader = std::io::Cursor::new(input.into_bytes());
-        let requests = Arc::clone(&ctx.requests);
-        let mut peer = LinePeer::with_line_bound(reader, &mut out, requests, SMALL_BOUND);
-        serve(&ctx, &mut peer).unwrap();
-    }
-    let out = String::from_utf8(out).unwrap();
-    let replies: Vec<Value> = out
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let reader = std::io::Cursor::new(input.into_bytes());
+    let requests = Arc::clone(&ctx.requests);
+    let mut peer = LinePeer::with_line_bound(reader, Vec::new(), requests, SMALL_BOUND);
+    serve(&ctx, &mut peer).unwrap();
+    let replies = messages_in(&peer.writer());
     assert_eq!(replies.len(), 2, "{replies:?}");
     assert_eq!(replies[0]["error"]["code"], -32600);
     assert_eq!(
@@ -5201,8 +5196,6 @@ fn list_hosts_holds_a_limit_to_its_bounds() {
     assert_eq!(none["returned"], 1);
     let huge = list_hosts(serde_json::json!({"limit": u64::MAX}));
     assert_eq!(huge["returned"], 2);
-    let text = list_hosts(serde_json::json!({"limit": "1"}));
-    assert_eq!(text["returned"], 2);
 }
 
 #[test]
@@ -5387,7 +5380,8 @@ fn a_client_on_an_older_revision_gets_text_only() {
         for tool in tools_on(version) {
             assert!(tool.get("outputSchema").is_none(), "{version}");
             assert!(tool.get("title").is_none(), "{version}");
-            assert!(tool["annotations"]["title"].is_string(), "{version}");
+            let annotated = tool["annotations"]["title"].is_string();
+            assert_eq!(annotated, version == "2025-03-26", "{version}");
         }
         let ctx = plain_ctx();
         let result = call_on(&ctx, version, "list_hosts", serde_json::json!({}));
@@ -6844,8 +6838,8 @@ fn inspect_hosts_logs_a_host_without_a_worker_as_never_reached() {
 fn inspect_hosts_hides_arguments_that_are_no_object() {
     let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
     ctx.runner = never_runs;
-    let result = call(&ctx, "inspect_hosts", serde_json::json!("uptime"));
-    assert_eq!(result["isError"], true);
+    let error = call_error(&ctx, "inspect_hosts", serde_json::json!("uptime"));
+    assert_eq!(error.code, -32602);
     let entry = last_audit_entry(&log);
     assert_eq!(entry["args"], "<redacted: non-object args>");
 }
@@ -6977,8 +6971,6 @@ fn tells_its_timeout(
 fn inspect_hosts_holds_the_timeout_to_its_bounds() {
     let cases = [
         (Value::Null, 30),
-        (Value::from("soon"), 30),
-        (Value::from(-5), 30),
         (Value::from(0), 1),
         (Value::from(45), 45),
         (Value::from(300), 300),
@@ -6987,9 +6979,13 @@ fn inspect_hosts_holds_the_timeout_to_its_bounds() {
     ];
     for (timeout, expected) in cases {
         let args = serde_json::json!({"timeout": timeout});
-        assert_eq!(fleet_timeout_secs(&args), expected, "{args}");
+        assert_eq!(fleet_timeout_secs(&args), Ok(expected), "{args}");
     }
-    assert_eq!(fleet_timeout_secs(&serde_json::json!({})), 30);
+    assert_eq!(fleet_timeout_secs(&serde_json::json!({})), Ok(30));
+    for wrong in [Value::from("soon"), Value::from(-5)] {
+        let args = serde_json::json!({"timeout": wrong});
+        assert!(fleet_timeout_secs(&args).is_err(), "{args}");
+    }
 }
 
 #[test]

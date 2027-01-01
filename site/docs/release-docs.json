@@ -1,4 +1,11 @@
 {
+    "4.8.0": {
+        "Cancel an AI call and its ssh command stops with it.": "troubleshooting/mcp-server",
+        "Close the AI client and the running command stops.": "troubleshooting/mcp-server",
+        "A no from you always wins over an earlier yes.": "ai/approval-and-audit-log",
+        "An AI call logs in by itself and gets no terminal.": "ai/tools-and-limits",
+        "Port forwards and local commands skip an AI call.": "ai/tools-and-limits"
+    },
     "4.7.0": {
         "Ask your AI about a whole group of hosts at once.": "ai/tools-and-limits",
         "Name the hosts or give a tag. Up to 100 hosts in one go.": "ai/tools-and-limits",
