@@ -4,10 +4,10 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use log::{debug, error, info, warn};
@@ -20,8 +20,10 @@ use crate::mcp_gate;
 use crate::mcp_hint;
 use crate::mcp_output;
 use crate::mcp_policy::{self, DenyReason, Limit, Outcome, Policy};
-use crate::mcp_protocol::{self, Answer, Generation, LinePeer, MetaCheck, Peer, Session};
+use crate::mcp_protocol::{self, Answer, Generation, Incoming, LinePeer, MetaCheck, Peer, Session};
 use crate::mcp_rate::RateLimit;
+use crate::mcp_requests::{Requests, SharedRequests, lock};
+use crate::mcp_run::{DEFAULT_RUNNER, RunFailure, RunLimits, RunOutput, Runner};
 use crate::messages;
 use crate::snippet_impact::{Category, Severity};
 use crate::ssh_config::model::{SshConfigFile, is_host_pattern};
@@ -47,9 +49,6 @@ pub const MAX_APPROVAL_WAIT_SECS: u64 = 300;
 pub fn approval_wait(seconds: u64) -> Duration {
     Duration::from_secs(seconds.min(MAX_APPROVAL_WAIT_SECS))
 }
-
-/// Runs one command on a host. Returns exit code, stdout and stderr.
-pub(crate) type Runner = fn(&str, &Path, &str, u64) -> Result<(i32, String, String), Value>;
 
 /// Bytes of the key that binds an approval to its call.
 pub(crate) const ASK_KEY_LEN: usize = 32;
@@ -91,8 +90,9 @@ inspect call per host. Give aliases or tag, one of the two. A tag selects \
 the hosts that carry exactly that tag. The command follows the rules of \
 inspect. Hosts that answered the same share one group, so an outlier \
 stands apart. unreachable lists hosts ssh could not reach or that gave no \
-answer in time. timeout counts for the whole call: not_run lists hosts it \
-did not reach, call again for those.";
+answer in time. timeout counts for the whole call. not_run lists hosts \
+whose turn did not come in time. It also lists hosts that were stopped or \
+not started because the input of purple closed. Call again for those.";
 
 const FLEET_ARG_COMMAND: &str = "The command to execute. It must only read.";
 const FLEET_ARG_ALIASES: &str = "The host aliases to run on. Leave out when tag is given";
@@ -124,6 +124,11 @@ pub struct McpContext {
     /// Where the limits live. `None` when the home directory is unknown.
     pub(crate) policy_path: Option<PathBuf>,
     pub(crate) runner: Runner,
+    /// The requests the client has open.
+    requests: SharedRequests,
+    /// True when the command of the current call has to end. This is the flag
+    /// of `requests`, which alone changes it.
+    pub(crate) stop: Arc<AtomicBool>,
     /// Made at start. `None` means a stateless client cannot be asked.
     pub(crate) ask_key: Option<[u8; ASK_KEY_LEN]>,
     /// The states of the stateless questions that wait for an answer.
@@ -161,6 +166,8 @@ impl McpContext {
             });
         let policy_path = env.paths().map(|p| p.mcp_policy());
         let approvals_dir = env.paths().map(|p| p.mcp_approvals());
+        let requests = Requests::default();
+        let stop = requests.stop_flag();
         Self {
             config_path,
             options,
@@ -168,6 +175,8 @@ impl McpContext {
             env,
             policy_path,
             runner: DEFAULT_RUNNER,
+            requests: Arc::new(Mutex::new(requests)),
+            stop,
             ask_key: random_key(),
             open_questions: Mutex::new(HashSet::new()),
             approvals_dir,
@@ -176,6 +185,16 @@ impl McpContext {
             last_run: Mutex::new(RunNote::default()),
             rate: Mutex::new(RateLimit::new(Instant::now())),
         }
+    }
+
+    /// The client on the other end of `reader` and `writer`. It shares the
+    /// record of open requests with this context.
+    pub(crate) fn peer<W: Write>(
+        &self,
+        reader: impl BufRead + Send + 'static,
+        writer: W,
+    ) -> LinePeer<W> {
+        LinePeer::new(reader, writer, Arc::clone(&self.requests))
     }
 
     /// Counts one tool call. True when the client made too many.
@@ -191,22 +210,28 @@ impl McpContext {
         !rate.take_many(Instant::now(), count)
     }
 
+    /// The limits of a run that gets `timeout_secs` and ends with the call.
+    fn limits(&self, timeout_secs: u64) -> RunLimits<'_> {
+        RunLimits {
+            timeout_secs,
+            stop: &self.stop,
+        }
+    }
+
     /// Hands one command to the runner and notes that the call got that far.
-    fn on_host(
-        &self,
-        runner: Runner,
-        alias: &str,
-        command: &str,
-        timeout_secs: u64,
-    ) -> Result<(i32, String, String), Value> {
-        self.reached_host.store(true, Ordering::Relaxed);
-        let started = Instant::now();
-        let result = runner(alias, &self.config_path, command, timeout_secs);
-        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    fn on_host(&self, runner: Runner, alias: &str, command: &str, timeout_secs: u64) -> RunOutput {
+        let limits = self.limits(timeout_secs);
+        let began = Instant::now();
+        let result = runner(alias, &self.config_path, command, &limits);
+        let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut note = self.last_run.lock().unwrap_or_else(|e| e.into_inner());
-        note.ran = true;
-        note.ms = note.ms.saturating_add(ms);
         note.exit = result.as_ref().ok().map(|(code, _, _)| *code);
+        note.stopped = matches!(result, Err(RunFailure::Stopped { .. }));
+        if !matches!(result, Err(RunFailure::Stopped { started: false })) {
+            self.reached_host.store(true, Ordering::Relaxed);
+            note.ran = true;
+            note.ms = note.ms.saturating_add(ms);
+        }
         result
     }
 
@@ -215,10 +240,9 @@ impl McpContext {
         *self.last_run.lock().unwrap_or_else(|e| e.into_inner()) = RunNote::default();
     }
 
-    /// What the host answered to this call. `None` when no command ran.
-    fn run_note(&self) -> Option<RunNote> {
-        let note = *self.last_run.lock().unwrap_or_else(|e| e.into_inner());
-        note.ran.then_some(note)
+    /// What the runner gave back for this call.
+    fn run_note(&self) -> RunNote {
+        *self.last_run.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn open_question(&self, state: &str) {
@@ -269,7 +293,11 @@ struct RunNote {
     exit: Option<i32>,
     /// The time all commands of the call took together, in milliseconds.
     ms: u64,
+    /// True when a command went to the host.
     ran: bool,
+    /// True when the last command was stopped or kept from starting because
+    /// the client ended the call.
+    stopped: bool,
 }
 
 /// The audit log follows the rule of every log purple keeps.
@@ -420,6 +448,9 @@ pub(crate) const LOCAL_TOOLS: [&str; 2] = ["list_hosts", "get_host"];
 pub struct AuditEntry<'a> {
     pub tool: &'a str,
     pub args: &'a Value,
+    /// The size of arguments over the bound of one call. The line then shows
+    /// this size in place of `args`.
+    pub oversize: Option<usize>,
     pub outcome: AuditOutcome,
     pub reason: Option<&'static str>,
     pub decision: &'static str,
@@ -446,6 +477,7 @@ impl<'a> AuditEntry<'a> {
         Self {
             tool,
             args,
+            oversize: None,
             outcome,
             reason: outcome.reason(),
             decision,
@@ -461,10 +493,14 @@ impl<'a> AuditEntry<'a> {
     }
 
     fn to_json(&self) -> Value {
+        let args = match self.oversize {
+            Some(bytes) => Value::from(redacted_bytes(bytes, "arguments")),
+            None => args_for_audit(self.tool, self.args, self.log_commands),
+        };
         let mut entry = serde_json::json!({
             "ts": iso8601_now(),
-            "tool": self.tool,
-            "args": args_for_audit(self.tool, self.args, self.log_commands),
+            "tool": tool_for_log(self.tool),
+            "args": args,
             "outcome": self.outcome.label(),
             "reason": self.reason,
             "decision": self.decision,
@@ -532,6 +568,38 @@ const REDACTED_NOT_A_TAG: &str = "<redacted: not a tag>";
 /// Stands in for a list with more names than one call takes.
 fn redacted_names(count: usize) -> String {
     format!("<redacted: {count} names>")
+}
+
+/// Stands in for a part of a call that is too large to log. `what` names it.
+fn redacted_bytes(bytes: usize, what: &str) -> String {
+    format!("<redacted: {bytes} bytes of {what}>")
+}
+
+/// True when the command of an audit line was replaced and cannot be run.
+pub(crate) fn is_redacted(command: &str) -> bool {
+    command == REDACTED || (command.starts_with("<redacted: ") && command.ends_with('>'))
+}
+
+/// The characters a log keeps of a tool name purple does not know. Far more
+/// than its own names have, so a misspelled one stays whole.
+const UNKNOWN_TOOL_MAX: usize = 64;
+/// Closes a tool name that was cut.
+const UNKNOWN_TOOL_CUT: &str = "...";
+
+/// A tool name as the logs show it. A name purple does not know is text a
+/// client chose, so it is made printable and held to a length.
+fn tool_for_log(name: &str) -> Cow<'_, str> {
+    let tools = all_tools_descriptor().as_array();
+    if tools.is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name)) {
+        return Cow::Borrowed(name);
+    }
+    let kept: String = name.chars().take(UNKNOWN_TOOL_MAX).collect();
+    let cut = if kept.len() < name.len() {
+        UNKNOWN_TOOL_CUT
+    } else {
+        ""
+    };
+    Cow::Owned(format!("{}{cut}", mcp_approvals::printable_ascii(&kept)))
 }
 
 /// The arguments as they go into the audit log. The command is hidden or
@@ -619,6 +687,18 @@ pub struct JsonRpcRequest {
     pub params: Option<Value>,
 }
 
+impl JsonRpcRequest {
+    /// The request or notification in one line of input. Only a JSON object
+    /// is one: serde would also fill the fields from an array.
+    pub(crate) fn from_line(line: &str) -> Option<Self> {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            return None;
+        }
+        serde_json::from_str(line).ok()
+    }
+}
+
 /// A JSON-RPC 2.0 response.
 #[derive(Debug, Serialize)]
 pub struct JsonRpcResponse {
@@ -679,7 +759,7 @@ fn mcp_tool_json(value: Value) -> Value {
 }
 
 /// Helper to build an MCP tool error result.
-fn mcp_tool_error(text: &str) -> Value {
+pub(crate) fn mcp_tool_error(text: &str) -> Value {
     serde_json::json!({
         "content": [{"type": "text", "text": text}],
         "isError": true
@@ -844,208 +924,21 @@ fn host_not_found_among(alias: &str, hosts: &[ListedHost]) -> Value {
     mcp_tool_error(&messages::mcp_host_not_found(alias, &closest))
 }
 
-fn host_not_found(alias: &str) -> Value {
-    mcp_tool_error(&messages::mcp_host_not_found(alias, &[]))
-}
-
 /// The runner for a call whose host the gate could not find. It never
 /// reaches a host.
 fn refuse_unknown_host(
     alias: &str,
     _config_path: &Path,
     _command: &str,
-    _timeout_secs: u64,
-) -> Result<(i32, String, String), Value> {
-    Err(host_not_found(alias))
-}
-
-/// The runner a new context starts with.
-#[cfg(not(test))]
-const DEFAULT_RUNNER: Runner = ssh_exec;
-
-/// In tests a new context starts with a runner that fails, so a test only
-/// reaches a host through a runner it sets itself.
-#[cfg(test)]
-const DEFAULT_RUNNER: Runner = no_runner_set;
-
-#[cfg(test)]
-fn no_runner_set(
-    alias: &str,
-    _config_path: &Path,
-    command: &str,
-    _timeout_secs: u64,
-) -> Result<(i32, String, String), Value> {
-    panic!("a test reached the runner without setting one: {alias}: {command}");
-}
-
-/// The program that reaches a host.
-const SSH_PROGRAM: &str = "ssh";
-
-/// Run an SSH command with a timeout. Returns (exit_code, stdout, stderr).
-#[cfg_attr(test, allow(dead_code))]
-fn ssh_exec(
-    alias: &str,
-    config_path: &Path,
-    command: &str,
-    timeout_secs: u64,
-) -> Result<(i32, String, String), Value> {
-    ssh_exec_with(
-        std::ffi::OsStr::new(SSH_PROGRAM),
-        alias,
-        config_path,
-        command,
-        timeout_secs,
-    )
-}
-
-/// [`ssh_exec`] with the program to start given by the caller.
-fn ssh_exec_with(
-    program: &std::ffi::OsStr,
-    alias: &str,
-    config_path: &Path,
-    command: &str,
-    timeout_secs: u64,
-) -> Result<(i32, String, String), Value> {
-    let config_str = config_path.to_string_lossy();
-    let child = match std::process::Command::new(program)
-        .args([
-            "-F",
-            &config_str,
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "BatchMode=yes",
-            "--",
-            alias,
-            command,
-        ])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => return Err(mcp_tool_error(&format!("Failed to spawn ssh: {e}"))),
-    };
-
-    // Wait with timeout via mpsc instead of busy-polling. The waiter thread
-    // owns the child and reads both streams to their end, keeping a fixed
-    // number of bytes of each. The main thread blocks on `recv_timeout`. On
-    // timeout we kill the orphan process by PID via `kill(1)` since we no
-    // longer hold a `Child` handle here. POSIX-only path is acceptable: the
-    // project runs on macOS and Linux.
-    let pid = child.id();
-    let rx = match start_waiter(child, start_thread) {
-        Ok(rx) => rx,
-        Err(e) => {
-            error!("[purple] MCP ssh waiter not started: alias={alias} error={e}");
-            return Err(mcp_tool_error(&messages::ai::ssh_not_watched(&e)));
-        }
-    };
-
-    match rx.recv_timeout(std::time::Duration::from_secs(timeout_secs)) {
-        Ok(Ok((status, stdout, stderr))) => {
-            let exit = status.code().unwrap_or(-1);
-            Ok((exit, stdout, stderr))
-        }
-        Ok(Err(e)) => Err(mcp_tool_error(&messages::ai::ssh_wait_failed(&e))),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            #[cfg(unix)]
-            {
-                let _ = std::process::Command::new("kill")
-                    .arg("-TERM")
-                    .arg(pid.to_string())
-                    .status();
-            }
-            warn!("[external] MCP SSH command timed out after {timeout_secs}s (pid {pid})");
-            Err(mcp_tool_error(&format!(
-                "SSH command timed out after {timeout_secs} seconds"
-            )))
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err(mcp_tool_error("ssh waiter thread disconnected"))
-        }
-    }
-}
-
-/// The status of a child with what it wrote to stdout and stderr.
-type ChildOutput = std::io::Result<(std::process::ExitStatus, String, String)>;
-
-/// Work that runs on a thread of its own.
-type Job = Box<dyn FnOnce() + Send>;
-
-/// Starts a thread for a job. An error means the system gave no thread and
-/// the job did not run.
-type StartThread = fn(Job) -> std::io::Result<()>;
-
-fn start_thread(job: Job) -> std::io::Result<()> {
-    std::thread::Builder::new().spawn(job).map(drop)
-}
-
-/// Kills `child` and waits for it, so no process is left behind.
-fn end_child(child: &mut std::process::Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-/// Waits for `child` on a thread of its own. The thread gets the child once
-/// it runs, so without a thread the child is still here to be ended.
-fn start_waiter(
-    mut child: std::process::Child,
-    start: StartThread,
-) -> std::io::Result<std::sync::mpsc::Receiver<ChildOutput>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (hand_over, handed) = std::sync::mpsc::channel::<std::process::Child>();
-    let started = start(Box::new(move || {
-        if let Ok(mut child) = handed.recv() {
-            let _ = tx.send(wait_with_capped_output(&mut child));
-        }
-    }));
-    if let Err(e) = started {
-        end_child(&mut child);
-        return Err(e);
-    }
-    if let Err(mut returned) = hand_over.send(child) {
-        end_child(&mut returned.0);
-    }
-    Ok(rx)
-}
-
-/// Waits for `child` and returns its status with what it wrote. Each stream
-/// is read on its own thread so a full pipe never holds the child up.
-fn wait_with_capped_output(child: &mut std::process::Child) -> ChildOutput {
-    wait_with_reader(child, start_thread)
-}
-
-/// [`wait_with_capped_output`] with the way to start a thread given by the
-/// caller. Without a thread for stderr the child is ended.
-fn wait_with_reader(child: &mut std::process::Child, start: StartThread) -> ChildOutput {
-    let max = mcp_output::CAPTURE_MAX_BYTES;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let (tx, errors) = std::sync::mpsc::channel();
-    let started = start(Box::new(move || {
-        let _ = tx.send(stderr.map(|s| mcp_output::read_capped(s, max)));
-    }));
-    if let Err(e) = started {
-        error!("[purple] MCP stderr reader not started: {e}");
-        end_child(child);
-        return Err(e);
-    }
-    let output = stdout.map(|s| mcp_output::read_capped(s, max));
-    // Both streams end before the wait, so the child keeps its process id
-    // for as long as a timeout can still signal it.
-    let errors = errors.recv().ok().flatten();
-    let status = child.wait()?;
-    Ok((
-        status,
-        output.unwrap_or_default(),
-        errors.unwrap_or_default(),
-    ))
+    _limits: &RunLimits,
+) -> RunOutput {
+    let text = messages::mcp_host_not_found(alias, &[]);
+    Err(RunFailure::Start(text))
 }
 
 const METHOD_NOT_FOUND: i64 = -32601;
 const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
 
 /// Dispatch one request with no session and no way to ask.
 #[cfg(test)]
@@ -1064,13 +957,16 @@ pub(crate) fn dispatch_in(
 ) -> JsonRpcResponse {
     let modern = match session.read_meta(params.as_ref()) {
         MetaCheck::Unsupported(requested) => {
-            debug!("[purple] MCP unsupported protocol version: {requested}");
+            let shown = mcp_approvals::quoted_part(&requested);
+            debug!("[purple] MCP unsupported protocol version: {shown}");
             return unsupported_version(&requested);
         }
         MetaCheck::Modern => {
             debug!(
-                "[purple] MCP stateless request: method={method} client={:?} can_ask={}",
-                session.client_name, session.can_ask
+                "[purple] MCP stateless request: method={} client={:?} can_ask={}",
+                mcp_approvals::quoted_part(method),
+                session.client_name,
+                session.can_ask
             );
             true
         }
@@ -1225,6 +1121,8 @@ const FLEET_OUT_OMITTED: &str = "True when the answer was full. Run inspect \
 on one of the aliases for the output";
 const FLEET_OUT_UNREACHABLE: &str = "Hosts ssh could not reach or that gave \
 no answer in time";
+const FLEET_OUT_NOT_RUN: &str = "Hosts whose turn did not come in time, and \
+hosts that were stopped or not started because the input of purple closed";
 
 /// The shape of what `inspect_hosts` returns.
 fn fleet_output_schema() -> Value {
@@ -1267,7 +1165,11 @@ fn fleet_output_schema() -> Value {
                     "required": ["alias", "error"]
                 }
             },
-            "not_run": names
+            "not_run": {
+                "type": "array",
+                "description": FLEET_OUT_NOT_RUN,
+                "items": {"type": "string"}
+            }
         },
         "required": ["hosts", "ran", "groups", "unreachable", "not_run"]
     })
@@ -1606,6 +1508,7 @@ const REASON_POLICY_UNREADABLE: &str = "policy unreadable";
 const REASON_TOO_MANY: &str = "too many calls";
 const REASON_BAD_HOSTS: &str = "bad host selection";
 const REASON_BAD_ARGUMENTS: &str = "bad arguments";
+const REASON_ARGUMENTS_TOO_LARGE: &str = "arguments too large";
 const REASON_CONFIG_UNREADABLE: &str = "config unreadable";
 pub(crate) const REASON_TIME_RAN_OUT: &str = "time ran out";
 pub(crate) const REASON_NO_WORKER: &str = "no worker";
@@ -1640,7 +1543,7 @@ fn finish_denied(
     ctx.audit_call(&entry);
     debug!(
         "[purple] MCP call {decision}: tool={} reason={reason}",
-        entry.tool
+        tool_for_log(entry.tool)
     );
     JsonRpcResponse::success(None, mcp_tool_error(text))
 }
@@ -1658,9 +1561,20 @@ fn finish_rejected(
     ctx.audit_call(&entry);
     debug!(
         "[purple] MCP call rejected before the host: tool={} reason={reason}",
-        entry.tool
+        tool_for_log(entry.tool)
     );
     JsonRpcResponse::success(None, result)
+}
+
+/// The most bytes the arguments of one call hold as compact JSON. The AI tab
+/// reads the last 256 KB of the audit log, so a line of this size leaves room
+/// for others.
+const MAX_ARGUMENTS_BYTES: usize = 64 * 1024;
+
+/// The size of `args` as compact JSON when it is over the bound.
+fn oversize(args: &Value) -> Option<usize> {
+    let bytes = args.to_string().len();
+    (bytes > MAX_ARGUMENTS_BYTES).then_some(bytes)
 }
 
 /// The time one `inspect_hosts` call gets when the client names none.
@@ -1727,6 +1641,10 @@ fn handle_inspect_hosts(args: &Value, ctx: &McpContext, entry: AuditEntry<'_>) -
         let error = mcp_tool_error(messages::ai::FLEET_COMMAND_MISSING);
         return finish_rejected(ctx, entry, REASON_BAD_ARGUMENTS, error);
     };
+    let bytes = logged_bytes(command);
+    if bytes > mcp_fleet::MAX_FLEET_COMMAND_BYTES {
+        return refuse_fleet_command(ctx, &entry, bytes);
+    }
     if let Err(error) = require_config_exists(&ctx.config_path) {
         return finish_rejected(ctx, entry, REASON_CONFIG_UNREADABLE, error);
     }
@@ -1762,13 +1680,36 @@ fn handle_inspect_hosts(args: &Value, ctx: &McpContext, entry: AuditEntry<'_>) -
         &aliases,
         &ctx.config_path,
         command,
-        Duration::from_secs(timeout_secs),
+        &ctx.limits(timeout_secs),
         ctx.runner,
         |result| audit_fleet_host(ctx, &entry, command, result, &mut tally),
     );
     tally.log();
     let answer = mcp_fleet::answer(&results);
     JsonRpcResponse::success(None, mcp_tool_json(answer))
+}
+
+/// The bytes `command` takes as JSON, the form an audit line holds. A mask
+/// can be longer than the secret it hides, so the longer form counts.
+fn logged_bytes(command: &str) -> usize {
+    let plain = Value::from(command).to_string().len();
+    let masked = Value::from(mask_secrets(command)).to_string().len();
+    plain.max(masked)
+}
+
+/// Refuses an `inspect_hosts` command that takes `bytes` bytes as JSON. Its
+/// audit line keeps the hosts and shows this size in place of the command.
+fn refuse_fleet_command(ctx: &McpContext, call: &AuditEntry<'_>, bytes: usize) -> JsonRpcResponse {
+    let mut args = call.args.clone();
+    args["command"] = Value::from(redacted_bytes(bytes, "command"));
+    let mut entry = AuditEntry::basic(call.tool, &args, AuditOutcome::Error);
+    entry.client = call.client.clone();
+    entry.log_commands = call.log_commands;
+    entry.severity = call.severity;
+    entry.category = call.category;
+    let max = mcp_fleet::MAX_FLEET_COMMAND_BYTES;
+    let error = mcp_tool_error(&messages::ai::fleet_command_too_large(bytes, max));
+    finish_rejected(ctx, entry, REASON_ARGUMENTS_TOO_LARGE, error)
 }
 
 /// The aliases of an `inspect_hosts` call. An error is the answer for the
@@ -1805,6 +1746,7 @@ struct FleetTally {
     ran: usize,
     failed: usize,
     no_worker: usize,
+    stopped: usize,
     not_run: usize,
 }
 
@@ -1815,6 +1757,7 @@ impl FleetTally {
             ran,
             failed,
             no_worker,
+            stopped,
             not_run,
         } = self;
         if *no_worker > 0 {
@@ -1822,7 +1765,7 @@ impl FleetTally {
         }
         debug!(
             "[purple] MCP inspect_hosts answered: ran={ran} failed={failed} \
-             no_worker={no_worker} not_run={not_run}"
+             no_worker={no_worker} stopped={stopped} not_run={not_run}"
         );
     }
 }
@@ -1877,6 +1820,19 @@ fn audit_fleet_host(
             entry.reason = Some(REASON_TIME_RAN_OUT);
             tally.not_run += 1;
         }
+        // A stop is no failure of the host, so it logs no error.
+        HostOutcome::Stopped => {
+            entry.outcome = AuditOutcome::Error;
+            entry.reason = Some(REASON_ABANDONED);
+            entry.ms = Some(result.ms);
+            tally.stopped += 1;
+        }
+        HostOutcome::NotStarted => {
+            entry.outcome = AuditOutcome::Error;
+            entry.decision = DECISION_REJECTED;
+            entry.reason = Some(REASON_ABANDONED);
+            tally.not_run += 1;
+        }
     }
     ctx.audit_call(&entry);
 }
@@ -1902,6 +1858,8 @@ fn denial_text(
 const REASON_DECLINED: &str = "declined";
 const REASON_WAITING: &str = "needs approval";
 const REASON_ABANDONED: &str = "client left";
+/// An approval was used for a call that ended before its command started.
+pub(crate) const REASON_APPROVED_ABANDONED: &str = "approved, client left";
 pub(crate) const REASON_APPROVED_IN_PURPLE: &str = "approved in purple";
 
 /// What a request for approval outside the client is about.
@@ -1917,15 +1875,16 @@ struct ApprovalRequest<'a> {
 
 impl McpContext {
     /// The id of the approval request a call has in purple.
-    fn request_id_of(&self, about: &ApprovalRequest<'_>) -> String {
+    fn request_id_of(&self, tool: &str, args: &Value) -> String {
         let now = mcp_approvals::unix_now();
-        mcp_approvals::Request::open(about.tool, about.args, &self.config_path, now).id
+        mcp_approvals::Request::open(tool, args, &self.config_path, now).id
     }
 
     /// A yes or no the user already gave in purple for this call.
     fn answer_from_purple(&self, about: &ApprovalRequest<'_>) -> Option<Waited> {
         let dir = self.approvals_dir.as_deref()?;
-        let answer = mcp_approvals::answer_given(dir, &self.request_id_of(about))?;
+        let id = self.request_id_of(about.tool, about.args);
+        let answer = mcp_approvals::answer_given(dir, &id)?;
         debug!(
             "[purple] MCP call uses the answer given in purple: tool={} alias={} answer={answer:?}",
             about.tool, about.host
@@ -1934,10 +1893,26 @@ impl McpContext {
     }
 
     /// Removes the request of a call the client's own question settled.
-    fn settle_request(&self, about: &ApprovalRequest<'_>) {
+    fn settle_request(&self, tool: &str, args: &Value) {
         if let Some(dir) = self.approvals_dir.as_deref() {
-            mcp_approvals::settle(dir, &self.request_id_of(about));
+            mcp_approvals::settle(dir, &self.request_id_of(tool, args));
         }
+    }
+
+    /// Takes the no a stateless retry carries for an open question: it closes
+    /// the question and settles the request in purple. True when there was
+    /// one.
+    fn take_carried_decline(&self, params: &Value, tool: &str, args: &Value) -> bool {
+        let Some(key) = self.ask_key else {
+            return false;
+        };
+        let state = mcp_gate::ask_state(&key, tool, args);
+        let declined = stateless_answer(params, &state) == Some(Answer::Decline)
+            && self.close_question(&state);
+        if declined {
+            self.settle_request(tool, args);
+        }
+        declined
     }
 
     /// Opens a request for approval in purple and waits up to `wait` for
@@ -1960,7 +1935,8 @@ impl McpContext {
             "[purple] MCP call waits for approval in purple: tool={} alias={}",
             about.tool, about.host
         );
-        let mut abandoned = || peer.abandoned();
+        // The flag is set before the peer sees that its input ended.
+        let mut abandoned = || peer.abandoned() || self.stop.load(Ordering::Relaxed);
         mcp_approvals::await_answer(dir, &request, wait, &mut abandoned)
     }
 }
@@ -2010,6 +1986,38 @@ fn input_required(message: &str, state: &str) -> JsonRpcResponse {
     )
 }
 
+/// Books a call whose carried no was taken, with the fields a decline on any
+/// other route has. Limits that cannot be read and a host that is not in the
+/// config leave out the limit and its tag.
+fn finish_carried_decline(
+    ctx: &McpContext,
+    loaded: &mcp_policy::Loaded,
+    client: Option<String>,
+    tool: &str,
+    args: &Value,
+) -> JsonRpcResponse {
+    let alias = args
+        .get("alias")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let shown_args = call_args_for_audit(tool, args);
+    let mut entry = AuditEntry::basic(tool, &shown_args, AuditOutcome::Denied);
+    entry.client = client;
+    entry.log_commands = loaded.policy.log_commands;
+    if let Some(verdict) = mcp_gate::verdict_for(tool, args) {
+        entry.severity = Some(verdict.severity);
+        entry.category = verdict.category;
+    }
+    let tags = mcp_gate::host_tags(alias, &ctx.config_path, &ctx.env);
+    if let Some(tags) = tags.filter(|_| !loaded.unreadable) {
+        let (limit, tag) = loaded.policy.limit_for_host(&tags);
+        entry.limit = Some(limit);
+        entry.tag = tag;
+    }
+    let text = messages::ai::declined(alias);
+    finish_denied(ctx, entry, REASON_DECLINED, DECISION_DECLINED, &text)
+}
+
 fn handle_tools_call(
     params: Option<Value>,
     ctx: &McpContext,
@@ -2028,18 +2036,37 @@ fn handle_tools_call(
         .unwrap_or(serde_json::json!({}));
 
     let shown_args = call_args_for_audit(tool_name, &args);
+    let oversize = oversize(&args);
 
-    let mcp_policy::Loaded { policy, unreadable } = ctx.load_policy();
-    // Comes before anything that uses up an answer of the user.
-    if ctx.over_rate() {
+    let loaded = ctx.load_policy();
+    let over_rate = ctx.over_rate();
+    // A no wins over whatever else would decide the call, the rate limit
+    // included. Arguments over the bound are left to their refusal below.
+    if oversize.is_none() && ctx.take_carried_decline(&params, tool_name, &args) {
+        let client = session.client_name.clone();
+        return finish_carried_decline(ctx, &loaded, client, tool_name, &args);
+    }
+    let mcp_policy::Loaded { policy, unreadable } = loaded;
+    // Comes before anything that uses up a yes of the user.
+    if over_rate {
         let mut entry = AuditEntry::basic(tool_name, &shown_args, AuditOutcome::Denied);
+        entry.oversize = oversize;
         entry.client = session.client_name.clone();
         entry.log_commands = policy.log_commands;
         let text = messages::ai::RATE_LIMITED;
         return finish_denied(ctx, entry, REASON_TOO_MANY, DECISION_REJECTED, text);
     }
+    if let Some(bytes) = oversize {
+        let mut entry = AuditEntry::basic(tool_name, &shown_args, AuditOutcome::Error);
+        entry.oversize = oversize;
+        entry.client = session.client_name.clone();
+        let text = messages::ai::arguments_too_large(bytes, MAX_ARGUMENTS_BYTES);
+        let error = mcp_tool_error(&text);
+        return finish_rejected(ctx, entry, REASON_ARGUMENTS_TOO_LARGE, error);
+    }
     if !ctx.is_tool_allowed(tool_name) {
-        debug!("[purple] MCP tool denied (read-only mode): tool={tool_name}");
+        let shown = tool_for_log(tool_name);
+        debug!("[purple] MCP tool denied (read-only mode): tool={shown}");
         let mut entry = AuditEntry::basic(tool_name, &shown_args, AuditOutcome::Denied);
         entry.client = session.client_name.clone();
         entry.log_commands = policy.log_commands;
@@ -2113,6 +2140,11 @@ fn handle_tools_call(
             tag: tag.as_deref(),
             client: session.client_name.as_deref(),
         };
+        // A call that ended already uses up no answer and opens no question.
+        if outcome == Outcome::Ask && ctx.stop.load(Ordering::Relaxed) {
+            let error = RunFailure::Stopped { started: false }.tool_error();
+            return finish_rejected(ctx, entry, REASON_ABANDONED, error);
+        }
         // A client that cannot ask leaves the question to purple itself.
         let mut waited = if outcome == Outcome::Deny(DenyReason::CannotAsk) {
             ctx.wait_for_approval(&request, peer, ctx.approval_wait)
@@ -2125,15 +2157,14 @@ fn handle_tools_call(
             .filter(|_| stateless && outcome == Outcome::Ask)
             .map(|key| mcp_gate::ask_state(&key, tool_name, &args));
         // An answer the retry carries counts once, for a question that is
-        // open. A yes or a no in it settles the call.
+        // open. A yes in it settles the call. A no was taken before this.
         let carried = state.as_ref().and_then(|state| {
             stateless_answer(&params, state).filter(|_| ctx.close_question(state))
         });
         // A yes or no the user gave in purple counts before the client is
-        // asked again and ends the open question. A no wins on either side:
-        // a carried no stands, and a carried yes stands unless purple holds
-        // a no.
-        if outcome == Outcome::Ask && carried != Some(Answer::Decline) {
+        // asked again and ends the open question. A no wins on either side,
+        // so a carried yes stands unless purple holds a no.
+        if outcome == Outcome::Ask {
             let given = ctx.answer_from_purple(&request);
             let client_said_yes = carried == Some(Answer::Accept);
             if !client_said_yes || given == Some(Waited::Declined) {
@@ -2172,7 +2203,7 @@ fn handle_tools_call(
             };
             match answer {
                 Answer::Accept => {
-                    ctx.settle_request(&request);
+                    ctx.settle_request(tool_name, &args);
                     entry.decision = DECISION_APPROVED;
                     debug!("[purple] MCP call approved: tool={tool_name} alias={alias}");
                 }
@@ -2191,7 +2222,7 @@ fn handle_tools_call(
                     }
                 }
                 Answer::Decline => {
-                    ctx.settle_request(&request);
+                    ctx.settle_request(tool_name, &args);
                     let text = messages::ai::declined(alias);
                     return finish_denied(ctx, entry, REASON_DECLINED, DECISION_DECLINED, &text);
                 }
@@ -2245,15 +2276,23 @@ fn handle_tools_call(
         entry.outcome = AuditOutcome::Error;
     }
     let reached = host_known && ctx.reached_host.load(Ordering::Relaxed);
+    let approved = entry.decision == DECISION_APPROVED;
     if !reached && !LOCAL_TOOLS.contains(&tool_name) {
         entry.decision = DECISION_REJECTED;
-        debug!("[purple] MCP call rejected before the host: tool={tool_name}");
+        let shown = tool_for_log(tool_name);
+        debug!("[purple] MCP call rejected before the host: tool={shown}");
+    }
+    let note = ctx.run_note();
+    if note.stopped {
+        // The decision of a started call still says that it was approved.
+        entry.reason = Some(if approved && !reached {
+            REASON_APPROVED_ABANDONED
+        } else {
+            REASON_ABANDONED
+        });
     }
     // A call that ended before the host has nothing the host answered.
-    let answered = ctx
-        .run_note()
-        .filter(|_| entry.decision != DECISION_REJECTED);
-    if let Some(note) = answered {
+    if note.ran && entry.decision != DECISION_REJECTED {
         entry.exit = note.exit;
         entry.ms = Some(note.ms);
         debug!(
@@ -2463,7 +2502,7 @@ fn tool_run_command(args: &Value, ctx: &McpContext, runner: Runner) -> Value {
             }
             mcp_tool_json(result)
         }
-        Err(e) => e,
+        Err(failure) => failure.tool_error(),
     }
 }
 
@@ -2482,7 +2521,7 @@ fn tool_list_containers(args: &Value, ctx: &McpContext, runner: Runner) -> Value
 
     let (exit_code, stdout, stderr) = match ctx.on_host(runner, alias, &command, 30) {
         Ok(r) => r,
-        Err(e) => return e,
+        Err(failure) => return failure.tool_error(),
     };
 
     if exit_code != 0 {
@@ -2564,7 +2603,7 @@ fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Valu
     let (detect_exit, detect_stdout, detect_stderr) =
         match ctx.on_host(runner, alias, &detect_cmd, 30) {
             Ok(r) => r,
-            Err(e) => return e,
+            Err(failure) => return failure.tool_error(),
         };
 
     if detect_exit != 0 {
@@ -2590,7 +2629,7 @@ fn tool_container_action(args: &Value, ctx: &McpContext, runner: Runner) -> Valu
     let (action_exit, _action_stdout, action_stderr) =
         match ctx.on_host(runner, alias, &action_command, 30) {
             Ok(r) => r,
-            Err(e) => return e,
+            Err(failure) => return failure.tool_error(),
         };
 
     if action_exit == 0 {
@@ -2631,7 +2670,7 @@ pub fn run(
     ctx.approval_wait = approval_wait;
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    let mut peer = LinePeer::new(std::io::BufReader::new(stdin), stdout.lock());
+    let mut peer = ctx.peer(std::io::BufReader::new(stdin), stdout.lock());
     serve(&ctx, &mut peer)
 }
 
@@ -2644,45 +2683,141 @@ fn is_stray_response(line: &str) -> bool {
     })
 }
 
+fn is_array(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|message| message.is_array())
+}
+
 /// Answer requests from `peer` until its input ends.
 pub(crate) fn serve<W: Write>(ctx: &McpContext, peer: &mut LinePeer<W>) -> anyhow::Result<()> {
     let mut session = Session::default();
-    while let Some(line) = peer.next_line() {
+    while let Some(incoming) = peer.next_incoming() {
+        let line = match incoming {
+            Incoming::Line(line) => line,
+            Incoming::NotText => {
+                debug!("[purple] MCP line with a byte that is no UTF-8 refused");
+                send_error(peer, PARSE_ERROR, messages::ai::PARSE_ERROR.to_string())?;
+                continue;
+            }
+            Incoming::TooLong(max) => {
+                debug!("[purple] MCP line over {max} bytes refused");
+                send_error(peer, INVALID_REQUEST, messages::ai::line_too_long(max))?;
+                continue;
+            }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let request: JsonRpcRequest = match serde_json::from_str(trimmed) {
-            Ok(r) => r,
+        let request = match JsonRpcRequest::from_line(trimmed) {
+            Some(request) => request,
             // A response that matches no open question gets no reply.
-            Err(_) if is_stray_response(trimmed) => {
+            None if is_stray_response(trimmed) => {
                 debug!("[purple] MCP response without an open question ignored");
                 continue;
             }
-            Err(_) => {
-                let message = "Parse error".to_string();
-                let resp = JsonRpcResponse::error(None, PARSE_ERROR, message);
-                peer.send(&serde_json::to_string(&resp)?)?;
+            None if is_array(trimmed) => {
+                debug!("[purple] MCP line with an array refused");
+                let text = messages::ai::NOT_ONE_OBJECT.to_string();
+                send_error(peer, INVALID_REQUEST, text)?;
+                continue;
+            }
+            None => {
+                send_error(peer, PARSE_ERROR, messages::ai::PARSE_ERROR.to_string())?;
                 continue;
             }
         };
         // Notifications carry no id and get no response.
-        if request.id.is_none() {
-            debug!("[purple] MCP notification: {}", request.method);
+        let Some(id) = request.id else {
+            let shown = mcp_approvals::quoted_part(&request.method);
+            debug!("[purple] MCP notification: {shown}");
             continue;
+        };
+        let (method, params) = (request.method, request.params);
+        if let Some(response) = answer_request(ctx, &mut session, peer, id, &method, params) {
+            peer.send(&serde_json::to_string(&response)?)?;
         }
-        debug!("[purple] MCP request: method={}", request.method);
-        peer.set_in_flight(request.id.clone());
-        let mut response = dispatch_in(&request.method, request.params, ctx, &mut session, peer);
-        debug!(
-            "[purple] MCP response: method={} success={}",
-            request.method,
-            response.error.is_none()
-        );
-        response.id = request.id;
-        peer.send(&serde_json::to_string(&response)?)?;
     }
     Ok(())
+}
+
+/// Answers a line that names no request.
+fn send_error<W: Write>(peer: &mut LinePeer<W>, code: i64, text: String) -> anyhow::Result<()> {
+    let response = JsonRpcResponse::error(None, code, text);
+    peer.send(&serde_json::to_string(&response)?)?;
+    Ok(())
+}
+
+/// Handles one request from its begin to its end in the record. `None` when
+/// the client canceled it, since a canceled request gets no response.
+fn answer_request(
+    ctx: &McpContext,
+    session: &mut Session,
+    peer: &mut dyn Peer,
+    id: Value,
+    method: &str,
+    params: Option<Value>,
+) -> Option<JsonRpcResponse> {
+    let shown = mcp_approvals::quoted_part(method);
+    debug!("[purple] MCP request: method={shown}");
+    let begun = lock(&ctx.requests).begin(&id);
+    if begun.is_none() {
+        debug!("[purple] MCP request skipped, the client canceled it: method={shown}");
+        if method == "tools/call" {
+            audit_skipped_call(ctx, session, params.as_ref());
+        }
+        lock(&ctx.requests).finish(&id);
+        return None;
+    }
+    let mut response = dispatch_in(method, params, ctx, session, peer);
+    let canceled = {
+        let mut requests = lock(&ctx.requests);
+        let canceled = requests.canceled(&id);
+        requests.finish(&id);
+        canceled
+    };
+    if canceled {
+        debug!("[purple] MCP response left out, the client canceled the call: method={shown}");
+        return None;
+    }
+    debug!(
+        "[purple] MCP response: method={shown} success={}",
+        response.error.is_none()
+    );
+    response.id = Some(id);
+    Some(response)
+}
+
+/// Writes the audit line of a tool call that was canceled before its turn. A
+/// no it carries still counts.
+fn audit_skipped_call(ctx: &McpContext, session: &mut Session, params: Option<&Value>) {
+    // A stateless request names its client itself.
+    session.read_meta(params);
+    let Some(params) = params else {
+        return;
+    };
+    let Some(tool) = params.get("name").and_then(Value::as_str) else {
+        return;
+    };
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or(serde_json::json!({}));
+    let oversize = oversize(&args);
+    let loaded = ctx.load_policy();
+    let client = session.client_name.clone();
+    if oversize.is_none() && ctx.take_carried_decline(params, tool, &args) {
+        // The caller sends nothing for a canceled call.
+        finish_carried_decline(ctx, &loaded, client, tool, &args);
+        return;
+    }
+    let shown_args = call_args_for_audit(tool, &args);
+    let mut entry = AuditEntry::basic(tool, &shown_args, AuditOutcome::Error);
+    entry.oversize = oversize;
+    entry.client = client;
+    entry.log_commands = loaded.policy.log_commands;
+    entry.reason = Some(REASON_ABANDONED);
+    entry.decision = DECISION_REJECTED;
+    ctx.audit_call(&entry);
 }
 
 #[cfg(test)]

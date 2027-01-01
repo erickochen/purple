@@ -3,7 +3,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -11,12 +11,17 @@ use log::{debug, error, warn};
 use serde_json::{Value, json};
 
 use crate::connection::{SshExitClass, classify_ssh_exit};
-use crate::mcp::Runner;
 use crate::mcp_output;
+use crate::mcp_run::{RunFailure, RunLimits, Runner};
 
 /// The most hosts one call takes. It fits inside the burst of the rate
 /// limit.
 pub(crate) const MAX_HOSTS_PER_CALL: usize = 100;
+
+/// The longest command one call takes, counted as the JSON an audit line
+/// holds. Each host gets such a line, and 100 hosts times 2 KB stays under the
+/// 256 KB the AI tab reads.
+pub(crate) const MAX_FLEET_COMMAND_BYTES: usize = 2 * 1024;
 
 /// A host a client can name, with the tags it sees for it.
 #[derive(Debug)]
@@ -125,6 +130,10 @@ pub(crate) enum HostOutcome {
     NoWorker,
     /// The time of the call ran out before this host started.
     NotRun,
+    /// The client ended the call while the command ran.
+    Stopped,
+    /// The client ended the call before this host started.
+    NotStarted,
 }
 
 #[derive(Debug)]
@@ -157,7 +166,9 @@ pub(crate) fn answer(results: &[HostResult]) -> Value {
     for result in results {
         let alias = result.alias.as_str();
         match &result.outcome {
-            HostOutcome::NotRun => not_run.push(alias),
+            HostOutcome::NotRun | HostOutcome::Stopped | HostOutcome::NotStarted => {
+                not_run.push(alias);
+            }
             HostOutcome::Failed(error) => {
                 unreachable.push(json!({"alias": alias, "error": error}));
             }
@@ -260,40 +271,48 @@ fn group_json(group: &Group, room: &mut Room) -> Value {
 /// Hosts that run at the same time, the number Snippets use.
 pub(crate) const MAX_PARALLEL_HOSTS: usize = 20;
 
+/// What every host of one call runs.
+struct FleetRun<'a> {
+    config_path: &'a Path,
+    command: &'a str,
+    /// A host whose turn comes after this is not run.
+    deadline: Instant,
+    /// Each runner gets this flag. No host starts once it is set.
+    stop: &'a AtomicBool,
+    runner: Runner,
+}
+
 /// Runs `command` on every alias and returns the results in the order of
-/// `aliases`. A host whose turn comes after `budget` is not run.
-/// `on_result` gets each result once, at the moment its host is done.
+/// `aliases`. The limits hold for all hosts together: one whose turn comes
+/// after the timeout or a stop is not run. `on_result` gets each result once,
+/// at the moment its host is done.
 pub(crate) fn run_all(
     aliases: &[String],
     config_path: &Path,
     command: &str,
-    budget: Duration,
+    limits: &RunLimits,
     runner: Runner,
     on_result: impl FnMut(&HostResult),
 ) -> Vec<HostResult> {
     let workers = aliases.len().min(MAX_PARALLEL_HOSTS);
-    run_on(
-        workers,
-        aliases,
+    let run = FleetRun {
         config_path,
         command,
-        budget,
+        deadline: Instant::now() + Duration::from_secs(limits.timeout_secs),
+        stop: limits.stop,
         runner,
-        on_result,
-    )
+    };
+    run_on(workers, aliases, &run, on_result)
 }
 
-/// [`run_all`] with the number of workers given by the caller.
+/// [`run_all`] with the number of workers and the deadline given by the
+/// caller.
 fn run_on(
     workers: usize,
     aliases: &[String],
-    config_path: &Path,
-    command: &str,
-    budget: Duration,
-    runner: Runner,
+    run: &FleetRun,
     mut on_result: impl FnMut(&HostResult),
 ) -> Vec<HostResult> {
-    let deadline = Instant::now() + budget;
     let next = AtomicUsize::new(0);
     let mut results: Vec<(usize, HostResult)> = Vec::new();
     let mut started = 0;
@@ -308,7 +327,7 @@ fn run_on(
                     let Some(alias) = aliases.get(index) else {
                         break;
                     };
-                    let result = run_one(alias, config_path, command, deadline, runner);
+                    let result = run_one(alias, run);
                     if tx.send((index, result)).is_err() {
                         break;
                     }
@@ -351,14 +370,17 @@ fn without_workers(aliases: &[String]) -> Vec<HostResult> {
         .collect()
 }
 
-fn run_one(
-    alias: &str,
-    config_path: &Path,
-    command: &str,
-    deadline: Instant,
-    runner: Runner,
-) -> HostResult {
-    let left = deadline.saturating_duration_since(Instant::now());
+fn run_one(alias: &str, run: &FleetRun) -> HostResult {
+    // A stop goes before the time when both hold, as in the runner.
+    if run.stop.load(Ordering::Relaxed) {
+        debug!("[purple] MCP fleet host not run, the call was stopped: alias={alias}");
+        return HostResult {
+            alias: alias.to_string(),
+            outcome: HostOutcome::NotStarted,
+            ms: 0,
+        };
+    }
+    let left = run.deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         debug!("[purple] MCP fleet host not run, time is up: alias={alias}");
         return HostResult {
@@ -367,11 +389,14 @@ fn run_one(
             ms: 0,
         };
     }
-    let timeout_secs = host_timeout_secs(left);
+    let limits = RunLimits {
+        timeout_secs: host_timeout_secs(left),
+        stop: run.stop,
+    };
     let started = Instant::now();
     // A panic stays with its host, so the other hosts keep their results.
     let ran = catch_unwind(AssertUnwindSafe(|| {
-        runner(alias, config_path, command, timeout_secs)
+        (run.runner)(alias, run.config_path, run.command, &limits)
     }));
     let outcome = match ran {
         Ok(Ok((exit, stdout, stderr))) => HostOutcome::Ran {
@@ -379,7 +404,9 @@ fn run_one(
             stdout,
             stderr,
         },
-        Ok(Err(error)) => HostOutcome::Failed(error_text(&error)),
+        Ok(Err(RunFailure::Stopped { started: true })) => HostOutcome::Stopped,
+        Ok(Err(RunFailure::Stopped { started: false })) => HostOutcome::NotStarted,
+        Ok(Err(failure)) => HostOutcome::Failed(failure.text()),
         Err(_) => {
             error!("[purple] MCP fleet runner panicked: alias={alias}");
             HostOutcome::Failed(crate::messages::ai::FLEET_HOST_PANICKED.to_string())
@@ -397,14 +424,6 @@ fn run_one(
 /// seconds the runner counts in.
 fn host_timeout_secs(left: Duration) -> u64 {
     left.as_secs() + u64::from(left.subsec_nanos() > 0)
-}
-
-/// The text of a tool error the runner returned.
-fn error_text(error: &Value) -> String {
-    error["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string()
 }
 
 #[cfg(test)]

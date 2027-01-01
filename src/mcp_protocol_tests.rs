@@ -172,9 +172,33 @@ fn the_instructions_point_a_group_of_hosts_at_inspect_hosts() {
 
 type TestPeer = LinePeer<Vec<u8>>;
 
+impl TestPeer {
+    /// The text of the next message. `None` at the end of the input.
+    fn next_line(&mut self) -> Option<String> {
+        self.next_incoming().map(|incoming| match incoming {
+            Incoming::Line(line) => line,
+            other => panic!("expected a line, got {other:?}"),
+        })
+    }
+}
+
 fn peer_over(input: &str) -> TestPeer {
     let reader = std::io::Cursor::new(input.as_bytes().to_vec());
-    LinePeer::new(reader, Vec::new())
+    LinePeer::new(reader, Vec::new(), SharedRequests::default())
+}
+
+/// A record in which the request with this id is being answered.
+fn answering(id: i64) -> SharedRequests {
+    let requests = SharedRequests::default();
+    lock(&requests).read(&json!(id));
+    lock(&requests).begin(&json!(id)).unwrap();
+    requests
+}
+
+/// A peer over `input` while the server answers the request with this id.
+fn peer_answering(id: i64, input: &str) -> TestPeer {
+    let reader = std::io::Cursor::new(input.as_bytes().to_vec());
+    LinePeer::new(reader, Vec::new(), answering(id))
 }
 
 /// The response a client sends to the first question.
@@ -279,15 +303,74 @@ fn cancel_of(request_id: i64) -> String {
 
 #[test]
 fn a_cancel_of_the_request_in_flight_ends_the_question() {
-    let mut peer = peer_over(&format!("{}\n{}\n", cancel_of(7), reply("accept")));
-    peer.set_in_flight(Some(json!(7)));
+    let mut peer = peer_answering(7, &format!("{}\n{}\n", cancel_of(7), reply("accept")));
     assert_eq!(peer.ask("Run it?"), Answer::Gone);
 }
 
 #[test]
+fn a_cancel_with_a_null_id_ends_the_question_too() {
+    // The record takes it as a notification, so the wait has to as well.
+    let mut cancel: Value = serde_json::from_str(&cancel_of(7)).unwrap();
+    cancel["id"] = Value::Null;
+    let (input, reader) = open_input();
+    let mut peer = LinePeer::new(reader, Vec::new(), answering(7));
+    input
+        .send(format!("{cancel}\n{}\n", reply("accept")))
+        .unwrap();
+    drop(input);
+    assert_eq!(peer.ask("Run it?"), Answer::Gone);
+    assert!(peer.queued.is_empty(), "it is no request");
+}
+
+#[test]
+fn a_cancel_with_a_field_that_is_no_text_ends_the_question() {
+    // The escape is half a character. The field is not one the record reads,
+    // so the record takes the line as a cancel.
+    let cancel = cancel_of(7).replacen('{', r#"{"extra":"\ud800","#, 1);
+    assert!(serde_json::from_str::<Value>(&cancel).is_err());
+    let (input, reader) = open_input();
+    let requests = answering(7);
+    let mut peer = LinePeer::new(reader, Vec::new(), requests.clone());
+    input.send(format!("{cancel}\n")).unwrap();
+    drop(input);
+    assert_eq!(peer.ask("Run it?"), Answer::Gone);
+    assert!(lock(&requests).canceled(&json!(7)));
+    // The wait ended at the line and not at the end of the input.
+    assert!(peer.queued.is_empty());
+}
+
+#[test]
+fn lines_that_arrive_during_a_question_are_logged_short() {
+    /// Far over such a log line and far under the method that is sent.
+    const LINE_MAX: usize = 200;
+    let long = "m".repeat(5_000);
+    let note = json!({"jsonrpc": "2.0", "method": long});
+    let input = format!("{}\n{note}\n{}\n", request_line(9, &long), reply("accept"));
+    let mut peer = peer_over(&input);
+    let records = crate::logging::capture::capture(|| {
+        assert_eq!(peer.ask("Run it?"), Answer::Accept);
+    });
+    for start in ["request queued", "notification dropped"] {
+        let text = format!("[purple] MCP {start} during a wait: 'mmm");
+        let logged = crate::logging::capture::has(&records, log::Level::Debug, &text);
+        assert!(logged, "{start}");
+    }
+    assert!(records.iter().all(|(_, text)| text.len() < LINE_MAX));
+}
+
+#[test]
+fn a_call_canceled_before_its_question_is_not_asked_about() {
+    let requests = answering(7);
+    lock(&requests).cancel(&json!(7));
+    let reader = std::io::Cursor::new(format!("{}\n", reply("accept")));
+    let mut peer = LinePeer::new(reader, Vec::new(), requests);
+    assert_eq!(peer.ask("Run it?"), Answer::Gone);
+    assert!(peer.into_writer().is_empty());
+}
+
+#[test]
 fn a_cancel_of_another_request_is_dropped() {
-    let mut peer = peer_over(&format!("{}\n{}\n", cancel_of(8), reply("accept")));
-    peer.set_in_flight(Some(json!(7)));
+    let mut peer = peer_answering(7, &format!("{}\n{}\n", cancel_of(8), reply("accept")));
     assert_eq!(peer.ask("Run it?"), Answer::Accept);
 }
 
@@ -328,10 +411,16 @@ fn abandoned_keeps_what_arrived_and_reports_the_end_of_input() {
 #[test]
 fn abandoned_reports_a_cancel_of_the_request_in_flight_before_the_input_ends() {
     let later = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
-    let mut peer = peer_over(&format!("{}\n{later}\n", cancel_of(7)));
-    peer.set_in_flight(Some(json!(7)));
+    let mut peer = peer_answering(7, &format!("{}\n{later}\n", cancel_of(7)));
     wait_until_abandoned(&mut peer);
-    assert_eq!(peer.next_line().as_deref(), Some(later));
+    // The line of the cancel itself can still be on its way.
+    let next = peer.next_line().unwrap();
+    let next = if next == cancel_of(7) {
+        peer.next_line().unwrap()
+    } else {
+        next
+    };
+    assert_eq!(next, later);
 }
 
 /// Input that stays open until its sender is dropped.
@@ -373,8 +462,7 @@ fn a_cancel_of_another_request_does_not_abandon_the_one_in_flight() {
     const POLL_PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
     const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
     let (input, reader) = open_input();
-    let mut peer = LinePeer::new(reader, Vec::new());
-    peer.set_in_flight(Some(json!(7)));
+    let mut peer = LinePeer::new(reader, Vec::new(), answering(7));
     assert!(!peer.abandoned(), "nothing arrived");
 
     // The request sits behind the cancel, so once it is queued the cancel
@@ -403,4 +491,192 @@ fn a_cancel_of_another_request_does_not_abandon_the_one_in_flight() {
 #[test]
 fn a_peer_that_cannot_look_ahead_is_never_abandoned() {
     assert!(!NoPeer.abandoned());
+}
+
+/// Every message `read_incoming` gives for `input`.
+fn messages_in(input: &[u8], max: usize) -> Vec<Incoming> {
+    // A small buffer, so a line comes in several parts.
+    let mut reader = std::io::BufReader::with_capacity(4, input);
+    std::iter::from_fn(|| read_incoming(&mut reader, max).unwrap()).collect()
+}
+
+fn line(text: &str) -> Incoming {
+    Incoming::Line(text.to_string())
+}
+
+#[test]
+fn lines_are_read_whole_and_without_their_line_ending() {
+    let read = messages_in(b"first line\r\n\nlast one", MAX_LINE_BYTES);
+    assert_eq!(read, [line("first line"), line(""), line("last one")]);
+    assert!(messages_in(b"", MAX_LINE_BYTES).is_empty());
+}
+
+#[test]
+fn a_line_over_the_bound_is_dropped_and_the_next_one_read() {
+    let max = 10;
+    let long = Incoming::TooLong(max);
+    let read = messages_in(b"0123456789\n0123456789a\nnext\n", max);
+    assert_eq!(read, [line("0123456789"), long, line("next")]);
+    // The input can end inside the long line.
+    let read = messages_in(b"0123456789abcdef", max);
+    assert_eq!(read, [Incoming::TooLong(max)]);
+}
+
+#[test]
+fn a_byte_that_is_no_utf8_spoils_its_own_line_only() {
+    let read = messages_in(b"one\ntw\xffo\nthr\xc3\xa9e\n", MAX_LINE_BYTES);
+    assert_eq!(read, [line("one"), Incoming::NotText, line("thr\u{e9}e")]);
+}
+
+/// The record after the reader saw these lines and the log it wrote.
+fn recorded(lines: &[String]) -> (SharedRequests, Vec<(log::Level, String)>) {
+    let requests = SharedRequests::default();
+    let input = std::io::Cursor::new(lines.join("\n"));
+    let records = crate::logging::capture::capture(|| {
+        forward_lines(input, |_| true, &requests, MAX_LINE_BYTES);
+    });
+    (requests, records)
+}
+
+#[test]
+fn the_record_knows_a_line_before_it_is_handed_on() {
+    let requests = SharedRequests::default();
+    let input = [request_line(7, "tools/list"), cancel_of(7)].join("\n");
+    // What the record holds at the moment each line arrives.
+    let mut seen = Vec::new();
+    let look = |_| {
+        let record = lock(&requests);
+        seen.push((record.pending_ids(), record.canceled(&json!(7))));
+        true
+    };
+    forward_lines(std::io::Cursor::new(input), look, &requests, MAX_LINE_BYTES);
+    assert_eq!(seen, [(vec![json!(7)], false), (vec![json!(7)], true)]);
+}
+
+#[test]
+fn the_reader_stops_when_nobody_listens() {
+    let mut given = 0;
+    let listen_once = |_| {
+        given += 1;
+        false
+    };
+    let input = std::io::Cursor::new("one\ntwo\n");
+    forward_lines(
+        input,
+        listen_once,
+        &SharedRequests::default(),
+        MAX_LINE_BYTES,
+    );
+    assert_eq!(given, 1);
+}
+
+#[test]
+fn an_array_leaves_no_open_request_and_waits_for_the_main_loop() {
+    // serde would read this as a request with its fields in order.
+    let array = json!(["2.0", 7, "tools/list", {}]).to_string();
+    let (requests, _records) = recorded(std::slice::from_ref(&array));
+    assert!(lock(&requests).pending_ids().is_empty());
+    let mut peer = peer_over(&format!("{array}\n{}\n", reply("accept")));
+    assert_eq!(peer.ask("Run it?"), Answer::Accept);
+    assert_eq!(peer.next_line().as_deref(), Some(array.as_str()));
+}
+
+#[test]
+fn a_name_the_client_chose_is_short_and_printable_on_both_generations() {
+    let long = "n".repeat(300_000);
+    let cut = format!("{}...", "n".repeat(40));
+    for (sent, shown) in [
+        (long.as_str(), cut.as_str()),
+        ("a\u{1b}[2Kb", "a\\u{1b}[2Kb"),
+        ("one\ntwo\tthree\r\nfour", "one two three four"),
+    ] {
+        assert!(shown.chars().all(|c| c == ' ' || c.is_ascii_graphic()));
+        // A screen that makes the name printable again changes nothing.
+        assert_eq!(mcp_approvals::client_name(shown), shown);
+        for key in ["name", "title"] {
+            let info = json!({key: sent});
+            let mut session = Session::default();
+            session.begin_handshake(Some(&json!({"clientInfo": info})));
+            assert_eq!(session.client_name.as_deref(), Some(shown), "{key}");
+
+            let mut params = modern_meta(json!({}));
+            params["_meta"][META_CLIENT_INFO] = info;
+            let mut session = Session::default();
+            session.read_meta(Some(&params));
+            assert_eq!(session.client_name.as_deref(), Some(shown), "{key}");
+        }
+    }
+}
+
+fn request_line(id: i64, method: &str) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "method": method}).to_string()
+}
+
+#[test]
+fn the_reader_logs_a_cancel_with_its_id_and_reason_and_the_end_of_input() {
+    use crate::logging::capture::has;
+    let cancel = json!({
+        "jsonrpc": "2.0",
+        "method": CANCEL_NOTIFICATION,
+        "params": {"requestId": 7, "reason": "user stopped\n[purple] forged"}
+    });
+    let (requests, records) = recorded(&[request_line(7, "tools/list"), cancel.to_string()]);
+    assert!(lock(&requests).canceled(&json!(7)));
+    let canceled = "[purple] MCP request canceled by the client: id='7' reason='user stopped";
+    assert!(has(&records, log::Level::Debug, canceled), "{records:?}");
+    assert!(!has(&records, log::Level::Debug, "forged"), "{records:?}");
+    let ended = "[purple] MCP input ended";
+    assert!(has(&records, log::Level::Debug, ended), "{records:?}");
+}
+
+#[test]
+fn the_reader_sets_the_flag_when_the_input_ends() {
+    let (requests, _records) = recorded(&[]);
+    let stop = lock(&requests).stop_flag();
+    assert!(stop.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+/// Input the system cannot read.
+struct BrokenInput;
+
+impl std::io::Read for BrokenInput {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::from(ErrorKind::PermissionDenied))
+    }
+}
+
+#[test]
+fn input_that_cannot_be_read_counts_as_ended() {
+    let requests = SharedRequests::default();
+    let input = std::io::BufReader::new(BrokenInput);
+    let records = crate::logging::capture::capture(|| {
+        forward_lines(input, |_| true, &requests, MAX_LINE_BYTES);
+    });
+    let stop = lock(&requests).stop_flag();
+    assert!(stop.load(std::sync::atomic::Ordering::Relaxed));
+    let warning = "[external] MCP input could not be read: ";
+    assert!(
+        crate::logging::capture::has(&records, log::Level::Warn, warning),
+        "{records:?}"
+    );
+}
+
+#[test]
+fn a_line_the_server_refuses_leaves_no_open_request() {
+    // Without `jsonrpc` this is no request, so a cancel finds nothing.
+    let refused = json!({"id": 7, "method": "tools/list"}).to_string();
+    let (requests, _records) = recorded(&[refused, cancel_of(7), request_line(7, "ping")]);
+    assert!(!lock(&requests).canceled(&json!(7)));
+}
+
+#[test]
+fn a_cancel_without_a_request_id_is_ignored() {
+    let cancel = json!({"jsonrpc": "2.0", "method": CANCEL_NOTIFICATION}).to_string();
+    let (requests, records) = recorded(&[request_line(7, "ping"), cancel]);
+    assert!(!lock(&requests).canceled(&json!(7)));
+    let ignored = "[purple] MCP cancel without a request id ignored";
+    assert!(
+        crate::logging::capture::has(&records, log::Level::Debug, ignored),
+        "{records:?}"
+    );
 }

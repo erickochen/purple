@@ -2033,7 +2033,7 @@ fn serve_lines(input: &str) -> Vec<Value> {
     let mut out = Vec::new();
     {
         let reader = std::io::Cursor::new(input.as_bytes().to_vec());
-        let mut peer = LinePeer::new(reader, &mut out);
+        let mut peer = ctx.peer(reader, &mut out);
         serve(&ctx, &mut peer).unwrap();
     }
     String::from_utf8(out)
@@ -2380,8 +2380,8 @@ fn fake_runner(
     _alias: &str,
     _config: &std::path::Path,
     command: &str,
-    _timeout: u64,
-) -> Result<(i32, String, String), Value> {
+    _limits: &RunLimits,
+) -> RunOutput {
     Ok((0, format!("ran: {command}"), String::new()))
 }
 
@@ -2392,12 +2392,10 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-type RunnerResult = Result<(i32, String, String), Value>;
-
-fn note(command: &str, timeout: u64) -> usize {
+fn note(command: &str, limits: &RunLimits) -> usize {
     SEEN.with(|seen| {
         let mut seen = seen.borrow_mut();
-        seen.push((command.to_string(), timeout));
+        seen.push((command.to_string(), limits.timeout_secs));
         seen.len()
     })
 }
@@ -2416,25 +2414,25 @@ const PODMAN_LISTING: &str = "\
 5.8.2";
 
 /// A host with docker and no containers. Notes what it is asked.
-fn docker_host(_alias: &str, _config: &std::path::Path, command: &str, t: u64) -> RunnerResult {
-    note(command, t);
+fn docker_host(_alias: &str, _config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
+    note(command, limits);
     Ok((0, DOCKER_LISTING.to_string(), String::new()))
 }
 
 /// A host with podman and two containers. Notes what it is asked.
-fn podman_host(_alias: &str, _config: &std::path::Path, command: &str, t: u64) -> RunnerResult {
-    note(command, t);
+fn podman_host(_alias: &str, _config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
+    note(command, limits);
     Ok((0, PODMAN_LISTING.to_string(), String::new()))
 }
 
 /// A docker host where the listing works and the command after it fails.
 fn failing_action_host(
     _alias: &str,
-    _config: &std::path::Path,
+    _config: &Path,
     command: &str,
-    t: u64,
-) -> RunnerResult {
-    if note(command, t) == 1 {
+    limits: &RunLimits,
+) -> RunOutput {
+    if note(command, limits) == 1 {
         Ok((0, DOCKER_LISTING.to_string(), String::new()))
     } else {
         Ok((1, String::new(), "no such container\n".to_string()))
@@ -2444,22 +2442,17 @@ fn failing_action_host(
 /// A host with neither docker nor podman.
 fn host_without_runtime(
     _alias: &str,
-    _config: &std::path::Path,
+    _config: &Path,
     command: &str,
-    t: u64,
-) -> RunnerResult {
-    note(command, t);
+    limits: &RunLimits,
+) -> RunOutput {
+    note(command, limits);
     Ok((0, "##purple:none##\n".to_string(), String::new()))
 }
 
 /// A host ssh cannot reach.
-fn unreachable_host(
-    _alias: &str,
-    _config: &std::path::Path,
-    command: &str,
-    t: u64,
-) -> RunnerResult {
-    note(command, t);
+fn unreachable_host(_alias: &str, _config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
+    note(command, limits);
     Ok((255, String::new(), "connection refused\n".to_string()))
 }
 
@@ -2960,8 +2953,8 @@ fn never_runs(
     _alias: &str,
     _config: &std::path::Path,
     command: &str,
-    _timeout: u64,
-) -> Result<(i32, String, String), Value> {
+    _limits: &RunLimits,
+) -> RunOutput {
     panic!("the runner was reached with: {command}");
 }
 
@@ -3005,8 +2998,14 @@ fn inspect_refuses_what_is_not_a_known_read() {
 
 #[test]
 fn the_runner_for_an_unknown_host_reaches_nothing() {
-    let result = refuse_unknown_host("nope", std::path::Path::new("/x"), "reboot", 1);
+    let stop = AtomicBool::new(false);
+    let limits = RunLimits {
+        timeout_secs: 1,
+        stop: &stop,
+    };
+    let result = refuse_unknown_host("nope", std::path::Path::new("/x"), "reboot", &limits);
     let error = result.unwrap_err();
+    let error = error.tool_error();
     assert_eq!(error["isError"], true);
     assert!(text_of(&error).contains("Host not found: nope"));
 }
@@ -3069,55 +3068,54 @@ fn serve_ignores_a_response_that_matches_no_question() {
 
 const ASKING_HANDSHAKE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}},"clientInfo":{"name":"Wire","version":"1"}}}"#;
 
-/// Serves a handshake, a restart call with id 2 and then `rest`.
-fn serve_a_question(rest: &[String]) -> Vec<Value> {
-    let (_dir, ctx, _log) = gated_ctx("");
-    let call = serde_json::json!({
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": restart_params()
-    });
-    let mut input = format!("{ASKING_HANDSHAKE}\n{call}\n");
-    for line in rest {
-        input.push_str(line);
-        input.push('\n');
-    }
-    let mut out = Vec::new();
-    {
-        let reader = std::io::Cursor::new(input.into_bytes());
-        let mut peer = LinePeer::new(reader, &mut out);
-        serve(&ctx, &mut peer).unwrap();
-    }
-    String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
 #[test]
 fn a_question_over_the_wire_runs_on_accept_and_keeps_the_queue() {
-    let list = r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#.to_string();
     let accept = r#"{"jsonrpc":"2.0","id":"purple-ask-1","result":{"action":"accept"}}"#;
-    let out = serve_a_question(&[list, accept.to_string()]);
-    assert_eq!(out.len(), 4);
-    assert_eq!(out[1]["method"], "elicitation/create");
-    assert_eq!(out[2]["id"], 2);
-    assert!(text_of(&out[2]["result"]).contains("ran: systemctl restart nginx"));
-    assert_eq!(out[3]["id"], 3);
-    assert!(out[3]["result"]["tools"].is_array());
+    let (_dir, ctx, _log) = gated_ctx("");
+    with_client(&ctx, |client| {
+        client.ask_about_a_restart();
+        client.send(&list_tools(3));
+        client.send(accept);
+        let ran = client.reply();
+        assert_eq!(ran["id"], 2);
+        assert!(text_of(&ran["result"]).contains("ran: systemctl restart nginx"));
+        let list = client.reply();
+        assert_eq!(list["id"], 3);
+        assert!(list["result"]["tools"].is_array());
+        assert!(client.end().is_empty());
+    });
 }
 
 #[test]
-fn a_cancel_of_the_call_ends_its_question() {
-    let cancel = serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": crate::mcp_protocol::CANCEL_NOTIFICATION,
-        "params": {"requestId": 2}
+fn a_cancel_of_the_call_ends_its_question_without_a_response() {
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = never_runs;
+    with_client(&ctx, |client| {
+        client.ask_about_a_restart();
+        client.send(&cancel_of(&serde_json::json!(2)));
+        client.send(&list_tools(3));
+        assert_eq!(client.reply()["id"], 3);
+        assert!(client.end().is_empty());
     });
-    let out = serve_a_question(&[cancel.to_string()]);
-    assert_eq!(out[2]["id"], 2);
-    let text = text_of(&out[2]["result"]);
-    assert!(text.contains("The client ended the call"), "{text}");
-    assert!(!text.contains("declined"), "{text}");
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["decision"], "rejected");
+    assert_eq!(entry["reason"], "client left");
+    assert_eq!(entry["outcome"], "denied");
+}
+
+#[test]
+fn the_end_of_input_ends_a_question_with_an_error() {
+    let (_dir, mut ctx, _log) = gated_ctx("");
+    ctx.runner = never_runs;
+    with_client(&ctx, |client| {
+        client.ask_about_a_restart();
+        let rest = client.end();
+        assert_eq!(rest.len(), 1, "{rest:?}");
+        assert_eq!(rest[0]["id"], 2);
+        let text = text_of(&rest[0]["result"]);
+        assert!(text.contains("The client ended the call"), "{text}");
+        assert!(!text.contains("declined"), "{text}");
+    });
 }
 
 #[test]
@@ -3297,12 +3295,17 @@ fn a_dismissed_question_returns_at_once_and_leaves_the_request_open() {
 /// One call of the restart command by a client that can ask and answers
 /// with `answer`. Returns the result and how often the client was asked.
 fn asking_call(ctx: &McpContext, answer: Answer) -> (Value, usize) {
+    asking_call_of(ctx, restart_params(), answer)
+}
+
+/// [`asking_call`] with the call given by the caller.
+fn asking_call_of(ctx: &McpContext, params: Value, answer: Answer) -> (Value, usize) {
     let mut session = handshake_session("2025-11-25");
     let mut peer = ScriptedPeer {
         answer,
         asked: Vec::new(),
     };
-    let params = Some(restart_params());
+    let params = Some(params);
     let resp = dispatch_in("tools/call", params, ctx, &mut session, &mut peer);
     (resp.result.unwrap(), peer.asked.len())
 }
@@ -3608,23 +3611,15 @@ fn a_cancel_during_a_held_call_ends_the_wait() {
     ctx.approvals_dir = Some(dir.path().join("mcp-approvals"));
     ctx.approval_wait = Duration::from_secs(30);
 
-    let call = serde_json::json!({
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": restart_params()
-    });
-    let cancel = serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": crate::mcp_protocol::CANCEL_NOTIFICATION,
-        "params": {"requestId": 2}
-    });
-    let input = format!("{call}\n{cancel}\n");
+    let call = request(2, "tools/call", restart_params());
+    let input = format!("{call}\n{}\n", cancel_of(&serde_json::json!(2)));
     let mut out = Vec::new();
     {
         let reader = std::io::Cursor::new(input.into_bytes());
-        let mut peer = LinePeer::new(reader, &mut out);
+        let mut peer = ctx.peer(reader, &mut out);
         serve(&ctx, &mut peer).unwrap();
     }
-    let reply: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
-    assert!(text_of(&reply["result"]).contains("purple has not run this on web-1"));
+    assert_eq!(String::from_utf8(out).unwrap(), "");
 }
 
 #[test]
@@ -3698,7 +3693,7 @@ fn a_shell_pipe_that_ends_its_input_still_leaves_a_request() {
     let mut out = Vec::new();
     {
         let reader = std::io::Cursor::new(format!("{call}\n").into_bytes());
-        let mut peer = LinePeer::new(reader, &mut out);
+        let mut peer = ctx.peer(reader, &mut out);
         serve(&ctx, &mut peer).unwrap();
     }
     let reply: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
@@ -3729,216 +3724,1327 @@ impl std::io::Write for ReplyLines {
 
 const POLL_PAUSE: Duration = Duration::from_millis(10);
 
-#[test]
-fn a_cancel_ends_a_held_call_while_the_input_stays_open() {
-    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
-    ctx.runner = never_runs;
-    ctx.approval_wait = LONG_APPROVAL_WAIT;
+/// Far over what any step of a test with a server takes on a loaded machine.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !holds() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(POLL_PAUSE);
+    }
+}
+
+fn request(id: i64, method: &str, params: Value) -> String {
+    serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
+}
+
+fn list_tools(id: i64) -> String {
+    request(id, "tools/list", serde_json::json!({}))
+}
+
+/// A `run_command` on web-1.
+fn run_request(id: i64, command: &str) -> String {
+    let params = serde_json::json!({"name": "run_command", "arguments": on_web1(command)});
+    request(id, "tools/call", params)
+}
+
+fn cancel_of(id: &Value) -> String {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": crate::mcp_protocol::CANCEL_NOTIFICATION,
+        "params": {"requestId": id, "reason": "the user stopped it"}
+    })
+    .to_string()
+}
+
+/// The client side of a server that runs on a thread of its own.
+struct Client {
+    input: std::sync::mpsc::Sender<String>,
+    replies: std::sync::mpsc::Receiver<String>,
+}
+
+impl Client {
+    fn send(&self, line: &str) {
+        self.input.send(format!("{line}\n")).unwrap();
+    }
+
+    /// The next message of the server.
+    fn reply(&self) -> Value {
+        let reply = self.replies.recv_timeout(PATIENCE).expect("a message");
+        serde_json::from_str(reply.trim()).unwrap()
+    }
+
+    /// Opens a handshake session that can ask and sends a restart with id 2.
+    /// Returns once the server asks about it.
+    fn ask_about_a_restart(&self) {
+        self.send(ASKING_HANDSHAKE);
+        assert_eq!(self.reply()["id"], 1);
+        self.send(&request(2, "tools/call", restart_params()));
+        assert_eq!(self.reply()["method"], "elicitation/create");
+    }
+
+    /// Ends the input and returns what the server still sends until its loop
+    /// has ended.
+    fn end(self) -> Vec<Value> {
+        use std::sync::mpsc::RecvTimeoutError;
+        drop(self.input);
+        let mut rest = Vec::new();
+        loop {
+            match self.replies.recv_timeout(PATIENCE) {
+                Ok(reply) => rest.push(serde_json::from_str(reply.trim()).unwrap()),
+                Err(RecvTimeoutError::Disconnected) => return rest,
+                Err(RecvTimeoutError::Timeout) => panic!("the server ends with its input"),
+            }
+        }
+    }
+}
+
+/// Serves `ctx` while `talk` runs. The input ends however `talk` ends, so a
+/// test that fails does not hang.
+fn with_client(ctx: &McpContext, talk: impl FnOnce(Client)) {
     let (input, reader) = open_input();
     let (replies, written) = std::sync::mpsc::channel();
     let writer = ReplyLines {
         replies,
         pending: Vec::new(),
     };
-    let call = serde_json::json!({
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": restart_params()
-    });
-    let cancel = serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": crate::mcp_protocol::CANCEL_NOTIFICATION,
-        "params": {"requestId": 2}
-    });
-    let ctx = &ctx;
     std::thread::scope(|scope| {
-        // Owned here, so the input closes however this block ends.
-        let input = input;
+        let client = Client {
+            input,
+            replies: written,
+        };
         scope.spawn(move || {
-            let mut peer = LinePeer::new(reader, writer);
+            let mut peer = ctx.peer(reader, writer);
             serve(ctx, &mut peer).unwrap();
         });
-        input.send(format!("{call}\n")).unwrap();
-        let deadline = std::time::Instant::now() + AT_ONCE;
-        while open_ids(&approvals).is_empty() {
-            assert!(std::time::Instant::now() < deadline, "the call is held");
+        talk(client);
+    });
+}
+
+#[test]
+fn a_cancel_ends_a_held_call_while_the_input_stays_open() {
+    let modern = serde_json::json!({
+        "_meta": modern_params()["_meta"],
+        "name": "run_command",
+        "arguments": on_web1(RESTART)
+    });
+    for params in [restart_params(), modern] {
+        let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+        ctx.runner = never_runs;
+        ctx.approval_wait = Duration::from_secs(MAX_APPROVAL_WAIT_SECS);
+        with_client(&ctx, |client| {
+            client.send(&request(2, "tools/call", params));
+            wait_until("the call is held", || !open_ids(&approvals).is_empty());
+            client.send(&cancel_of(&serde_json::json!(2)));
+            client.send(&list_tools(3));
+            assert_eq!(client.reply()["id"], 3, "the canceled call gets no answer");
+            assert!(client.end().is_empty());
+        });
+        let entries = read_audit_entries(&log);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["decision"], "waiting");
+        assert_eq!(entries[0]["reason"], "client left");
+        assert_eq!(open_ids(&approvals).len(), 1, "the request stays open");
+    }
+}
+
+// --- a stop from the client ---
+
+/// A host whose command runs until the test lets it end or the call stops.
+/// Each test has its own, so tests do not share one.
+struct HeldHost {
+    calls: std::sync::atomic::AtomicUsize,
+    let_go: AtomicBool,
+}
+
+impl HeldHost {
+    const fn new() -> Self {
+        Self {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            let_go: AtomicBool::new(false),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    /// Runs as the real runner does: a call that is stopped already does not
+    /// start.
+    fn run(&self, limits: &RunLimits) -> RunOutput {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if limits.stop.load(Ordering::SeqCst) {
+            return Err(RunFailure::Stopped { started: false });
+        }
+        let deadline = Instant::now() + PATIENCE;
+        while Instant::now() < deadline {
+            if limits.stop.load(Ordering::SeqCst) {
+                return Err(RunFailure::Stopped { started: true });
+            }
+            if self.let_go.load(Ordering::SeqCst) {
+                return Ok((0, "done\n".to_string(), String::new()));
+            }
             std::thread::sleep(POLL_PAUSE);
         }
-        input.send(format!("{cancel}\n")).unwrap();
-        let reply = written
-            .recv_timeout(AT_ONCE)
-            .expect("the cancel ends the wait with the input still open");
-        let reply: Value = serde_json::from_str(reply.trim()).unwrap();
+        let secs = PATIENCE.as_secs();
+        Err(RunFailure::Timeout { secs })
+    }
+}
+
+/// The audit line of a call whose ssh was stopped.
+fn assert_stopped_on_the_host(entry: &Value) {
+    assert_eq!(entry["outcome"], "error", "{entry}");
+    assert_eq!(entry["decision"], "ran", "{entry}");
+    assert_eq!(entry["reason"], "client left", "{entry}");
+    assert!(entry.get("exit").is_none(), "{entry}");
+    assert!(entry["ms"].is_u64(), "{entry}");
+}
+
+/// The audit line of a call the client ended before it reached its host.
+fn assert_ended_before_the_host(entry: &Value) {
+    assert_eq!(entry["outcome"], "error", "{entry}");
+    assert_eq!(entry["decision"], "rejected", "{entry}");
+    assert_eq!(entry["reason"], "client left", "{entry}");
+    assert!(entry.get("exit").is_none(), "{entry}");
+    assert!(entry.get("ms").is_none(), "{entry}");
+}
+
+#[test]
+fn a_call_canceled_while_it_runs_gets_no_response() {
+    static HOST: HeldHost = HeldHost::new();
+    fn held(_alias: &str, _config: &Path, _c: &str, limits: &RunLimits) -> RunOutput {
+        HOST.run(limits)
+    }
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = held;
+    with_client(&ctx, |client| {
+        client.send(&run_request(2, "uptime"));
+        wait_until("the command runs", || HOST.calls() == 1);
+        client.send(&cancel_of(&serde_json::json!(2)));
+        client.send(&list_tools(3));
+        assert_eq!(client.reply()["id"], 3, "the canceled call gets no answer");
+        // The next call runs as if nothing happened.
+        HOST.let_go.store(true, Ordering::SeqCst);
+        client.send(&run_request(4, "uptime"));
+        let next = client.reply();
+        assert_eq!(next["id"], 4);
+        assert!(text_of(&next["result"]).contains("done"), "{next}");
+        assert!(client.end().is_empty());
+    });
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 2);
+    assert_stopped_on_the_host(&entries[0]);
+    assert_eq!(entries[1]["outcome"], "allowed");
+    assert!(entries[1]["reason"].is_null());
+}
+
+#[test]
+fn a_call_canceled_in_the_queue_never_reaches_its_host() {
+    static HOST: HeldHost = HeldHost::new();
+    fn held(_alias: &str, _config: &Path, _c: &str, limits: &RunLimits) -> RunOutput {
+        HOST.run(limits)
+    }
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = held;
+    let queued = serde_json::json!(3);
+    with_client(&ctx, |client| {
+        client.send(ASKING_HANDSHAKE);
+        assert_eq!(client.reply()["id"], 1);
+        client.send(&run_request(2, "uptime"));
+        wait_until("the first command runs", || HOST.calls() == 1);
+        client.send(&run_request(3, "x token=abc"));
+        client.send(&cancel_of(&queued));
+        client.send(&list_tools(4));
+        wait_until("the cancel was read", || {
+            lock(&ctx.requests).canceled(&queued)
+        });
+        HOST.let_go.store(true, Ordering::SeqCst);
+        let first = client.reply();
+        assert_eq!(first["id"], 2);
+        assert!(text_of(&first["result"]).contains("done"), "{first}");
+        assert_eq!(client.reply()["id"], 4);
+        assert!(client.end().is_empty());
+    });
+    assert_eq!(HOST.calls(), 1);
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 2);
+    assert_ended_before_the_host(&entries[1]);
+    assert_eq!(entries[1]["tool"], "run_command");
+    assert_eq!(entries[1]["args"], on_web1("x token=***"));
+    assert_eq!(entries[1]["client"], "Wire");
+}
+
+/// Serves `lines` once the reader has seen all of them. Returns what the
+/// server sent.
+fn serve_after_reading(ctx: &McpContext, lines: &[String]) -> Vec<Value> {
+    let mut out = Vec::new();
+    {
+        let reader = std::io::Cursor::new(lines.join("\n").into_bytes());
+        let mut peer = ctx.peer(reader, &mut out);
+        // The end of the input sets the flag, and it is read last.
+        wait_until("the input was read", || ctx.stop.load(Ordering::SeqCst));
+        serve(ctx, &mut peer).unwrap();
+    }
+    let out = String::from_utf8(out).unwrap();
+    out.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_call_that_arrives_with_its_cancel_is_skipped() {
+    let meta = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "Modern", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    let fleet = serde_json::json!({"command": "uptime", "aliases": ["web-1"], "stray": "x"});
+    let call = serde_json::json!({"_meta": meta, "name": "inspect_hosts", "arguments": fleet});
+    let (_dir, mut ctx, log) = gated_ctx("log_commands = false\n");
+    ctx.runner = never_runs;
+    let cancel = cancel_of(&serde_json::json!(2));
+    let lines = [request(2, "tools/call", call), cancel, list_tools(3)];
+    let replies = serve_after_reading(&ctx, &lines);
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_eq!(replies[0]["id"], 3);
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 1);
+    assert_ended_before_the_host(&entries[0]);
+    assert_eq!(entries[0]["client"], "Modern");
+    // The line shows what the line of a call that ran would show.
+    let shown = serde_json::json!({"command": REDACTED, "aliases": ["web-1"]});
+    assert_eq!(entries[0]["args"], shown);
+}
+
+#[test]
+fn only_a_skipped_tool_call_writes_an_audit_line() {
+    let (_dir, ctx, log) = gated_ctx("");
+    let nameless = request(3, "tools/call", serde_json::json!({}));
+    let lines = [
+        list_tools(2),
+        cancel_of(&serde_json::json!(2)),
+        nameless,
+        cancel_of(&serde_json::json!(3)),
+    ];
+    assert!(serve_after_reading(&ctx, &lines).is_empty());
+    assert!(read_audit_entries(&log).is_empty());
+}
+
+#[test]
+fn a_cancel_of_a_request_that_is_not_open_changes_nothing() {
+    let (_dir, ctx, log) = gated_ctx("");
+    with_client(&ctx, |client| {
+        client.send(&list_tools(2));
+        assert_eq!(client.reply()["id"], 2);
+        client.send(&cancel_of(&serde_json::json!(2)));
+        client.send(&cancel_of(&serde_json::json!("unknown")));
+        // The id of a finished request can come back.
+        client.send(&run_request(2, "uptime"));
+        let reply = client.reply();
         assert_eq!(reply["id"], 2);
-        assert!(text_of(&reply["result"]).contains("purple has not run this on web-1"));
+        assert!(text_of(&reply["result"]).contains("ran: uptime"));
+        assert!(client.end().is_empty());
     });
-    let entry = read_audit_entries(&log).remove(0);
-    assert_eq!(entry["decision"], "waiting");
-    assert_eq!(entry["reason"], "client left");
-    assert_eq!(open_ids(&approvals).len(), 1, "the request stays open");
+    assert_eq!(last_audit_entry(&log)["outcome"], "allowed");
 }
 
-// --- The runner that starts ssh ---
+#[test]
+fn a_cancel_of_initialize_is_ignored() {
+    let cancel = cancel_of(&serde_json::json!(1));
+    let lines = [ASKING_HANDSHAKE.to_string(), cancel];
+    let replies = serve_after_reading(&plain_ctx(), &lines);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["id"], 1);
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
+}
 
-/// Stands in for ssh. With the alias `hang` it writes its process id to the
-/// file named by the command and stays. Otherwise it prints its arguments,
-/// one per line, and ends with status 3. Written once for all tests, since a
-/// script run right after it is written can be busy on Linux.
-#[cfg(unix)]
-fn ssh_stand_in() -> &'static std::path::Path {
-    use std::os::unix::fs::PermissionsExt;
-    static SCRIPT: std::sync::OnceLock<(tempfile::TempDir, std::path::PathBuf)> =
-        std::sync::OnceLock::new();
-    let (_dir, script) = SCRIPT.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("ssh");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\n\
-             if [ \"$8\" = hang ]; then\n\
-             echo $$ > \"$9.new\" && mv \"$9.new\" \"$9\"; exec sleep 30; fi\n\
-             printf '%s\\n' \"$@\"\n\
-             echo 'no route' >&2\n\
-             exit 3\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let deadline = std::time::Instant::now() + AT_ONCE;
-        while std::process::Command::new(&script).output().is_err() {
-            assert!(std::time::Instant::now() < deadline, "the stand-in starts");
-            std::thread::sleep(POLL_PAUSE);
-        }
-        (dir, script)
+#[test]
+fn the_end_of_input_stops_the_running_call_and_the_rest_is_answered() {
+    static HOST: HeldHost = HeldHost::new();
+    fn held(_alias: &str, _config: &Path, _c: &str, limits: &RunLimits) -> RunOutput {
+        HOST.run(limits)
+    }
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = held;
+    with_client(&ctx, |client| {
+        client.send(&run_request(2, "uptime"));
+        wait_until("the command runs", || HOST.calls() == 1);
+        client.send(&list_tools(3));
+        client.send(&run_request(4, "uptime"));
+        let replies = client.end();
+        assert_eq!(replies.len(), 3, "{replies:?}");
+        assert_eq!(replies[0]["id"], 2);
+        assert_eq!(replies[0]["result"]["isError"], true);
+        assert_eq!(
+            text_of(&replies[0]["result"]),
+            messages::ai::SSH_STOPPED_INPUT_ENDED
+        );
+        assert_eq!(replies[1]["id"], 3);
+        assert!(replies[1]["result"]["tools"].is_array());
+        assert_eq!(replies[2]["id"], 4);
+        let text = text_of(&replies[2]["result"]);
+        assert_eq!(text, messages::ai::SSH_NOT_STARTED_INPUT_ENDED);
+        assert!(!text.contains("may still run"), "{text}");
     });
-    script
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 2);
+    assert_stopped_on_the_host(&entries[0]);
+    assert_ended_before_the_host(&entries[1]);
 }
 
-#[cfg(unix)]
-#[test]
-fn ssh_exec_passes_the_config_and_returns_what_ssh_gave() {
-    let config = std::path::Path::new("/some/dir/ssh config");
-    let (exit, stdout, stderr) = ssh_exec_with(
-        ssh_stand_in().as_os_str(),
-        "web-1",
-        config,
-        "df -h; echo 'a b'",
-        AT_ONCE.as_secs(),
-    )
-    .unwrap();
-    assert_eq!(exit, 3);
-    assert_eq!(stderr, "no route\n");
-    let args: Vec<&str> = stdout.lines().collect();
-    assert_eq!(
-        args,
-        [
-            "-F",
-            "/some/dir/ssh config",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "BatchMode=yes",
-            "--",
-            "web-1",
-            "df -h; echo 'a b'",
-        ]
-    );
+/// A host on which every command is stopped halfway.
+fn stopped_host(_alias: &str, _config: &Path, _c: &str, _limits: &RunLimits) -> RunOutput {
+    Err(RunFailure::Stopped { started: true })
 }
 
-#[cfg(unix)]
-#[test]
-fn ssh_exec_ends_a_command_that_outlasts_its_timeout() {
-    /// Room for the stand-in to start and note its process id.
-    const HANG_TIMEOUT_SECS: u64 = 2;
-    let dir = tempfile::tempdir().unwrap();
-    let pid_file = dir.path().join("pid");
-    let stand_in = ssh_stand_in();
-    let started = std::time::Instant::now();
-    let error = ssh_exec_with(
-        stand_in.as_os_str(),
-        "hang",
-        std::path::Path::new("/dev/null"),
-        &pid_file.to_string_lossy(),
-        HANG_TIMEOUT_SECS,
-    )
-    .unwrap_err();
-    assert!(started.elapsed() < AT_ONCE, "the timeout ended the wait");
-    assert_eq!(error["isError"], true);
-    assert_eq!(
-        text_of(&error),
-        format!("SSH command timed out after {HANG_TIMEOUT_SECS} seconds")
-    );
-    let pid: u32 = std::fs::read_to_string(&pid_file)
-        .expect("the stand-in noted its process id")
-        .trim()
-        .parse()
-        .expect("a process id");
-    let pid = pid.to_string();
-    let alive = || {
-        std::process::Command::new("kill")
-            .args(["-0", &pid])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    };
-    let deadline = std::time::Instant::now() + AT_ONCE;
-    while alive() {
-        assert!(std::time::Instant::now() < deadline, "the process is gone");
-        std::thread::sleep(POLL_PAUSE);
+/// A docker host where the call ends between the listing and the command
+/// after it.
+fn stopped_after_the_listing(
+    _alias: &str,
+    _config: &Path,
+    command: &str,
+    limits: &RunLimits,
+) -> RunOutput {
+    if note(command, limits) == 1 {
+        Ok((0, DOCKER_LISTING.to_string(), String::new()))
+    } else {
+        Err(RunFailure::Stopped { started: false })
     }
 }
 
 #[test]
-fn ssh_exec_reports_a_program_that_does_not_start() {
-    let error = ssh_exec_with(
-        std::ffi::OsStr::new("/nonexistent/purple/ssh"),
-        "web-1",
-        std::path::Path::new("/dev/null"),
-        "uptime",
-        1,
-    )
-    .unwrap_err();
-    assert!(text_of(&error).starts_with("Failed to spawn ssh: "));
+fn a_stopped_container_tool_is_logged_as_stopped() {
+    let list = serde_json::json!({"alias": "web-1"});
+    let action = serde_json::json!({
+        "alias": "web-1", "container_id": "abc", "action": "restart"
+    });
+    let (stopped, kept) = (
+        messages::ai::SSH_STOPPED_INPUT_ENDED,
+        messages::ai::SSH_NOT_STARTED_INPUT_ENDED,
+    );
+    let cases = [
+        ("list_containers", list, stopped_host as Runner, stopped),
+        ("container_action", action.clone(), stopped_host, stopped),
+        ("container_action", action, stopped_after_the_listing, kept),
+    ];
+    for (tool, args, runner, text) in cases {
+        let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+        ctx.runner = runner;
+        let result = call(&ctx, tool, args);
+        assert_eq!(text_of(&result), text, "{tool}");
+        // The listing reached the host, so a command ran in each case.
+        assert_stopped_on_the_host(&last_audit_entry(&log));
+    }
 }
 
-/// A system that gives no thread.
-fn no_thread(_job: Job) -> std::io::Result<()> {
-    Err(std::io::Error::from(std::io::ErrorKind::WouldBlock))
-}
-
-/// A child that outlives every test unless it is ended.
-#[cfg(unix)]
-fn long_child() -> std::process::Child {
-    std::process::Command::new("sleep")
-        .arg("600")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap()
-}
-
-#[cfg(unix)]
 #[test]
-fn a_child_without_a_waiter_thread_is_ended() {
-    let child = long_child();
-    let pid = child.id().to_string();
-    let error = start_waiter(child, no_thread).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-    // A child that was killed and not waited for would still answer.
-    let alive = std::process::Command::new("kill")
-        .args(["-0", &pid])
-        .stderr(std::process::Stdio::null())
-        .status()
+fn a_stopped_call_keeps_the_approval_in_its_audit_line() {
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = stopped_host;
+    let mut session = handshake_session("2025-11-25");
+    let mut peer = ScriptedPeer {
+        answer: Answer::Accept,
+        asked: Vec::new(),
+    };
+    let params = Some(restart_params());
+    dispatch_in("tools/call", params, &ctx, &mut session, &mut peer);
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["decision"], "approved");
+    assert_eq!(entry["reason"], "client left");
+    assert_eq!(entry["outcome"], "error");
+}
+
+/// Hosts a fleet has over the number that runs at once.
+const WAITING_HOSTS: usize = 5;
+
+/// An `inspect_hosts` on every host of [`use_fleet_of`]. Its time is far over
+/// what the test waits for.
+fn fleet_request(id: i64) -> String {
+    let timeout = FLEET_MAX_TIMEOUT_SECS;
+    let args = serde_json::json!({"tag": "fleet", "command": "uptime", "timeout": timeout});
+    let params = serde_json::json!({"name": "inspect_hosts", "arguments": args});
+    request(id, "tools/call", params)
+}
+
+/// The audit lines of a fleet call that ended while the first hosts ran: one
+/// line per host.
+fn assert_fleet_was_stopped(log: &std::path::Path) {
+    let entries = read_audit_entries(log);
+    let running = mcp_fleet::MAX_PARALLEL_HOSTS;
+    assert_eq!(entries.len(), running + WAITING_HOSTS);
+    for n in 0..entries.len() {
+        let entry = entry_of(&entries, &format!("node-{n}"));
+        if n < running {
+            assert_stopped_on_the_host(entry);
+        } else {
+            assert_ended_before_the_host(entry);
+        }
+    }
+}
+
+#[test]
+fn a_canceled_inspect_hosts_logs_every_host_and_gets_no_response() {
+    static HOST: HeldHost = HeldHost::new();
+    fn held(_alias: &str, _config: &Path, _c: &str, limits: &RunLimits) -> RunOutput {
+        HOST.run(limits)
+    }
+    let (dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = held;
+    let running = mcp_fleet::MAX_PARALLEL_HOSTS;
+    use_fleet_of(running + WAITING_HOSTS, &dir, &mut ctx);
+    with_client(&ctx, |client| {
+        client.send(&fleet_request(2));
+        wait_until("the first hosts run", || HOST.calls() == running);
+        client.send(&cancel_of(&serde_json::json!(2)));
+        client.send(&list_tools(3));
+        assert_eq!(client.reply()["id"], 3, "the canceled call gets no answer");
+        assert!(client.end().is_empty());
+    });
+    assert_eq!(HOST.calls(), running);
+    assert_fleet_was_stopped(&log);
+}
+
+#[test]
+fn inspect_hosts_answers_with_its_hosts_not_run_when_the_input_ends() {
+    static HOST: HeldHost = HeldHost::new();
+    fn held(_alias: &str, _config: &Path, _c: &str, limits: &RunLimits) -> RunOutput {
+        HOST.run(limits)
+    }
+    let (dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = held;
+    let running = mcp_fleet::MAX_PARALLEL_HOSTS;
+    let count = running + WAITING_HOSTS;
+    use_fleet_of(count, &dir, &mut ctx);
+    with_client(&ctx, |client| {
+        client.send(&fleet_request(2));
+        wait_until("the first hosts run", || HOST.calls() == running);
+        let replies = client.end();
+        assert_eq!(replies.len(), 1, "{replies:?}");
+        let result = &replies[0]["result"];
+        assert!(result.get("isError").is_none(), "{result}");
+        let answer = structured(result);
+        let all: Vec<String> = (0..count).map(|n| format!("node-{n}")).collect();
+        assert_eq!(answer["not_run"], serde_json::json!(all));
+        assert_eq!(answer["unreachable"], serde_json::json!([]));
+        assert_eq!(answer["ran"], 0);
+    });
+    assert_fleet_was_stopped(&log);
+}
+
+#[test]
+fn a_stopped_host_of_a_fleet_is_no_failure_in_the_log() {
+    use log::Level;
+    use mcp_fleet::{HostOutcome, HostResult};
+    let (_dir, ctx, _log) = gated_ctx("");
+    let args = serde_json::json!({"tag": "prod", "command": "uptime"});
+    let entry = AuditEntry::basic("inspect_hosts", &args, AuditOutcome::Allowed);
+    let results = [HostOutcome::Stopped, HostOutcome::NotStarted].map(|outcome| HostResult {
+        alias: "web-1".into(),
+        outcome,
+        ms: 0,
+    });
+    let records = crate::logging::capture::capture(|| audit_results(&ctx, &entry, &results));
+    assert!(
+        records.iter().all(|(level, _)| *level > Level::Warn),
+        "{records:?}"
+    );
+    let counts = "failed=0 no_worker=0 stopped=1 not_run=1";
+    let has = crate::logging::capture::has;
+    assert!(has(&records, Level::Debug, counts), "{records:?}");
+}
+
+// --- the bound on the arguments of one call ---
+
+/// Arguments each tool takes, on a host of the fixture config.
+fn fitting_args(tool: &str) -> Value {
+    match tool {
+        "list_hosts" => serde_json::json!({}),
+        "get_host" | "list_containers" => serde_json::json!({"alias": "web-1"}),
+        "run_command" | "inspect" => on_web1("uptime"),
+        "inspect_hosts" => serde_json::json!({"aliases": ["web-1"], "command": "uptime"}),
+        "container_action" => serde_json::json!({
+            "alias": "web-1", "container_id": "abc", "action": "restart"
+        }),
+        other => panic!("no arguments for {other}"),
+    }
+}
+
+/// What fills arguments up to a size. No other text in a test holds it.
+const PADDING: &str = "zq";
+
+/// `args` with a field no tool reads, so they hold exactly `bytes` bytes.
+fn padded_to(bytes: usize, mut args: Value) -> Value {
+    args["padding"] = Value::from("");
+    let left = bytes - args.to_string().len();
+    let mut padding = PADDING.repeat(left / PADDING.len());
+    padding.push_str(&PADDING[..left % PADDING.len()]);
+    args["padding"] = Value::from(padding);
+    assert_eq!(args.to_string().len(), bytes);
+    args
+}
+
+fn all_tool_names() -> Vec<String> {
+    let names: Vec<String> = tools_on("2025-11-25")
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names.len(), 7);
+    names
+}
+
+/// The `args` of an audit line for arguments over the bound.
+fn marker(bytes: usize) -> String {
+    format!("<redacted: {bytes} bytes of arguments>")
+}
+
+#[test]
+fn arguments_up_to_the_bound_are_not_refused_for_their_size() {
+    for tool in all_tool_names() {
+        for bytes in [MAX_ARGUMENTS_BYTES - 1, MAX_ARGUMENTS_BYTES] {
+            let (_dir, ctx, log) = gated_ctx(NEVER_ASK);
+            let result = call(&ctx, &tool, padded_to(bytes, fitting_args(&tool)));
+            let refusal = messages::ai::arguments_too_large(bytes, MAX_ARGUMENTS_BYTES);
+            assert_ne!(text_of(&result), refusal, "{tool}");
+            let entry = last_audit_entry(&log);
+            assert_ne!(entry["reason"], REASON_ARGUMENTS_TOO_LARGE, "{tool}");
+            assert!(entry["args"].is_object(), "{tool}");
+        }
+    }
+}
+
+#[test]
+fn arguments_over_the_bound_are_refused_for_every_tool() {
+    const CALLS: u32 = 10;
+    let bytes = MAX_ARGUMENTS_BYTES + 1;
+    for tool in all_tool_names() {
+        let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+        ctx.runner = never_runs;
+        // No call comes back before this moment, so the count is exact.
+        let later = Instant::now() + Duration::from_secs(3600);
+        ctx.rate = Mutex::new(RateLimit::with_left(later, CALLS));
+        let params = serde_json::json!({
+            "name": tool,
+            "arguments": padded_to(bytes, fitting_args(&tool))
+        });
+        let mut session = handshake_session("2025-11-25");
+        session.client_name = Some("test client".into());
+        let response = dispatch_in("tools/call", Some(params), &ctx, &mut session, &mut NoPeer);
+        let result = response.result.unwrap();
+        assert_eq!(result["isError"], true, "{tool}");
+        let text = text_of(&result);
+        assert!(text.contains(&format!("{bytes} bytes")), "{text}");
+        assert!(text.contains(&MAX_ARGUMENTS_BYTES.to_string()), "{text}");
+        let left = ctx.rate.lock().unwrap().left();
+        assert_eq!(left, f64::from(CALLS - 1), "{tool}");
+        let line = std::fs::read_to_string(&log).unwrap();
+        assert!(!line.contains(PADDING), "{tool}");
+        let entries = read_audit_entries(&log);
+        assert_eq!(entries.len(), 1, "{tool}");
+        let entry = &entries[0];
+        assert_eq!(entry["tool"], tool.as_str());
+        assert_eq!(entry["args"], marker(bytes), "{tool}");
+        assert_eq!(entry["outcome"], "error", "{tool}");
+        assert_eq!(entry["decision"], "rejected", "{tool}");
+        assert_eq!(entry["reason"], "arguments too large", "{tool}");
+        assert_eq!(entry["client"], "test client", "{tool}");
+    }
+}
+
+#[test]
+fn a_change_over_the_bound_asks_nobody() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    let long = format!("{RESTART} {}", PADDING.repeat(MAX_ARGUMENTS_BYTES));
+    let params = serde_json::json!({"name": "run_command", "arguments": on_web1(&long)});
+    let (result, asked) = asking_call_of(&ctx, params, Answer::Accept);
+    assert_eq!(result["isError"], true);
+    assert_eq!(asked, 0);
+    assert!(open_ids(&approvals).is_empty());
+    assert_eq!(last_audit_entry(&log)["reason"], "arguments too large");
+}
+
+/// A reading command that takes exactly `bytes` bytes as JSON. `filler` is
+/// repeated in the text it looks for.
+fn reading_command_of(bytes: usize, filler: &str) -> String {
+    let (start, end) = ("grep '", "' /var/log/syslog");
+    let json_len = |text: &str| Value::from(text).to_string().len();
+    let quotes = json_len("");
+    let left = bytes - json_len(start) - json_len(end) + quotes;
+    let each = json_len(filler) - quotes;
+    let word = filler.repeat(left / each) + &"z".repeat(left % each);
+    let command = format!("{start}{word}{end}");
+    assert_eq!(json_len(&command), bytes);
+    command
+}
+
+#[test]
+fn a_fleet_command_at_its_bound_runs_and_its_lines_fit_the_feed() {
+    for filler in [PADDING, "\""] {
+        let (dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+        use_fleet_of(mcp_fleet::MAX_HOSTS_PER_CALL, &dir, &mut ctx);
+        let command = reading_command_of(mcp_fleet::MAX_FLEET_COMMAND_BYTES, filler);
+        let args = serde_json::json!({"tag": "fleet", "command": command});
+        let result = call(&ctx, "inspect_hosts", args);
+        assert!(result.get("isError").is_none(), "{result}");
+        assert_eq!(structured(&result)["ran"], mcp_fleet::MAX_HOSTS_PER_CALL);
+        let size = std::fs::metadata(&log).unwrap().len();
+        assert!(size < crate::mcp_feed::AI_FEED_TAIL_BYTES, "{size}");
+    }
+}
+
+#[test]
+fn a_fleet_command_counts_as_the_log_writes_it() {
+    let (_dir, mut ctx, _log) = gated_ctx(NEVER_ASK);
+    ctx.runner = never_runs;
+    let max = mcp_fleet::MAX_FLEET_COMMAND_BYTES;
+    // Under the bound as it was sent and over it with its escapes.
+    let command = reading_command_of(max + 1, "\"");
+    assert!(command.len() < max);
+    let args = serde_json::json!({"tag": "prod", "command": command});
+    let result = call(&ctx, "inspect_hosts", args);
+    let refusal = messages::ai::fleet_command_too_large(max + 1, max);
+    assert_eq!(text_of(&result), refusal);
+    // The mask is longer than a short secret.
+    assert_eq!(logged_bytes("token=a"), "\"token=***\"".len());
+    // A command with a long secret counts as it was sent.
+    let long = "token=abcdefgh";
+    assert_eq!(logged_bytes(long), long.len() + "\"\"".len());
+}
+
+#[test]
+fn a_fleet_command_over_its_bound_is_refused_before_any_host() {
+    let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+    ctx.runner = never_runs;
+    let max = mcp_fleet::MAX_FLEET_COMMAND_BYTES;
+    let command = reading_command_of(max + 1, PADDING);
+    let args = serde_json::json!({"tag": "prod", "command": command});
+    let result = call(&ctx, "inspect_hosts", args);
+    assert_eq!(result["isError"], true);
+    let text = text_of(&result);
+    assert!(text.contains(&format!("{} bytes", max + 1)), "{text}");
+    assert!(text.contains(&max.to_string()), "{text}");
+    assert!(text.contains("with inspect on one host"), "{text}");
+    assert!(!std::fs::read_to_string(&log).unwrap().contains(PADDING));
+    let entries = read_audit_entries(&log);
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry["outcome"], "error");
+    assert_eq!(entry["decision"], "rejected");
+    assert_eq!(entry["reason"], "arguments too large");
+    let marker = format!("<redacted: {} bytes of command>", max + 1);
+    let shown = serde_json::json!({"tag": "prod", "command": marker});
+    assert_eq!(entry["args"], shown);
+    // The same command runs on one host.
+    ctx.runner = fake_runner;
+    let result = call(&ctx, "inspect", on_web1(&command));
+    assert!(result.get("isError").is_none(), "{result}");
+}
+
+#[test]
+fn a_long_fleet_command_that_changes_is_refused_by_the_read_test() {
+    let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+    ctx.runner = never_runs;
+    let word = PADDING.repeat(mcp_fleet::MAX_FLEET_COMMAND_BYTES);
+    let args = serde_json::json!({"tag": "prod", "command": format!("{RESTART} {word}")});
+    call(&ctx, "inspect_hosts", args);
+    // `inspect` refuses it as well, so the text does not point there.
+    assert_eq!(last_audit_entry(&log)["reason"], "not read-only");
+}
+
+#[test]
+fn an_unknown_tool_name_is_held_to_a_length_in_the_logs() {
+    let name = format!("made\nup{}", "x".repeat(UNKNOWN_TOOL_MAX * 10));
+    let kept = "x".repeat(UNKNOWN_TOOL_MAX - "made\nup".len());
+    let shown = format!("made\u{21b5}up{kept}...");
+    for read_only in [false, true] {
+        let (_dir, mut ctx, log) = gated_ctx(NEVER_ASK);
+        ctx.options.read_only = read_only;
+        let mut result = Value::Null;
+        let records = crate::logging::capture::capture(|| {
+            result = call(&ctx, &name, serde_json::json!({}));
+        });
+        assert_eq!(result["isError"], true);
+        if !read_only {
+            assert_eq!(text_of(&result), format!("Unknown tool: {name}"));
+        }
+        assert_eq!(last_audit_entry(&log)["tool"], shown.as_str());
+        assert!(records.iter().all(|(_, text)| !text.contains(&name)));
+    }
+    // A call that was canceled before its turn.
+    let (_dir, ctx, log) = gated_ctx(NEVER_ASK);
+    let params = serde_json::json!({"name": name});
+    let cancel = cancel_of(&serde_json::json!(2));
+    serve_after_reading(&ctx, &[request(2, "tools/call", params), cancel]);
+    assert_eq!(last_audit_entry(&log)["tool"], shown.as_str());
+}
+
+#[test]
+fn a_short_or_known_tool_name_is_logged_whole() {
+    for name in all_tool_names() {
+        assert_eq!(tool_for_log(&name), name);
+    }
+    let fits = "x".repeat(UNKNOWN_TOOL_MAX);
+    assert_eq!(tool_for_log(&fits), fits);
+    assert_eq!(tool_for_log(&format!("{fits}y")), format!("{fits}..."));
+}
+
+#[test]
+fn the_texts_on_not_run_name_a_stop_too() {
+    let tools = tools_on("2025-11-25");
+    let tool = tools.iter().find(|tool| tool["name"] == "inspect_hosts");
+    let tool = tool.unwrap();
+    let in_schema = &tool["outputSchema"]["properties"]["not_run"]["description"];
+    for text in [&tool["description"], in_schema] {
+        let text = text.as_str().unwrap();
+        assert!(text.contains("did not come in time"), "{text}");
+        assert!(text.contains("stopped or not started"), "{text}");
+    }
+}
+
+#[test]
+fn every_audit_line_of_a_call_over_the_bound_shows_only_the_size() {
+    let bytes = MAX_ARGUMENTS_BYTES + 1;
+    let args = padded_to(bytes, on_web1("uptime"));
+    // A call the rate limit refuses.
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = never_runs;
+    let later = Instant::now() + Duration::from_secs(3600);
+    ctx.rate = Mutex::new(RateLimit::spent(later));
+    call(&ctx, "run_command", args.clone());
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["reason"], "too many calls");
+    assert_eq!(entry["args"], marker(bytes));
+    // A call that was canceled before its turn.
+    let (_dir, mut ctx, log) = gated_ctx("");
+    ctx.runner = never_runs;
+    let params = serde_json::json!({"name": "run_command", "arguments": args});
+    let cancel = cancel_of(&serde_json::json!(2));
+    let lines = [request(2, "tools/call", params), cancel];
+    assert!(serve_after_reading(&ctx, &lines).is_empty());
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["reason"], "client left");
+    assert_eq!(entry["args"], marker(bytes));
+}
+
+/// Gives the restart call a yes in purple, for a client that cannot ask.
+fn approve_the_restart(ctx: &McpContext, approvals: &Path) {
+    call(ctx, "run_command", on_web1(RESTART));
+    let id = open_ids(approvals).remove(0);
+    let now = mcp_approvals::unix_now();
+    assert!(mcp_approvals::answer(approvals, &id, true, now).unwrap());
+}
+
+/// The answer purple holds for the restart call. Takes it.
+fn answer_left_in_purple(ctx: &McpContext, approvals: &Path) -> Option<Waited> {
+    let args = on_web1(RESTART);
+    let now = mcp_approvals::unix_now();
+    let request = mcp_approvals::Request::open("run_command", &args, &ctx.config_path, now);
+    mcp_approvals::answer_given(approvals, &request.id)
+}
+
+#[test]
+fn a_call_that_ended_already_uses_up_no_answer_of_a_client_that_asks() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    approve_the_restart(&ctx, &approvals);
+    lock(&ctx.requests).end_input();
+    let (result, asked) = asking_call_of(&ctx, restart_params(), Answer::Accept);
+    assert_eq!(text_of(&result), messages::ai::SSH_NOT_STARTED_INPUT_ENDED);
+    assert_eq!(asked, 0);
+    assert_ended_before_the_host(&last_audit_entry(&log));
+    let left = answer_left_in_purple(&ctx, &approvals);
+    assert_eq!(left, Some(Waited::Approved));
+}
+
+#[test]
+fn a_stateless_call_that_ended_already_uses_up_no_answer() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    approve_the_restart(&ctx, &approvals);
+    // Opened by hand, since a call that opens it would use the approval.
+    let key = ctx.ask_key.unwrap();
+    let state = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
+    ctx.open_question(&state);
+    lock(&ctx.requests).end_input();
+    for extra in [
+        serde_json::json!({}),
+        retry("accept", &Value::from(&*state)),
+    ] {
+        let result = stateless_call(&ctx, extra);
+        assert_eq!(result["isError"], true, "{result}");
+        assert_ended_before_the_host(&last_audit_entry(&log));
+    }
+    assert!(ctx.close_question(&state), "the question is still open");
+    let left = answer_left_in_purple(&ctx, &approvals);
+    assert_eq!(left, Some(Waited::Approved));
+    // A new call opens no question either.
+    stateless_call(&ctx, serde_json::json!({}));
+    assert!(!ctx.close_question(&state));
+}
+
+/// Checks that the restart call was declined, that no approval is left for it
+/// and that the next one asks again.
+fn assert_declined_for_good(ctx: &McpContext, log: &Path, approvals: &Path) {
+    let entry = last_audit_entry(log);
+    assert_eq!(entry["decision"], "declined", "{entry}");
+    assert_eq!(entry["reason"], "declined", "{entry}");
+    assert_eq!(entry["outcome"], "denied", "{entry}");
+    assert_eq!(answer_left_in_purple(ctx, approvals), None);
+    assert!(open_ids(approvals).is_empty());
+    let again = stateless_call(ctx, serde_json::json!({}));
+    assert_eq!(again["resultType"], "input_required", "{again}");
+}
+
+#[test]
+fn a_stateless_no_counts_for_a_call_that_ended_already() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    approve_the_restart(&ctx, &approvals);
+    let id = serde_json::json!(2);
+    lock(&ctx.requests).read(&id);
+    lock(&ctx.requests).begin(&id).unwrap();
+    lock(&ctx.requests).cancel(&id);
+    let result = stateless_call(&ctx, retry("decline", &first["requestState"]));
+    assert!(text_of(&result).contains("The user declined it"));
+    lock(&ctx.requests).finish(&id);
+    assert_declined_for_good(&ctx, &log, &approvals);
+}
+
+#[test]
+fn a_stateless_no_counts_for_a_call_canceled_before_its_turn() {
+    for (action, declined) in [("decline", true), ("accept", false)] {
+        let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+        ctx.runner = never_runs;
+        let first = stateless_call(&ctx, serde_json::json!({}));
+        approve_the_restart(&ctx, &approvals);
+        let params = stateless_params(retry(action, &first["requestState"]));
+        let id = serde_json::json!(2);
+        // The cancel is in the record before the server reads the call.
+        lock(&ctx.requests).read(&id);
+        lock(&ctx.requests).cancel(&id);
+        let mut session = Session::default();
+        let response = answer_request(
+            &ctx,
+            &mut session,
+            &mut NoPeer,
+            id,
+            "tools/call",
+            Some(params),
+        );
+        assert!(response.is_none(), "a canceled call gets no response");
+        if declined {
+            assert_declined_for_good(&ctx, &log, &approvals);
+        } else {
+            assert_ended_before_the_host(&last_audit_entry(&log));
+            let left = answer_left_in_purple(&ctx, &approvals);
+            assert_eq!(left, Some(Waited::Approved));
+        }
+    }
+}
+
+/// An open stateless question for the restart with an approval in purple for
+/// the same call. Returns the state of the question.
+fn open_question_and_approval(ctx: &McpContext, approvals: &Path) -> Value {
+    let first = stateless_call(ctx, serde_json::json!({}));
+    assert_eq!(first["resultType"], "input_required");
+    approve_the_restart(ctx, approvals);
+    first["requestState"].clone()
+}
+
+/// The audit line of a decline, without the time it was written.
+fn decline_line(log: &Path) -> Value {
+    let mut entry = last_audit_entry(log);
+    entry.as_object_mut().unwrap().remove("ts");
+    entry
+}
+
+/// The line of a decline of the restart on web-1 under the limit `limit`.
+fn expected_decline_line(limit: &str) -> Value {
+    serde_json::json!({
+        "tool": "run_command",
+        "args": on_web1(RESTART),
+        "outcome": "denied",
+        "reason": "declined",
+        "decision": "declined",
+        "severity": "Elevated",
+        "category": "Service",
+        "limit": limit,
+        "tag": "prod"
+    })
+}
+
+#[test]
+fn a_stateless_no_counts_when_the_rate_limit_refuses_calls() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_ALWAYS);
+    ctx.runner = never_runs;
+    let state = open_question_and_approval(&ctx, &approvals);
+    // No call comes back before this moment.
+    let later = Instant::now() + Duration::from_secs(3600);
+    ctx.rate = Mutex::new(RateLimit::with_left(later, 0));
+    let result = stateless_call(&ctx, retry("decline", &state));
+    assert_eq!(text_of(&result), messages::ai::declined("web-1"));
+    assert_eq!(decline_line(&log), expected_decline_line("ask-always"));
+    // Any other answer is still refused for its rate and stays open.
+    let refused = stateless_call(&ctx, serde_json::json!({}));
+    assert_eq!(text_of(&refused), messages::ai::RATE_LIMITED);
+    ctx.rate = Mutex::new(RateLimit::new(Instant::now()));
+    assert_eq!(answer_left_in_purple(&ctx, &approvals), None);
+    let again = stateless_call(&ctx, serde_json::json!({}));
+    assert_eq!(again["resultType"], "input_required");
+}
+
+#[test]
+fn a_stateless_no_counts_from_a_retry_that_declares_no_question() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_ALWAYS);
+    ctx.runner = never_runs;
+    let state = open_question_and_approval(&ctx, &approvals);
+    let mut params = stateless_params(retry("decline", &state));
+    params["_meta"]["io.modelcontextprotocol/clientCapabilities"] = serde_json::json!({});
+    params["_meta"]["io.modelcontextprotocol/clientInfo"] = serde_json::json!({"name": "Modern"});
+    let send = |params: &Value| {
+        let params = Some(params.clone());
+        let mut session = Session::default();
+        let response = dispatch_in("tools/call", params, &ctx, &mut session, &mut NoPeer);
+        response.result.unwrap()
+    };
+    let result = send(&params);
+    assert_eq!(text_of(&result), messages::ai::declined("web-1"));
+    let mut expected = expected_decline_line("ask-always");
+    expected["client"] = Value::from("Modern");
+    assert_eq!(decline_line(&log), expected);
+    assert_eq!(answer_left_in_purple(&ctx, &approvals), None);
+    // The next one waits for an answer in purple.
+    let fields = params.as_object_mut().unwrap();
+    fields.remove("inputResponses");
+    fields.remove("requestState");
+    let again = send(&params);
+    assert!(text_of(&again).contains("purple has not run this on web-1"));
+}
+
+#[test]
+fn a_stateless_no_counts_when_the_limit_asks_no_more() {
+    let ((dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_ALWAYS);
+    ctx.runner = never_runs;
+    let state = open_question_and_approval(&ctx, &approvals);
+    let loose = "default = \"ask-always\"\n[tags]\nprod = \"never-ask\"\n";
+    std::fs::write(dir.path().join("mcp-policy.toml"), loose).unwrap();
+    let result = stateless_call(&ctx, retry("decline", &state));
+    assert_eq!(text_of(&result), messages::ai::declined("web-1"));
+    assert_eq!(decline_line(&log), expected_decline_line("never-ask"));
+    assert_eq!(answer_left_in_purple(&ctx, &approvals), None);
+    // The limit lets the next one run, as it says.
+    ctx.runner = fake_runner;
+    let again = stateless_call(&ctx, serde_json::json!({}));
+    assert!(text_of(&again).contains("ran: "), "{again}");
+    assert_eq!(last_audit_entry(&log)["decision"], "ran");
+}
+
+#[test]
+fn a_stateless_no_under_unreadable_limits_is_booked_without_a_limit() {
+    let ((dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_ALWAYS);
+    ctx.runner = never_runs;
+    let state = open_question_and_approval(&ctx, &approvals);
+    std::fs::write(dir.path().join("mcp-policy.toml"), "default = ").unwrap();
+    stateless_call(&ctx, retry("decline", &state));
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["decision"], "declined", "{entry}");
+    assert_eq!(entry["severity"], "Elevated", "{entry}");
+    assert!(entry.get("limit").is_none(), "{entry}");
+    assert_eq!(answer_left_in_purple(&ctx, &approvals), None);
+}
+
+#[test]
+fn a_no_for_a_question_that_is_not_open_changes_nothing() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx(PROD_ASK_ALWAYS);
+    ctx.runner = never_runs;
+    let state = open_question_and_approval(&ctx, &approvals);
+    let calls = read_audit_entries(&log).len();
+    let key = ctx.ask_key.unwrap();
+    let other = mcp_gate::ask_state(&key, "run_command", &on_web1("systemctl stop nginx"));
+    ctx.open_question(&other);
+    // A call that ended uses nothing else, so only the no could change it.
+    lock(&ctx.requests).end_input();
+    for forged in [Value::from("made up"), Value::from(&*other)] {
+        stateless_call(&ctx, retry("decline", &forged));
+        assert_ended_before_the_host(&last_audit_entry(&log));
+    }
+    assert_eq!(read_audit_entries(&log).len(), calls + 2);
+    assert!(ctx.close_question(&other), "the other question is open");
+    // A stale no: the state is right and its question is closed.
+    assert!(ctx.close_question(state.as_str().unwrap()));
+    stateless_call(&ctx, retry("decline", &state));
+    assert_ended_before_the_host(&last_audit_entry(&log));
+    let left = answer_left_in_purple(&ctx, &approvals);
+    assert_eq!(left, Some(Waited::Approved));
+}
+
+/// A client that answers the question of request 2 and cancels that request
+/// before the server reads either. Keeps what the server sends.
+struct AnswersAndCancels {
+    input: Option<std::sync::mpsc::Sender<String>>,
+    lines: String,
+    requests: SharedRequests,
+    sent: Vec<u8>,
+}
+
+impl std::io::Write for AnswersAndCancels {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.sent.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let asked = String::from_utf8_lossy(&self.sent).contains("elicitation/create");
+        if asked && let Some(input) = self.input.take() {
+            input.send(self.lines.clone()).unwrap();
+            let id = serde_json::json!(2);
+            wait_until("the cancel was read", || lock(&self.requests).canceled(&id));
+        }
+        Ok(())
+    }
+}
+
+/// Serves a restart whose question gets `action`, with a cancel right behind
+/// it. Returns what the server sent.
+fn answered_and_canceled(ctx: &McpContext, action: &str) -> Vec<Value> {
+    let (input, reader) = open_input();
+    let restart = request(2, "tools/call", restart_params());
+    input
+        .send(format!("{ASKING_HANDSHAKE}\n{restart}\n"))
         .unwrap();
-    assert!(!alive.success());
+    let answer = serde_json::json!({
+        "jsonrpc": "2.0", "id": "purple-ask-1", "result": {"action": action}
+    });
+    let cancel = |id: i64| cancel_of(&serde_json::json!(id));
+    // Other lines in front of the answer do not hide it.
+    let lines = [list_tools(3), cancel(3), answer.to_string(), cancel(2)];
+    let writer = AnswersAndCancels {
+        input: Some(input),
+        lines: lines.join("\n") + "\n",
+        requests: Arc::clone(&ctx.requests),
+        sent: Vec::new(),
+    };
+    let mut peer = ctx.peer(reader, writer);
+    serve(ctx, &mut peer).unwrap();
+    String::from_utf8(peer.into_writer().sent)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
 }
 
-#[cfg(unix)]
 #[test]
-fn a_child_without_a_reader_thread_is_ended_and_reported() {
-    let mut child = long_child();
-    let error = wait_with_reader(&mut child, no_thread).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-    let status = child.try_wait().unwrap().expect("the child has ended");
-    assert!(!status.success());
+fn a_no_with_a_cancel_right_behind_it_is_booked() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    call(&ctx, "run_command", on_web1(RESTART));
+    assert_eq!(open_ids(&approvals).len(), 1);
+    let sent = answered_and_canceled(&ctx, "decline");
+    assert_eq!(sent.len(), 2, "the canceled call gets no answer: {sent:?}");
+    assert_eq!(last_audit_entry(&log)["decision"], "declined");
+    assert!(open_ids(&approvals).is_empty(), "the request is settled");
+}
+
+#[test]
+fn a_yes_with_a_cancel_right_behind_it_runs_nothing() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    call(&ctx, "run_command", on_web1(RESTART));
+    let sent = answered_and_canceled(&ctx, "accept");
+    assert_eq!(sent.len(), 2, "the canceled call gets no answer: {sent:?}");
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["decision"], "rejected");
+    assert_eq!(entry["reason"], "client left");
+    assert_eq!(open_ids(&approvals).len(), 1, "the request stays open");
+}
+
+#[test]
+fn an_ended_call_of_a_client_that_cannot_ask_leaves_the_approval() {
+    let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+    ctx.runner = never_runs;
+    approve_the_restart(&ctx, &approvals);
+    // The peer has not seen the end of the input yet.
+    lock(&ctx.requests).end_input();
+    call(&ctx, "run_command", on_web1(RESTART));
+    let entry = last_audit_entry(&log);
+    assert_eq!(entry["decision"], "waiting");
+    assert_eq!(entry["reason"], "client left");
+    let left = answer_left_in_purple(&ctx, &approvals);
+    assert_eq!(left, Some(Waited::Approved));
+}
+
+/// A host whose call ends after the approval and before ssh starts.
+fn stopped_before_ssh(_alias: &str, _config: &Path, _c: &str, _limits: &RunLimits) -> RunOutput {
+    Err(RunFailure::Stopped { started: false })
+}
+
+/// The audit line of a call that used an approval and did not run.
+fn assert_approved_and_not_run(log: &Path) {
+    let entry = last_audit_entry(log);
+    assert_eq!(entry["outcome"], "error", "{entry}");
+    assert_eq!(entry["decision"], "rejected", "{entry}");
+    assert_eq!(entry["reason"], "approved, client left", "{entry}");
+    assert!(entry.get("ms").is_none(), "{entry}");
+}
+
+#[test]
+fn an_approval_used_by_a_call_that_did_not_start_shows_in_the_log() {
+    // The client's own yes on the handshake generation.
+    let ((_dir, mut ctx, log), _approvals) = approving_ctx("");
+    ctx.runner = stopped_before_ssh;
+    let (_, asked) = asking_call_of(&ctx, restart_params(), Answer::Accept);
+    assert_eq!(asked, 1);
+    assert_approved_and_not_run(&log);
+
+    // The yes a stateless retry carries.
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    stateless_call(&ctx, retry("accept", &first["requestState"]));
+    assert_approved_and_not_run(&log);
+
+    // A yes given in purple, for a client of each kind.
+    type Caller = fn(&McpContext);
+    let callers: [Caller; 3] = [
+        |ctx| drop(call(ctx, "run_command", on_web1(RESTART))),
+        |ctx| drop(asking_call_of(ctx, restart_params(), Answer::Gone)),
+        |ctx| drop(stateless_call(ctx, serde_json::json!({}))),
+    ];
+    for caller in callers {
+        let ((_dir, mut ctx, log), approvals) = approving_ctx("");
+        ctx.runner = stopped_before_ssh;
+        approve_the_restart(&ctx, &approvals);
+        caller(&ctx);
+        assert_approved_and_not_run(&log);
+        assert_eq!(answer_left_in_purple(&ctx, &approvals), None);
+    }
+}
+
+#[test]
+fn text_a_client_chose_is_short_in_the_audit_log_and_the_application_log() {
+    /// Far over a line without the long text and far under that text.
+    const LINE_MAX: usize = 1000;
+    let long = format!("x\u{1b}{}", "y".repeat(300_000));
+    let info = serde_json::json!({"name": long, "version": "1"});
+    let handshake = request(1, "initialize", serde_json::json!({"clientInfo": info}));
+    let mut call = restart_params();
+    call["arguments"] = on_web1("uptime");
+    let mut modern = call.clone();
+    modern["_meta"] = modern_params()["_meta"].clone();
+    modern["_meta"]["io.modelcontextprotocol/clientInfo"] = info;
+    let mut unsupported = modern_params();
+    unsupported["_meta"]["io.modelcontextprotocol/protocolVersion"] = Value::from(&*long);
+    let note = serde_json::json!({"jsonrpc": "2.0", "method": long}).to_string();
+    let sessions = [
+        vec![handshake, request(2, "tools/call", call)],
+        vec![
+            request(2, "tools/call", modern),
+            request(3, "tools/list", unsupported),
+            request(4, &long, serde_json::json!({})),
+            note,
+        ],
+    ];
+    for lines in sessions {
+        let (_dir, ctx, log) = gated_ctx("");
+        let records = crate::logging::capture::capture(|| {
+            serve_after_reading(&ctx, &lines);
+        });
+        assert!(!records.is_empty());
+        for (_, text) in &records {
+            assert!(text.len() < LINE_MAX, "{} bytes", text.len());
+            assert!(!text.contains('\u{1b}'), "{text:?}");
+        }
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.len() < LINE_MAX, "{} bytes", text.len());
+        let client = last_audit_entry(&log)["client"].clone();
+        assert!(client.as_str().unwrap().starts_with("x\\u{1b}yy"));
+    }
+}
+
+#[test]
+fn an_array_is_an_invalid_request_and_the_next_line_is_answered() {
+    // serde would read the first as a request with its fields in order.
+    let fields = serde_json::json!(["2.0", 1, "tools/list", {}]).to_string();
+    let batch = format!("[{}]", list_tools(1));
+    let broken = "[1, 2".to_string();
+    let replies = serve_lines(&[fields, batch, broken, list_tools(2)].join("\n"));
+    let codes: Vec<&Value> = replies.iter().map(|r| &r["error"]["code"]).collect();
+    assert_eq!(codes[..3], [-32600, -32600, -32700]);
+    assert_eq!(replies.len(), 4);
+    assert_eq!(replies[3]["id"], 2);
+}
+
+#[test]
+fn a_line_with_an_invalid_byte_is_a_parse_error_and_nothing_runs() {
+    let (_dir, mut ctx, _log) = gated_ctx("");
+    ctx.runner = never_runs;
+    // The byte sits inside a command, where the line would still be JSON.
+    let (head, tail) = ("{\"jsonrpc\":\"2.0\",\"id\":1,", "\n");
+    let call = "\"method\":\"tools/call\",\"params\":{\"name\":\"run_command\",\
+                \"arguments\":{\"alias\":\"web-1\",\"command\":\"cat /srv/caf";
+    let mut input = format!("{head}{call}").into_bytes();
+    input.push(0xe9);
+    input.extend_from_slice(format!("\"}}}}}}{tail}{}\n", list_tools(2)).as_bytes());
+    let mut out = Vec::new();
+    {
+        let mut peer = ctx.peer(std::io::Cursor::new(input), &mut out);
+        serve(&ctx, &mut peer).unwrap();
+    }
+    let out = String::from_utf8(out).unwrap();
+    let replies: Vec<Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    assert_eq!(replies[0]["error"]["code"], -32700);
+    assert_eq!(replies[1]["id"], 2);
+}
+
+#[test]
+fn a_line_over_the_bound_is_an_invalid_request_and_the_next_is_answered() {
+    const SMALL_BOUND: usize = 200;
+    let ctx = plain_ctx();
+    let long = request(1, &"x".repeat(SMALL_BOUND), serde_json::json!({}));
+    let input = format!("{long}\n{}\n", list_tools(2));
+    let mut out = Vec::new();
+    {
+        let reader = std::io::Cursor::new(input.into_bytes());
+        let requests = Arc::clone(&ctx.requests);
+        let mut peer = LinePeer::with_line_bound(reader, &mut out, requests, SMALL_BOUND);
+        serve(&ctx, &mut peer).unwrap();
+    }
+    let out = String::from_utf8(out).unwrap();
+    let replies: Vec<Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    assert_eq!(replies[0]["error"]["code"], -32600);
+    assert_eq!(
+        replies[0]["error"]["message"],
+        messages::ai::line_too_long(SMALL_BOUND)
+    );
+    assert_eq!(replies[1]["id"], 2);
+}
+
+// --- the stop flag ---
+
+/// A host that sets the stop flag it was handed.
+fn sets_its_stop_flag(_alias: &str, _config: &Path, _c: &str, limits: &RunLimits) -> RunOutput {
+    limits.stop.store(true, Ordering::SeqCst);
+    Ok((0, String::new(), String::new()))
+}
+
+#[test]
+fn every_run_gets_the_stop_flag_of_its_context() {
+    let fleet = serde_json::json!({"aliases": ["web-1"], "command": "uptime"});
+    for (tool, args) in [("run_command", on_web1("uptime")), ("inspect_hosts", fleet)] {
+        let (_dir, mut ctx, _log) = gated_ctx("default = \"never-ask\"\n");
+        ctx.runner = sets_its_stop_flag;
+        assert!(!ctx.stop.load(Ordering::SeqCst), "{tool}");
+        call(&ctx, tool, args);
+        assert!(ctx.stop.load(Ordering::SeqCst), "{tool}");
+    }
 }
 
 // --- output limit ---
@@ -3947,7 +5053,7 @@ const LONG_START: &str = "first line\n";
 const LONG_END: &str = "last line\n";
 
 /// A host whose command prints twice what one result stream carries.
-fn chatty_host(_alias: &str, _config: &std::path::Path, _command: &str, _t: u64) -> RunnerResult {
+fn chatty_host(_alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
     let filler = "x".repeat(mcp_output::RESULT_MAX_BYTES * 2);
     Ok((
         0,
@@ -3998,29 +5104,6 @@ fn the_command_tools_name_the_output_limit() {
             "{name}"
         );
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_command_that_floods_both_streams_is_held_to_the_capture_limit() {
-    let flood = mcp_output::CAPTURE_MAX_BYTES * 3;
-    let script = format!(
-        "head -c {flood} /dev/zero | tr '\\0' e >&2 & head -c {flood} /dev/zero | tr '\\0' o; wait"
-    );
-    let mut child = std::process::Command::new("sh")
-        .args(["-c", &script])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let (status, stdout, stderr) = wait_with_capped_output(&mut child).unwrap();
-    let held = mcp_output::CAPTURE_MAX_BYTES + mcp_output::CUT_MARKER.len();
-    assert!(status.success());
-    assert_eq!(stdout.len(), held);
-    assert_eq!(stderr.len(), held);
-    assert!(stdout.starts_with('o') && stdout.ends_with('o'));
-    assert!(stderr.starts_with('e') && stderr.ends_with('e'));
 }
 
 // --- an alias that is not in the config ---
@@ -4432,7 +5515,7 @@ fn both_generations_give_the_model_the_same_instructions() {
 // --- limits at their edges ---
 
 /// A host whose command fills stderr with twice what a result carries.
-fn failing_chatty_host(_alias: &str, _config: &std::path::Path, _c: &str, _t: u64) -> RunnerResult {
+fn failing_chatty_host(_alias: &str, _config: &Path, _c: &str, _limits: &RunLimits) -> RunOutput {
     let noise = "e".repeat(mcp_output::RESULT_MAX_BYTES * 2);
     Ok((1, "out\n".to_string(), noise))
 }
@@ -4507,8 +5590,8 @@ fn an_unknown_alias_among_many_hosts_gets_three_names() {
 }
 
 /// A docker host whose listing lost its middle on the way in.
-fn overfull_host(_alias: &str, _config: &std::path::Path, command: &str, t: u64) -> RunnerResult {
-    note(command, t);
+fn overfull_host(_alias: &str, _config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
+    note(command, limits);
     let listing = format!(
         "##purple:docker##\n{}##purple:engine##\n25.0.3\n",
         mcp_output::CUT_MARKER
@@ -4540,7 +5623,7 @@ fn the_command_the_long_listing_error_names_passes_as_a_read() {
 // --- hints, the call rate and the version ---
 
 /// A host that refuses the login.
-fn refusing_host(_alias: &str, _config: &std::path::Path, _c: &str, _t: u64) -> RunnerResult {
+fn refusing_host(_alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
     let said = "ops@10.0.0.5: Permission denied (publickey).\r\n";
     Ok((255, String::new(), said.to_string()))
 }
@@ -4821,19 +5904,20 @@ const NEVER_ASK: &str = "default = \"never-ask\"\n";
 const SLOW_HOST_MS: u64 = 15;
 
 /// A host where every command exits with 3.
-fn exit_three_host(_alias: &str, _config: &std::path::Path, _c: &str, _t: u64) -> RunnerResult {
+fn exit_three_host(_alias: &str, _config: &Path, _c: &str, _limits: &RunLimits) -> RunOutput {
     Ok((3, String::new(), "nope\n".to_string()))
 }
 
 /// A host the runner gives up on before any exit code comes back.
-fn timed_out_host(_alias: &str, _config: &std::path::Path, _c: &str, _t: u64) -> RunnerResult {
-    Err(mcp_tool_error("timed out"))
+fn timed_out_host(_alias: &str, _config: &Path, _c: &str, limits: &RunLimits) -> RunOutput {
+    let secs = limits.timeout_secs;
+    Err(RunFailure::Timeout { secs })
 }
 
 /// A docker host that takes `SLOW_HOST_MS` per command.
-fn slow_docker_host(alias: &str, config: &std::path::Path, command: &str, t: u64) -> RunnerResult {
+fn slow_docker_host(alias: &str, config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
     std::thread::sleep(Duration::from_millis(SLOW_HOST_MS));
-    docker_host(alias, config, command, t)
+    docker_host(alias, config, command, limits)
 }
 
 fn last_audit_entry(log: &std::path::Path) -> Value {
@@ -5153,12 +6237,7 @@ fn inspect_hosts_runs_a_tag_and_groups_equal_answers() {
     }
 }
 
-fn web_differs(
-    alias: &str,
-    _config: &std::path::Path,
-    _command: &str,
-    _timeout: u64,
-) -> RunnerResult {
+fn web_differs(alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
     match alias {
         "web-1" => Ok((3, "inactive\n".into(), String::new())),
         _ => Ok((0, "active\n".into(), String::new())),
@@ -5181,12 +6260,7 @@ fn inspect_hosts_shows_an_outlier_apart_and_logs_its_exit_code() {
     assert_eq!(entry_of(&entries, "db-1")["exit"], 0);
 }
 
-fn web_unreachable(
-    alias: &str,
-    _config: &std::path::Path,
-    _command: &str,
-    _timeout: u64,
-) -> RunnerResult {
+fn web_unreachable(alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
     match alias {
         "web-1" => Ok((255, String::new(), "ssh: no route\n".into())),
         _ => Ok((0, "ok".into(), String::new())),
@@ -5211,10 +6285,10 @@ fn inspect_hosts_lists_an_unreachable_host_and_logs_it_as_an_error() {
 
 fn web_exits_255_with_output(
     alias: &str,
-    _config: &std::path::Path,
+    _config: &Path,
     _command: &str,
-    _timeout: u64,
-) -> RunnerResult {
+    _limits: &RunLimits,
+) -> RunOutput {
     match alias {
         "web-1" => Ok((255, "said this\n".into(), String::new())),
         _ => Ok((0, "ok".into(), String::new())),
@@ -5235,7 +6309,7 @@ fn inspect_hosts_counts_a_255_with_output_as_a_run() {
     assert_eq!(entry["exit"], 255);
 }
 
-fn web_panics(alias: &str, _config: &std::path::Path, _command: &str, _t: u64) -> RunnerResult {
+fn web_panics(alias: &str, _config: &Path, _command: &str, _limits: &RunLimits) -> RunOutput {
     assert_ne!(alias, "web-1", "this host panics");
     Ok((0, "ok".into(), String::new()))
 }
@@ -5617,11 +6691,11 @@ fn inspect_hosts_finds_hosts_by_an_inherited_tag() {
 /// A host that answers with the timeout it got.
 fn tells_its_timeout(
     _alias: &str,
-    _config: &std::path::Path,
+    _config: &Path,
     _command: &str,
-    timeout: u64,
-) -> RunnerResult {
-    Ok((0, timeout.to_string(), String::new()))
+    limits: &RunLimits,
+) -> RunOutput {
+    Ok((0, limits.timeout_secs.to_string(), String::new()))
 }
 
 #[test]
@@ -5726,10 +6800,10 @@ fn inspect_hosts_masks_a_secret_in_a_logged_command() {
 /// A host that fills its stream with text no other host gives.
 fn full_and_different(
     alias: &str,
-    _config: &std::path::Path,
+    _config: &Path,
     _command: &str,
-    _timeout: u64,
-) -> RunnerResult {
+    _limits: &RunLimits,
+) -> RunOutput {
     let rest = "x".repeat(mcp_output::RESULT_MAX_BYTES - alias.len());
     Ok((0, format!("{alias}{rest}"), String::new()))
 }

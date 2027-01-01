@@ -243,7 +243,7 @@ fn parse_row(line: &str) -> Option<FeedRow> {
         raw_command: args
             .and_then(|args| args.get("command"))
             .and_then(Value::as_str)
-            .filter(|command| *command != crate::mcp::REDACTED)
+            .filter(|command| !crate::mcp::is_redacted(command))
             .map(str::to_string),
         // A log written before purple knew the client shows its label too.
         client: text(&value, "client").map(|name| {

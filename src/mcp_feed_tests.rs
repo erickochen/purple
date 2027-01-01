@@ -206,6 +206,7 @@ fn the_feed_reads_what_the_server_writes() {
     log.record(&AuditEntry {
         tool: "run_command",
         args: &args,
+        oversize: None,
         outcome: AuditOutcome::Denied,
         reason: Some("read-only limit"),
         decision: crate::mcp::DECISION_DENIED,
@@ -312,6 +313,10 @@ fn a_result_and_its_reason_are_shown_in_words() {
         let words = reason_words(reason).expect("it has words");
         assert_ne!(words, reason);
     }
+    assert_eq!(
+        reason_words(crate::mcp::REASON_APPROVED_ABANDONED),
+        Some("it was approved, then the client left")
+    );
     assert_eq!(reason_words("declined"), None);
     assert_eq!(reason_words("something new"), Some("something new"));
 }
@@ -489,6 +494,12 @@ fn the_command_for_the_clipboard_is_the_one_that_ran() {
     )
     .unwrap();
     assert_eq!(hidden.raw_command, None);
+
+    let too_long = parse_row(
+        r#"{"ts":"2026-12-26T10:00:00Z","tool":"inspect_hosts","args":{"tag":"a","command":"<redacted: 2049 bytes of command>"},"decision":"rejected"}"#,
+    )
+    .unwrap();
+    assert_eq!(too_long.raw_command, None);
 
     let container = parse_row(
         r#"{"ts":"2026-12-26T10:00:00Z","tool":"container_action","args":{"alias":"a","action":"restart","container_id":"web"},"decision":"ran"}"#,

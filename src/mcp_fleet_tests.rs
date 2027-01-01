@@ -212,26 +212,53 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-type Ran = Result<(i32, String, String), serde_json::Value>;
+use crate::mcp_run::{RunFailure, RunOutput};
+
+/// A stop flag nobody sets.
+static NEVER_STOPPED: AtomicBool = AtomicBool::new(false);
+
+fn limits(timeout_secs: u64) -> RunLimits<'static> {
+    RunLimits {
+        timeout_secs,
+        stop: &NEVER_STOPPED,
+    }
+}
+
+/// A run of `uptime` that ends at `budget` from now.
+fn run_for(budget: Duration, runner: Runner) -> FleetRun<'static> {
+    FleetRun {
+        config_path: Path::new("/cfg"),
+        command: "uptime",
+        deadline: Instant::now() + budget,
+        stop: &NEVER_STOPPED,
+        runner,
+    }
+}
 
 fn names(count: usize) -> Vec<String> {
     (0..count).map(|n| format!("h{n}")).collect()
 }
 
 /// A run whose results are only read at the end.
-fn run_quietly(hosts: &[String], budget: Duration, runner: Runner) -> Vec<HostResult> {
-    run_all(hosts, Path::new("/cfg"), "uptime", budget, runner, |_| ())
+fn run_quietly(hosts: &[String], secs: u64, runner: Runner) -> Vec<HostResult> {
+    let config = Path::new("/cfg");
+    run_all(hosts, config, "uptime", &limits(secs), runner, |_| ())
 }
 
-fn echo_alias(alias: &str, _: &Path, command: &str, _: u64) -> Ran {
+/// [`run_quietly`] with all workers and a budget that is no whole number of
+/// seconds.
+fn run_briefly(hosts: &[String], budget: Duration, runner: Runner) -> Vec<HostResult> {
+    run_on(MAX_PARALLEL_HOSTS, hosts, &run_for(budget, runner), |_| ())
+}
+
+fn echo_alias(alias: &str, _: &Path, command: &str, _: &RunLimits) -> RunOutput {
     Ok((0, format!("{alias}: {command}"), String::new()))
 }
 
 #[test]
 fn every_host_runs_and_the_results_keep_the_order_of_the_set() {
     let hosts = names(45);
-    let budget = Duration::from_secs(30);
-    let results = run_quietly(&hosts, budget, echo_alias);
+    let results = run_quietly(&hosts, 30, echo_alias);
     let order: Vec<&str> = results.iter().map(|r| r.alias.as_str()).collect();
     assert_eq!(order, hosts.iter().map(String::as_str).collect::<Vec<_>>());
     let third = HostOutcome::Ran {
@@ -255,7 +282,7 @@ const PEER_POLL: Duration = Duration::from_millis(1);
 /// Keeps hosts active long enough for a missing cap to show.
 const HOLD: Duration = Duration::from_millis(20);
 
-fn counting(_: &str, _: &Path, _: &str, _: u64) -> Ran {
+fn counting(_: &str, _: &Path, _: &str, _: &RunLimits) -> RunOutput {
     let now = ACTIVE.fetch_add(1, Ordering::SeqCst) + 1;
     PEAK.fetch_max(now, Ordering::SeqCst);
     let started = Instant::now();
@@ -270,14 +297,13 @@ fn counting(_: &str, _: &Path, _: &str, _: u64) -> Ran {
 #[test]
 fn no_more_hosts_run_at_once_than_the_parallel_maximum() {
     let hosts = names(MAX_PARALLEL_HOSTS * 3);
-    let budget = Duration::from_secs(30);
-    run_quietly(&hosts, budget, counting);
+    run_quietly(&hosts, 30, counting);
     let peak = PEAK.load(Ordering::SeqCst);
     assert!(peak > 1, "hosts ran one by one");
     assert!(peak <= MAX_PARALLEL_HOSTS, "{peak} at once");
 }
 
-fn slow(_: &str, _: &Path, _: &str, _: u64) -> Ran {
+fn slow(_: &str, _: &Path, _: &str, _: &RunLimits) -> RunOutput {
     std::thread::sleep(Duration::from_millis(150));
     Ok((0, String::new(), String::new()))
 }
@@ -286,7 +312,7 @@ fn slow(_: &str, _: &Path, _: &str, _: u64) -> Ran {
 fn a_host_the_time_did_not_reach_is_not_run() {
     let hosts = names(MAX_PARALLEL_HOSTS + 5);
     let budget = Duration::from_millis(50);
-    let results = run_quietly(&hosts, budget, slow);
+    let results = run_briefly(&hosts, budget, slow);
     assert!(results.iter().all(|r| matches!(
         r.outcome,
         HostOutcome::NotRun | HostOutcome::Ran { exit: 0, .. }
@@ -300,15 +326,14 @@ fn a_host_the_time_did_not_reach_is_not_run() {
     assert_eq!(results.last().unwrap().outcome, HostOutcome::NotRun);
 }
 
-fn unreachable_runner(alias: &str, _: &Path, _: &str, _: u64) -> Ran {
+fn unreachable_runner(alias: &str, _: &Path, _: &str, _: &RunLimits) -> RunOutput {
     panic!("{alias} ran after the time was up")
 }
 
 #[test]
 fn no_host_runs_when_the_time_is_already_up() {
     let hosts = names(3);
-    let budget = Duration::ZERO;
-    let results = run_quietly(&hosts, budget, unreachable_runner);
+    let results = run_quietly(&hosts, 0, unreachable_runner);
     let order: Vec<&str> = results.iter().map(|r| r.alias.as_str()).collect();
     assert_eq!(order, ["h0", "h1", "h2"]);
     assert!(results.iter().all(|r| r.outcome == HostOutcome::NotRun));
@@ -322,9 +347,10 @@ fn a_host_gets_the_seconds_that_are_left_rounded_up() {
     assert_eq!(host_timeout_secs(Duration::from_secs(2)), 2);
 }
 
-fn using_its_timeout(_: &str, _: &Path, _: &str, timeout: u64) -> Ran {
-    std::thread::sleep(Duration::from_secs(timeout));
-    Err(json!({"content": [{"type": "text", "text": "SSH command timed out"}]}))
+fn using_its_timeout(_: &str, _: &Path, _: &str, limits: &RunLimits) -> RunOutput {
+    let secs = limits.timeout_secs;
+    std::thread::sleep(Duration::from_secs(secs));
+    Err(RunFailure::Timeout { secs })
 }
 
 #[test]
@@ -332,7 +358,7 @@ fn a_host_after_one_that_used_its_whole_timeout_is_not_run() {
     let hosts = names(MAX_PARALLEL_HOSTS + 5);
     // Not a whole number of seconds, so the timeout has to be rounded.
     let budget = Duration::from_millis(1500);
-    let results = run_quietly(&hosts, budget, using_its_timeout);
+    let results = run_briefly(&hosts, budget, using_its_timeout);
     let second_wave = &results[MAX_PARALLEL_HOSTS..];
     assert!(
         second_wave.iter().all(|r| r.outcome == HostOutcome::NotRun),
@@ -340,32 +366,136 @@ fn a_host_after_one_that_used_its_whole_timeout_is_not_run() {
     );
 }
 
-fn giving_up(_: &str, _: &Path, _: &str, _: u64) -> Ran {
-    Err(json!({
-        "content": [{"type": "text", "text": "SSH command timed out"}],
-        "isError": true
-    }))
+fn giving_up(_: &str, _: &Path, _: &str, _: &RunLimits) -> RunOutput {
+    Err(RunFailure::Start("SSH command timed out".into()))
 }
 
 #[test]
 fn a_runner_that_gives_up_leaves_its_text() {
     let hosts = names(1);
-    let budget = Duration::from_secs(5);
-    let results = run_quietly(&hosts, budget, giving_up);
+    let results = run_quietly(&hosts, 5, giving_up);
     let expected = HostOutcome::Failed("SSH command timed out".into());
     assert_eq!(results[0].outcome, expected);
 }
 
-fn panics_on_h1(alias: &str, config: &Path, command: &str, timeout: u64) -> Ran {
+/// Hosts over the number that runs at once, for the tests of a stop.
+const WAITING_HOSTS: usize = 5;
+
+static STOPPED_HALFWAY: AtomicBool = AtomicBool::new(false);
+static RUNNING_AT_THE_STOP: AtomicUsize = AtomicUsize::new(0);
+
+/// Each host runs until the call is stopped. The last one that fits at once
+/// stops it, so every worker holds a host by then.
+fn stopped_once_all_run(_: &str, _: &Path, _: &str, limits: &RunLimits) -> RunOutput {
+    if RUNNING_AT_THE_STOP.fetch_add(1, Ordering::SeqCst) + 1 == MAX_PARALLEL_HOSTS {
+        STOPPED_HALFWAY.store(true, Ordering::SeqCst);
+    }
+    let started = Instant::now();
+    while !limits.stop.load(Ordering::SeqCst) {
+        if started.elapsed() > PEER_WAIT {
+            let secs = PEER_WAIT.as_secs();
+            return Err(RunFailure::Timeout { secs });
+        }
+        std::thread::sleep(PEER_POLL);
+    }
+    Err(RunFailure::Stopped { started: true })
+}
+
+#[test]
+fn a_stop_ends_the_running_hosts_and_starts_no_other() {
+    let hosts = names(MAX_PARALLEL_HOSTS + WAITING_HOSTS);
+    let limits = RunLimits {
+        timeout_secs: PEER_WAIT.as_secs() * 3,
+        stop: &STOPPED_HALFWAY,
+    };
+    let mut seen: Vec<String> = Vec::new();
+    let results = run_all(
+        &hosts,
+        Path::new("/cfg"),
+        "uptime",
+        &limits,
+        stopped_once_all_run,
+        |result| seen.push(result.alias.clone()),
+    );
+    let (running, waiting) = results.split_at(MAX_PARALLEL_HOSTS);
+    assert!(
+        running.iter().all(|r| r.outcome == HostOutcome::Stopped),
+        "{running:?}"
+    );
+    assert_eq!(waiting.len(), WAITING_HOSTS);
+    assert!(
+        waiting.iter().all(|r| r.outcome == HostOutcome::NotStarted),
+        "{waiting:?}"
+    );
+    assert_eq!(
+        RUNNING_AT_THE_STOP.load(Ordering::SeqCst),
+        MAX_PARALLEL_HOSTS
+    );
+    seen.sort();
+    let mut expected = hosts;
+    expected.sort();
+    assert_eq!(seen, expected);
+}
+
+#[test]
+fn no_host_starts_when_the_call_is_stopped_already() {
+    static STOPPED: AtomicBool = AtomicBool::new(true);
+    // A stop goes before the time, so a budget of nothing changes no outcome.
+    for timeout_secs in [0, 30] {
+        let limits = RunLimits {
+            timeout_secs,
+            stop: &STOPPED,
+        };
+        let config = Path::new("/cfg");
+        let results = run_all(
+            &names(3),
+            config,
+            "uptime",
+            &limits,
+            unreachable_runner,
+            |_| (),
+        );
+        assert_eq!(results.len(), 3);
+        for result in &results {
+            assert_eq!(result.outcome, HostOutcome::NotStarted, "{timeout_secs}");
+        }
+    }
+}
+
+fn stopped_before_ssh(_: &str, _: &Path, _: &str, _: &RunLimits) -> RunOutput {
+    Err(RunFailure::Stopped { started: false })
+}
+
+#[test]
+fn a_host_whose_ssh_did_not_start_counts_as_not_started() {
+    let results = run_quietly(&names(1), 30, stopped_before_ssh);
+    assert_eq!(results[0].outcome, HostOutcome::NotStarted);
+}
+
+#[test]
+fn hosts_of_a_stopped_call_stand_under_not_run() {
+    let got = answer(&[
+        ran("a", 0, "up"),
+        with("b", HostOutcome::Stopped),
+        with("c", HostOutcome::NotStarted),
+        with("d", HostOutcome::NotRun),
+    ]);
+    assert_eq!(got["hosts"], 4);
+    assert_eq!(got["ran"], 1);
+    assert_eq!(got["not_run"], json!(["b", "c", "d"]));
+    assert_eq!(got["unreachable"], json!([]));
+}
+
+fn panics_on_h1(alias: &str, config: &Path, command: &str, limits: &RunLimits) -> RunOutput {
     assert_ne!(alias, "h1", "this host panics");
-    echo_alias(alias, config, command, timeout)
+    echo_alias(alias, config, command, limits)
 }
 
 #[test]
 fn a_runner_that_panics_costs_only_its_own_host() {
     // More hosts than workers, so the worker that caught the panic goes on.
     let hosts = names(MAX_PARALLEL_HOSTS * 2);
-    let results = run_quietly(&hosts, Duration::from_secs(30), panics_on_h1);
+    let results = run_quietly(&hosts, 30, panics_on_h1);
     assert_eq!(results.len(), hosts.len());
     for (result, host) in results.iter().zip(&hosts) {
         assert_eq!(&result.alias, host);
@@ -382,12 +512,11 @@ fn a_runner_that_panics_costs_only_its_own_host() {
 fn the_callback_gets_every_host_once() {
     let hosts = names(45);
     let mut seen: Vec<String> = Vec::new();
-    let budget = Duration::from_secs(30);
     run_all(
         &hosts,
         Path::new("/cfg"),
         "uptime",
-        budget,
+        &limits(30),
         echo_alias,
         |result| seen.push(result.alias.clone()),
     );
@@ -401,7 +530,7 @@ fn the_callback_gets_every_host_once() {
 static H0_SEEN: AtomicUsize = AtomicUsize::new(0);
 
 /// `h1` exits with 0 only when the callback saw `h0` while `h1` still ran.
-fn h1_waits_for_the_callback(alias: &str, _: &Path, _: &str, _: u64) -> Ran {
+fn h1_waits_for_the_callback(alias: &str, _: &Path, _: &str, _: &RunLimits) -> RunOutput {
     let started = Instant::now();
     while alias == "h1" && H0_SEEN.load(Ordering::SeqCst) == 0 {
         if started.elapsed() > PEER_WAIT {
@@ -418,7 +547,7 @@ fn the_callback_gets_a_host_while_others_still_run() {
         &names(2),
         Path::new("/cfg"),
         "uptime",
-        PEER_WAIT * 3,
+        &limits(PEER_WAIT.as_secs() * 3),
         h1_waits_for_the_callback,
         |result| {
             if result.alias == "h0" {
@@ -437,15 +566,10 @@ fn a_run_without_one_worker_reports_every_host() {
     let hosts = names(3);
     let mut seen: Vec<String> = Vec::new();
     let no_workers = 0;
-    let results = run_on(
-        no_workers,
-        &hosts,
-        Path::new("/cfg"),
-        "uptime",
-        Duration::from_secs(5),
-        unreachable_runner,
-        |result| seen.push(result.alias.clone()),
-    );
+    let run = run_for(Duration::from_secs(5), unreachable_runner);
+    let results = run_on(no_workers, &hosts, &run, |result| {
+        seen.push(result.alias.clone());
+    });
     assert_eq!(seen, hosts);
     assert_eq!(results.len(), hosts.len());
     assert!(results.iter().all(|r| r.outcome == HostOutcome::NoWorker));

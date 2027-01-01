@@ -424,6 +424,7 @@ pub fn reason_words(reason: &str) -> Option<&str> {
         "not read-only" => "this tool only reads",
         "policy unreadable" => "the limits file cannot be read",
         "client left" => "the client left",
+        "approved, client left" => "it was approved, then the client left",
         "time ran out" => "the time of the call ran out",
         "no worker" => "purple could not start a thread",
         other => other,
@@ -626,12 +627,55 @@ pub const HINT_UNREACHABLE: &str = "The host did not answer. It may be off, behi
 pub const RATE_LIMITED: &str = "Too many tool calls in a short time, so purple did not run this \
      one. Wait a second and send the same call again.";
 
+/// The arguments of one call are over the bound.
+pub fn arguments_too_large(bytes: usize, max_bytes: usize) -> String {
+    format!(
+        "purple did not run this. Its arguments hold {bytes} bytes and one \
+         call takes {max_bytes} at most. Split the work over smaller calls."
+    )
+}
+
 /// The error of a host where ssh failed and wrote nothing.
 pub const FLEET_NO_REASON: &str = "ssh gave no reason.";
 /// The error of a host when the system gives no thread to run it.
 pub const FLEET_NO_WORKER: &str = "purple could not start a worker for this host.";
 /// The error of a host when purple itself failed while it ran the command.
 pub const FLEET_HOST_PANICKED: &str = "purple failed while it ran the command on this host.";
+
+pub fn ssh_not_started(error: &impl std::fmt::Display) -> String {
+    format!("Failed to spawn ssh: {error}")
+}
+
+pub fn ssh_timed_out(secs: u64) -> String {
+    format!(
+        "SSH command timed out after {secs} seconds. \
+         The command may still run on the host."
+    )
+}
+
+/// The error of a call whose command had not started when the input of the
+/// server ended.
+pub const SSH_NOT_STARTED_INPUT_ENDED: &str = "The input of purple closed before this command \
+     started, so purple did not run it. Keep the input open until the answer is read.";
+
+/// The error for a line that is no request in JSON.
+pub const PARSE_ERROR: &str = "Parse error";
+
+/// The error for a line that holds an array.
+pub const NOT_ONE_OBJECT: &str = "Invalid request: a line holds one JSON object";
+
+/// The error for a line the server does not read to its end.
+pub fn line_too_long(max_bytes: usize) -> String {
+    format!("Invalid request: one line holds more than {max_bytes} bytes")
+}
+
+/// The error of a call whose command ran when the input of the server ended.
+pub const SSH_STOPPED_INPUT_ENDED: &str = "The input of purple closed while this call ran, \
+     so purple stopped ssh. Keep the input open until the answer is read. \
+     The command may still run on the host.";
+
+/// A thread that reads what ssh writes ended without a result.
+pub const SSH_WAITER_GONE: &str = "ssh waiter thread disconnected";
 
 /// ssh was started, so the command can have begun on the host.
 pub fn ssh_not_watched(error: &impl std::fmt::Display) -> String {
@@ -681,6 +725,14 @@ pub const FLEET_PICK_ONE: &str = "Give aliases or tag, one of the two.";
 pub const FLEET_ALIASES_EMPTY: &str = "aliases must be a list with at least one host alias.";
 
 pub const FLEET_COMMAND_MISSING: &str = "Missing required parameter: command";
+
+pub fn fleet_command_too_large(bytes: usize, max_bytes: usize) -> String {
+    format!(
+        "inspect_hosts did not run this. The command takes {bytes} bytes as JSON and \
+         inspect_hosts takes {max_bytes} at most. Shorten it or run it with \
+         inspect on one host at a time."
+    )
+}
 
 pub fn config_not_parsed(error: &impl std::fmt::Display) -> String {
     format!("Failed to parse SSH config: {error}")

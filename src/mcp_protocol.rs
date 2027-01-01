@@ -1,11 +1,16 @@
 //! The two protocol generations of the MCP server and its line transport.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, Write};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::io::{BufRead, ErrorKind, Write};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 
-use log::debug;
+use log::{debug, warn};
 use serde_json::{Value, json};
+
+use crate::mcp::JsonRpcRequest;
+use crate::mcp_approvals;
+use crate::mcp_requests::{Requests, SharedRequests, lock};
 
 /// The stateless revision. Each request carries its version in `_meta`.
 pub(crate) const MODERN_VERSION: &str = "2026-07-28";
@@ -154,7 +159,8 @@ pub(crate) fn known_client_label(name: &str) -> Option<&'static str> {
 }
 
 /// The client as purple shows it: its own label for a client it knows, then
-/// the display title the client sent, then its plain name.
+/// the display title the client sent, then its plain name. What the client
+/// sent is made printable and cut, since it goes into every audit line.
 fn client_name(info: Option<&Value>) -> Option<String> {
     let field = |key: &str| {
         info.and_then(|i| i.get(key))
@@ -163,7 +169,12 @@ fn client_name(info: Option<&Value>) -> Option<String> {
     };
     let name = field("name");
     let known = name.and_then(known_client_label);
-    known.or(field("title")).or(name).map(str::to_string)
+    known.map(str::to_string).or_else(|| {
+        let sent = field("title").or(name)?;
+        // These three would come back as marks that are not ASCII.
+        let one_line = sent.replace(['\n', '\t', '\r'], " ");
+        Some(mcp_approvals::client_name(&one_line))
+    })
 }
 
 /// True when the client can show a form. An empty object means form mode.
@@ -274,107 +285,220 @@ impl Peer for NoPeer {
     }
 }
 
+/// The longest line the server reads, the bound of the Rust and Go SDKs.
+pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+/// One line of the input.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Incoming {
+    Line(String),
+    /// A line with a byte that is no UTF-8. Its text is not used, so no
+    /// command runs in another form than the client sent.
+    NotText,
+    /// A line over this many bytes. Its text is not kept.
+    TooLong(usize),
+}
+
 /// Newline-delimited JSON over a reader and a writer. A thread reads the
 /// lines, so the server can see what arrives while it waits on something
 /// else.
 pub(crate) struct LinePeer<W: Write> {
-    lines: Receiver<String>,
+    lines: Receiver<Incoming>,
     writer: W,
-    queued: VecDeque<String>,
+    queued: VecDeque<Incoming>,
     asked: u64,
-    /// The id of the request being answered right now.
-    in_flight: Option<Value>,
+    /// The record the reading thread keeps up to date.
+    requests: SharedRequests,
 }
 
-/// Sends each line of `reader` until it ends or nobody listens.
-fn forward_lines(mut reader: impl BufRead, lines: &Sender<String>) {
+/// Reads up to the next line feed. Of a line over `max` bytes only the
+/// bytes up to that bound are ever held. `None` at the end of the input.
+fn read_incoming(reader: &mut impl BufRead, max: usize) -> std::io::Result<Option<Incoming>> {
+    let mut line: Vec<u8> = Vec::new();
+    let mut too_long = false;
     loop {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {
-                let line = line.trim_end_matches(['\n', '\r']).to_string();
-                if lines.send(line).is_err() {
+        let chunk = match reader.fill_buf() {
+            Ok(chunk) => chunk,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if chunk.is_empty() && line.is_empty() && !too_long {
+            return Ok(None);
+        }
+        let feed = chunk.iter().position(|byte| *byte == b'\n');
+        let part = &chunk[..feed.unwrap_or(chunk.len())];
+        too_long |= line.len() + part.len() > max;
+        if too_long {
+            line = Vec::new();
+        } else {
+            line.extend_from_slice(part);
+        }
+        // The input can end without a line feed.
+        let ended = feed.is_some() || chunk.is_empty();
+        let used = part.len() + usize::from(feed.is_some());
+        reader.consume(used);
+        if !ended {
+            continue;
+        }
+        if too_long {
+            return Ok(Some(Incoming::TooLong(max)));
+        }
+        let text = String::from_utf8(line).map(|text| text.trim_end_matches('\r').to_string());
+        return Ok(Some(text.map_or(Incoming::NotText, Incoming::Line)));
+    }
+}
+
+/// Gives each line of `reader` to `hand_on` until the input ends or
+/// `hand_on` says that nobody listens. The record knows of a line before the
+/// server can see it.
+fn forward_lines(
+    mut reader: impl BufRead,
+    mut hand_on: impl FnMut(Incoming) -> bool,
+    requests: &Mutex<Requests>,
+    max: usize,
+) {
+    loop {
+        match read_incoming(&mut reader, max) {
+            Ok(Some(incoming)) => {
+                if let Incoming::Line(line) = &incoming {
+                    record_line(requests, line);
+                }
+                if !hand_on(incoming) {
                     return;
                 }
             }
+            Ok(None) => break,
+            Err(e) => {
+                warn!("[external] MCP input could not be read: {e}");
+                break;
+            }
         }
     }
+    lock(requests).end_input();
+    debug!("[purple] MCP input ended, a running command is stopped");
+}
+
+/// Keeps the record up to date with one line. It reads a request the way
+/// `serve` does, so each request in the record is also finished.
+fn record_line(requests: &Mutex<Requests>, line: &str) {
+    let Some(message) = JsonRpcRequest::from_line(line) else {
+        return;
+    };
+    match &message.id {
+        Some(id) if message.method == "initialize" => lock(requests).read_initialize(id),
+        Some(id) => lock(requests).read(id),
+        None if message.method == CANCEL_NOTIFICATION => {
+            record_cancel(requests, message.params.as_ref());
+        }
+        None => {}
+    }
+}
+
+fn record_cancel(requests: &Mutex<Requests>, params: Option<&Value>) {
+    let Some(id) = params.and_then(|params| params.get("requestId")) else {
+        debug!("[purple] MCP cancel without a request id ignored");
+        return;
+    };
+    let open = lock(requests).cancel(id);
+    // Both come from the client, so they are short and quoted in the log.
+    let shown = id.as_str().map_or_else(|| id.to_string(), str::to_string);
+    let shown = mcp_approvals::quoted_part(&shown);
+    if !open {
+        debug!("[purple] MCP cancel ignored, no such request is open: id={shown}");
+        return;
+    }
+    let reason = params
+        .and_then(|params| params.get("reason"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let reason = mcp_approvals::quoted_part(reason);
+    debug!("[purple] MCP request canceled by the client: id={shown} reason={reason}");
 }
 
 /// What one incoming line means while the server waits on something.
 enum Arrival {
-    /// A request for the queue.
-    Request,
-    /// The client cancels the request being answered.
-    Cancel,
     /// A response, with its id.
     Response(Value),
-    /// A notification or a line that is not JSON.
+    /// A cancel, with the id it names.
+    Cancel(Option<Value>),
+    /// A line that answers no question: it is queued or dropped.
     Other,
 }
 
 impl<W: Write> LinePeer<W> {
-    pub(crate) fn new(reader: impl BufRead + Send + 'static, writer: W) -> Self {
+    pub(crate) fn new(
+        reader: impl BufRead + Send + 'static,
+        writer: W,
+        requests: SharedRequests,
+    ) -> Self {
+        Self::with_line_bound(reader, writer, requests, MAX_LINE_BYTES)
+    }
+
+    /// [`Self::new`] with the longest line given by the caller.
+    pub(crate) fn with_line_bound(
+        reader: impl BufRead + Send + 'static,
+        writer: W,
+        requests: SharedRequests,
+        max: usize,
+    ) -> Self {
         let (sender, lines) = std::sync::mpsc::channel();
-        std::thread::spawn(move || forward_lines(reader, &sender));
+        let record = Arc::clone(&requests);
+        let hand_on = move |incoming| sender.send(incoming).is_ok();
+        std::thread::spawn(move || forward_lines(reader, hand_on, &record, max));
         Self {
             lines,
             writer,
             queued: VecDeque::new(),
             asked: 0,
-            in_flight: None,
+            requests,
         }
     }
 
     /// Sorts one line that arrived during a wait. A request goes into the
-    /// queue, and so does a line that is not JSON, so the main loop answers
-    /// it the way it always does.
-    fn receive(&mut self, line: String) -> Arrival {
-        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+    /// queue, and so does a line that is no JSON object, so the main loop
+    /// answers it the way it always does.
+    fn receive(&mut self, incoming: Incoming) -> Arrival {
+        let Incoming::Line(line) = incoming else {
+            self.queued.push_back(incoming);
+            return Arrival::Other;
+        };
+        // Read the way the record reads it, so a recorded cancel is seen here.
+        if let Some(message) = JsonRpcRequest::from_line(&line)
+            && message.id.is_none()
+            && message.method == CANCEL_NOTIFICATION
+        {
+            let params = message.params.as_ref();
+            return Arrival::Cancel(params.and_then(|p| p.get("requestId")).cloned());
+        }
+        let value = serde_json::from_str::<Value>(line.trim());
+        let Some(value) = value.ok().filter(Value::is_object) else {
             if !line.trim().is_empty() {
-                self.queued.push_back(line);
+                self.queued.push_back(Incoming::Line(line));
             }
             return Arrival::Other;
         };
         let Some(method) = value.get("method").and_then(Value::as_str) else {
             return Arrival::Response(value);
         };
+        let shown = mcp_approvals::quoted_part(method);
         if value.get("id").is_some() {
-            debug!("[purple] MCP request queued during a wait: {method}");
-            self.queued.push_back(line);
-            Arrival::Request
-        } else if self.cancels_in_flight(&value) {
-            Arrival::Cancel
+            debug!("[purple] MCP request queued during a wait: {shown}");
+            self.queued.push_back(Incoming::Line(line));
         } else {
-            debug!("[purple] MCP notification dropped during a wait: {method}");
-            Arrival::Other
+            debug!("[purple] MCP notification dropped during a wait: {shown}");
         }
+        Arrival::Other
     }
 
-    /// Names the request being answered, so its cancellation is recognized.
-    pub(crate) fn set_in_flight(&mut self, id: Option<Value>) {
-        self.in_flight = id;
-    }
-
-    /// True when `message` cancels the request being answered.
-    fn cancels_in_flight(&self, message: &Value) -> bool {
-        message.get("method").and_then(Value::as_str) == Some(CANCEL_NOTIFICATION)
-            && self.in_flight.is_some()
-            && message.pointer("/params/requestId") == self.in_flight.as_ref()
+    /// True when the client canceled the request being answered.
+    fn canceled(&self) -> bool {
+        lock(&self.requests).current_canceled()
     }
 
     /// The next message: one queued during a question first, then the
     /// reader. `None` at end of input.
-    pub(crate) fn next_line(&mut self) -> Option<String> {
-        if let Some(line) = self.queued.pop_front() {
-            return Some(line);
-        }
-        self.read_line()
-    }
-
-    fn read_line(&mut self) -> Option<String> {
-        self.lines.recv().ok()
+    pub(crate) fn next_incoming(&mut self) -> Option<Incoming> {
+        self.queued.pop_front().or_else(|| self.lines.recv().ok())
     }
 
     pub(crate) fn send(&mut self, json: &str) -> std::io::Result<()> {
@@ -389,17 +513,15 @@ impl<W: Write> LinePeer<W> {
 }
 
 impl<W: Write> Peer for LinePeer<W> {
-    /// True when the input ended or the client sent a cancel for the
-    /// request being answered. Reads what is there and returns at once.
+    /// True when the input ended or the client canceled the request being
+    /// answered. Queues what is there and returns at once.
     fn abandoned(&mut self) -> bool {
         loop {
             match self.lines.try_recv() {
-                Ok(line) => {
-                    if matches!(self.receive(line), Arrival::Cancel) {
-                        return true;
-                    }
+                Ok(incoming) => {
+                    self.receive(incoming);
                 }
-                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Empty) => return self.canceled(),
                 Err(TryRecvError::Disconnected) => return true,
             }
         }
@@ -410,6 +532,10 @@ impl<W: Write> Peer for LinePeer<W> {
     /// being answered means the client is gone. Other notifications are
     /// dropped.
     fn ask(&mut self, message: &str) -> Answer {
+        if self.canceled() {
+            debug!("[purple] MCP question not sent, the client canceled the call");
+            return Answer::Gone;
+        }
         self.asked += 1;
         let id = format!("purple-ask-{}", self.asked);
         let request = json!({
@@ -426,28 +552,37 @@ impl<W: Write> Peer for LinePeer<W> {
         }
         debug!("[purple] MCP question sent: id={id}");
         loop {
-            let Some(line) = self.read_line() else {
+            let Ok(incoming) = self.lines.recv() else {
                 return Answer::Gone;
             };
-            let value = match self.receive(line) {
+            // The record knows of a cancel before its line gets here. A no
+            // can stand in front of that line, so the wait ends at the line.
+            let value = match self.receive(incoming) {
                 Arrival::Response(value) => value,
-                Arrival::Cancel => {
+                Arrival::Cancel(Some(of)) if lock(&self.requests).cancels_current(&of) => {
                     debug!("[purple] MCP question canceled by the client: id={id}");
                     return Answer::Gone;
                 }
-                Arrival::Request | Arrival::Other => continue,
+                Arrival::Cancel(_) | Arrival::Other => continue,
             };
             if value.get("id").and_then(Value::as_str) != Some(id.as_str()) {
                 continue;
             }
-            if value.get("error").is_some() {
+            let failed = value.get("error").is_some();
+            let action = value.pointer("/result/action").and_then(Value::as_str);
+            if !failed && action == Some("decline") {
+                return Answer::Decline;
+            }
+            if self.canceled() {
+                debug!("[purple] MCP answer unused, the client canceled the call: id={id}");
+                return Answer::Gone;
+            }
+            if failed {
                 debug!("[purple] MCP question failed at the client: id={id}");
                 return Answer::Cancel;
             }
-            let action = value.pointer("/result/action").and_then(Value::as_str);
             return match action {
                 Some("accept") => Answer::Accept,
-                Some("decline") => Answer::Decline,
                 _ => Answer::Cancel,
             };
         }

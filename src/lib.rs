@@ -94,6 +94,8 @@ pub mod mcp_policy;
 pub mod mcp_protocol;
 pub mod mcp_rate;
 pub mod mcp_reads;
+pub mod mcp_requests;
+pub mod mcp_run;
 pub mod mcp_suggest;
 pub mod messages;
 pub mod onboarding;

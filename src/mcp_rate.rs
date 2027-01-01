@@ -52,6 +52,12 @@ impl RateLimit {
         }
     }
 
+    /// The calls that are left. For tests.
+    #[cfg(test)]
+    pub(crate) fn left(&self) -> f64 {
+        self.left
+    }
+
     /// A limit with nothing left. For tests.
     #[cfg(test)]
     pub(crate) fn spent(now: Instant) -> Self {

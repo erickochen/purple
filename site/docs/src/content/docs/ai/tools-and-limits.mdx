@@ -209,7 +209,10 @@ purple also has fixed numbers that protect your hosts and the AI client:
 | What | Number |
 | --- | --- |
 | Time that a command may take | 30 seconds. An AI client can ask for up to 300 seconds |
+| Time that `ssh` gets to end when purple stops a command | 2 seconds. Then purple forces `ssh` to end |
 | Time to connect to a host | 10 seconds |
+| Size of one call | 64 KB of arguments. These are what the AI client sends with the call, such as the host and the command |
+| Size of the command in one call of `inspect_hosts` | 2 KB, counted as purple writes the command to the audit log |
 | Output that the AI client gets from one command | 32 KB of normal output and 32 KB of errors. purple leaves out the middle of longer output |
 | Hosts in one call of `inspect_hosts` | 100, of which 20 at the same time |
 | Output that the AI client gets from one call of `inspect_hosts` | 128 KB. The groups with the most hosts come first. purple leaves out the output of the first group that does not fit and of every group after it |
@@ -217,7 +220,7 @@ purple also has fixed numbers that protect your hosts and the AI client:
 | Hosts in one answer of `list_hosts` | 200. An AI client can ask for up to 1000 and then for the next part |
 | Requests from one AI client | 120 at once, then 5 per second |
 
-purple handles one request at a time for each AI client. For the limit of 120 requests, each host in a call of `inspect_hosts` counts as one request. A command gets no terminal, so programs such as `top` in full screen or `vim` do not work. `sudo` only works if it does not ask for a password.
+purple handles one request at a time for each AI client. If the client cancels a request that still waits for its turn, that request never starts. For the limit of 120 requests, each host in a call of `inspect_hosts` counts as one request. A command gets no terminal, so programs such as `top` in full screen or `vim` do not work. `sudo` only works if it does not ask for a password.
 
 ## Know what limits do not stop
 
@@ -266,3 +269,5 @@ Your SSH config can have more than one block for the same host. The tags of all 
 - purple shows `Every tag has a limit already. Tag a host to add another.`: there is no tag left to add. You also see this if none of your hosts has a tag.
 - purple shows `mcp-policy.toml cannot be read, so every host is read only until it is fixed.`: correct or delete [the file with the limits](#set-the-limits-in-a-file).
 - A command stops after 30 seconds: see [SSH command timed out](/docs/troubleshooting/mcp-server/#ssh-command-timed-out).
+- You cancel a call or close the AI client while a command runs: see [The client ended the call](/docs/troubleshooting/mcp-server/#the-client-ended-the-call).
+- An AI client says that the arguments or the command take too many bytes: see [The call is too large](/docs/troubleshooting/mcp-server/#the-call-is-too-large).

@@ -151,7 +151,7 @@ Press <kbd>Tab</kbd> until you are on the AI tab. The list has a row for each re
 | Symbol | Meaning |
 | --- | --- |
 | `✓` | It ran without an error |
-| `✖` | It ended with an error or the host did not answer |
+| `✖` | It ended with an error, the host did not answer or the AI client ended the call while the command ran |
 | `⚠` | purple refused it, for example because of a limit. Press <kbd>Enter</kbd> on the row to see why |
 | `○` | You refused it, or it stopped before it reached the host |
 | `◐` in color | It waits for your answer now |
@@ -204,9 +204,9 @@ The file has one line for each request, in the format JSON. A request that ran o
 | --- | --- |
 | `ts` | The date and time, in UTC |
 | `tool` | The [tool](/docs/ai/tools-and-limits/#see-which-tools-an-ai-client-has) that the AI client used |
-| `args` | What the AI client sent: the host as `alias` and the command. For a call of `inspect_hosts` that purple refused, `aliases` or `tag` holds the hosts |
+| `args` | What the AI client sent: the host as `alias` and the command. For a call of `inspect_hosts` that purple refused, `aliases` or `tag` holds the hosts. For a call that was too large, you see its size instead, such as `<redacted: 81234 bytes of arguments>` |
 | `outcome` | `allowed`, `denied` or `error` |
-| `reason` | Why it did not run, for example `read-only limit`. Otherwise `null` or `approved in purple` |
+| `reason` | Why it did not run or was stopped. See the examples below. Otherwise `null` or `approved in purple` |
 | `decision` | How it ended. See the next table |
 | `client` | The name of the AI client |
 | `severity` | What purple expects of the command: `ReadOnly`, `WritesState`, `Elevated` or `Critical` |
@@ -219,6 +219,15 @@ A field is not there if it has no value. purple only writes `limit` and `tag` wh
 
 If a change has a `limit` but no `tag`, the limit of `All other hosts` applied. No tag of the host has a limit then.
 
+These are examples of `reason`:
+
+| Value | Meaning |
+| --- | --- |
+| `read-only limit` | The limit of the host is `Read only` |
+| `client left` | The AI client [ended the call](/docs/troubleshooting/mcp-server/#the-client-ended-the-call). If `decision` is `ran` or `approved`, the command had started and may still run on the host |
+| `approved, client left` | You approved the command, but the AI client ended the call before the command started |
+| `arguments too large` | The call was [too large](/docs/troubleshooting/mcp-server/#the-call-is-too-large), so purple did not run it. If only the command of `inspect_hosts` was too large, `args` still shows the hosts |
+
 These are the values of `decision`:
 
 | Value | Meaning |
@@ -229,7 +238,7 @@ These are the values of `decision`:
 | `denied` | purple refused it |
 | `paused` | All changes were paused |
 | `waiting` | It waited for your answer |
-| `rejected` | It stopped before it reached the host, for example because the host does not exist |
+| `rejected` | It stopped before it reached the host, for example because the host does not exist or the call was too large |
 
 The audit log never has the output of a command.
 

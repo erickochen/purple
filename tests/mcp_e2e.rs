@@ -353,6 +353,145 @@ fn mcp_e2e_stateless_discover_then_a_change_waits_for_approval() {
     assert_eq!(shown.trim(), "No call is waiting.");
 }
 
+/// Far over what any step takes on a loaded machine and far under the life
+/// of the stand-in for ssh.
+#[cfg(unix)]
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How often a waiting test looks again.
+#[cfg(unix)]
+const POLL_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
+#[cfg(unix)]
+fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while !holds() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(POLL_PAUSE);
+    }
+}
+
+/// Writes a stand-in for ssh into `dir`. For a call it notes its process id
+/// in the file `pid` beside it and stays. Without `-F` it ends at once.
+#[cfg(unix)]
+fn write_ssh_that_stays(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("ssh");
+    let pid_file = dir.join("pid");
+    let note = pid_file.display();
+    let text = format!(
+        "#!/bin/sh\n\
+         [ \"$1\" = -F ] || exit 0\n\
+         echo $$ > '{note}.new' && mv '{note}.new' '{note}'\n\
+         exec sleep 600\n"
+    );
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A script run right after it is written can be busy on Linux.
+    wait_until("the stand-in starts", || {
+        Command::new(&script).output().is_ok()
+    });
+    pid_file
+}
+
+#[cfg(unix)]
+fn is_alive(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// Ends the server when a test fails halfway.
+#[cfg(unix)]
+struct Server(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_cancel_ends_ssh_and_gets_no_response() {
+    let home = tempfile::tempdir().unwrap();
+    let programs = tempfile::tempdir().unwrap();
+    let pid_file = write_ssh_that_stays(programs.path());
+    let mut path = vec![programs.path().to_path_buf()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let child = sandboxed(home.path())
+        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .spawn()
+        .expect("Failed to start purple mcp");
+    let mut server = Server(child);
+    let mut stdin = server.0.stdin.take().unwrap();
+    let stdout = BufReader::new(server.0.stdout.take().unwrap());
+    // Read on a thread, so a message that does not come fails the test.
+    let (sender, messages) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stdout.lines().map_while(Result::ok) {
+            let message: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if sender.send(message).is_err() {
+                return;
+            }
+        }
+    });
+
+    send_notification(
+        &mut stdin,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "run_command",
+                "arguments": {"alias": "web-1", "command": "uptime", "timeout": 300}
+            }
+        }),
+    );
+    wait_until("ssh runs", || pid_file.exists());
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    let pid = pid.trim();
+    assert!(is_alive(pid));
+
+    let canceled = concat!("notifications/cancel", "led");
+    send_notification(
+        &mut stdin,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": canceled,
+            "params": {"requestId": 1, "reason": "test"}
+        }),
+    );
+    send_notification(
+        &mut stdin,
+        &serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    );
+    wait_until("ssh is gone", || !is_alive(pid));
+    let reply = messages.recv_timeout(PATIENCE).expect("an answer");
+    assert_eq!(reply["id"], 2, "the canceled call gets no response");
+    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 7);
+
+    drop(stdin);
+    let end = messages.recv_timeout(PATIENCE);
+    let closed = std::sync::mpsc::RecvTimeoutError::Disconnected;
+    assert_eq!(end, Err(closed), "nothing follows");
+    assert!(server.0.wait().unwrap().success());
+
+    let audit = home.path().join(".purple").join("mcp-audit.log");
+    let log = std::fs::read_to_string(audit).unwrap();
+    let entry: serde_json::Value = serde_json::from_str(log.trim()).unwrap();
+    assert_eq!(entry["outcome"], "error");
+    assert_eq!(entry["decision"], "ran");
+    assert_eq!(entry["reason"], "client left");
+}
+
 #[test]
 fn mcp_e2e_unknown_method_gets_an_error_and_the_server_stays_up() {
     let home = tempfile::tempdir().unwrap();

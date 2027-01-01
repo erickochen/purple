@@ -165,14 +165,11 @@ If purple shows `No call is waiting.`, the question is older than one hour or al
 
 **What you see**
 
-One of these messages:
-
-- `purple did not run this on <host>. The user declined it.`
-- `purple did not run this on <host>. The client ended the call.`
+`purple did not run this on <host>. The user declined it.`
 
 **Why**
 
-In the first case, someone answered no to the question. In the second case, the AI client stopped waiting before there was an answer. Nothing ran on the host.
+The command needs your approval and someone answered no to the question. Nothing ran on the host.
 
 **What to do**
 
@@ -290,22 +287,57 @@ You find examples under [Know what counts as a change](/docs/ai/tools-and-limits
 
 **What you see**
 
-`SSH command timed out after 30 seconds`
+`SSH command timed out after 30 seconds. The command may still run on the host.`
 
 **Why**
 
 A command gets 30 seconds. This one needs more time or never ends.
 
+When the time is up, purple asks `ssh` to stop. If `ssh` still runs two seconds later, purple forces it to end. This closes the connection, but the command on the host can go on without it.
+
 **What to do**
 
 <Steps>
 
-1. Ask the AI client to run the command again with a longer time, for example 300 seconds. That is the most purple allows.
-2. For a command that needs even more time, connect to the host yourself with <kbd>Enter</kbd> on the Hosts tab.
+1. Check if the command still runs on the host. For example, ask the AI client to run `ps aux` there.
+2. Ask the AI client to run the command again with a longer time, for example 300 seconds. That is the most purple allows.
+3. For a command that needs even more time, connect to the host yourself with <kbd>Enter</kbd> on the Hosts tab.
 
 </Steps>
 
-After the time is over, purple stops the connection. The command can still run on the server, so check this before you try again.
+## The client ended the call
+
+**What you see**
+
+The AI client shows no result of the command. In the [audit log](/docs/ai/approval-and-audit-log/#find-the-audit-log), the call has the reason `client left` or `approved, client left`.
+
+If you test `purple mcp` by hand with a pipe, the input can close too early. You then see one of these messages:
+
+- `The input of purple closed while this call ran, so purple stopped ssh. Keep the input open until the answer is read. The command may still run on the host.`
+- `The input of purple closed before this command started, so purple did not run it. Keep the input open until the answer is read.`
+- `purple did not run this on <host>. The client ended the call.`
+
+The tool `inspect_hosts` gives its normal answer instead. The hosts that were stopped or did not start are under `not_run`.
+
+**Why**
+
+The AI client canceled the call, or the client was closed. purple then stops `ssh`, both for a command that reads and for a change. A command that has not started yet does not run.
+
+A pipe closes the input of purple after the last request. For purple, that is the same as a client that was closed.
+
+**What to do**
+
+<Steps>
+
+1. If the command had started, check if it still runs on the host. It can go on after `ssh` stops.
+2. If you still need the command, tell the AI client to try again.
+3. If you use a pipe, keep the input open until you have read the answer. In this example, the file `request.json` holds the request and the input stays open for 60 seconds:
+
+   ```bash
+   (cat request.json; sleep 60) | purple mcp
+   ```
+
+</Steps>
 
 ## The host refused the login
 
@@ -377,6 +409,29 @@ Mostly you do not have to do anything. The AI client reads the message and sends
 
 - Ask the AI client to split the hosts over more calls, with at most 100 hosts in each call.
 - Ask your question about a tag that fewer hosts have. See how to [give hosts a tag](/docs/hosts/search-and-tags/#give-a-host-tags).
+
+## The call is too large
+
+**What you see**
+
+One of these messages:
+
+- `purple did not run this. Its arguments hold 70000 bytes and one call takes 65536 at most. Split the work over smaller calls.`
+- `inspect_hosts did not run this. The command takes 3000 bytes as JSON and inspect_hosts takes 2048 at most. Shorten it or run it with inspect on one host at a time.`
+
+**Why**
+
+The AI client sent more than purple takes in one call. Nothing ran on any host. There are two limits on the size:
+
+- The arguments of a call may be 64 KB at most. Arguments are what the client sends with a call, such as the host and the command.
+- The command of `inspect_hosts` may be 2 KB at most. purple counts the command as it writes it to the audit log. A quote or a new line then counts as two characters.
+
+**What to do**
+
+The AI client can read the message and send smaller calls by itself. If it does not, do one of these things:
+
+- For the first message, ask the AI client to split the work over smaller calls.
+- For the second message, ask for a shorter command. The AI client can also use `inspect`, which runs the command on one host at a time.
 
 ## purple writes no audit log
 
