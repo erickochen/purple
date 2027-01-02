@@ -2,7 +2,8 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, ErrorKind, Write};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, sync_channel};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -434,21 +435,34 @@ pub(crate) enum Incoming {
     TooLong(usize),
 }
 
+/// One line for the writer thread, with where it reports how that went.
+type Outgoing = (String, Sender<std::io::Result<()>>);
+
 /// Newline-delimited JSON over a reader and a writer. A thread reads the
 /// lines, so the server can see what arrives while it waits on something
 /// else. That thread also takes a ping that stands behind another request and
 /// hands it to a thread that only writes pongs, so it never waits on a client
-/// that reads nothing.
+/// that reads nothing. A third thread writes everything else, so the server
+/// sees the input end while a line waits for the client.
 pub(crate) struct LinePeer<W: Write> {
     lines: Receiver<Incoming>,
-    /// Shared with the thread that writes pongs.
-    writer: Arc<Mutex<W>>,
-    /// Disconnects when that thread has written its last pong.
+    /// Shared with the two threads that write.
+    output: Arc<Output<W>>,
+    /// Takes the lines of the server to the writer thread.
+    outgoing: Sender<Outgoing>,
+    /// Disconnects when the last pong is written.
     pongs: Receiver<()>,
+    /// What arrived while a line went out, older than what is in `lines`. It
+    /// is not sorted yet: an answer to the question in that line can be here.
+    held: VecDeque<Incoming>,
     queued: VecDeque<Incoming>,
     asked: u64,
     /// The record the reading thread keeps up to date.
     requests: SharedRequests,
+    /// Counts the lines `send` took from the input, so a test can wait for
+    /// one.
+    #[cfg(test)]
+    taken: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Reads up to the next line feed. Of a line over `max` bytes only the
@@ -488,12 +502,37 @@ fn read_incoming(reader: &mut impl BufRead, max: usize) -> std::io::Result<Optio
     }
 }
 
-/// Writes one message as one line. The lock is held until the line is out, so
-/// two writers never mix.
-fn write_line<W: Write>(writer: &Mutex<W>, json: &str) -> std::io::Result<()> {
-    let mut writer = writer.lock().unwrap_or_else(PoisonError::into_inner);
-    writeln!(writer, "{json}")?;
-    writer.flush()
+/// Where the server writes, with a count of the pieces that are out.
+struct Output<W> {
+    writer: Mutex<W>,
+    /// Moves for as long as the client reads.
+    pieces: AtomicU64,
+}
+
+impl<W> Output<W> {
+    fn new(writer: W) -> Self {
+        Self {
+            writer: Mutex::new(writer),
+            pieces: AtomicU64::new(0),
+        }
+    }
+}
+
+/// The most bytes one write takes. A larger piece says nothing about a slow
+/// client until all of it is out.
+const WRITE_PIECE: usize = 4096;
+
+/// Writes one message as one line, in pieces. The lock is held until the line
+/// is out, so two writers never mix.
+fn write_line<W: Write>(output: &Output<W>, json: &str) -> std::io::Result<()> {
+    let line = format!("{json}\n");
+    let mut writer = output.writer.lock().unwrap_or_else(PoisonError::into_inner);
+    for piece in line.as_bytes().chunks(WRITE_PIECE) {
+        writer.write_all(piece)?;
+        writer.flush()?;
+        output.pieces.fetch_add(1, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 /// The pongs that wait for their turn to be written. Far more than a client
@@ -504,10 +543,18 @@ const PONG_QUEUE: usize = 1024;
 /// reads has them long before that.
 pub(crate) const PONG_GRACE: Duration = Duration::from_secs(1);
 
+/// How long the client can read nothing of an answer once the input ended. A
+/// program in a shell pipeline can take a few seconds to start reading.
+pub(crate) const WRITE_GRACE: Duration = Duration::from_secs(5);
+
+/// How often a wait for a line to go out looks at the input and at what the
+/// client read. Short beside `WRITE_GRACE`, and long enough to cost nothing.
+const WRITE_LOOK: Duration = Duration::from_millis(100);
+
 /// Answers a ping that stood behind another request.
-fn answer_ping<W: Write>(writer: &Mutex<W>, id: &Value) {
+fn answer_ping<W: Write>(output: &Output<W>, id: &Value) {
     let answer = json!({"jsonrpc": "2.0", "id": id, "result": {}});
-    match write_line(writer, &answer.to_string()) {
+    match write_line(output, &answer.to_string()) {
         Ok(()) => debug!("[purple] MCP ping answered behind another request"),
         Err(e) => warn!("[external] MCP ping could not be answered: {e}"),
     }
@@ -645,15 +692,15 @@ impl<W: Write + Send + 'static> LinePeer<W> {
         max: usize,
     ) -> Self {
         let (sender, lines) = std::sync::mpsc::channel();
-        let writer = Arc::new(Mutex::new(writer));
-        let (record, output) = (Arc::clone(&requests), Arc::clone(&writer));
+        let output = Arc::new(Output::new(writer));
+        let (record, pong_output) = (Arc::clone(&requests), Arc::clone(&output));
         let hand_on = move |incoming| sender.send(incoming).is_ok();
         let (pings, queued_pings) = sync_channel::<Value>(PONG_QUEUE);
         let (done, pongs) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _done: std::sync::mpsc::Sender<()> = done;
             for id in queued_pings {
-                answer_ping(&output, &id);
+                answer_ping(&pong_output, &id);
             }
         });
         // The queue is full only when the client reads nothing.
@@ -663,13 +710,25 @@ impl<W: Write + Send + 'static> LinePeer<W> {
             }
         };
         std::thread::spawn(move || forward_lines(reader, hand_on, pong, &record, max));
+        let (outgoing, to_write) = channel::<Outgoing>();
+        let line_output = Arc::clone(&output);
+        std::thread::spawn(move || {
+            for (line, report) in to_write {
+                // Nobody waits for the report once the server gave up on it.
+                let _ = report.send(write_line(&line_output, &line));
+            }
+        });
         Self {
             lines,
-            writer,
+            output,
+            outgoing,
             pongs,
+            held: VecDeque::new(),
             queued: VecDeque::new(),
             asked: 0,
             requests,
+            #[cfg(test)]
+            taken: Arc::default(),
         }
     }
 }
@@ -712,14 +771,64 @@ impl<W: Write> LinePeer<W> {
         lock(&self.requests).current_canceled()
     }
 
-    /// The next message: one queued during a question first, then the
-    /// reader. `None` at end of input.
+    /// The next message: one queued during a question first, then one that
+    /// arrived while a line went out, then the reader. `None` at end of input.
     pub(crate) fn next_incoming(&mut self) -> Option<Incoming> {
-        self.queued.pop_front().or_else(|| self.lines.recv().ok())
+        let waiting = self.queued.pop_front().or_else(|| self.held.pop_front());
+        waiting.or_else(|| self.lines.recv().ok())
     }
 
+    /// The next line that is there already and is not sorted yet.
+    fn try_next(&mut self) -> Result<Incoming, TryRecvError> {
+        let held = self.held.pop_front();
+        held.map_or_else(|| self.lines.try_recv(), Ok)
+    }
+
+    /// Hands `json` to the writer thread and waits until it is out. That has
+    /// no limit while the input is open. Once the input ended, it ends when
+    /// the client read nothing for `WRITE_GRACE`.
     pub(crate) fn send(&mut self, json: &str) -> std::io::Result<()> {
-        write_line(&self.writer, json)
+        let (report, written) = channel();
+        if self.outgoing.send((json.to_string(), report)).is_err() {
+            return Err(ErrorKind::BrokenPipe.into());
+        }
+        let mut pieces = 0;
+        let mut give_up_at: Option<Instant> = None;
+        let mut pause = WRITE_LOOK;
+        loop {
+            match written.recv_timeout(pause) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Disconnected) => return Err(ErrorKind::BrokenPipe.into()),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if let Some(at) = give_up_at {
+                let (now, out) = (Instant::now(), self.output.pieces.load(Ordering::Relaxed));
+                if out != pieces {
+                    pieces = out;
+                    give_up_at = Some(now + WRITE_GRACE);
+                } else if now >= at {
+                    let text = text::CLIENT_STOPPED_READING;
+                    return Err(std::io::Error::new(ErrorKind::BrokenPipe, text));
+                }
+                continue;
+            }
+            pause = match self.lines.try_recv() {
+                // More can wait behind it, so the next look follows at once.
+                Ok(incoming) => {
+                    self.held.push_back(incoming);
+                    #[cfg(test)]
+                    self.taken.fetch_add(1, Ordering::SeqCst);
+                    Duration::ZERO
+                }
+                Err(TryRecvError::Empty) => WRITE_LOOK,
+                Err(TryRecvError::Disconnected) => {
+                    debug!("[purple] MCP input ended while an answer waits for the client");
+                    pieces = self.output.pieces.load(Ordering::Relaxed);
+                    give_up_at = Some(Instant::now() + WRITE_GRACE);
+                    WRITE_LOOK
+                }
+            };
+        }
     }
 
     /// Waits for the pongs of an input that ended, so none is lost with the
@@ -742,7 +851,8 @@ impl<W: Write> LinePeer<W> {
 
     #[cfg(test)]
     pub(crate) fn writer(&self) -> std::sync::MutexGuard<'_, W> {
-        self.writer.lock().unwrap_or_else(PoisonError::into_inner)
+        let writer = &self.output.writer;
+        writer.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -751,7 +861,7 @@ impl<W: Write> Peer for LinePeer<W> {
     /// answered. Queues what is there and returns at once.
     fn abandoned(&mut self) -> bool {
         loop {
-            match self.lines.try_recv() {
+            match self.try_next() {
                 Ok(incoming) => {
                     self.receive(incoming);
                 }
@@ -791,10 +901,11 @@ impl<W: Write> Peer for LinePeer<W> {
             let left = deadline.saturating_duration_since(Instant::now());
             // After the deadline only what is there already still counts.
             let next = if !left.is_zero() {
-                self.lines.recv_timeout(left)
+                let held = self.held.pop_front();
+                held.map_or_else(|| self.lines.recv_timeout(left), Ok)
             } else if looked_at < LAST_LOOK_LINES {
                 looked_at += 1;
-                self.lines.try_recv().map_err(|e| match e {
+                self.try_next().map_err(|e| match e {
                     TryRecvError::Empty => RecvTimeoutError::Timeout,
                     TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
                 })

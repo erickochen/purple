@@ -676,6 +676,211 @@ fn mcp_e2e_a_cancel_ends_ssh_and_gets_no_response() {
     assert_eq!(entry["reason"], "client left");
 }
 
+/// Bytes of answers that wait for a client that does not read. Far over what
+/// a pipe holds on any system, which is 64 KiB by default.
+#[cfg(unix)]
+const OWED_BYTES: usize = 1024 * 1024;
+
+/// A server with a client that stopped to read.
+#[cfg(unix)]
+struct Unread {
+    server: Server,
+    /// Open, so the server sees a slow client and not one that is gone.
+    stdout: BufReader<std::process::ChildStdout>,
+    /// Gives the input back once every request is in it.
+    input: std::sync::mpsc::Receiver<std::process::ChildStdin>,
+    /// The id of the last request. They count up from 2.
+    last_id: usize,
+}
+
+/// Starts the server and reads one answer. Then sends requests until the
+/// answers to them pass `OWED_BYTES`, and reads none of those.
+#[cfg(unix)]
+fn start_unread(home: &std::path::Path) -> Unread {
+    let child = sandboxed(home)
+        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Failed to start purple mcp");
+    let mut server = Server(child);
+    let mut stdin = server.0.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.0.stdout.take().unwrap());
+    let list = |id: usize| serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/list"});
+    let first = send_and_receive(&mut stdin, &mut stdout, &list(1));
+    let last_id = OWED_BYTES / first.to_string().len() + 2;
+    // On a thread, so a server that stops reading does not block the test.
+    let (sent, input) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for id in 2..=last_id {
+            if writeln!(stdin, "{}", list(id)).is_err() {
+                return;
+            }
+        }
+        let _ = sent.send(stdin);
+    });
+    Unread {
+        server,
+        stdout,
+        input,
+        last_id,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_server_exits_when_its_input_ends_and_nobody_reads() {
+    let home = tempfile::tempdir().unwrap();
+    let mut unread = start_unread(home.path());
+    let stdin = unread.input.recv_timeout(PATIENCE).expect("all requests");
+    assert!(unread.server.0.try_wait().unwrap().is_none(), "it waits");
+    drop(stdin);
+    wait_until("the server exits", || {
+        unread.server.0.try_wait().unwrap().is_some()
+    });
+    let status = unread.server.0.wait().unwrap();
+    assert!(!status.success(), "answers were lost");
+    let log = std::fs::read_to_string(home.path().join(".purple").join("purple.log")).unwrap();
+    let why = purple_ssh::messages::ai::CLIENT_STOPPED_READING;
+    let line = log.lines().find(|line| line.contains(why));
+    assert!(line.is_some_and(|l| l.contains("[external]")), "{log}");
+    drop(unread.stdout);
+}
+
+/// Short requests behind the one with the large answer.
+#[cfg(unix)]
+const SHORT_ANSWERS: usize = 8;
+/// The large answer. At the speed of the slow reader it takes longer than the
+/// grace, also without the part that fits in a pipe.
+#[cfg(unix)]
+const LARGE_ANSWER_BYTES: usize = 600_000;
+
+/// Starts a server, asks for one large and some short answers and closes the
+/// input. Returns the server and its output, with nothing of those read.
+#[cfg(unix)]
+fn start_with_closed_input(home: &std::path::Path) -> (Server, std::process::ChildStdout) {
+    /// Under the default limit of one `list_hosts` call.
+    const HOSTS: usize = 150;
+    let tag = "x".repeat(LARGE_ANSWER_BYTES / HOSTS);
+    let hosts = (0..HOSTS)
+        .map(|n| format!("Host web-{n}\n    HostName 10.0.0.1\n    # purple:tags {tag}\n\n"));
+    let config = home.join("ssh_config");
+    std::fs::write(&config, hosts.collect::<String>()).unwrap();
+    let child = sandboxed(home)
+        .arg("--config")
+        .arg(&config)
+        .arg("mcp")
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Failed to start purple mcp");
+    let mut server = Server(child);
+    let mut stdin = server.0.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.0.stdout.take().unwrap());
+    let request = |id: usize, method: &str, params: serde_json::Value| serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    // One answer first, so the server runs when the input closes.
+    let ping = request(0, "ping", serde_json::json!({}));
+    assert_eq!(send_and_receive(&mut stdin, &mut stdout, &ping)["id"], 0);
+    let large = serde_json::json!({"name": "list_hosts", "arguments": {}});
+    send_notification(&mut stdin, &request(1, "tools/call", large));
+    for id in 2..2 + SHORT_ANSWERS {
+        let short = request(id, "tools/list", serde_json::json!({}));
+        send_notification(&mut stdin, &short);
+    }
+    drop(stdin);
+    (server, stdout.into_inner())
+}
+
+/// Reads the output to its end, in parts with a pause before each. Checks that
+/// every answer came whole and that the server ended well.
+#[cfg(unix)]
+fn assert_all_arrives(
+    mut server: Server,
+    mut stdout: std::process::ChildStdout,
+    part: usize,
+    pause: std::time::Duration,
+) {
+    use std::io::Read;
+    // On a thread, so an answer that does not come fails the test.
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let mut buffer = vec![0; part];
+        loop {
+            std::thread::sleep(pause);
+            match stdout.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => all.extend_from_slice(&buffer[..n]),
+            }
+        }
+        let _ = sender.send(String::from_utf8(all).unwrap());
+    });
+    let all = received.recv_timeout(PATIENCE * 2).expect("an end");
+    let lines: Vec<&str> = all.lines().collect();
+    assert!(lines[0].len() >= LARGE_ANSWER_BYTES, "{}", lines[0].len());
+    for (at, line) in lines.iter().enumerate() {
+        let answer: serde_json::Value = serde_json::from_str(line).expect("a whole answer");
+        assert_eq!(answer["id"], at + 1);
+    }
+    assert_eq!(lines.len(), 1 + SHORT_ANSWERS);
+    assert!(server.0.wait().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_slow_reader_gets_every_answer_after_the_input_closed() {
+    /// Together 80 KB each second at most.
+    const PART: usize = 4096;
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+    let home = tempfile::tempdir().unwrap();
+    let (server, stdout) = start_with_closed_input(home.path());
+    assert_all_arrives(server, stdout, PART, PAUSE);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reader_that_starts_late_gets_every_answer() {
+    /// As much as a pipe holds, so the reading itself is fast.
+    const PART: usize = 64 * 1024;
+    /// Well under the five seconds of the grace, for a loaded machine.
+    const LATE: std::time::Duration = std::time::Duration::from_millis(1500);
+    let home = tempfile::tempdir().unwrap();
+    let (server, stdout) = start_with_closed_input(home.path());
+    std::thread::sleep(LATE);
+    assert_all_arrives(server, stdout, PART, std::time::Duration::ZERO);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_server_waits_for_a_slow_reader() {
+    /// Over the five seconds a blocked answer gets once the input ended.
+    const PAUSE: std::time::Duration = std::time::Duration::from_secs(7);
+    let home = tempfile::tempdir().unwrap();
+    let mut unread = start_unread(home.path());
+    let stdin = unread.input.recv_timeout(PATIENCE).expect("all requests");
+    std::thread::sleep(PAUSE);
+    assert!(unread.server.0.try_wait().unwrap().is_none(), "it waits");
+    // Read on a thread, so an answer that does not come fails the test.
+    let (sender, answers) = std::sync::mpsc::channel();
+    let stdout = unread.stdout;
+    std::thread::spawn(move || {
+        for line in stdout.lines().map_while(Result::ok) {
+            let _ = sender.send(line);
+        }
+    });
+    let mut read = 0;
+    for id in 2..=unread.last_id {
+        let line = answers.recv_timeout(PATIENCE).expect("an answer");
+        read += line.len();
+        let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(answer["id"], id);
+    }
+    assert!(read >= OWED_BYTES, "{read} bytes fit in a pipe");
+    drop(stdin);
+    let end = answers.recv_timeout(PATIENCE);
+    let closed = std::sync::mpsc::RecvTimeoutError::Disconnected;
+    assert_eq!(end, Err(closed), "nothing follows");
+    assert!(unread.server.0.wait().unwrap().success());
+}
+
 #[test]
 fn mcp_e2e_unknown_method_gets_an_error_and_the_server_stays_up() {
     let home = tempfile::tempdir().unwrap();

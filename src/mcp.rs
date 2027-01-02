@@ -2925,7 +2925,11 @@ pub fn run(
     crate::mcp_signal::stop_calls_on_signal(Arc::clone(&ctx.requests));
     let stdin = std::io::BufReader::new(std::io::stdin());
     let mut peer = ctx.peer(stdin, std::io::stdout());
-    serve(&ctx, &mut peer)
+    let served = serve(&ctx, &mut peer);
+    if let Err(e) = &served {
+        warn!("[external] MCP server ends, its output failed: {e}");
+    }
+    served
 }
 
 /// What the server sends for one message of the client.

@@ -738,6 +738,10 @@ pub fn unknown_tool(name: &str) -> String {
     format!("Unknown tool: {name}")
 }
 
+/// Why the server ends when its input closed and an answer could not go out.
+pub const CLIENT_STOPPED_READING: &str =
+    "The input of purple closed and the client stopped reading the answer";
+
 /// The reason purple gives with the cancel of its own question.
 pub const QUESTION_TIMED_OUT: &str = "No answer came in time";
 

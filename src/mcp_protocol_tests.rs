@@ -500,6 +500,221 @@ fn a_client_that_reads_no_pongs_can_still_cancel_and_end_the_input() {
     drop(release);
 }
 
+/// A peer whose output takes nothing, with the ends a test holds.
+struct BlockedPeer {
+    peer: LinePeer<BlockedOutput>,
+    input: std::sync::mpsc::Sender<String>,
+    /// Gets a message when a write starts to wait.
+    waiting: std::sync::mpsc::Receiver<()>,
+    /// The writes go on once this is dropped.
+    release: std::sync::mpsc::Sender<()>,
+}
+
+fn blocked_peer(requests: SharedRequests) -> BlockedPeer {
+    let (waits, waiting) = std::sync::mpsc::channel();
+    let (release, let_go) = std::sync::mpsc::channel();
+    let (input, reader) = open_input();
+    let peer = LinePeer::new(reader, BlockedOutput { waits, let_go }, requests);
+    BlockedPeer {
+        peer,
+        input,
+        waiting,
+        release,
+    }
+}
+
+/// Runs `step` on a thread of its own, so one that never ends fails the test
+/// that waits for what it gives back.
+fn on_thread<T: Send + 'static>(
+    step: impl FnOnce() -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(step());
+    });
+    ended
+}
+
+#[test]
+fn a_slow_client_gets_its_answer_while_the_input_is_open() {
+    /// Well over the grace, which only counts once the input ended.
+    const PAUSE: Duration = WRITE_GRACE.saturating_add(Duration::from_secs(1));
+    let mut blocked = blocked_peer(answering(7));
+    let sent = on_thread(move || blocked.peer.send("{}"));
+    blocked.waiting.recv_timeout(PATIENCE).expect("a write");
+    assert!(sent.recv_timeout(PAUSE).is_err(), "the line is not out yet");
+    drop(blocked.release);
+    let result = sent.recv_timeout(PATIENCE).expect("the wait ends");
+    assert!(result.is_ok(), "{result:?}");
+    drop(blocked.input);
+}
+
+#[test]
+fn a_blocked_answer_ends_the_server_once_the_input_ended() {
+    let mut blocked = blocked_peer(answering(7));
+    let sent = on_thread(move || blocked.peer.send("{}"));
+    blocked.waiting.recv_timeout(PATIENCE).expect("a write");
+    let ended = Instant::now();
+    drop(blocked.input);
+    let result = sent.recv_timeout(PATIENCE).expect("the wait ends");
+    let error = result.expect_err("nobody read the line");
+    assert_eq!(error.kind(), ErrorKind::BrokenPipe);
+    assert_eq!(error.to_string(), text::CLIENT_STOPPED_READING);
+    assert!(ended.elapsed() >= WRITE_GRACE, "the client gets its grace");
+    drop(blocked.release);
+}
+
+/// Output that takes a little at each step, with a pause before it.
+struct SteadyOutput(Vec<u8>);
+
+/// What one step takes. A piece of a line needs two of them.
+const STEP_BYTES: usize = WRITE_PIECE / 2;
+/// Far under the grace, also on a loaded machine.
+const STEP_PAUSE: Duration = Duration::from_millis(100);
+
+impl Write for SteadyOutput {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        std::thread::sleep(STEP_PAUSE);
+        let taken = buf.len().min(STEP_BYTES);
+        self.0.extend_from_slice(&buf[..taken]);
+        Ok(taken)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_steady_slow_reader_gets_all_of_an_answer_after_the_input_ended() {
+    /// So many that they take longer together than the grace.
+    const STEPS: usize = 70;
+    const { assert!(STEP_PAUSE.as_millis() * STEPS as u128 > WRITE_GRACE.as_millis()) };
+    let input = std::io::Cursor::new(Vec::new());
+    let mut peer = LinePeer::new(input, SteadyOutput(Vec::new()), answering(7));
+    let answer = json!({"text": "x".repeat(STEP_BYTES * STEPS)}).to_string();
+    let result = peer.send(&answer);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(peer.writer().0, format!("{answer}\n").into_bytes());
+}
+
+#[test]
+fn a_cancel_during_a_blocked_answer_is_recorded() {
+    let requests = answering(7);
+    let mut blocked = blocked_peer(requests.clone());
+    let taken = Arc::clone(&blocked.peer.taken);
+    let sent = on_thread(move || {
+        let result = blocked.peer.send("{}");
+        (result, blocked.peer)
+    });
+    blocked.waiting.recv_timeout(PATIENCE).expect("a write");
+    let listed = request_line(9, "tools/list");
+    blocked
+        .input
+        .send(format!("{listed}\n{}\n", cancel_of(9)))
+        .unwrap();
+    wait_until("the cancel is recorded", || {
+        lock(&requests).canceled(&json!(9))
+    });
+    wait_until("both lines are taken", || taken.load(Ordering::SeqCst) == 2);
+    drop(blocked.release);
+    let (result, mut peer) = sent.recv_timeout(PATIENCE).expect("the wait ends");
+    assert!(result.is_ok(), "{result:?}");
+    // What arrived in the wait comes next and in its order. The input ends
+    // first, so a line that is gone does not hold the test.
+    drop(blocked.input);
+    assert_eq!(peer.next_incoming(), Some(line(&listed)));
+    assert_eq!(peer.next_incoming(), Some(line(&cancel_of(9))));
+}
+
+#[test]
+fn an_answer_that_arrives_before_its_question_is_reported_out_counts() {
+    let mut blocked = blocked_peer(answering(7));
+    let taken = Arc::clone(&blocked.peer.taken);
+    let asked = on_thread(move || blocked.peer.ask("Run it?", PATIENCE));
+    blocked.waiting.recv_timeout(PATIENCE).expect("a write");
+    blocked
+        .input
+        .send(format!("{}\n", reply("accept")))
+        .unwrap();
+    wait_until("the answer is taken", || taken.load(Ordering::SeqCst) == 1);
+    drop(blocked.release);
+    let answer = asked.recv_timeout(PATIENCE).expect("the wait ends");
+    assert_eq!(answer, Answer::Accept);
+    drop(blocked.input);
+}
+
+#[test]
+fn a_request_of_a_question_comes_before_one_of_a_blocked_answer() {
+    let mut blocked = blocked_peer(answering(7));
+    let taken = Arc::clone(&blocked.peer.taken);
+    let (first, second) = (request_line(8, "tools/list"), request_line(9, "tools/list"));
+    let served = on_thread(move || {
+        let answer = blocked.peer.ask("Run it?", PATIENCE);
+        let result = blocked.peer.send("{}");
+        (answer, result, blocked.peer)
+    });
+    blocked.waiting.recv_timeout(PATIENCE).expect("a question");
+    // Lets the question out and nothing after it.
+    blocked.release.send(()).unwrap();
+    let input = format!("{first}\n{}\n", reply("accept"));
+    blocked.input.send(input).unwrap();
+    blocked.waiting.recv_timeout(PATIENCE).expect("an answer");
+    let before = taken.load(Ordering::SeqCst);
+    blocked.input.send(format!("{second}\n")).unwrap();
+    wait_until("the second request is taken", || {
+        taken.load(Ordering::SeqCst) > before
+    });
+    drop(blocked.release);
+    let (answer, result, mut peer) = served.recv_timeout(PATIENCE).expect("an end");
+    assert_eq!(answer, Answer::Accept);
+    assert!(result.is_ok(), "{result:?}");
+    drop(blocked.input);
+    assert_eq!(peer.next_incoming(), Some(line(&first)));
+    assert_eq!(peer.next_incoming(), Some(line(&second)));
+}
+
+#[test]
+fn a_question_nobody_reads_ends_with_the_input() {
+    let mut blocked = blocked_peer(answering(7));
+    let asked = on_thread(move || blocked.peer.ask("Run it?", PATIENCE));
+    blocked.waiting.recv_timeout(PATIENCE).expect("a write");
+    drop(blocked.input);
+    let answer = asked.recv_timeout(PATIENCE).expect("the wait ends");
+    assert_eq!(answer, Answer::Gone);
+    drop(blocked.release);
+}
+
+#[test]
+fn lines_of_two_writers_never_mix() {
+    /// Enough for threads that could mix to do so, and under `PONG_QUEUE`.
+    const PONGS: usize = 200;
+    const ANSWERS: usize = 20;
+    let requests = answering(7);
+    lock(&requests).set_generation(&Generation::Handshake("2025-06-18".into()));
+    let (input, reader) = open_input();
+    let mut peer = LinePeer::new(reader, SlowOutput(Vec::new()), requests);
+    input
+        .send(format!("{}\n", request_line(8, PING)).repeat(PONGS))
+        .unwrap();
+    // Each answer goes out in several pieces.
+    let text = "x".repeat(WRITE_PIECE * 2);
+    let answer = json!({"jsonrpc": "2.0", "id": 7, "result": {"text": text}});
+    for _ in 0..ANSWERS {
+        peer.send(&answer.to_string()).unwrap();
+    }
+    // Only an open input gives a slow writer all the time it takes.
+    drop(input);
+    peer.wait_for_pongs(PATIENCE);
+    let written = String::from_utf8(peer.writer().0.clone()).unwrap();
+    let messages: Vec<Value> = written
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let with_id = |id: i64| messages.iter().filter(|m| m["id"] == id).count();
+    assert_eq!((with_id(7), with_id(8)), (ANSWERS, PONGS));
+    assert_eq!(messages.len(), ANSWERS + PONGS);
+}
+
 #[test]
 fn the_last_pongs_are_written_before_the_server_ends() {
     const PINGS: usize = 100;
@@ -569,7 +784,7 @@ fn threads_that_write_never_mix_their_lines() {
     /// Enough for threads that could mix to do so.
     const LINES: usize = 1000;
     let words = ["first", "second", "third", "fourth"];
-    let output = Mutex::new(SlowOutput(Vec::new()));
+    let output = Output::new(SlowOutput(Vec::new()));
     std::thread::scope(|scope| {
         for word in words {
             let output = &output;
@@ -580,11 +795,35 @@ fn threads_that_write_never_mix_their_lines() {
             });
         }
     });
-    let written = String::from_utf8(output.into_inner().unwrap().0).unwrap();
+    let written = String::from_utf8(output.writer.into_inner().unwrap().0).unwrap();
     assert_eq!(written.lines().count(), words.len() * LINES);
     for word in words {
         assert_eq!(written.lines().filter(|l| *l == word).count(), LINES);
     }
+}
+
+#[test]
+fn lines_of_several_pieces_never_mix() {
+    /// Enough for threads that could mix between two pieces to do so.
+    const LINES: usize = 200;
+    let words = ["a", "b", "c", "d"].map(|letter| letter.repeat(WRITE_PIECE * 3));
+    let output = Output::new(Vec::new());
+    std::thread::scope(|scope| {
+        for word in &words {
+            let output = &output;
+            scope.spawn(move || {
+                for _ in 0..LINES {
+                    write_line(output, word).unwrap();
+                }
+            });
+        }
+    });
+    let written = String::from_utf8(output.writer.into_inner().unwrap()).unwrap();
+    for word in &words {
+        let whole = written.lines().filter(|line| line == word).count();
+        assert_eq!(whole, LINES, "lines of {}", &word[..1]);
+    }
+    assert_eq!(written.lines().count(), words.len() * LINES);
 }
 
 fn cancel_of(request_id: i64) -> String {

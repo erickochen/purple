@@ -1,3 +1,12 @@
+## 4.8.1 - 2027-01-02
+
+- change: A yes from your AI client counts one time.
+- change: A stop also ends a ProxyCommand, for clients without a terminal.
+- change: purple stops running commands when its AI client ends it.
+- change: Answers in purple stay safe with two windows open.
+- fix: The AI server exits when its client stops reading.
+- More in the docs under AI.
+
 ## 4.8.0 - 2027-01-01
 
 - feat: Cancel an AI call and its ssh command stops with it.

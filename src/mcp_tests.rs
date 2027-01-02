@@ -3907,7 +3907,7 @@ fn a_shell_pipe_that_ends_its_input_still_leaves_a_request() {
 
 use crate::mcp_protocol::tests::open_input;
 
-/// Output that hands over what was written at each flush.
+/// Output that hands over each line once all of it was written.
 struct ReplyLines {
     replies: std::sync::mpsc::Sender<String>,
     pending: Vec<u8>,
@@ -3919,6 +3919,9 @@ impl std::io::Write for ReplyLines {
         Ok(buf.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
+        if !self.pending.ends_with(b"\n") {
+            return Ok(());
+        }
         let text = String::from_utf8_lossy(&self.pending).into_owned();
         self.pending.clear();
         let _ = self.replies.send(text);
@@ -4178,6 +4181,60 @@ fn a_call_canceled_in_the_queue_never_reaches_its_host() {
     assert_eq!(entries[1]["tool"], "run_command");
     assert_eq!(entries[1]["args"], on_web1("x token=***"));
     assert_eq!(entries[1]["client"], "Wire");
+}
+
+/// Output that takes the first line and then nothing until the test lets go.
+struct TakesOneLine {
+    /// Gets a message when that line is out.
+    first: std::sync::mpsc::Sender<()>,
+    full: bool,
+    /// Disconnects when the writes can go on.
+    let_go: std::sync::mpsc::Receiver<()>,
+}
+
+impl std::io::Write for TakesOneLine {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.full {
+            let _ = self.let_go.recv();
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.full = true;
+        let _ = self.first.send(());
+        Ok(())
+    }
+}
+
+#[test]
+fn the_end_of_a_subscription_does_not_hold_a_server_nobody_reads() {
+    let (first, acknowledged) = std::sync::mpsc::channel();
+    let (release, let_go) = std::sync::mpsc::channel::<()>();
+    let (done, ended) = std::sync::mpsc::channel();
+    let (input, reader) = open_input();
+    let mut params = modern_params();
+    params["notifications"] = serde_json::json!({});
+    input
+        .send(format!("{}\n", request(1, "subscriptions/listen", params)))
+        .unwrap();
+    // On a thread, so a server that does not end fails the test.
+    std::thread::spawn(move || {
+        let ctx = plain_ctx();
+        let writer = TakesOneLine {
+            first,
+            full: false,
+            let_go,
+        };
+        let mut peer = ctx.peer(reader, writer);
+        let _ = done.send(serve(&ctx, &mut peer).map_err(|e| e.to_string()));
+    });
+    acknowledged.recv_timeout(PATIENCE).expect("the first line");
+    drop(input);
+    let result = ended.recv_timeout(PATIENCE).expect("the server ends");
+    let why = messages::ai::CLIENT_STOPPED_READING;
+    assert_eq!(result, Err(why.to_string()));
+    drop(release);
 }
 
 /// Serves `lines` once the reader has seen all of them. Returns what the
