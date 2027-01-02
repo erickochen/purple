@@ -126,8 +126,8 @@ fn an_answer_is_claimed_by_one_taker() {
         .filter_map(|t| t.join().unwrap())
         .collect();
     assert_eq!(taken, vec![Waited::Approved]);
-    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
-    assert!(left.is_empty(), "no request or claim file stays behind");
+    let left = files_in(dir.path());
+    assert_eq!(left, 0, "no request or claim file stays behind");
 }
 
 #[test]
@@ -293,9 +293,15 @@ fn listing_removes_what_expired_and_skips_what_it_cannot_trust() {
     assert!(take_answer(dir.path(), &swapped.id, NOW).is_none());
 }
 
-/// The files in `dir`.
+/// The one lock file of `dir`, as `FileLock` names it.
+fn lock_file(dir: &Path) -> PathBuf {
+    dir.join(format!("{LOCK_NAME}.purple_lock"))
+}
+
+/// How many files are in `dir` besides the lock.
 fn files_in(dir: &Path) -> usize {
-    std::fs::read_dir(dir).unwrap().count()
+    let entries = std::fs::read_dir(dir).unwrap().flatten();
+    entries.filter(|e| e.path() != lock_file(dir)).count()
 }
 
 #[test]
@@ -431,6 +437,469 @@ fn answering_twice_or_too_late_changes_nothing() {
     save(late.path(), &request).unwrap();
     assert!(!answer(late.path(), &request.id, true, NOW + REQUEST_TTL_SECS + 1).unwrap());
     assert!(!file_of(late.path(), &request.id).exists());
+}
+
+/// True when a log record of `level` is exactly `text`.
+fn said(records: &[(log::Level, String)], level: log::Level, text: &str) -> bool {
+    records
+        .iter()
+        .any(|(at, line)| *at == level && line == text)
+}
+
+#[test]
+fn a_dropped_answer_says_why_in_the_log() {
+    let past_its_hour = NOW + REQUEST_TTL_SECS + 1;
+    let settled = |dir: &Path, id: &str| assert!(!settle(dir, id, NOW));
+    let answered = |dir: &Path, id: &str| assert!(answer(dir, id, false, NOW).unwrap());
+    let untouched = |_: &Path, _: &str| {};
+    type Before<'a> = &'a dyn Fn(&Path, &str);
+    let cases: [(Before, u64, &str); 3] = [
+        (&settled, NOW, "no request is there: "),
+        (&answered, NOW, "the request has one: status=Declined "),
+        (&untouched, past_its_hour, "the request expired: "),
+    ];
+    for (before, now, why) in cases {
+        let (dir, id) = one_open_request();
+        before(dir.path(), &id);
+        let records = crate::logging::capture::capture(|| {
+            assert!(!answer(dir.path(), &id, true, now).unwrap());
+        });
+        let line = format!("[purple] MCP approval answer dropped, {why}id={id}");
+        assert!(said(&records, log::Level::Debug, &line), "{records:?}");
+    }
+}
+
+/// How often a test lets two sides race for one request.
+const RACES: usize = 30;
+/// Both sides plus the test itself, which lets them go.
+const RACERS: usize = 3;
+/// Far over what any step takes on a loaded machine.
+const PATIENCE: Duration = Duration::from_secs(60);
+/// How long a step is watched while it has to wait for the lock.
+const WATCHED: Duration = Duration::from_millis(200);
+
+#[test]
+fn every_step_waits_for_the_lock() {
+    type Step = fn(&Path, &Request);
+    let steps: [(&str, Step); 4] = [
+        ("answer", |dir, request| {
+            assert!(answer(dir, &request.id, true, NOW).unwrap());
+        }),
+        ("take_answer", |dir, request| {
+            assert_eq!(take_answer(dir, &request.id, NOW), None);
+        }),
+        ("settle", |dir, request| {
+            assert!(!settle(dir, &request.id, NOW));
+        }),
+        ("keep_open", |dir, request| {
+            keep_open(dir, request, NOW).unwrap();
+        }),
+    ];
+    for (name, step) in steps {
+        let (dir, _) = one_open_request();
+        let held = FileLock::acquire(&dir.path().join(LOCK_NAME)).unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        let path = dir.path().to_path_buf();
+        let worker = std::thread::spawn(move || {
+            step(&path, &restart(NOW));
+            done.send(()).unwrap();
+        });
+        let early = finished.recv_timeout(WATCHED);
+        assert!(early.is_err(), "{name} did not wait for the lock");
+        drop(held);
+        let end = finished.recv_timeout(PATIENCE);
+        assert!(end.is_ok(), "{name} went on waiting");
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn an_answer_during_a_refresh_is_stored() {
+    /// The answers are spread over what a refresh takes, about 10 ms.
+    const STEP: Duration = Duration::from_micros(400);
+    for race in 0..RACES {
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &restart(NOW - REQUEST_REFRESH_SECS - 1)).unwrap();
+        let fresh = restart(NOW);
+        let offset = STEP * u32::try_from(race).unwrap();
+        let (refreshed, stored) = at_once(
+            dir.path(),
+            || keep_open(dir.path(), &fresh, NOW),
+            || {
+                std::thread::sleep(offset);
+                answer(dir.path(), &fresh.id, true, NOW)
+            },
+        );
+        refreshed.unwrap();
+        assert!(stored.unwrap(), "race {race}: a waiting call read as gone");
+        let left = load(dir.path(), &fresh.id).unwrap();
+        assert_eq!(left.status, Status::Approved, "race {race}");
+    }
+}
+
+#[test]
+fn a_fresh_request_in_the_place_of_an_expired_one_stays() {
+    // A listing saw the expired one. Before it removes the file, a server
+    // opens the request again.
+    let dir = tempfile::tempdir().unwrap();
+    let fresh = restart(NOW);
+    save(dir.path(), &fresh).unwrap();
+    let seen = [fresh.id.clone()];
+    let kept = remove_expired(dir.path(), &seen, NOW);
+    assert_eq!(kept, std::slice::from_ref(&fresh));
+    assert_eq!(load(dir.path(), &fresh.id), Some(fresh));
+
+    let dir = tempfile::tempdir().unwrap();
+    save(dir.path(), &restart(NOW - REQUEST_TTL_SECS - 1)).unwrap();
+    assert!(remove_expired(dir.path(), &seen, NOW).is_empty());
+    assert_eq!(files_in(dir.path()), 0);
+}
+
+#[test]
+fn a_listing_never_waits_for_the_lock_and_leaves_what_expired() {
+    /// Far over a listing and far under the wait for the lock in tests.
+    const AT_ONCE: Duration = Duration::from_secs(20);
+    const EXPIRED: usize = 3;
+    /// How often the test looks whether the lock came free.
+    const LOOK_PAUSE: Duration = Duration::from_millis(5);
+    let dir = tempfile::tempdir().unwrap();
+    for number in 0..EXPIRED {
+        let old = NOW - REQUEST_TTL_SECS - 1;
+        save(dir.path(), &on_web1(&format!("touch {number}"), old)).unwrap();
+    }
+    let open = restart(NOW);
+    save(dir.path(), &open).unwrap();
+
+    let held = FileLock::acquire(&dir.path().join(LOCK_NAME)).unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let path = dir.path().to_path_buf();
+    std::thread::spawn(move || {
+        let mut listed = Vec::new();
+        let records = crate::logging::capture::capture(|| {
+            listed = open_requests(&path, NOW);
+        });
+        done.send((listed, records)).ok();
+    });
+    let (listed, records) = finished.recv_timeout(AT_ONCE).expect("no wait");
+    assert_eq!(listed, std::slice::from_ref(&open));
+    assert_eq!(files_in(dir.path()), EXPIRED + 1, "nothing is removed");
+    let line = "[purple] MCP approvals lock is busy, 3 expired left for a later listing";
+    assert!(said(&records, log::Level::Debug, line), "{records:?}");
+    let warned = records.iter().any(|(at, _)| *at == log::Level::Warn);
+    assert!(!warned, "{records:?}");
+
+    // A later listing finds the lock free and cleans up. A program another
+    // test starts can hold on to the lock for a moment, so look again.
+    drop(held);
+    let began = Instant::now();
+    while files_in(dir.path()) > 1 {
+        assert!(began.elapsed() < PATIENCE, "the expired ones stay");
+        assert_eq!(open_requests(dir.path(), NOW), std::slice::from_ref(&open));
+        std::thread::sleep(LOOK_PAUSE);
+    }
+    assert_eq!(load(dir.path(), &open.id), Some(open));
+}
+
+/// A named pipe in the place of a request file holds the clean-up at the
+/// moment it reads that file.
+#[cfg(unix)]
+#[test]
+fn a_clean_up_keeps_the_lock_until_its_last_file() {
+    use std::os::unix::ffi::OsStrExt;
+    const LOOK_PAUSE: Duration = Duration::from_millis(5);
+    let old = NOW - REQUEST_TTL_SECS - 1;
+    let (first, last) = (on_web1("touch a", old), on_web1("touch b", old));
+    let dir = tempfile::tempdir().unwrap();
+    save(dir.path(), &first).unwrap();
+    let pipe = file_of(dir.path(), &last.id);
+    let name = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the name is a valid C string that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+
+    let path = dir.path().to_path_buf();
+    let ids = [first.id.clone(), last.id.clone()];
+    let worker = std::thread::spawn(move || remove_expired(&path, &ids, NOW));
+    let began = Instant::now();
+    while file_of(dir.path(), &first.id).exists() {
+        assert!(began.elapsed() < PATIENCE, "the first file stays");
+        std::thread::sleep(LOOK_PAUSE);
+    }
+    // The first file is gone and the last one still has to be read.
+    let taken = FileLock::acquire_within(&dir.path().join(LOCK_NAME), Duration::ZERO);
+    assert!(taken.is_err(), "the lock came free before the last file");
+    std::fs::write(&pipe, serde_json::to_vec(&last).unwrap()).unwrap();
+    assert!(worker.join().unwrap().is_empty());
+    assert_eq!(files_in(dir.path()), 0);
+}
+
+#[test]
+fn a_listing_cleans_up_where_no_lock_can_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(lock_file(dir.path())).unwrap();
+    save(dir.path(), &restart(NOW - REQUEST_TTL_SECS - 1)).unwrap();
+    assert!(open_requests(dir.path(), NOW).is_empty());
+    assert_eq!(files_in(dir.path()), 0);
+}
+
+#[test]
+fn a_lock_that_gets_stuck_again_is_logged_again() {
+    const SHORT: Duration = Duration::from_millis(20);
+    let dir = tempfile::tempdir().unwrap();
+    let records = crate::logging::capture::capture(|| {
+        for _ in 0..2 {
+            let held = FileLock::acquire(&dir.path().join(LOCK_NAME)).unwrap();
+            // Two looks at a stuck lock give one line.
+            assert!(take_turn_within(dir.path(), SHORT).is_err());
+            assert!(take_turn_within(dir.path(), SHORT).is_err());
+            drop(held);
+            assert!(take_turn_within(dir.path(), PATIENCE).is_ok());
+        }
+    });
+    let warned = records.iter().filter(|(at, _)| *at == log::Level::Warn);
+    assert_eq!(warned.count(), 2, "{records:?}");
+}
+
+#[test]
+fn a_lock_held_elsewhere_ends_the_wait_with_a_warning() {
+    const SHORT: Duration = Duration::from_millis(50);
+    let dir = tempfile::tempdir().unwrap();
+    let _held = FileLock::acquire(&dir.path().join(LOCK_NAME)).unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let path = dir.path().to_path_buf();
+    std::thread::spawn(move || {
+        let mut taken = true;
+        let records = crate::logging::capture::capture(|| {
+            taken = take_turn_within(&path, SHORT).is_ok();
+        });
+        done.send((taken, records)).ok();
+    });
+    let (taken, records) = finished.recv_timeout(PATIENCE).expect("an end to the wait");
+    assert!(!taken);
+    let warning = "[config] MCP approvals lock in ";
+    let warned = crate::logging::capture::has(&records, log::Level::Warn, warning);
+    assert!(warned, "{records:?}");
+}
+
+/// Runs both sides at once. The lock of `dir` is held until both are on
+/// their way, so they meet at it.
+fn at_once<A: Send, B: Send>(
+    dir: &Path,
+    one: impl FnOnce() -> A + Send,
+    other: impl FnOnce() -> B + Send,
+) -> (A, B) {
+    let held = FileLock::acquire(&dir.join(LOCK_NAME)).unwrap();
+    let start = &std::sync::Barrier::new(RACERS);
+    std::thread::scope(|scope| {
+        let one = scope.spawn(move || {
+            start.wait();
+            one()
+        });
+        let other = scope.spawn(move || {
+            start.wait();
+            other()
+        });
+        start.wait();
+        drop(held);
+        (one.join().unwrap(), other.join().unwrap())
+    })
+}
+
+#[test]
+fn two_answers_at_once_store_one() {
+    for race in 0..RACES {
+        let dir = tempfile::tempdir().unwrap();
+        let request = restart(NOW);
+        save(dir.path(), &request).unwrap();
+        let give = |approve: bool| answer(dir.path(), &request.id, approve, NOW);
+        let (yes, no) = at_once(dir.path(), || give(true), || give(false));
+        let expected = match (&yes, &no) {
+            (Ok(true), Ok(false)) => Status::Approved,
+            (Ok(false), Ok(true)) => Status::Declined,
+            _ => panic!("race {race}: stored yes={yes:?} no={no:?}"),
+        };
+        let stored = load(dir.path(), &request.id).unwrap().status;
+        assert_eq!(stored, expected, "race {race}");
+        assert_eq!(files_in(dir.path()), 1, "race {race}: one request file");
+    }
+}
+
+/// A directory with one open request, plus the id of that request.
+fn one_open_request() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let request = restart(NOW);
+    save(dir.path(), &request).unwrap();
+    (dir, request.id)
+}
+
+#[test]
+fn a_settled_request_leaves_no_answer_for_a_later_call() {
+    for approve in [true, false] {
+        let (dir, id) = one_open_request();
+        assert!(!settle(dir.path(), &id, NOW));
+        assert!(!answer(dir.path(), &id, approve, NOW).unwrap());
+        assert_eq!(files_in(dir.path()), 0, "settled first");
+
+        let (dir, id) = one_open_request();
+        assert!(answer(dir.path(), &id, approve, NOW).unwrap());
+        assert_eq!(settle(dir.path(), &id, NOW), !approve);
+        assert_eq!(files_in(dir.path()), 0, "answered first");
+    }
+    for race in 0..RACES {
+        let (dir, id) = one_open_request();
+        let approve = race % 2 == 0;
+        let (answered, held_a_no) = at_once(
+            dir.path(),
+            || answer(dir.path(), &id, approve, NOW).unwrap(),
+            || settle(dir.path(), &id, NOW),
+        );
+        let left = take_answer(dir.path(), &id, NOW);
+        assert_eq!(left, None, "race {race}: answered={answered}");
+        assert_eq!(files_in(dir.path()), 0, "race {race}");
+        // A no that was stored is a no the server saw.
+        assert_eq!(held_a_no, answered && !approve, "race {race}");
+    }
+}
+
+#[test]
+fn a_request_two_users_approve_is_used_once() {
+    for race in 0..RACES {
+        let (dir, id) = one_open_request();
+        let yes = || answer(dir.path(), &id, true, NOW);
+        let take = || take_answer(dir.path(), &id, NOW);
+        // The server takes the answer while the other user is at it.
+        let (first, (second, taken)) = at_once(dir.path(), yes, || (yes(), take()));
+        let one_stored = matches!(
+            (&first, &second),
+            (Ok(true), Ok(false)) | (Ok(false), Ok(true))
+        );
+        assert!(one_stored, "race {race}: stored {first:?} and {second:?}");
+        assert_eq!(taken, Some(Waited::Approved), "race {race}");
+        assert_eq!(take(), None, "race {race}: stored after it was taken");
+        assert_eq!(files_in(dir.path()), 0, "race {race}");
+    }
+}
+
+/// How many calls wait side by side and how many follow each other. Their
+/// answers are spread evenly over the time between two looks.
+const WAITING_CALLS: u32 = 10;
+const CALLS_IN_A_ROW: u32 = 10;
+
+#[test]
+fn every_answer_to_a_waiting_call_is_used() {
+    /// How often the user looks whether the request shows.
+    const LOOK_PAUSE: Duration = Duration::from_millis(5);
+    let one_call = &|offset: Duration| {
+        let dir = tempfile::tempdir().unwrap();
+        let request = restart(unix_now());
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| wait_on(dir.path(), &request, PATIENCE));
+            while open_requests(dir.path(), unix_now()).is_empty() {
+                std::thread::sleep(LOOK_PAUSE);
+            }
+            std::thread::sleep(offset);
+            let stored = answer(dir.path(), &request.id, true, unix_now()).unwrap();
+            assert!(stored, "reported as gone at {offset:?}");
+            let waited = call.join().unwrap();
+            assert_eq!(waited, Some(Waited::Approved), "at {offset:?}");
+        });
+    };
+    std::thread::scope(|scope| {
+        for lane in 0..WAITING_CALLS {
+            scope.spawn(move || {
+                for turn in 0..CALLS_IN_A_ROW {
+                    let step = turn * WAITING_CALLS + lane;
+                    one_call(POLL_INTERVAL * step / (WAITING_CALLS * CALLS_IN_A_ROW));
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn the_lock_file_is_no_request_and_stays_one_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = unix_now();
+    let requests = ["a", "b", "c"].map(|command| on_web1(command, now));
+    for request in &requests {
+        wait_on(dir.path(), request, NO_WAIT);
+    }
+    assert!(lock_file(dir.path()).is_file());
+    assert_eq!(open_requests(dir.path(), now).len(), requests.len());
+    for request in &requests {
+        assert!(answer(dir.path(), &request.id, true, now).unwrap());
+        assert!(take_answer(dir.path(), &request.id, now).is_some());
+        settle(dir.path(), &request.id, now);
+    }
+    // Listing far past every lifetime leaves the lock alone too.
+    assert!(open_requests(dir.path(), now * 2).is_empty());
+    assert!(lock_file(dir.path()).is_file());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_look_at_a_missing_directory_does_not_make_it() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("mcp-approvals");
+    assert!(!answer(&dir, "missing", true, NOW).unwrap());
+    assert!(take_answer(&dir, "missing", NOW).is_none());
+    assert!(!settle(&dir, "missing", NOW));
+    assert!(!dir.exists());
+}
+
+#[test]
+fn without_a_lock_every_step_still_works_and_it_is_logged_once() {
+    let dir = tempfile::tempdir().unwrap();
+    // A directory in the place of the lock file cannot be opened as one.
+    std::fs::create_dir(lock_file(dir.path())).unwrap();
+    let request = restart(unix_now());
+    let id = &request.id;
+    let records = crate::logging::capture::capture(|| {
+        for (approve, expected) in [(true, Waited::Approved), (false, Waited::Declined)] {
+            let waited = wait_on(dir.path(), &request, NO_WAIT);
+            assert_eq!(waited, Some(Waited::Waiting));
+            assert!(answer(dir.path(), id, approve, unix_now()).unwrap());
+            assert_eq!(wait_on(dir.path(), &request, NO_WAIT), Some(expected));
+        }
+        wait_on(dir.path(), &request, NO_WAIT);
+        assert!(answer(dir.path(), id, false, unix_now()).unwrap());
+        assert!(settle(dir.path(), id, unix_now()));
+    });
+    let warned: Vec<_> = records
+        .iter()
+        .filter(|(level, _)| *level == log::Level::Warn)
+        .collect();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    let text = "[config] MCP approvals lock in ";
+    assert!(warned[0].1.starts_with(text), "{warned:?}");
+}
+
+#[test]
+fn an_answer_is_logged_without_the_command() {
+    let (dir, id) = one_open_request();
+    let records = crate::logging::capture::capture(|| {
+        assert!(answer(dir.path(), &id, false, NOW).unwrap());
+    });
+    let line = format!("[purple] MCP approval answered: tool=run_command status=Declined id={id}");
+    assert!(said(&records, log::Level::Debug, &line), "{records:?}");
+    assert!(
+        records.iter().all(|(_, text)| !text.contains("nginx")),
+        "{records:?}"
+    );
+}
+
+#[test]
+fn an_answer_that_cannot_be_written_is_an_error_and_leaves_the_request_open() {
+    let (dir, id) = one_open_request();
+    // A folder in the way of the temp file fails the write.
+    let in_the_way = format!("{id}.json.purple_tmp.{}", std::process::id());
+    std::fs::create_dir(dir.path().join(in_the_way)).unwrap();
+    let records = crate::logging::capture::capture(|| {
+        assert!(answer(dir.path(), &id, true, NOW).is_err());
+    });
+    let warning = "[config] MCP approval request not saved";
+    let warned = crate::logging::capture::has(&records, log::Level::Warn, warning);
+    assert!(warned, "{records:?}");
+    assert_eq!(load(dir.path(), &id), Some(restart(NOW)));
 }
 
 #[test]
@@ -694,8 +1163,7 @@ fn an_old_pending_request_is_refreshed_and_stays_open() {
     let fresh = restart(now);
     keep_open(dir.path(), &fresh, now).unwrap();
     assert_eq!(open_requests(dir.path(), now), vec![fresh]);
-    let files = std::fs::read_dir(dir.path()).unwrap().flatten().count();
-    assert_eq!(files, 1, "one request file and no claim");
+    assert_eq!(files_in(dir.path()), 1, "one request file and no claim");
 }
 
 #[test]

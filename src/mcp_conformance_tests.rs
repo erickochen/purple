@@ -736,12 +736,7 @@ fn an_old_request_state_is_asked_about_again() {
         (ttl * 2, "decline", true),
     ] {
         let (_dir, ctx, _log) = gated_ctx("");
-        let first = stateless_call(&ctx, json!({}));
-        assert_eq!(first["resultType"], "input_required");
-        let key = ctx.ask_key.unwrap();
-        let restart = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
-        let made = mcp_approvals::unix_now() - age;
-        let state = Value::from(mcp_gate::request_state(&key, &restart, made));
+        let state = opened_at(&ctx, mcp_approvals::unix_now() - age);
         let result = stateless_call(&ctx, retry(action, &state));
         let expected = if counts { "complete" } else { "input_required" };
         assert_eq!(result["resultType"], expected, "{age} {action}");
@@ -759,7 +754,16 @@ fn an_old_request_state_is_asked_about_again() {
 fn restart_state(ctx: &McpContext, made: u64) -> Value {
     let key = ctx.ask_key.unwrap();
     let restart = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
-    Value::from(mcp_gate::request_state(&key, &restart, made))
+    Value::from(mcp_gate::request_state(&key, &restart, made, 0))
+}
+
+/// The same state, as an open question about the restart.
+fn opened_at(ctx: &McpContext, made: u64) -> Value {
+    let state = restart_state(ctx, made);
+    let key = ctx.ask_key.unwrap();
+    let restart = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
+    ctx.open_question(&restart, state.as_str().unwrap(), made);
+    state
 }
 
 #[test]
@@ -797,7 +801,8 @@ fn a_no_counts_after_the_clock_went_back_and_a_yes_does_not() {
     let result = stateless_call(&ctx, retry("decline", &state));
     assert_eq!(text_of(&result), messages::ai::declined("web-1"));
     assert_declined_for_good(&ctx, &log, &approvals);
-    // That opened a new question, and a yes from the future is none for it.
+    // A yes from the future does not count, even for the open question.
+    let state = opened_at(&ctx, ahead);
     let result = stateless_call(&ctx, retry("accept", &state));
     assert_eq!(result["resultType"], "input_required");
 }

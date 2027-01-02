@@ -2,8 +2,10 @@
 //! server writes one file per request. The TUI or `purple mcp approve`
 //! writes the answer into it.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use log::{debug, warn};
@@ -11,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::fs_util::FileLock;
 use crate::mcp_policy::Limit;
 use crate::messages;
 
@@ -28,6 +31,15 @@ const REQUEST_REFRESH_SECS: u64 = REQUEST_TTL_SECS / 2;
 const REQUEST_EXTENSION: &str = "json";
 /// A request file a server took to use its answer.
 const CLAIM_EXTENSION: &str = "claim";
+/// What the one lock file of the directory is named after.
+const LOCK_NAME: &str = "requests";
+/// How long a step waits for the lock. It covers one synced write of about
+/// 10 ms, so a holder that takes longer is stuck.
+#[cfg(not(test))]
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+/// In tests many such writes share one disk, which can take far longer.
+#[cfg(test)]
+const LOCK_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -380,6 +392,40 @@ fn ensure_private(dir: &Path) {
     }
 }
 
+/// The directories whose lock could not be taken at the last try. A waiting
+/// call looks many times, so each is logged once until the lock works again.
+static LOCK_WARNED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Waits for the turn to read and change the requests in `dir`, and makes the
+/// directory when it is missing. The turn ends when the value is dropped.
+/// Without a lock the work goes on, so no call fails on it.
+fn take_turn(dir: &Path) -> std::io::Result<FileLock> {
+    take_turn_within(dir, LOCK_WAIT)
+}
+
+/// [`take_turn`] that waits for at most `wait`.
+fn take_turn_within(dir: &Path, wait: Duration) -> std::io::Result<FileLock> {
+    let turn = FileLock::acquire_within(&dir.join(LOCK_NAME), wait);
+    note_turn(dir, &turn);
+    turn
+}
+
+/// Logs a lock that could not be taken, once until the lock works again.
+fn note_turn(dir: &Path, turn: &std::io::Result<FileLock>) {
+    let mut warned = LOCK_WARNED.lock().unwrap_or_else(|e| e.into_inner());
+    match turn {
+        Ok(_) => {
+            warned.remove(dir);
+        }
+        Err(e) => {
+            if warned.insert(dir.to_path_buf()) {
+                let shown = dir.display();
+                warn!("[config] MCP approvals lock in {shown} not taken, going on without it: {e}");
+            }
+        }
+    }
+}
+
 fn save(dir: &Path, request: &Request) -> std::io::Result<()> {
     let body = serde_json::to_vec_pretty(request).map_err(std::io::Error::other)?;
     ensure_private(dir);
@@ -436,6 +482,7 @@ fn all(dir: &Path, now: u64) -> Vec<Request> {
         return Vec::new();
     };
     let mut requests = Vec::new();
+    let mut expired = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let extension = path.extension().and_then(|e| e.to_str());
@@ -453,14 +500,46 @@ fn all(dir: &Path, now: u64) -> Vec<Request> {
             continue;
         };
         if request.expired(now) {
-            debug!("[purple] MCP approval request expired: {id}");
-            remove(&path);
+            expired.push(request.id);
         } else {
             requests.push(request);
         }
     }
+    if !expired.is_empty() {
+        requests.extend(remove_expired(dir, &expired, now));
+    }
     requests.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
     requests
+}
+
+/// Removes the requests `ids` that are expired, all in one turn. A server can
+/// put a fresh one in their place at any time, so each file is read again
+/// once it is our turn. Gives back the fresh ones. The TUI lists on its
+/// tick, so this tries the lock once. While another process has it nothing
+/// is removed: a later listing does that.
+fn remove_expired(dir: &Path, ids: &[String], now: u64) -> Vec<Request> {
+    // Borrowed below, so the turn lasts until the last file is done.
+    let turn = FileLock::acquire_within(&dir.join(LOCK_NAME), Duration::ZERO);
+    let busy = |e: &std::io::Error| e.kind() == std::io::ErrorKind::TimedOut;
+    if turn.as_ref().is_err_and(busy) {
+        let count = ids.len();
+        debug!("[purple] MCP approvals lock is busy, {count} expired left for a later listing");
+        return Vec::new();
+    }
+    note_turn(dir, &turn);
+    let mut fresh = Vec::new();
+    for id in ids {
+        let Some(request) = load(dir, id) else {
+            continue;
+        };
+        if request.expired(now) {
+            debug!("[purple] MCP approval request expired: {id}");
+            remove(&file_of(dir, id));
+        } else {
+            fresh.push(request);
+        }
+    }
+    fresh
 }
 
 /// The requests that wait for an answer, oldest first.
@@ -474,10 +553,22 @@ pub fn open_requests(dir: &Path, now: u64) -> Vec<Request> {
 /// Writes a yes or no into an open request. False when the request is
 /// answered, expired or gone.
 pub fn answer(dir: &Path, id: &str, approve: bool, now: u64) -> std::io::Result<bool> {
-    let Some(mut request) = load(dir, id).filter(|r| r.status == Status::Pending) else {
+    // The turn lasts until the answer is stored, so no server takes or
+    // settles the request in between.
+    let _turn = dir.exists().then(|| take_turn(dir));
+    let Some(mut request) = load(dir, id) else {
+        debug!("[purple] MCP approval answer dropped, no request is there: id={id}");
         return Ok(false);
     };
+    if request.status != Status::Pending {
+        let status = request.status;
+        debug!(
+            "[purple] MCP approval answer dropped, the request has one: status={status:?} id={id}"
+        );
+        return Ok(false);
+    }
     if request.expired(now) {
+        debug!("[purple] MCP approval answer dropped, the request expired: id={id}");
         remove(&file_of(dir, id));
         return Ok(false);
     }
@@ -488,6 +579,10 @@ pub fn answer(dir: &Path, id: &str, approve: bool, now: u64) -> std::io::Result<
     };
     request.answered = Some(now);
     save(dir, &request)?;
+    debug!(
+        "[purple] MCP approval answered: tool={} status={:?} id={id}",
+        request.tool, request.status
+    );
     Ok(true)
 }
 
@@ -505,6 +600,7 @@ pub(crate) enum Waited {
 /// Uses an answer that is there. An answer counts once, also when two
 /// servers look at the same request: the rename lets one of them through.
 fn take_answer(dir: &Path, id: &str, now: u64) -> Option<Waited> {
+    let _turn = dir.exists().then(|| take_turn(dir));
     let seen = load(dir, id).filter(|r| !r.expired(now))?;
     if seen.status == Status::Pending {
         return None;
@@ -536,6 +632,7 @@ pub(crate) fn answer_given(dir: &Path, id: &str) -> Option<Waited> {
 /// request held a no. The file is claimed before it is read, so no answer is
 /// removed unread.
 pub(crate) fn settle(dir: &Path, id: &str, now: u64) -> bool {
+    let _turn = dir.exists().then(|| take_turn(dir));
     let (request_file, claim) = (file_of(dir, id), claim_of(dir, id));
     let holds_a_no = |path: &Path| {
         let held = sound_request(path, id, now);
@@ -581,6 +678,7 @@ fn put_back(claim: &Path, request_file: &Path) {
 /// Makes sure `request` is open. An answer that is there stays. A pending
 /// request past its refresh age is replaced by `request`.
 fn keep_open(dir: &Path, request: &Request, now: u64) -> std::io::Result<()> {
+    let _turn = take_turn(dir);
     let id = &request.id;
     let Some(stored) = load(dir, id).filter(|r| !r.expired(now)) else {
         return save(dir, request);

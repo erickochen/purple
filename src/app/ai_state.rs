@@ -848,7 +848,6 @@ impl App {
         let left = self.ai.requests.len();
         match answered {
             Ok(true) => {
-                log::debug!("[purple] MCP approval answered: {id} approve={approve}");
                 let said = if approve {
                     crate::messages::cli::MCP_APPROVE_APPROVED
                 } else {

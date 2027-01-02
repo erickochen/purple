@@ -222,23 +222,26 @@ fn signed(key: &[u8], first: &str, second: &str) -> String {
 /// answer, and short enough that an old yes runs nothing.
 pub(crate) const REQUEST_STATE_TTL_SECS: u64 = 600;
 
-/// Stands between the time and the HMAC of a state.
+/// Stands between the time, the serial and the HMAC of a state.
 const STATE_SEPARATOR: char = '.';
 
-/// The `requestState` of a question made at `made`, in seconds since 1970.
-/// `call` is the [`ask_state`] of its call.
-pub(crate) fn request_state(key: &[u8], call: &str, made: u64) -> String {
-    let made = made.to_string();
-    let proof = signed(key, &made, call);
-    format!("{made}{STATE_SEPARATOR}{proof}")
+/// The `requestState` of question number `serial`, made at `made` in seconds
+/// since 1970. `call` is the [`ask_state`] of its call. The serial keeps two
+/// questions of one second apart.
+pub(crate) fn request_state(key: &[u8], call: &str, made: u64, serial: u64) -> String {
+    let question = format!("{made}{STATE_SEPARATOR}{serial}");
+    let proof = signed(key, &question, call);
+    format!("{question}{STATE_SEPARATOR}{proof}")
 }
 
 /// When `state` was made, in seconds since 1970. `None` when it was not made
 /// here for `call`.
 pub(crate) fn state_made_at(key: &[u8], call: &str, state: &str) -> Option<u64> {
-    let (made, _) = state.split_once(STATE_SEPARATOR)?;
+    let (made, rest) = state.split_once(STATE_SEPARATOR)?;
+    let (serial, _) = rest.split_once(STATE_SEPARATOR)?;
     let made = made.parse().ok()?;
-    (state == request_state(key, call, made)).then_some(made)
+    let serial = serial.parse().ok()?;
+    (state == request_state(key, call, made, serial)).then_some(made)
 }
 
 /// True when a state made at `made` is not too old at `now`. One from after

@@ -3,6 +3,9 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use log::{debug, error};
 use serde::Serialize;
@@ -73,7 +76,61 @@ impl FileLock {
             })
         }
     }
+
+    /// [`FileLock::acquire`] that gives up after `wait`, with the error
+    /// `TimedOut`.
+    #[cfg(unix)]
+    pub fn acquire_within(path: &Path, wait: Duration) -> io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+
+        create_private_parent(path)?;
+        let mut lock_name = path.file_name().unwrap_or_default().to_os_string();
+        lock_name.push(".purple_lock");
+        let lock_path = path.with_file_name(lock_name);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&lock_path)?;
+        let began = Instant::now();
+        loop {
+            // SAFETY: the descriptor comes from a File this function owns.
+            // LOCK_NB makes the call return at once when another holds it.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Ok(FileLock {
+                    lock_path,
+                    _file: file,
+                });
+            }
+            let error = io::Error::last_os_error();
+            let held = matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            );
+            if !held {
+                return Err(error);
+            }
+            if began.elapsed() >= wait {
+                let text = format!("still held elsewhere after {wait:?}");
+                return Err(io::Error::new(io::ErrorKind::TimedOut, text));
+            }
+            std::thread::sleep(LOCK_RETRY_PAUSE);
+        }
+    }
+
+    /// Without `flock` the lock waits for a fixed short time by itself.
+    #[cfg(not(unix))]
+    pub fn acquire_within(path: &Path, _wait: Duration) -> io::Result<Self> {
+        Self::acquire(path)
+    }
 }
+
+/// How often a bounded wait tries the lock. Short next to the write of about
+/// 10 ms that a lock covers.
+#[cfg(unix)]
+const LOCK_RETRY_PAUSE: Duration = Duration::from_millis(5);
 
 /// Create the missing parent directories of `path`, private to the user
 /// (0700 on unix). Existing directories keep their mode.
@@ -402,6 +459,32 @@ mod tests {
             lockfile.exists(),
             "lockfile must remain after drop (not unlinked)"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bounded_lock_gives_up_while_it_is_held_and_works_once_it_is_free() {
+        const WAIT: Duration = Duration::from_millis(50);
+        // Far over the wait and what a loaded machine adds to it.
+        const PATIENCE: Duration = Duration::from_secs(60);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("requests");
+        let held = FileLock::acquire(&target).expect("acquire");
+        let (done, outcome) = std::sync::mpsc::channel();
+        let wanted = target.clone();
+        // A thread of its own, so a wait without an end fails the test.
+        std::thread::spawn(move || {
+            let error = FileLock::acquire_within(&wanted, WAIT).err();
+            done.send(error.map(|e| e.kind())).ok();
+        });
+        let outcome = outcome.recv_timeout(PATIENCE).expect("an end to the wait");
+        assert_eq!(outcome, Some(io::ErrorKind::TimedOut));
+        drop(held);
+        let taken = FileLock::acquire_within(&target, PATIENCE).expect("free");
+        // It holds the same lock file the unbounded one does.
+        assert!(FileLock::acquire_within(&target, Duration::ZERO).is_err());
+        drop(taken);
+        assert!(FileLock::acquire_within(&target, PATIENCE).is_ok());
     }
 
     // A config path in a directory that does not exist yet still locks, so

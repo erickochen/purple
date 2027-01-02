@@ -350,17 +350,46 @@ fn a_request_state_tells_its_time_only_for_its_own_call_and_key() {
     const MADE: u64 = 1_000_000;
     let call = ask_state(b"key", "run_command", &json!({"command": "reboot"}));
     let other = ask_state(b"key", "run_command", &json!({"command": "uptime"}));
-    let state = request_state(b"key", &call, MADE);
+    const SERIAL: u64 = 7;
+    let state = request_state(b"key", &call, MADE, SERIAL);
     assert_eq!(state_made_at(b"key", &call, &state), Some(MADE));
     assert_eq!(state_made_at(b"key", &other, &state), None);
     assert_eq!(state_made_at(b"other", &call, &state), None);
-    // A newer time in front of the same proof.
-    let (_, proof) = state.split_once('.').unwrap();
-    let newer = format!("{}.{proof}", MADE + 1);
+    // A newer time in front of the same serial and proof.
+    let (_, rest) = state.split_once('.').unwrap();
+    let (_, proof) = rest.split_once('.').unwrap();
+    let newer = format!("{}.{rest}", MADE + 1);
+    // Another serial, or the same one spelled another way.
+    let changed = format!("{MADE}.{}.{proof}", SERIAL + 1);
+    let padded = format!("{MADE}.0{SERIAL}.{proof}");
     // And a state without a time.
-    for made_up in [newer.as_str(), call.as_str(), proof, "", "."] {
+    for made_up in [&newer, &changed, &padded, call.as_str(), rest, proof] {
         assert_eq!(state_made_at(b"key", &call, made_up), None, "{made_up}");
     }
+    for empty in ["", ".", ".."] {
+        assert_eq!(state_made_at(b"key", &call, empty), None, "{empty}");
+    }
+}
+
+#[test]
+fn two_questions_of_one_second_have_their_own_state() {
+    const MADE: u64 = 1_000_000;
+    let call = ask_state(b"key", "run_command", &json!({"command": "reboot"}));
+    let states = [1, 2].map(|serial| request_state(b"key", &call, MADE, serial));
+    assert_ne!(states[0], states[1]);
+    for state in &states {
+        assert_eq!(state_made_at(b"key", &call, state), Some(MADE));
+    }
+}
+
+#[test]
+fn a_state_without_a_serial_is_not_made_here() {
+    const MADE: u64 = 1_000_000;
+    let call = ask_state(b"key", "run_command", &json!({"command": "reboot"}));
+    // Signed with the right key, over the time and the call alone.
+    let proof = signed(b"key", &MADE.to_string(), &call);
+    let two_parts = format!("{MADE}.{proof}");
+    assert_eq!(state_made_at(b"key", &call, &two_parts), None);
 }
 
 #[test]

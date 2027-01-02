@@ -2924,10 +2924,12 @@ fn stateless_client_gets_an_input_required_result() {
     let message = request["params"]["message"].as_str().unwrap();
     assert!(message.contains("Run this on web-1?"));
     assert_eq!(request["params"]["requestedSchema"]["type"], "object");
-    // The time it was made, then a proof of 64 characters.
+    // The time it was made, its serial, then a proof of 64 characters.
     let state = result["requestState"].as_str().unwrap();
-    let (made, proof) = state.split_once('.').unwrap();
+    let (made, rest) = state.split_once('.').unwrap();
+    let (serial, proof) = rest.split_once('.').unwrap();
     assert!(made.parse::<u64>().unwrap() <= mcp_approvals::unix_now());
+    assert!(serial.parse::<u64>().is_ok(), "{serial}");
     assert_eq!(proof.len(), 64);
     assert!(read_audit_entries(&log).is_empty());
 }
@@ -2956,7 +2958,7 @@ fn an_approval_for_another_command_does_not_carry_over() {
     let (_dir, ctx, _log) = gated_ctx("");
     let key = ctx.ask_key.unwrap();
     let other = mcp_gate::ask_state(&key, "run_command", &on_web1("uptime"));
-    let other = mcp_gate::request_state(&key, &other, mcp_approvals::unix_now());
+    let other = mcp_gate::request_state(&key, &other, mcp_approvals::unix_now(), 0);
     let result = stateless_call(&ctx, retry("accept", &Value::String(other)));
     assert_eq!(result["resultType"], "input_required");
 }
@@ -3059,6 +3061,187 @@ fn an_approval_counts_once() {
     let replay = stateless_call(&ctx, accept);
     assert_eq!(replay["resultType"], "input_required");
     assert_eq!(read_audit_entries(&log).len(), 1);
+}
+
+#[test]
+fn a_replayed_yes_never_runs_twice() {
+    let (_dir, ctx, log) = gated_ctx("");
+    let first = stateless_call(&ctx, serde_json::json!({}));
+    let accept = retry("accept", &first["requestState"]);
+    let ran = stateless_call(&ctx, accept.clone());
+    assert!(text_of(&ran).contains("ran: systemctl restart nginx"));
+    /// Enough for a replay that follows a question opened by a replay.
+    const REPLAYS: usize = 3;
+    // Each replay opens a question of its own. The used state fits none.
+    let records = crate::logging::capture::capture(|| {
+        for replay in 1..=REPLAYS {
+            let result = stateless_call(&ctx, accept.clone());
+            let runs = read_audit_entries(&log).len();
+            assert_eq!(runs, 1, "ran twice, on replay {replay}");
+            assert_eq!(result["resultType"], "input_required");
+        }
+    });
+    let used_up = "[purple] MCP request state is used up, the call is asked again";
+    let said = records.iter().filter(|(_, text)| text == used_up).count();
+    assert_eq!(said, REPLAYS, "{records:?}");
+}
+
+#[test]
+fn one_yes_closes_every_open_question_about_its_call() {
+    for the_older_first in [true, false] {
+        let (_dir, ctx, log) = gated_ctx("");
+        let yes = |state: &Value| stateless_call(&ctx, retry("accept", state));
+        let runs = || read_audit_entries(&log).len();
+        let ask = || stateless_call(&ctx, serde_json::json!({}))["requestState"].clone();
+        let (older, newer) = (ask(), ask());
+        assert_ne!(older, newer);
+        let (first, second) = if the_older_first {
+            (older, newer)
+        } else {
+            (newer, older)
+        };
+        let ran = yes(&first);
+        assert_eq!(ran["resultType"], "complete", "the first yes counts");
+        assert!(text_of(&ran).contains("ran: "), "{ran}");
+        // The other question closed with it, so a yes to it asks again.
+        let third = yes(&second);
+        assert_eq!(third["resultType"], "input_required", "{third}");
+        assert_eq!(runs(), 1);
+        // That third question counts for one run of its own.
+        let ran = yes(&third["requestState"]);
+        assert!(text_of(&ran).contains("ran: "), "{ran}");
+        for used in [&first, &second, &third["requestState"], &first] {
+            assert_eq!(yes(used)["resultType"], "input_required");
+        }
+        assert_eq!(runs(), 2);
+    }
+}
+
+#[test]
+fn answers_in_the_order_the_questions_appear_come_to_an_end() {
+    /// Far over the answers it takes.
+    const MANY: usize = 50;
+    let (_dir, ctx, log) = gated_ctx("");
+    // The same call sent twice, then a yes to each question as it shows.
+    let mut shown: std::collections::VecDeque<Value> = (0..2)
+        .map(|_| stateless_call(&ctx, serde_json::json!({})))
+        .collect();
+    let mut answers = 0;
+    while let Some(question) = shown.pop_front() {
+        answers += 1;
+        assert!(answers <= MANY, "the questions never end");
+        let result = stateless_call(&ctx, retry("accept", &question["requestState"]));
+        if result["resultType"] == "input_required" {
+            shown.push_back(result);
+        }
+    }
+    // The first yes runs the call and closes the second question. The yes
+    // to that one gets a third question, whose yes runs the second send.
+    assert_eq!(answers, 3);
+    assert_eq!(read_audit_entries(&log).len(), 2);
+}
+
+#[test]
+fn questions_too_old_to_count_leave_the_record() {
+    let (_dir, ctx, _log) = gated_ctx("");
+    let now = mcp_approvals::unix_now();
+    let old = now - mcp_gate::REQUEST_STATE_TTL_SECS - 1;
+    let open = || ctx.open_questions.lock().unwrap().clone();
+    // One call with an old and a fresh question, one with an old one alone.
+    ctx.open_question("both", "old", old);
+    ctx.open_question("both", "fresh", now);
+    ctx.open_question("gone", "old", old);
+    assert!(!ctx.close_question("other", None));
+    let left = open();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left["both"].keys().collect::<Vec<_>>(), ["fresh"]);
+    assert!(!ctx.close_question("both", Some("old")));
+    assert!(ctx.close_question("both", Some("fresh")));
+    assert!(open().is_empty());
+}
+
+/// How many calls in the audit log ran.
+fn runs_in(log: &Path) -> usize {
+    let entries = read_audit_entries(log);
+    entries.iter().filter(|e| e["outcome"] == "allowed").count()
+}
+
+#[test]
+fn an_answer_in_purple_to_a_call_that_asks_closes_the_open_question() {
+    // A no and a yes given in purple, each with the runs there are after the
+    // late yes of the client.
+    let runs_after = [false, true].map(|approve| {
+        let ((_dir, ctx, log), approvals) = approving_ctx("");
+        // The question of the first send is dismissed, which leaves the
+        // request in purple. The second send opens the question that stays.
+        let dismissed = stateless_call(&ctx, serde_json::json!({}));
+        stateless_call(&ctx, retry("cancel", &dismissed["requestState"]));
+        let asked = stateless_call(&ctx, serde_json::json!({}));
+        assert_eq!(asked["resultType"], "input_required");
+        let id = open_ids(&approvals).remove(0);
+        let now = mcp_approvals::unix_now();
+        assert!(mcp_approvals::answer(&approvals, &id, approve, now).unwrap());
+        // The same call again gets the answer given in purple.
+        let answered = stateless_call(&ctx, serde_json::json!({}));
+        assert_eq!(answered["resultType"], "complete", "{answered}");
+        assert_eq!(runs_in(&log), usize::from(approve));
+
+        let late = stateless_call(&ctx, retry("accept", &asked["requestState"]));
+        (runs_in(&log), late["resultType"].clone())
+    });
+    let asked_again = Value::from("input_required");
+    let expected = [(0, asked_again.clone()), (1, asked_again)];
+    assert_eq!(runs_after, expected, "no run on the late yes");
+}
+
+#[test]
+fn a_call_the_limits_let_through_closes_its_open_question() {
+    let (dir, ctx, log) = gated_ctx(PROD_ASK_ALWAYS);
+    let policy = dir.path().join("mcp-policy.toml");
+    let asked = stateless_call(&ctx, serde_json::json!({}));
+    let accept = retry("accept", &asked["requestState"]);
+    // The yes comes in while nothing has to be asked.
+    std::fs::write(&policy, NEVER_ASK).unwrap();
+    let ran = stateless_call(&ctx, accept.clone());
+    assert_eq!(ran["resultType"], "complete", "{ran}");
+    assert_eq!(runs_in(&log), 1);
+    std::fs::write(&policy, PROD_ASK_ALWAYS).unwrap();
+    let replay = stateless_call(&ctx, accept);
+    assert_eq!(runs_in(&log), 1, "ran twice on one yes");
+    assert_eq!(replay["resultType"], "input_required", "{replay}");
+}
+
+#[test]
+fn an_answer_taken_on_the_waiting_route_closes_the_open_question() {
+    // A no and a yes given in purple, each with the runs there are after the
+    // late yes of the client.
+    let runs_after = [false, true].map(|approve| {
+        let ((_dir, ctx, log), approvals) = approving_ctx("");
+        let runs = || runs_in(&log);
+        let asked = stateless_call(&ctx, serde_json::json!({}));
+        // The same call from a send that declares no question.
+        let without_question = || {
+            let mut params = stateless_params(serde_json::json!({}));
+            params["_meta"]["io.modelcontextprotocol/clientCapabilities"] = serde_json::json!({});
+            let mut session = Session::default();
+            dispatch_in("tools/call", Some(params), &ctx, &mut session, &mut NoPeer)
+                .result
+                .unwrap()
+        };
+        let waiting = without_question();
+        assert!(text_of(&waiting).contains("purple has not run this on web-1"));
+        let id = open_ids(&approvals).remove(0);
+        let now = mcp_approvals::unix_now();
+        assert!(mcp_approvals::answer(&approvals, &id, approve, now).unwrap());
+        without_question();
+        assert_eq!(runs(), usize::from(approve), "the answer counts once");
+
+        let late = stateless_call(&ctx, retry("accept", &asked["requestState"]));
+        (runs(), late["resultType"].clone())
+    });
+    let asked_again = Value::from("input_required");
+    let expected = [(0, asked_again.clone()), (1, asked_again)];
+    assert_eq!(runs_after, expected, "no run on the late yes");
 }
 
 #[test]
@@ -4581,20 +4764,23 @@ fn a_stateless_call_that_ended_already_uses_up_no_answer() {
     // Opened by hand, since a call that opens it would use the approval.
     let key = ctx.ask_key.unwrap();
     let restart = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
-    ctx.open_question(&restart);
-    let state = mcp_gate::request_state(&key, &restart, mcp_approvals::unix_now());
+    let now = mcp_approvals::unix_now();
+    let state = mcp_gate::request_state(&key, &restart, now, 0);
+    ctx.open_question(&restart, &state, now);
     lock(&ctx.requests).end_input();
-    for extra in [serde_json::json!({}), retry("accept", &Value::from(state))] {
+    let accept = retry("accept", &Value::from(state.as_str()));
+    for extra in [serde_json::json!({}), accept] {
         let result = stateless_call(&ctx, extra);
         assert_eq!(result["isError"], true, "{result}");
         assert_ended_before_the_host(&last_audit_entry(&log));
     }
-    assert!(ctx.close_question(&restart), "the question is still open");
+    let still_open = ctx.close_question(&restart, Some(&state));
+    assert!(still_open, "the question is still open");
     let left = answer_left_in_purple(&ctx, &approvals);
     assert_eq!(left, Some(Waited::Approved));
     // A new call opens no question either.
     stateless_call(&ctx, serde_json::json!({}));
-    assert!(!ctx.close_question(&restart));
+    assert!(!ctx.close_question(&restart, None));
 }
 
 /// Checks that the restart call was declined, that no approval is left for it
@@ -4777,8 +4963,9 @@ fn a_no_reaches_as_far_as_its_state_was_made_for() {
     let calls = read_audit_entries(&log).len();
     let key = ctx.ask_key.unwrap();
     let other = mcp_gate::ask_state(&key, "run_command", &on_web1("systemctl stop nginx"));
-    ctx.open_question(&other);
-    let other_state = mcp_gate::request_state(&key, &other, mcp_approvals::unix_now());
+    let now = mcp_approvals::unix_now();
+    let other_state = mcp_gate::request_state(&key, &other, now, 0);
+    ctx.open_question(&other, &other_state, now);
     // A state that is not of this call stops the call that carries it alone.
     for forged in [Value::from("made up"), Value::from(other_state)] {
         let result = stateless_call(&ctx, retry("decline", &forged));
@@ -4786,9 +4973,12 @@ fn a_no_reaches_as_far_as_its_state_was_made_for() {
         assert_eq!(decline_line(&log), expected_decline_line("ask-always"));
     }
     assert_eq!(read_audit_entries(&log).len(), calls + 2);
-    assert!(ctx.close_question(&other), "the other question is open");
+    assert!(
+        ctx.close_question(&other, None),
+        "the other question is open"
+    );
     let restart = mcp_gate::ask_state(&key, "run_command", &on_web1(RESTART));
-    assert!(ctx.close_question(&restart), "its own question too");
+    assert!(ctx.close_question(&restart, None), "its own question too");
     let left = answer_left_in_purple(&ctx, &approvals);
     assert_eq!(left, Some(Waited::Approved));
     // With its own state the no settles the call, with no question open.

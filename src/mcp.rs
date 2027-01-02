@@ -2,11 +2,11 @@
 //! and manage containers, within the limits set per tag.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -118,6 +118,20 @@ pub struct McpOptions {
     pub audit_log_path: Option<PathBuf>,
 }
 
+/// The `requestState` of each open question about one call, with the time it
+/// was made in seconds since 1970.
+type OpenStates = HashMap<String, u64>;
+
+/// Drops every question whose state is too old to count. The rate limit caps
+/// how many are made within that time, so the record stays small.
+fn drop_old_questions(open: &mut HashMap<String, OpenStates>) {
+    let now = mcp_approvals::unix_now();
+    open.retain(|_, states| {
+        states.retain(|_, made| mcp_gate::state_is_fresh(*made, now));
+        !states.is_empty()
+    });
+}
+
 /// Context passed to dispatch and tool handlers. Holds the SSH config path,
 /// runtime options, and an optional audit log handle.
 ///
@@ -139,9 +153,12 @@ pub struct McpContext {
     pub(crate) stop: Arc<AtomicBool>,
     /// Made at start. `None` means a stateless client cannot be asked.
     pub(crate) ask_key: Option<[u8; ASK_KEY_LEN]>,
-    /// The calls whose stateless question waits for an answer, each as its
-    /// [`mcp_gate::ask_state`]. Questions about the same call count as one.
-    open_questions: Mutex<HashSet<String>>,
+    /// The calls whose stateless questions wait for an answer, each as its
+    /// [`mcp_gate::ask_state`]. Questions about the same call count as one:
+    /// the first answer closes them all.
+    open_questions: Mutex<HashMap<String, OpenStates>>,
+    /// The number the next stateless question gets.
+    question_serial: AtomicU64,
     /// Where requests wait for an answer outside the client. `None` when
     /// the home directory is unknown.
     pub(crate) approvals_dir: Option<PathBuf>,
@@ -189,7 +206,8 @@ impl McpContext {
             requests: Arc::new(Mutex::new(requests)),
             stop,
             ask_key: random_key(),
-            open_questions: Mutex::new(HashSet::new()),
+            open_questions: Mutex::new(HashMap::new()),
+            question_serial: AtomicU64::new(0),
             approvals_dir,
             approval_wait: Duration::from_secs(mcp_approvals::DEFAULT_WAIT_SECS),
             question_wait: Duration::from_secs(QUESTION_WAIT_SECS),
@@ -263,21 +281,33 @@ impl McpContext {
         *self.last_run.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn open_question(&self, call: &str) {
+    /// Adds a question about `call`, made at `made` with `state`.
+    fn open_question(&self, call: &str, state: &str, made: u64) {
         let mut open = self
             .open_questions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        open.insert(call.to_string());
+        drop_old_questions(&mut open);
+        let states = open.entry(call.to_string()).or_default();
+        states.insert(state.to_string(), made);
     }
 
-    /// Closes the question about `call`. False when none was open.
-    fn close_question(&self, call: &str) -> bool {
+    /// Closes every question about `call`, so one answer counts for all of
+    /// them. With a `state` it does so only when that state is open. False
+    /// when it closed nothing.
+    fn close_question(&self, call: &str, state: Option<&str>) -> bool {
         let mut open = self
             .open_questions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        open.remove(call)
+        drop_old_questions(&mut open);
+        let closes = open
+            .get(call)
+            .is_some_and(|states| state.is_none_or(|state| states.contains_key(state)));
+        if closes {
+            open.remove(call);
+        }
+        closes
     }
 
     /// The limits as they are on disk right now.
@@ -2022,7 +2052,8 @@ impl McpContext {
         });
         match question {
             Some(call) => {
-                self.close_question(&call);
+                // A no to one question ends every question about the call.
+                self.close_question(&call, None);
                 self.settle_request(tool, args);
             }
             None => debug!("[purple] MCP decline without a state of this call stops it alone"),
@@ -2076,9 +2107,15 @@ fn carried_action(params: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-/// The answer a stateless retry carries, when its state was made for `call`
-/// and is fresh at `now`. A call with a no does not get this far.
-fn stateless_answer(params: &Value, key: &[u8], call: &str, now: u64) -> Option<Answer> {
+/// The answer a stateless retry carries plus its state, when that state was
+/// made for `call` and is fresh at `now`. A call with a no does not get this
+/// far.
+fn stateless_answer<'a>(
+    params: &'a Value,
+    key: &[u8],
+    call: &str,
+    now: u64,
+) -> Option<(Answer, &'a str)> {
     let action = carried_action(params)?;
     let state = params.get("requestState").and_then(Value::as_str)?;
     let made = mcp_gate::state_made_at(key, call, state);
@@ -2086,11 +2123,12 @@ fn stateless_answer(params: &Value, key: &[u8], call: &str, now: u64) -> Option<
         debug!("[purple] MCP request state does not count, the call is judged without it");
         return None;
     }
-    Some(if action == ACTION_ACCEPT {
+    let answer = if action == ACTION_ACCEPT {
         Answer::Accept
     } else {
         Answer::Cancel
-    })
+    };
+    Some((answer, state))
 }
 
 fn input_required(message: &str, state: &str) -> JsonRpcResponse {
@@ -2297,28 +2335,33 @@ fn handle_tools_call(
         } else {
             None
         };
-        // The key and the call of a question on the stateless generation.
+        // The key and the call of a question on the stateless generation. A
+        // call that cannot be asked itself can have questions open too, from
+        // a send that could.
         let question = ctx
             .ask_key
-            .filter(|_| stateless && outcome == Outcome::Ask)
+            .filter(|_| stateless)
             .map(|key| (key, mcp_gate::ask_state(&key, tool_name, &args)));
-        // An answer the retry carries counts once, for a question that is
+        let asks = outcome == Outcome::Ask;
+        // An answer the retry carries counts once, while its question is
         // open. A yes in it settles the call. A no was taken before this.
         let now = mcp_approvals::unix_now();
-        let carried = question.as_ref().and_then(|(key, call)| {
-            stateless_answer(&params, key, call, now).filter(|_| ctx.close_question(call))
+        let carried = question.as_ref().filter(|_| asks).and_then(|(key, call)| {
+            let (answer, state) = stateless_answer(&params, key, call, now)?;
+            if !ctx.close_question(call, Some(state)) {
+                debug!("[purple] MCP request state is used up, the call is asked again");
+                return None;
+            }
+            Some(answer)
         });
         // A yes or no the user gave in purple counts before the client is
-        // asked again and ends the open question. A no wins on either side,
-        // so a carried yes stands unless purple holds a no.
+        // asked again. A no wins on either side, so a carried yes stands
+        // unless purple holds a no.
         if outcome == Outcome::Ask {
             let given = ctx.answer_from_purple(&request);
             let client_said_yes = carried == Some(Answer::Accept);
             if !client_said_yes || given == Some(Waited::Declined) {
                 waited = given;
-            }
-            if let (Some(_), Some((_, call))) = (waited, question.as_ref()) {
-                ctx.close_question(call);
             }
         }
         if outcome == Outcome::Ask && waited.is_none() {
@@ -2339,9 +2382,11 @@ fn handle_tools_call(
             let answer = match (carried, question.as_ref()) {
                 (Some(answer), _) => answer,
                 (None, Some((key, call))) => {
-                    ctx.open_question(call);
+                    let serial = ctx.question_serial.fetch_add(1, Ordering::Relaxed);
+                    let state = mcp_gate::request_state(key, call, now, serial);
+                    ctx.open_question(call, &state, now);
                     debug!("[purple] MCP question returned: tool={tool_name} alias={alias}");
-                    return input_required(&prompt, &mcp_gate::request_state(key, call, now));
+                    return input_required(&prompt, &state);
                 }
                 (None, None) => {
                     debug!("[purple] MCP question asked: tool={tool_name} alias={alias}");
@@ -2384,6 +2429,15 @@ fn handle_tools_call(
                     return finish_denied(ctx, entry, REASON_ABANDONED, DECISION_REJECTED, &text);
                 }
             }
+        }
+        // An answer from purple counts for one call, whichever way it came. A
+        // call the limits let through needs no answer at all. Either way no
+        // question about the call stays open for a second run.
+        let settled = matches!(waited, Some(Waited::Approved | Waited::Declined));
+        if (settled || outcome == Outcome::Run)
+            && let Some((_, call)) = question.as_ref()
+        {
+            ctx.close_question(call, None);
         }
         match (outcome, waited) {
             (_, Some(Waited::Approved)) => {

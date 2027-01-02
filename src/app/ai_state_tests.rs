@@ -1078,6 +1078,20 @@ fn a_call_that_is_gone_before_the_answer_says_so() {
 }
 
 #[test]
+fn an_answer_in_the_dialog_is_logged_once() {
+    let mut app = make_app();
+    let id = write_request(&app, "web-1", "reboot", now());
+    poll(&mut app);
+    assert_eq!(open_and_draw(&mut app), id);
+    let records = crate::logging::capture::capture(|| app.ai_answer_approval(true));
+    assert_eq!(status_of(&app, &id), "approved");
+    let lines = records
+        .iter()
+        .filter(|(_, text)| text.contains("MCP approval answered"));
+    assert_eq!(lines.count(), 1, "{records:?}");
+}
+
+#[test]
 fn the_open_dialog_closes_when_its_call_went_away_and_never_swaps() {
     let mut app = make_app();
     let first = write_request(&app, "web-1", "one", now() - 20);

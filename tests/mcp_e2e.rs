@@ -337,7 +337,12 @@ fn mcp_e2e_stateless_discover_then_a_change_waits_for_approval() {
     assert!(shown.contains("Approved."), "{shown}");
 
     let approvals = home.path().join(".purple").join("mcp-approvals");
-    let files: Vec<_> = std::fs::read_dir(approvals).unwrap().flatten().collect();
+    // The lock file of the directory is no request.
+    let files: Vec<_> = std::fs::read_dir(approvals)
+        .unwrap()
+        .flatten()
+        .filter(|file| !file.path().ends_with("requests.purple_lock"))
+        .collect();
     assert_eq!(files.len(), 1);
     let stored = std::fs::read_to_string(files[0].path()).unwrap();
     let request: serde_json::Value = serde_json::from_str(&stored).unwrap();
@@ -369,6 +374,93 @@ fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
         assert!(std::time::Instant::now() < deadline, "{what}");
         std::thread::sleep(POLL_PAUSE);
     }
+}
+
+/// Leaves one request open for the user whose home is `home`. Gives back the
+/// folder of the requests and the file of this one.
+#[cfg(unix)]
+fn open_request_in(home: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use purple_ssh::mcp_approvals::{Request, unix_now};
+    let args = serde_json::json!({"alias": "web-1", "command": "systemctl restart nginx"});
+    let config = std::path::Path::new("/cfg");
+    let request = Request::open("run_command", &args, config, unix_now());
+    let approvals = home.join(".purple").join("mcp-approvals");
+    std::fs::create_dir_all(&approvals).unwrap();
+    let file = approvals.join(format!("{}.json", request.id));
+    std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
+    (approvals, file)
+}
+
+/// `purple mcp approve` with its question on screen, ready for an answer.
+#[cfg(unix)]
+fn approve_that_asks(home: &std::path::Path) -> (std::process::Child, impl BufRead + use<>) {
+    let mut approve = sandboxed(home).args(["mcp", "approve"]).spawn().unwrap();
+    let mut shown = BufReader::new(approve.stdout.take().unwrap());
+    let mut text = Vec::new();
+    while !text.ends_with(b"[y/n] ") {
+        let read = shown.read_until(b' ', &mut text).unwrap();
+        assert!(read > 0, "{}", String::from_utf8_lossy(&text));
+    }
+    (approve, shown)
+}
+
+/// Waits for `approve` to end and gives back what it showed after its answer.
+#[cfg(unix)]
+fn said_after(mut approve: std::process::Child, mut shown: impl BufRead) -> String {
+    wait_until("approve ended", || approve.try_wait().unwrap().is_some());
+    let mut text = String::new();
+    shown.read_to_string(&mut text).unwrap();
+    text
+}
+
+#[cfg(unix)]
+#[test]
+fn two_users_who_approve_at_once_give_one_approval() {
+    const RACES: usize = 10;
+    let mut decided = 0;
+    for race in 0..RACES {
+        let home = tempfile::tempdir().unwrap();
+        let (_, file) = open_request_in(home.path());
+        let (mut one, one_shown) = approve_that_asks(home.path());
+        let (mut other, other_shown) = approve_that_asks(home.path());
+        for user in [&mut one, &mut other] {
+            user.stdin.take().unwrap().write_all(b"y\n").unwrap();
+        }
+        let said = [said_after(one, one_shown), said_after(other, other_shown)];
+        // One file holds the approval and a run uses it up, so at most one
+        // run follows whatever the two were told.
+        let stored = std::fs::read_to_string(&file).unwrap();
+        assert!(stored.contains("\"approved\""), "race {race}: {stored}");
+        // A disk that stalls longer than the wait for the lock lets both go
+        // on without it. The log tells, and such a race decides nothing.
+        let log = home.path().join(".purple").join("purple.log");
+        let log = std::fs::read_to_string(log).unwrap();
+        if log.contains("MCP approvals lock") {
+            continue;
+        }
+        decided += 1;
+        let approved = said.iter().filter(|text| text.contains("Approved."));
+        assert_eq!(approved.count(), 1, "race {race}: {said:?}");
+        let gone = said
+            .iter()
+            .filter(|text| text.contains("This call is gone."));
+        assert_eq!(gone.count(), 1, "race {race}: {said:?}");
+    }
+    assert!(decided > 0, "no race was decided under the lock");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_answer_is_stored_while_another_process_keeps_the_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let (approvals, file) = open_request_in(home.path());
+    let _held = purple_ssh::fs_util::FileLock::acquire(&approvals.join("requests")).unwrap();
+    let (mut approve, shown) = approve_that_asks(home.path());
+    approve.stdin.take().unwrap().write_all(b"y\n").unwrap();
+    let said = said_after(approve, shown);
+    assert!(said.contains("Approved."), "{said}");
+    let stored = std::fs::read_to_string(file).unwrap();
+    assert!(stored.contains("\"approved\""), "{stored}");
 }
 
 /// Writes a stand-in for ssh into `dir`. For a call it notes its process id
