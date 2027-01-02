@@ -6479,6 +6479,25 @@ fn use_fleet_of(count: usize, dir: &tempfile::TempDir, ctx: &mut McpContext) {
     ctx.config_path = path;
 }
 
+/// Answers with the config file ssh gets.
+fn says_its_config(_alias: &str, config: &Path, _c: &str, _limits: &RunLimits) -> RunOutput {
+    Ok((0, config.display().to_string(), String::new()))
+}
+
+#[test]
+fn every_call_hands_the_runner_the_config_of_the_user() {
+    let (dir, mut ctx, _log) = gated_ctx(NEVER_ASK);
+    use_fleet_of(1, &dir, &mut ctx);
+    ctx.runner = says_its_config;
+    let own = ctx.config_path.display().to_string();
+    let one = serde_json::json!({"alias": "node-0", "command": "uptime"});
+    let one = structured(&call(&ctx, "run_command", one));
+    assert_eq!(one["stdout"], own);
+    let fleet = serde_json::json!({"tag": "fleet", "command": "uptime"});
+    let fleet = structured(&call(&ctx, "inspect_hosts", fleet));
+    assert_eq!(fleet["groups"][0]["stdout"], own);
+}
+
 #[test]
 fn inspect_hosts_runs_a_tag_and_groups_equal_answers() {
     let (_dir, ctx, log) = gated_ctx(NEVER_ASK);

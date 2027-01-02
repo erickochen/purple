@@ -611,3 +611,599 @@ fn mcp_e2e_unknown_method_gets_an_error_and_the_server_stays_up() {
     drop(stdin);
     child.wait().unwrap();
 }
+
+/// Writes a stand-in for ssh into `dir`. For a call it starts a helper that
+/// ignores TERM, notes both process ids in the file `pids` and stays.
+#[cfg(unix)]
+fn write_ssh_with_a_helper(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("ssh");
+    let pids = dir.join("pids");
+    let note = pids.display();
+    let text = format!(
+        "#!/bin/sh\n\
+         [ \"$1\" = -F ] || exit 0\n\
+         (trap '' TERM HUP INT; exec sleep 600) >/dev/null 2>&1 &\n\
+         echo \"$$ $!\" > '{note}.new' && mv '{note}.new' '{note}'\n\
+         exec sleep 600\n"
+    );
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    wait_until("the stand-in starts", || {
+        Command::new(&script).output().is_ok()
+    });
+    pids
+}
+
+/// Sends a signal with the program `kill`. A `target` with a minus in front
+/// is a process group.
+#[cfg(unix)]
+fn send_signal(signal: &str, target: &str) {
+    let sent = Command::new("kill")
+        .args(["-s", signal, "--", target])
+        .status();
+    assert!(sent.unwrap().success());
+}
+
+/// The server on a temp home with `ssh` as its stand-in, leading a group of
+/// its own. It ignores the signal `ignored` from the start, unless that is 0.
+/// Its input is a pipe. `terminal` is its controlling terminal, if any.
+#[cfg(unix)]
+fn start_in_a_group(
+    home: &std::path::Path,
+    programs: &std::path::Path,
+    ignored: libc::c_int,
+    terminal: Option<&std::os::fd::OwnedFd>,
+) -> Server {
+    let mut command = with_programs(home, programs);
+    lead_a_session(&mut command, ignored, terminal);
+    Server(command.spawn().expect("Failed to start purple mcp"))
+}
+
+/// The server on a temp home where every call runs without a question, with
+/// the programs in `programs` in front of the others.
+#[cfg(unix)]
+fn with_programs(home: &std::path::Path, programs: &std::path::Path) -> Command {
+    let purple = home.join(".purple");
+    std::fs::create_dir_all(&purple).unwrap();
+    std::fs::write(purple.join("mcp-policy.toml"), "default = \"never-ask\"\n").unwrap();
+    let mut path = vec![programs.to_path_buf()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let mut command = sandboxed(home);
+    command
+        .args(["--config", "tests/fixtures/mcp_test_config", "mcp"])
+        .env("PATH", std::env::join_paths(path).unwrap());
+    command
+}
+
+/// Makes the program that `command` starts lead a session and a group of its
+/// own. The other arguments are those of [`start_in_a_group`].
+#[cfg(unix)]
+fn lead_a_session(
+    command: &mut Command,
+    ignored: libc::c_int,
+    terminal: Option<&std::os::fd::OwnedFd>,
+) {
+    use std::os::unix::process::CommandExt;
+    let terminal = terminal.map(std::os::fd::AsRawFd::as_raw_fd);
+    // A test run in the background can ignore these signals and the server
+    // would inherit that. It would also share the terminal of the test run.
+    // SAFETY: these calls may run between fork and exec and take plain
+    // integers.
+    unsafe {
+        command.pre_exec(move || {
+            for signal in HANDLED {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            if ignored != 0 {
+                libc::signal(ignored, libc::SIG_IGN);
+            }
+            libc::setsid();
+            if let Some(terminal) = terminal {
+                take_terminal(terminal);
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Makes `terminal` the controlling terminal of a process that leads a
+/// session. The request is a number of another type on each system.
+#[cfg(unix)]
+#[allow(clippy::useless_conversion)]
+fn take_terminal(terminal: std::os::fd::RawFd) {
+    // SAFETY: this request takes plain integers.
+    unsafe {
+        libc::ioctl(terminal, libc::TIOCSCTTY.into(), 0);
+    }
+}
+
+/// The signals the server handles.
+#[cfg(unix)]
+const HANDLED: [libc::c_int; 4] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT];
+
+/// Opens a terminal: the side a person sees and the side programs use.
+#[cfg(unix)]
+fn open_terminal() -> [std::os::fd::OwnedFd; 2] {
+    use std::os::fd::FromRawFd;
+    let (mut seen, mut used) = (-1, -1);
+    let none = std::ptr::null_mut();
+    // SAFETY: openpty() fills both numbers. The name and the settings may be
+    // null. Each number is an open file that has no other owner.
+    unsafe {
+        let opened = libc::openpty(&mut seen, &mut used, none, none.cast(), none.cast());
+        assert_eq!(opened, 0);
+        [seen, used].map(|fd| std::os::fd::OwnedFd::from_raw_fd(fd))
+    }
+}
+
+/// The signal that ended the server. Its input stays open until then.
+#[cfg(unix)]
+fn ended_by(server: &mut Server) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+    let mut status = None;
+    wait_until("the server ends", || {
+        status = server.0.try_wait().unwrap();
+        status.is_some()
+    });
+    status.unwrap().signal()
+}
+
+/// How a server with a running call is ended.
+#[cfg(unix)]
+struct End<'a> {
+    /// The signals, in order.
+    signals: &'a [&'a str],
+    /// What lies between two of them.
+    gap: std::time::Duration,
+    /// True to signal the group of the server and not the server alone.
+    group: bool,
+    /// True for a server with a controlling terminal.
+    terminal: bool,
+}
+
+#[cfg(unix)]
+impl<'a> End<'a> {
+    fn on(signals: &'a [&'a str]) -> Self {
+        Self {
+            signals,
+            gap: std::time::Duration::ZERO,
+            group: false,
+            terminal: false,
+        }
+    }
+}
+
+/// Ends the server while a call runs. Gives the signal that ended it and which
+/// of ssh and its helper is left.
+#[cfg(unix)]
+fn end_during_a_call(end: &End) -> (Option<i32>, Vec<&'static str>) {
+    let (home, programs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let note = write_ssh_with_a_helper(programs.path());
+    let [_seen, used] = open_terminal();
+    let terminal = end.terminal.then_some(&used);
+    let mut server = start_in_a_group(home.path(), programs.path(), 0, terminal);
+    let mut stdin = server.0.stdin.take().unwrap();
+    let call = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": {"alias": "web-1", "command": "uptime", "timeout": 300}
+        }
+    });
+    send_notification(&mut stdin, &call);
+    wait_until("ssh runs", || note.exists());
+    let pids = std::fs::read_to_string(&note).unwrap();
+    let (ssh, helper) = pids.trim().split_once(' ').unwrap();
+    assert!(is_alive(ssh) && is_alive(helper));
+
+    let pid = server.0.id().to_string();
+    let leader = if end.terminal { pid.as_str() } else { ssh };
+    assert_eq!(group_of(ssh), leader, "the group ssh runs in");
+    let target = if end.group { format!("-{pid}") } else { pid };
+    for (nth, signal) in end.signals.iter().enumerate() {
+        if nth > 0 {
+            std::thread::sleep(end.gap);
+        }
+        // A server that is gone by now needs no second signal.
+        let sent = Command::new("kill")
+            .args(["-s", signal, "--", &target])
+            .stderr(Stdio::null())
+            .status();
+        assert!(sent.unwrap().success() || nth > 0);
+    }
+    let ended = ended_by(&mut server);
+    // The system reaps a process without a parent a moment later. On a
+    // terminal a helper that ignores TERM stays.
+    let all_ended = || has_ended(ssh) && (end.terminal || has_ended(helper));
+    let gone = std::time::Instant::now() + PATIENCE;
+    while std::time::Instant::now() < gone && !all_ended() {
+        std::thread::sleep(POLL_PAUSE);
+    }
+    let mut left = Vec::new();
+    for (name, pid) in [("ssh", ssh), ("helper", helper)] {
+        if !has_ended(pid) {
+            left.push(name);
+            send_signal("KILL", pid);
+        }
+    }
+    // A second signal ends the server before that line.
+    if end.signals.len() == 1 && !left.contains(&"ssh") {
+        let audit = std::fs::read_to_string(home.path().join(".purple/mcp-audit.log"));
+        let entry: serde_json::Value = serde_json::from_str(audit.unwrap().trim()).unwrap();
+        assert_eq!(entry["decision"], "ran", "the call keeps its audit line");
+    }
+    (ended, left)
+}
+
+/// True for a process that is gone or ended without being reaped. In a
+/// container nobody may reap a process without a parent.
+#[cfg(unix)]
+fn has_ended(pid: &str) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // The state follows the name, which stands between brackets.
+        Ok(stat) => stat.rsplit(')').next().is_some_and(|s| s.starts_with(" Z")),
+        Err(_) => !is_alive(pid),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_signal_for_the_server_ends_the_running_ssh() {
+    for (name, signal) in [
+        ("TERM", libc::SIGTERM),
+        ("INT", libc::SIGINT),
+        ("HUP", libc::SIGHUP),
+        ("QUIT", libc::SIGQUIT),
+    ] {
+        let ended = end_during_a_call(&End::on(&[name]));
+        assert_eq!(ended, (Some(signal), vec![]), "{name}");
+    }
+}
+
+/// The group a process runs in.
+#[cfg(unix)]
+fn group_of(pid: &str) -> String {
+    let look = Command::new("ps").args(["-o", "pgid=", "-p", pid]).output();
+    String::from_utf8(look.unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_two_signals_in_a_row_leave_nothing_running() {
+    const RUNS: usize = 3;
+    for gap in [20, 50].map(std::time::Duration::from_millis) {
+        for group in [false, true] {
+            for run in 0..RUNS {
+                let end = End {
+                    gap,
+                    group,
+                    ..End::on(&["INT", "TERM"])
+                };
+                let (ended, left) = end_during_a_call(&end);
+                assert!(ended.is_some());
+                assert!(left.is_empty(), "{gap:?} {group} {run}: {left:?}");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_server_with_a_terminal_ends_ssh_and_leaves_its_helper() {
+    let gap = std::time::Duration::from_millis(20);
+    for signals in [&["TERM"][..], &["INT", "TERM"]] {
+        for group in [false, true] {
+            let end = End {
+                gap,
+                group,
+                terminal: true,
+                ..End::on(signals)
+            };
+            let (ended, left) = end_during_a_call(&end);
+            assert!(ended.is_some());
+            assert_eq!(left, ["helper"], "{signals:?} {group}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_signal_for_the_group_of_the_server_ends_the_running_ssh() {
+    let end = End {
+        group: true,
+        ..End::on(&["TERM"])
+    };
+    let ended = end_during_a_call(&end);
+    assert_eq!(ended, (Some(libc::SIGTERM), vec![]));
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_server_without_a_call_ends_on_a_signal_it_does_not_ignore() {
+    let (home, programs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // As under `nohup`.
+    let mut server = start_in_a_group(home.path(), programs.path(), libc::SIGHUP, None);
+    let mut stdin = server.0.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.0.stdout.take().unwrap());
+    // An answer shows that the server is up.
+    let list = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    assert_eq!(send_and_receive(&mut stdin, &mut stdout, &list)["id"], 1);
+    send_signal("HUP", &server.0.id().to_string());
+    assert_eq!(send_and_receive(&mut stdin, &mut stdout, &list)["id"], 1);
+    send_signal("TERM", &server.0.id().to_string());
+    assert_eq!(ended_by(&mut server), Some(libc::SIGTERM));
+}
+
+/// A terminal whose window closed while the program that leads its session
+/// lives on. On macOS a plain open of that terminal waits for good.
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_server_starts_on_a_terminal_whose_window_is_closed() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let (home, programs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let [seen, used] = open_terminal();
+    for side in [&seen, &used] {
+        // No program of another test may keep a side open.
+        // SAFETY: this request takes plain integers.
+        unsafe { libc::fcntl(side.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    let mut command = with_programs(home.path(), programs.path());
+    // Its stderr is the terminal, so the server holds a side of it.
+    command.stderr(used.try_clone().unwrap());
+    lead_a_session(&mut command, libc::SIGHUP, Some(&used));
+    let (mut taken, says_taken) = std::io::pipe().unwrap();
+    let (closed, mut says_closed) = std::io::pipe().unwrap();
+    let (window, says, waits) = (seen.as_raw_fd(), says_taken.as_raw_fd(), closed.as_raw_fd());
+    // No shell does this waiting: one that looks at the terminal itself ends
+    // the state this test is about.
+    // SAFETY: these calls may run between fork and exec. The byte lives
+    // through both.
+    unsafe {
+        command.pre_exec(move || {
+            let mut byte = 0u8;
+            libc::close(window);
+            libc::write(says, (&raw const byte).cast(), 1);
+            libc::read(waits, (&raw mut byte).cast(), 1);
+            Ok(())
+        });
+    }
+    // The window closes once the terminal is that of the server, which is
+    // before `spawn` returns.
+    let closes = std::thread::spawn(move || {
+        taken.read_exact(&mut [0]).unwrap();
+        drop((seen, used));
+        says_closed.write_all(&[0]).unwrap();
+    });
+    let mut server = Server(command.spawn().unwrap());
+    closes.join().unwrap();
+    let mut stdin = server.0.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.0.stdout.take().unwrap());
+    let list = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    send_notification(&mut stdin, &list);
+    // Read on a thread, so an answer that does not come fails the test.
+    let (sender, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = stdout.read_line(&mut line);
+        let _ = sender.send(line);
+    });
+    let line = answer.recv_timeout(PATIENCE).expect("an answer");
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(answer["id"], 1);
+}
+
+/// A server that logs everything to a stderr that nobody reads.
+#[cfg(unix)]
+struct Unheard {
+    server: Server,
+    stdin: std::process::ChildStdin,
+    /// Open, so the server sees a client that does not read.
+    _stdout: BufReader<std::process::ChildStdout>,
+    _stderr: std::io::PipeReader,
+    /// The end of stderr the server writes to.
+    writer: std::io::PipeWriter,
+    home: tempfile::TempDir,
+    _programs: tempfile::TempDir,
+    /// There once ssh runs.
+    ssh_runs: std::path::PathBuf,
+}
+
+/// Starts the server and waits until it answers.
+#[cfg(unix)]
+fn start_unheard() -> Unheard {
+    let (home, programs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let ssh_runs = write_ssh_that_stays(programs.path());
+    let (stderr, writer) = std::io::pipe().unwrap();
+    let mut command = with_programs(home.path(), programs.path());
+    command
+        .env("PURPLE_LOG", "debug")
+        .stderr(writer.try_clone().unwrap());
+    lead_a_session(&mut command, 0, None);
+    let mut server = Server(command.spawn().expect("Failed to start purple mcp"));
+    drop(command);
+    let mut stdin = server.0.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.0.stdout.take().unwrap());
+    let list = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    assert_eq!(send_and_receive(&mut stdin, &mut stdout, &list)["id"], 1);
+    Unheard {
+        server,
+        stdin,
+        _stdout: stdout,
+        _stderr: stderr,
+        writer,
+        home,
+        _programs: programs,
+        ssh_runs,
+    }
+}
+
+#[cfg(unix)]
+impl Unheard {
+    /// Writes to stderr until not one more byte fits. From then on a write of
+    /// the server waits, as both share the settings of the pipe.
+    fn fill_stderr(&mut self) {
+        use std::os::fd::AsRawFd;
+        let fd = self.writer.as_raw_fd();
+        // SAFETY: this request takes plain integers.
+        let set = |flags: libc::c_int| unsafe {
+            assert_eq!(libc::fcntl(fd, libc::F_SETFL, flags), 0);
+        };
+        set(libc::O_NONBLOCK);
+        for part in [&[b'.'; 512][..], b"."] {
+            while self.writer.write(part).is_ok() {}
+        }
+        set(0);
+    }
+
+    /// What the log file holds. A line gets there before it goes to stderr.
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.home.path().join(".purple/purple.log")).unwrap()
+    }
+
+    fn signal(&self, name: &str) {
+        send_signal(name, &self.server.0.id().to_string());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_signal_ends_a_server_whose_stderr_nobody_reads() {
+    let mut idle = start_unheard();
+    idle.fill_stderr();
+    idle.signal("TERM");
+    assert_eq!(ended_by(&mut idle.server), Some(libc::SIGTERM));
+
+    // This one waits in the middle of a request for its own log line.
+    let mut busy = start_unheard();
+    busy.fill_stderr();
+    let lines = busy.log().lines().count();
+    let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+    send_notification(&mut busy.stdin, &list);
+    wait_until("the request is logged", || {
+        busy.log().lines().count() > lines
+    });
+    busy.signal("TERM");
+    assert_eq!(ended_by(&mut busy.server), Some(libc::SIGTERM));
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_second_signal_reaches_a_server_whose_stderr_nobody_reads() {
+    let mut unheard = start_unheard();
+    let call = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": {"alias": "web-1", "command": "uptime", "timeout": 300}
+        }
+    });
+    send_notification(&mut unheard.stdin, &call);
+    wait_until("ssh runs", || unheard.ssh_runs.exists());
+    unheard.fill_stderr();
+    unheard.signal("TERM");
+    wait_until("the signal is read", || {
+        unheard.log().contains("ends on a signal")
+    });
+    unheard.signal("INT");
+    let ended = ended_by(&mut unheard.server);
+    // On a stalled machine the first one can be done before the second.
+    assert!([Some(libc::SIGINT), Some(libc::SIGTERM)].contains(&ended));
+    let ssh = std::fs::read_to_string(&unheard.ssh_runs).unwrap();
+    wait_until("ssh is gone", || has_ended(ssh.trim()));
+}
+
+/// Writes a stand-in for ssh into `dir`. For a call it ignores TERM, leaves a
+/// file in the folder `runs` and stays.
+#[cfg(unix)]
+fn write_ssh_that_ignores_term(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("ssh");
+    let runs = dir.join("runs");
+    std::fs::create_dir(&runs).unwrap();
+    let text = format!(
+        "#!/bin/sh\n\
+         [ \"$1\" = -F ] || exit 0\n\
+         trap '' TERM\n\
+         : > '{}'/$$\n\
+         exec sleep 600\n",
+        runs.display()
+    );
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    wait_until("the stand-in starts", || {
+        Command::new(&script).output().is_ok()
+    });
+    runs
+}
+
+/// Ends a server with TERM while `tool` runs on `hosts` hosts through an ssh
+/// that ignores TERM. Gives the audit lines.
+#[cfg(unix)]
+fn audit_after_a_slow_stop(
+    tool: &str,
+    arguments: &serde_json::Value,
+    hosts: usize,
+) -> Vec<serde_json::Value> {
+    let (home, programs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let runs = write_ssh_that_ignores_term(programs.path());
+    let mut server = start_in_a_group(home.path(), programs.path(), 0, None);
+    let mut stdin = server.0.stdin.take().unwrap();
+    let call = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": tool, "arguments": arguments}
+    });
+    send_notification(&mut stdin, &call);
+    let pids = || -> Vec<String> {
+        let files = std::fs::read_dir(&runs).unwrap().flatten();
+        files
+            .map(|file| file.file_name().into_string().unwrap())
+            .collect()
+    };
+    wait_until("ssh runs on every host", || pids().len() == hosts);
+    send_signal("TERM", &server.0.id().to_string());
+    assert_eq!(ended_by(&mut server), Some(libc::SIGTERM));
+    for ssh in pids() {
+        wait_until("ssh is gone", || has_ended(&ssh));
+    }
+    let audit = std::fs::read_to_string(home.path().join(".purple/mcp-audit.log"));
+    let audit = audit.unwrap_or_default();
+    audit
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_server_waits_for_an_ssh_that_ignores_term_and_writes_its_audit_line() {
+    let arguments = serde_json::json!({"alias": "web-1", "command": "uptime", "timeout": 300});
+    let audit = audit_after_a_slow_stop("run_command", &arguments, 1);
+    assert_eq!(audit.len(), 1, "{audit:?}");
+    assert_eq!(audit[0]["decision"], "ran");
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_e2e_a_server_waits_for_every_host_of_a_fleet_and_writes_their_audit_lines() {
+    let hosts = ["db-1", "web-1"];
+    let arguments = serde_json::json!({"aliases": hosts, "command": "uptime", "timeout": 30});
+    let audit = audit_after_a_slow_stop("inspect_hosts", &arguments, hosts.len());
+    let mut asked: Vec<_> = audit
+        .iter()
+        .filter_map(|line| line["args"]["alias"].as_str())
+        .collect();
+    asked.sort_unstable();
+    assert_eq!(asked, hosts, "{audit:?}");
+}

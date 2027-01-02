@@ -2,10 +2,10 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
-use std::process::{Child, ExitStatus};
-use std::sync::Mutex;
+use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use log::{debug, error, warn};
@@ -93,12 +93,32 @@ const WAIT_STEP: Duration = Duration::from_millis(100);
 /// ssh ends on TERM almost at once, so only one that ignores it gets this long.
 const TERM_GRACE: Duration = Duration::from_secs(2);
 
+/// Time for the rest of the group once ssh has ended. A helper that cleans up
+/// on TERM ends well inside it. Every stop of a group takes this long.
+const GROUP_GRACE: Duration = Duration::from_millis(200);
+
 /// KILL ends a process at once, unless the system itself holds it. Then the
 /// call goes on after this long.
 const KILL_GRACE: Duration = Duration::from_secs(2);
 
+/// Time for a program that is being started when every child got KILL. A start
+/// takes a moment, unless the program is on a mount that does not answer.
+#[cfg(unix)]
+const START_GRACE: Duration = Duration::from_secs(1);
+
 /// Time for the pipes to close after ssh is gone.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
+
+/// What a stop takes besides its graces: a loaded machine and the audit line.
+const STOP_MARGIN: Duration = Duration::from_secs(1);
+
+/// The longest a stop of every running ssh takes: each of the four graces
+/// above in full plus a margin.
+pub(crate) const STOP_MAX: Duration = TERM_GRACE
+    .saturating_add(GROUP_GRACE)
+    .saturating_add(KILL_GRACE)
+    .saturating_add(DRAIN_GRACE)
+    .saturating_add(STOP_MARGIN);
 
 /// An ssh that is about to end does so within a few of these.
 const EXIT_POLL: Duration = Duration::from_millis(10);
@@ -195,6 +215,129 @@ impl ReleaseCache {
     }
 }
 
+/// The children that run, so the end of the server can reach each of them.
+/// A child is added, reaped and signaled from here under one lock. So a
+/// signal never goes to an id that belongs to another process.
+struct Registry(Mutex<Children>);
+
+struct Children {
+    /// The process id of each child and whom its stop signals.
+    running: Vec<(u32, Target)>,
+    /// How many programs are being started and are not in `running` yet.
+    starting: usize,
+    /// True once every child got KILL. None starts after that.
+    closed: bool,
+}
+
+static STARTED: Registry = Registry::new();
+
+impl Registry {
+    const fn new() -> Self {
+        Self(Mutex::new(Children {
+            running: Vec::new(),
+            starting: 0,
+            closed: false,
+        }))
+    }
+
+    fn children(&self) -> MutexGuard<'_, Children> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Starts `command` and keeps the child until it is reaped. `None` once
+    /// the registry is closed.
+    fn start(&self, command: &mut Command, target: Target) -> Option<std::io::Result<Child>> {
+        #[cfg(unix)]
+        if target == Target::Group {
+            // Zero makes the child the leader of a group with its own id.
+            std::os::unix::process::CommandExt::process_group(command, 0);
+        }
+        self.start_by(target, || command.spawn())
+    }
+
+    /// [`Self::start`] with the start itself given by the caller. It runs
+    /// without the lock: a program on a mount that does not answer can hold
+    /// it for good.
+    fn start_by(
+        &self,
+        target: Target,
+        spawn: impl FnOnce() -> std::io::Result<Child>,
+    ) -> Option<std::io::Result<Child>> {
+        {
+            let mut children = self.children();
+            if children.closed {
+                return None;
+            }
+            children.starting += 1;
+        }
+        let mut started = spawn();
+        let mut children = self.children();
+        children.starting -= 1;
+        if let Ok(child) = &mut started {
+            // The registry closed during the start and did not know this
+            // child. It waits until `starting` is zero, so KILL goes out first.
+            if children.closed {
+                signal(child, target, Signal::Kill);
+                return None;
+            }
+            children.running.push((child.id(), target));
+        }
+        Some(started)
+    }
+
+    /// Takes the exit status of `child` once it has ended.
+    fn reap(&self, child: &mut Child) -> std::io::Result<Option<ExitStatus>> {
+        match ended_unreaped(child) {
+            Ok(false) => return Ok(None),
+            Ok(true) => {}
+            Err(e) => {
+                self.forget(child);
+                return Err(e);
+            }
+        }
+        let mut children = self.children();
+        children.running.retain(|(id, _)| *id != child.id());
+        child.try_wait()
+    }
+
+    /// Drops a child whose id may belong to another process.
+    fn forget(&self, child: &Child) {
+        let mut children = self.children();
+        children.running.retain(|(id, _)| *id != child.id());
+    }
+
+    fn count(&self) -> usize {
+        self.children().running.len()
+    }
+
+    /// Sends KILL to every child and lets none start after it. One that is
+    /// being started gets KILL from its runner, for which this waits at most
+    /// `grace`.
+    #[cfg(unix)]
+    fn kill_all(&self, grace: Duration) {
+        {
+            let mut children = self.children();
+            children.closed = true;
+            for (id, target) in &children.running {
+                send(*id, *target, Signal::Kill);
+            }
+        }
+        let _ = ended_within(grace, || Ok(self.children().starting == 0));
+    }
+}
+
+/// How many programs this process started for a call and has not reaped.
+#[cfg(unix)]
+pub(crate) fn running_ssh() -> usize {
+    STARTED.count()
+}
+
+/// Ends every running ssh at once. Meant for a server that ends itself next.
+#[cfg(unix)]
+pub(crate) fn kill_running_ssh() {
+    STARTED.kill_all(START_GRACE);
+}
+
 /// Asks `program` for its release. `None` when it gives none within `limits`.
 fn ssh_version(program: &OsStr, limits: &RunLimits) -> Option<SshVersion> {
     let version = version_text(program, limits).and_then(|text| {
@@ -218,21 +361,30 @@ fn ssh_version(program: &OsStr, limits: &RunLimits) -> Option<SshVersion> {
 
 /// What `program -V` writes to stderr. An error is for the log.
 fn version_text(program: &OsStr, limits: &RunLimits) -> Result<String, String> {
-    let mut child = std::process::Command::new(program)
+    let mut probe = Command::new(program);
+    probe
         .arg("-V")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
+        .stderr(std::process::Stdio::piped());
+    // The probe starts no other program, so it gets no group of its own.
+    let (shown, target) = ("ssh -V", Target::Child);
+    // No program starts once the server ends, which is a stop.
+    let mut child = STARTED
+        .start(&mut probe, target)
+        .ok_or_else(|| format!("{:?}", Cut::Stopped))?
         .map_err(|e| e.to_string())?;
-    let shown = "ssh -V";
-    let streams = start_readers(&mut child, shown, start_thread).map_err(|e| e.to_string())?;
+    let streams =
+        start_readers(&mut child, shown, target, start_thread).map_err(|e| e.to_string())?;
     match wait_for_end(&mut child, &streams, limits) {
         Ok((_, _, stderr)) => Ok(stderr),
         // The process id may belong to another process, so no signal is sent.
         Err(Cut::WaitFailed(e)) => Err(e.to_string()),
         Err(cut) => {
-            stop_child(&mut child, shown);
+            let stopped = stop_child(&mut child, shown, target);
+            if stopped.is_err() {
+                log_stop(shown, target, "probe not done", &stopped);
+            }
             Err(format!("{cut:?}"))
         }
     }
@@ -243,7 +395,63 @@ fn version_text(program: &OsStr, limits: &RunLimits) -> Result<String, String> {
 fn ssh_exec(alias: &str, config_path: &Path, command: &str, limits: &RunLimits) -> RunOutput {
     static INSTALLED: ReleaseCache = ReleaseCache::new();
     let program = OsStr::new(SSH_PROGRAM);
-    ssh_exec_with(program, &INSTALLED, alias, config_path, command, limits)
+    ssh_exec_with(
+        program,
+        &INSTALLED,
+        stop_target(),
+        alias,
+        config_path,
+        command,
+        limits,
+    )
+}
+
+/// Decides at the start of the server whether ssh gets a group of its own.
+pub(crate) fn choose_group() {
+    stop_target();
+}
+
+/// Whom a stop signals in this process. It stays as it was first decided.
+fn stop_target() -> Target {
+    static CHOSEN: OnceLock<Target> = OnceLock::new();
+    *CHOSEN.get_or_init(|| target_for(has_terminal()))
+}
+
+/// Whom a stop signals in a server with or without a controlling terminal.
+/// With one ssh stays in the group of purple: the system suspends a program
+/// of another group that asks a question there.
+fn target_for(has_terminal: bool) -> Target {
+    if has_terminal {
+        debug!("[purple] MCP server has a terminal, ssh stays in its group");
+        Target::Child
+    } else {
+        debug!("[purple] MCP server has no terminal, ssh gets a group of its own");
+        Target::Group
+    }
+}
+
+/// How a look opens a terminal. It does not take one that is free and does not
+/// wait for one whose window is closed.
+#[cfg(unix)]
+const LOOK_FLAGS: libc::c_int = libc::O_NOCTTY | libc::O_NONBLOCK;
+
+/// True when this process has a controlling terminal, whatever its input is.
+#[cfg(unix)]
+fn has_terminal() -> bool {
+    open_to_look(Path::new("/dev/tty")).is_ok()
+}
+
+#[cfg(unix)]
+fn open_to_look(terminal: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut look = std::fs::OpenOptions::new();
+    look.read(true).write(true).custom_flags(LOOK_FLAGS);
+    look.open(terminal)
+}
+
+#[cfg(not(unix))]
+fn has_terminal() -> bool {
+    std::io::IsTerminal::is_terminal(&std::io::stdin())
 }
 
 fn not_started(alias: &str) -> RunOutput {
@@ -251,11 +459,12 @@ fn not_started(alias: &str) -> RunOutput {
     Err(RunFailure::Stopped { started: false })
 }
 
-/// [`ssh_exec`] with the program to start and the place its release is kept
-/// given by the caller.
+/// [`ssh_exec`] with the program to start, the place its release is kept and
+/// whom a stop signals given by the caller.
 fn ssh_exec_with(
     program: &OsStr,
     releases: &ReleaseCache,
+    target: Target,
     alias: &str,
     config_path: &Path,
     command: &str,
@@ -273,23 +482,29 @@ fn ssh_exec_with(
     if limits.stop.load(Ordering::Relaxed) {
         return not_started(alias);
     }
-    let child = match std::process::Command::new(program)
-        .args(ssh_args(version, config_path, alias, command))
+    let mut ssh = Command::new(program);
+    ssh.args(ssh_args(version, config_path, alias, command))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => return Err(RunFailure::Start(messages::ai::ssh_not_started(&e))),
+        .stderr(std::process::Stdio::piped());
+    let child = match STARTED.start(&mut ssh, target) {
+        Some(Ok(child)) => child,
+        Some(Err(e)) => return Err(RunFailure::Start(messages::ai::ssh_not_started(&e))),
+        None => return not_started(alias),
     };
 
-    watch(child, alias, limits, start_thread)
+    watch(child, alias, target, limits, start_thread)
 }
 
-/// Waits for `child` within `limits` and stops it when they are reached.
-fn watch(mut child: Child, alias: &str, limits: &RunLimits, start: StartThread) -> RunOutput {
-    let streams = match start_readers(&mut child, alias, start) {
+/// Waits for `child` within `limits` and stops `target` when they are reached.
+fn watch(
+    mut child: Child,
+    alias: &str,
+    target: Target,
+    limits: &RunLimits,
+    start: StartThread,
+) -> RunOutput {
+    let streams = match start_readers(&mut child, alias, target, start) {
         Ok(streams) => streams,
         Err(e) => {
             error!("[purple] MCP ssh reader not started: alias={alias} error={e}");
@@ -315,15 +530,35 @@ fn watch(mut child: Child, alias: &str, limits: &RunLimits, start: StartThread) 
         }
         Err(Cut::Stopped) => (RunFailure::Stopped { started: true }, "call stopped"),
     };
-    let StopReport { kill_needed } = stop_child(&mut child, alias);
-    if kill_needed {
-        warn!("[external] MCP ssh did not end on TERM and got KILL: alias={alias}");
-    }
-    debug!("[purple] MCP ssh stopped: alias={alias} reason={reason} kill_needed={kill_needed}");
+    let stopped = stop_child(&mut child, alias, target);
+    log_stop(alias, target, reason, &stopped);
     if !streams.drain() {
         debug!("[purple] MCP ssh output still held open by another process: alias={alias}");
     }
     Err(failure)
+}
+
+/// Logs how a stop went and who got KILL in it.
+fn log_stop(alias: &str, target: Target, reason: &str, stopped: &std::io::Result<StopReport>) {
+    let kill_needed = match stopped {
+        Ok(report) => report.kill_needed,
+        Err(e) => {
+            error!(
+                "[external] MCP ssh got TERM and no KILL, the wait for it failed: alias={alias} reason={reason} error={e}"
+            );
+            return;
+        }
+    };
+    if kill_needed {
+        warn!("[external] MCP ssh did not end on TERM and got KILL: alias={alias}");
+    }
+    let group = match target {
+        Target::Group => " and its group got KILL",
+        Target::Child => "",
+    };
+    debug!(
+        "[purple] MCP ssh stopped{group}: alias={alias} reason={reason} kill_needed={kill_needed}"
+    );
 }
 
 /// Why the wait ended before the child did.
@@ -389,7 +624,7 @@ fn wait_for_stream(stream: &Receiver<String>, clock: &Clock) -> Result<String, C
 /// limits.
 fn wait_for_exit(child: &mut Child, clock: &Clock) -> Result<ExitStatus, Cut> {
     loop {
-        if let Some(status) = child.try_wait().map_err(Cut::WaitFailed)? {
+        if let Some(status) = STARTED.reap(child).map_err(Cut::WaitFailed)? {
             return Ok(status);
         }
         clock.check()?;
@@ -404,32 +639,55 @@ struct StopReport {
     kill_needed: bool,
 }
 
-/// Asks `child` to end and kills it when it does not.
-fn stop_child(child: &mut Child, alias: &str) -> StopReport {
-    send_term(child);
-    match ended_within(TERM_GRACE, || child.try_wait()) {
-        Ok(true) => StopReport { kill_needed: false },
-        Ok(false) => {
-            end_child(child, alias);
-            StopReport { kill_needed: true }
-        }
-        Err(e) => {
-            // The process id may belong to another process, so no KILL is sent.
-            error!("[external] MCP wait for a stopped ssh failed: alias={alias} error={e}");
-            StopReport { kill_needed: false }
-        }
+/// Whom a stop signals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    /// The child alone. It shares the group of purple.
+    Child,
+    /// The group the child leads.
+    Group,
+}
+
+/// Asks `target` to end and kills what does not. The child is reaped last, so
+/// its id and that of its group belong to no other process before that. An
+/// error means that the wait failed: then the ids may belong to another
+/// process, so no KILL is sent.
+fn stop_child(child: &mut Child, alias: &str, target: Target) -> std::io::Result<StopReport> {
+    stop_child_with(child, alias, target, TERM_GRACE, || {
+        std::thread::sleep(GROUP_GRACE);
+    })
+}
+
+/// [`stop_child`] with the time TERM gets and the wait for the rest of the
+/// group given by the caller.
+fn stop_child_with(
+    child: &mut Child,
+    alias: &str,
+    target: Target,
+    term_grace: Duration,
+    wait_for_group: impl FnOnce(),
+) -> std::io::Result<StopReport> {
+    signal(child, target, Signal::Term);
+    let ended = ended_within(term_grace, || ended_unreaped(child))
+        .inspect_err(|_| STARTED.forget(child))?;
+    if ended && target == Target::Group {
+        wait_for_group();
     }
+    end_child(child, alias, target);
+    Ok(StopReport {
+        kill_needed: !ended,
+    })
 }
 
 /// Looks with `poll` whether a child has ended, for at most `grace`. It looks
 /// at least once.
 fn ended_within(
     grace: Duration,
-    mut poll: impl FnMut() -> std::io::Result<Option<ExitStatus>>,
+    mut poll: impl FnMut() -> std::io::Result<bool>,
 ) -> std::io::Result<bool> {
     let asked = Instant::now();
     loop {
-        if poll()?.is_some() {
+        if poll()? {
             return Ok(true);
         }
         if asked.elapsed() >= grace {
@@ -439,26 +697,83 @@ fn ended_within(
     }
 }
 
-/// Sends TERM to `child` alone. The caller has not waited for the child to
-/// its end yet, so the process id cannot belong to another process.
+/// Tells whether `child` has ended and leaves its exit status in place, so its
+/// process id stays taken.
 #[cfg(unix)]
-fn send_term(child: &Child) {
-    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: kill() takes plain integers and touches no memory. The pid
-        // is that of a child that is not reaped.
+fn ended_unreaped(child: &mut Child) -> std::io::Result<bool> {
+    // SAFETY: siginfo_t holds plain data, for which all zeros is a valid value.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: waitid() writes to `info` alone, which lives through the call.
+    let result = unsafe { libc::waitid(libc::P_PID, child.id(), &mut info, options) };
+    if result != 0 {
+        let error = std::io::Error::last_os_error();
+        // A signal cut the look short. The caller looks again.
+        return match error.kind() {
+            std::io::ErrorKind::Interrupted => Ok(false),
+            _ => Err(error),
+        };
+    }
+    // macOS also answers for a child that is suspended. Zero means no answer.
+    let ended = [libc::CLD_EXITED, libc::CLD_KILLED, libc::CLD_DUMPED];
+    Ok(ended.contains(&info.si_code))
+}
+
+#[cfg(not(unix))]
+fn ended_unreaped(child: &mut Child) -> std::io::Result<bool> {
+    child.try_wait().map(|status| status.is_some())
+}
+
+/// What a stop sends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Signal {
+    Term,
+    Kill,
+}
+
+/// Sends `what` to `child` or to the group it leads.
+#[cfg(unix)]
+fn signal(child: &mut Child, target: Target, what: Signal) {
+    send(child.id(), target, what);
+}
+
+/// Sends `what` to the child `id` or to the group it leads. The caller knows
+/// that the child is not reaped yet, so neither id can belong to another
+/// process. A target with nobody left gives an error that needs no answer.
+#[cfg(unix)]
+fn send(id: u32, target: Target, what: Signal) {
+    let Ok(pid) = libc::pid_t::try_from(id) else {
+        return;
+    };
+    let receiver = match target {
+        Target::Child => pid,
+        Target::Group => -pid,
+    };
+    // A suspended program acts on TERM once it continues.
+    let numbers: &[libc::c_int] = match what {
+        Signal::Term => &[libc::SIGTERM, libc::SIGCONT],
+        Signal::Kill => &[libc::SIGKILL],
+    };
+    for number in numbers {
+        // SAFETY: kill() takes plain integers and touches no memory. The group
+        // id is taken for as long as the child is not reaped.
         unsafe {
-            libc::kill(pid, libc::SIGTERM);
+            libc::kill(receiver, *number);
         }
     }
 }
 
 #[cfg(not(unix))]
-fn send_term(_child: &Child) {}
+fn signal(child: &mut Child, _target: Target, what: Signal) {
+    if what == Signal::Kill {
+        let _ = child.kill();
+    }
+}
 
-/// Kills `child` and waits for it, so no process is left behind.
-fn end_child(child: &mut Child, alias: &str) {
-    let _ = child.kill();
-    wait_for_killed(alias, KILL_GRACE, || child.try_wait());
+/// Kills `target` and waits for the child, so no process is left behind.
+fn end_child(child: &mut Child, alias: &str, target: Target) {
+    signal(child, target, Signal::Kill);
+    wait_for_killed(alias, KILL_GRACE, || STARTED.reap(child));
 }
 
 /// Waits for a child that got KILL. One that stays longer than `grace` is
@@ -466,9 +781,9 @@ fn end_child(child: &mut Child, alias: &str) {
 fn wait_for_killed(
     alias: &str,
     grace: Duration,
-    poll: impl FnMut() -> std::io::Result<Option<ExitStatus>>,
+    mut poll: impl FnMut() -> std::io::Result<Option<ExitStatus>>,
 ) {
-    match ended_within(grace, poll) {
+    match ended_within(grace, || poll().map(|status| status.is_some())) {
         Ok(true) => {}
         Ok(false) => warn!("[external] MCP ssh did not end on KILL and is left: alias={alias}"),
         Err(e) => error!("[external] MCP wait for a killed ssh failed: alias={alias} error={e}"),
@@ -506,14 +821,19 @@ impl Streams {
 }
 
 /// Reads each stream of `child` on its own thread, so a full pipe never holds
-/// the child up. Without a thread for both the child is ended.
-fn start_readers(child: &mut Child, alias: &str, start: StartThread) -> std::io::Result<Streams> {
+/// the child up. Without a thread for both `target` is ended.
+fn start_readers(
+    child: &mut Child,
+    alias: &str,
+    target: Target,
+    start: StartThread,
+) -> std::io::Result<Streams> {
     let streams = read_on_thread(child.stdout.take(), start).and_then(|stdout| {
         let stderr = read_on_thread(child.stderr.take(), start)?;
         Ok(Streams { stdout, stderr })
     });
     if streams.is_err() {
-        end_child(child, alias);
+        end_child(child, alias, target);
     }
     streams
 }

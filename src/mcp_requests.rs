@@ -34,6 +34,8 @@ pub(crate) struct Requests {
     pending: Vec<Open>,
     /// The id of the request being answered.
     current: Option<Value>,
+    /// True once the current request went to a host.
+    at_host: bool,
     /// The ids of the subscriptions that are open. They hold up nothing.
     subscriptions: Vec<Value>,
     /// The generation of the session after the last finished request.
@@ -129,6 +131,7 @@ impl Requests {
             return None;
         }
         self.current = Some(id.clone());
+        self.at_host = false;
         self.set_flag();
         Some(())
     }
@@ -165,6 +168,21 @@ impl Requests {
     /// canceled it.
     pub(crate) fn cancels_current(&self, id: &Value) -> bool {
         self.current.as_ref() == Some(id) && self.current_canceled()
+    }
+
+    /// True while no request is being answered.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.current.is_none()
+    }
+
+    /// Notes that the request being answered goes to a host.
+    pub(crate) fn go_to_host(&mut self) {
+        self.at_host = true;
+    }
+
+    /// True while a request is being answered that went to a host.
+    pub(crate) fn is_at_host(&self) -> bool {
+        self.current.is_some() && self.at_host
     }
 
     #[cfg(test)]
@@ -258,6 +276,22 @@ mod tests {
         requests.finish(&json!(1));
         assert_eq!(requests.begin(&json!(2)), Some(()));
         assert!(stops(&requests));
+    }
+
+    #[test]
+    fn the_record_knows_what_the_current_request_does() {
+        let mut requests = with_read(&[1, 2]);
+        assert!(requests.is_idle());
+        requests.begin(&json!(1));
+        assert!(!requests.is_idle());
+        assert!(!requests.is_at_host());
+        requests.go_to_host();
+        assert!(requests.is_at_host());
+        requests.finish(&json!(1));
+        assert!(requests.is_idle());
+        assert!(!requests.is_at_host());
+        requests.begin(&json!(2));
+        assert!(!requests.is_at_host(), "each request starts anew");
     }
 
     #[test]

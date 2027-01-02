@@ -99,6 +99,8 @@ pub mod mcp_rate;
 pub mod mcp_reads;
 pub mod mcp_requests;
 pub mod mcp_run;
+#[cfg(unix)]
+pub mod mcp_signal;
 pub mod mcp_suggest;
 pub mod messages;
 pub mod onboarding;

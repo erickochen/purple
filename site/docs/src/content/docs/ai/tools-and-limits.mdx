@@ -282,7 +282,14 @@ A Match block is a part of your SSH config that applies under a condition. purpl
 
 Your SSH config can have more than one block for the same host. The tags of all these blocks count. An AI client sees such a host once, with the tags of all its blocks.
 
-When purple stops a command, it ends the `ssh` that it started. The connection to a [jump host](/docs/sign-in/jump-hosts/) that you set with `ProxyJump` then ends by itself, unless `ControlPersist` keeps it open. A `ProxyCommand` is a program of your own that makes the connection. If that program does not end when its connection closes, it can keep running on your computer.
+When purple stops a command, it ends the `ssh` that it started and every program that this `ssh` started. That includes the `ssh` to a [jump host](/docs/sign-in/jump-hosts/) and a `ProxyCommand`, a program of your own that makes the connection. Two things stay:
+
+- A shared connection that `ControlPersist` keeps open.
+- A program that starts a session of its own, for example with `setsid`.
+
+An AI client can end purple with a signal. purple then stops the running commands in the same way first. It cannot do that for the `KILL` signal, so a running `ssh` can stay behind after it.
+
+An AI client that runs in a terminal, such as Claude Code, shares that terminal with purple. purple then ends only the `ssh` that it started. A `ProxyCommand` that does not end when its connection closes can keep running. In return, a jump host can still ask its question on that terminal.
 
 </details>
 

@@ -232,6 +232,7 @@ impl McpContext {
 
     /// Hands one command to the runner and notes that the call got that far.
     fn on_host(&self, runner: Runner, alias: &str, command: &str, timeout_secs: u64) -> RunOutput {
+        lock(&self.requests).go_to_host();
         let limits = self.limits(timeout_secs);
         let began = Instant::now();
         let result = runner(alias, &self.config_path, command, &limits);
@@ -1769,6 +1770,7 @@ fn handle_inspect_hosts(args: &Value, ctx: &McpContext, entry: AuditEntry<'_>) -
         "[purple] MCP tool: inspect_hosts hosts={} timeout={timeout_secs}",
         aliases.len()
     );
+    lock(&ctx.requests).go_to_host();
     let mut tally = FleetTally::default();
     // Each line is written when its host is done, so a server that stops
     // halfway leaves the lines of the hosts that ran.
@@ -2864,6 +2866,9 @@ pub fn run(
     );
     let mut ctx = McpContext::new(config_path.to_path_buf(), options, env);
     ctx.approval_wait = approval_wait;
+    crate::mcp_run::choose_group();
+    #[cfg(unix)]
+    crate::mcp_signal::stop_calls_on_signal(Arc::clone(&ctx.requests));
     let stdin = std::io::BufReader::new(std::io::stdin());
     let mut peer = ctx.peer(stdin, std::io::stdout());
     serve(&ctx, &mut peer)
